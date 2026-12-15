@@ -1,0 +1,108 @@
+import { reactive, readonly } from 'vue'
+
+import type { Live2DPetCommand } from '@shared/electronIpcContract'
+import {
+  DEFAULT_LIVE2D_MODEL_ID,
+  isLive2DEmotion,
+  type Live2DActivity,
+  type Live2DEmotion,
+  type Live2DModelId
+} from '@shared/live2dModelContract'
+
+export type Live2DPetPhase = Live2DActivity
+
+export interface Live2DPetState {
+  characterId: number | null
+  modelId: Live2DModelId
+  emotion: Live2DEmotion
+  phase: Live2DPetPhase
+}
+
+export type Live2DPetStreamEvent =
+  | { type: 'processing'; characterId: number }
+  | { type: 'reply-chunk'; characterId: number; emotion?: Live2DEmotion | null }
+  | { type: 'reply-done'; characterId: number; emotion?: Live2DEmotion | null }
+  | { type: 'error'; characterId: number }
+
+export type Live2DPetEvent =
+  | Live2DPetCommand
+  | Live2DPetStreamEvent
+  | { type: 'hydrate-emotion'; characterId: number; emotion: Live2DEmotion }
+
+export type Live2DPetDispatchResult = 'applied' | 'ignored'
+
+export interface Live2DPetStateMachine {
+  state: Readonly<Live2DPetState>
+  dispatch: (event: Live2DPetEvent) => Live2DPetDispatchResult
+}
+
+export function createLive2DPetStateMachine(): Live2DPetStateMachine {
+  const mutableState = reactive<Live2DPetState>({
+    characterId: null,
+    modelId: DEFAULT_LIVE2D_MODEL_ID,
+    emotion: 'calm',
+    phase: 'idle'
+  })
+
+  function dispatch(event: Live2DPetEvent): Live2DPetDispatchResult {
+    if (event.type === 'select-character') {
+      const characterChanged = mutableState.characterId !== event.characterId
+      mutableState.modelId = event.modelId
+      if (!characterChanged) return 'applied'
+
+      mutableState.characterId = event.characterId
+      mutableState.emotion = event.emotion
+      mutableState.phase = 'idle'
+      return 'applied'
+    }
+
+    if (event.type === 'character-config-changed') {
+      if (mutableState.characterId !== event.characterId) return 'ignored'
+      mutableState.modelId = event.modelId
+      return 'applied'
+    }
+
+    if (mutableState.characterId === null || mutableState.characterId !== event.characterId) {
+      return 'ignored'
+    }
+
+    if (event.type === 'hydrate-emotion') {
+      mutableState.emotion = event.emotion
+      return 'applied'
+    }
+
+    if (event.type === 'processing') {
+      mutableState.phase = 'thinking'
+      return 'applied'
+    }
+
+    if (event.type === 'reply-chunk') {
+      applyEmotion(event.emotion)
+      mutableState.phase = 'talking'
+      return 'applied'
+    }
+
+    if (event.type === 'reply-done') {
+      applyEmotion(event.emotion)
+      mutableState.phase = 'idle'
+      return 'applied'
+    }
+
+    mutableState.phase = 'error'
+    return 'applied'
+  }
+
+  function applyEmotion(emotion: Live2DEmotion | null | undefined): void {
+    if (isLive2DEmotion(emotion)) mutableState.emotion = emotion
+  }
+
+  return {
+    state: readonly(mutableState),
+    dispatch
+  }
+}
+
+const live2DPetStateMachine = createLive2DPetStateMachine()
+
+export const live2DPetState = live2DPetStateMachine.state
+export const dispatchLive2DPetEvent = live2DPetStateMachine.dispatch

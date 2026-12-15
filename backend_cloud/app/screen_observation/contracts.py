@@ -1,0 +1,107 @@
+"""屏幕观察模块的稳定数据与端口契约。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Protocol
+
+
+class ScreenObservationDebugSource(Protocol):
+    """可持久化为屏幕观察调试记录的最小只读视图。"""
+
+    observation_id: str
+    file_url: str
+    content_type: str
+    size: int
+    width: int | None
+    height: int | None
+    source_name: str | None
+    captured_at: datetime
+
+
+class ScreenObservationUploadSource(Protocol):
+    """不依赖 FastAPI 的截图上传最小接口。"""
+
+    content_type: str | None
+
+    async def read(self, size: int = -1) -> bytes:
+        """读取至多指定大小的上传内容。"""
+        ...
+
+
+@dataclass(slots=True)
+class StoredScreenObservation:
+    observation_id: str
+    storage_key: str
+    file_url: str
+    content_type: str
+    size: int
+    width: int | None
+    height: int | None
+    source_name: str | None
+    captured_at: datetime
+    stored_at: datetime
+
+
+@dataclass(slots=True)
+class LoadedScreenObservation:
+    observation_id: str
+    storage_key: str
+    file_url: str
+    content_type: str
+    size: int
+    width: int | None
+    height: int | None
+    source_name: str | None
+    captured_at: datetime
+    stored_at: datetime
+    path: Path
+    content: bytes = b""
+
+
+@dataclass(frozen=True, slots=True)
+class ScreenObservationImageState:
+    available: bool
+    file_url: str | None
+
+
+class ScreenObservationStorageGateway(Protocol):
+    """截图应用用例所需的文件存储端口。"""
+
+    def get_root(self) -> Path:
+        """返回截图私有根目录。"""
+        ...
+
+    def store(
+        self,
+        *,
+        observation_id: str,
+        user_id: int,
+        character_id: int,
+        content: bytes,
+        extension: str,
+        content_type: str,
+        width: int,
+        height: int,
+        source_name: str,
+        captured_at: datetime,
+        stored_at: datetime,
+    ) -> StoredScreenObservation:
+        """持久化截图和同名元数据。"""
+        ...
+
+    def load(
+        self,
+        *,
+        user_id: int,
+        character_id: int,
+        observation_id: str,
+    ) -> LoadedScreenObservation:
+        """读取并校验一张截图。"""
+        ...
+
+    def delete(self, *, user_id: int, character_id: int, observation_id: str) -> bool:
+        """删除一张截图及其元数据。"""
+        ...

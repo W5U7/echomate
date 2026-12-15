@@ -1,0 +1,18 @@
+EchoMate database migration policy
+
+Revision `001` is the complete static PostgreSQL baseline. A fresh database
+and every versioned existing database use the same command:
+
+    uv run alembic upgrade head
+
+The application never calls `Base.metadata.create_all()`. In development, the
+API and message worker run `upgrade head` before serving work. In test and
+production, processes only verify that the database revision equals the
+Alembic head; deployment must run the migration command separately.
+
+An unversioned non-empty database is not stamped automatically. Inspect its
+physical schema and back up required data before assigning a revision.
+
+Published revisions are immutable. Add a new migration for every future
+schema change, and verify both `upgrade head` and `alembic check` against a
+disposable PostgreSQL database.

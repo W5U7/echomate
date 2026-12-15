@@ -1,0 +1,368 @@
+import type {
+  BrowserWindow,
+  BrowserWindowConstructorOptions,
+  Menu,
+  MenuItemConstructorOptions,
+  Rectangle,
+  WebContents
+} from 'electron'
+
+import {
+  IPC_CHANNELS,
+  type Live2DPetCharacterContext,
+  type Live2DPetCommand,
+  type Live2DPetWindowResult
+} from '../../shared/electronIpcContract'
+import {
+  DEFAULT_LIVE2D_MODEL_ID,
+  DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER,
+  LIVE2D_PET_SCALE_OPTIONS,
+  assertLive2DPetScaleMultiplier
+} from '../../shared/live2dModelContract'
+import { sendToRenderer } from '../ipc/typedIpc'
+import type { Live2DPetWindowState } from '../persistence/windowStateContract'
+import {
+  getDefaultLive2DPetBounds,
+  resolveLive2DPetBounds,
+  resolveScaledLive2DPetBounds,
+  type Live2DPetScreenGeometryPort
+} from './live2DPetGeometry'
+
+export const LIVE2D_PET_ALWAYS_ON_TOP_LEVEL = 'screen-saver'
+export const LIVE2D_PET_ALWAYS_ON_TOP_RELATIVE_LEVEL = 1
+export interface Live2DPetPersistencePort {
+  read(): Live2DPetWindowState
+  save(runtimeState: Live2DPetWindowState, patch?: Live2DPetWindowState): void
+  scheduleSave(runtimeState: Live2DPetWindowState): void
+}
+
+export interface Live2DPetWindowControllerDependencies {
+  icon: BrowserWindowConstructorOptions['icon']
+  preloadPath: string
+  screen: Live2DPetScreenGeometryPort
+  persistence: Live2DPetPersistencePort
+  createBrowserWindow(options: BrowserWindowConstructorOptions): BrowserWindow
+  loadRenderer(window: BrowserWindow): void
+  buildMenu(template: MenuItemConstructorOptions[]): Menu
+  showMainWindow(): void
+  onVisibilityChanged(): void
+}
+
+interface Live2DPetDragState {
+  startScreenX: number
+  startScreenY: number
+  startBounds: Rectangle
+}
+
+export class Live2DPetWindowController {
+  private window: BrowserWindow | null = null
+  private mouseEventsIgnored: boolean | null = null
+  private context: Live2DPetCharacterContext = {
+    characterId: null,
+    modelId: DEFAULT_LIVE2D_MODEL_ID,
+    emotion: 'calm'
+  }
+  private alwaysOnTop = true
+  private scaleMultiplier = DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER
+  private dragState: Live2DPetDragState | null = null
+
+  constructor(private readonly dependencies: Live2DPetWindowControllerDependencies) {}
+
+  create(): BrowserWindow {
+    if (this.window && !this.window.isDestroyed()) {
+      this.setIgnoreMouseEvents(true)
+      this.window.show()
+      this.window.focus()
+      this.raise()
+      return this.window
+    }
+
+    const persistedState = this.dependencies.persistence.read()
+    this.scaleMultiplier = persistedState.scaleMultiplier ?? DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER
+    const bounds = resolveLive2DPetBounds(
+      this.dependencies.screen,
+      this.scaleMultiplier,
+      persistedState.bounds
+    )
+    this.alwaysOnTop = persistedState.alwaysOnTop ?? true
+
+    const window = this.dependencies.createBrowserWindow({
+      width: bounds.width,
+      height: bounds.height,
+      x: bounds.x,
+      y: bounds.y,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: this.alwaysOnTop,
+      hasShadow: false,
+      show: false,
+      autoHideMenuBar: true,
+      icon: this.dependencies.icon,
+      webPreferences: {
+        preload: this.dependencies.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    })
+    this.window = window
+
+    this.setIgnoreMouseEvents(true)
+    this.setAlwaysOnTop(this.alwaysOnTop)
+
+    window.on('ready-to-show', () => {
+      window.show()
+      this.raise()
+    })
+    window.on('show', () => {
+      this.raise()
+      this.dependencies.onVisibilityChanged()
+    })
+    window.on('hide', () => this.dependencies.onVisibilityChanged())
+    window.on('closed', () => {
+      if (this.window !== window) return
+      this.window = null
+      this.mouseEventsIgnored = null
+      this.dragState = null
+      this.dependencies.onVisibilityChanged()
+    })
+    window.on('moved', () => this.dependencies.persistence.scheduleSave(this.persistenceSnapshot()))
+    window.on('resized', () =>
+      this.dependencies.persistence.scheduleSave(this.persistenceSnapshot())
+    )
+    this.dependencies.loadRenderer(window)
+    return window
+  }
+
+  open(context: Live2DPetCharacterContext): Live2DPetWindowResult {
+    this.handleCommand({ type: 'select-character', ...context })
+    this.create()
+    return this.result()
+  }
+
+  toggle(): Live2DPetWindowResult {
+    if (this.window && !this.window.isDestroyed() && this.window.isVisible()) {
+      this.window.hide()
+      this.saveState()
+      return this.result()
+    }
+
+    this.create()
+    return this.result()
+  }
+
+  close(): Live2DPetWindowResult {
+    if (this.window && !this.window.isDestroyed()) {
+      this.saveState()
+      this.window.close()
+    }
+    return this.result()
+  }
+
+  showMainWindow(): Live2DPetWindowResult {
+    this.dependencies.showMainWindow()
+    return this.result()
+  }
+
+  resetPosition(): Live2DPetWindowResult {
+    const bounds = getDefaultLive2DPetBounds(this.dependencies.screen, this.scaleMultiplier)
+    if (this.window && !this.window.isDestroyed()) this.window.setBounds(bounds)
+    this.saveState({ bounds })
+    return this.result()
+  }
+
+  setAlwaysOnTop(alwaysOnTop: boolean): Live2DPetWindowResult {
+    this.alwaysOnTop = alwaysOnTop
+    if (this.window && !this.window.isDestroyed()) {
+      if (alwaysOnTop) {
+        this.window.setAlwaysOnTop(
+          true,
+          LIVE2D_PET_ALWAYS_ON_TOP_LEVEL,
+          LIVE2D_PET_ALWAYS_ON_TOP_RELATIVE_LEVEL
+        )
+        this.window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+        this.raise()
+      } else {
+        this.window.setAlwaysOnTop(false)
+        this.window.setVisibleOnAllWorkspaces(false)
+      }
+    }
+    this.saveState({ alwaysOnTop })
+    return this.result()
+  }
+
+  getSettings(): Live2DPetWindowResult {
+    const state = this.dependencies.persistence.read()
+    this.alwaysOnTop = state.alwaysOnTop ?? this.alwaysOnTop
+    this.scaleMultiplier = state.scaleMultiplier ?? this.scaleMultiplier
+    return this.result()
+  }
+
+  private setScale(value: unknown): void {
+    const scaleMultiplier = assertLive2DPetScaleMultiplier(value)
+    this.scaleMultiplier = scaleMultiplier
+
+    if (this.window && !this.window.isDestroyed()) {
+      const bounds = resolveScaledLive2DPetBounds(
+        this.dependencies.screen,
+        this.window.getBounds(),
+        scaleMultiplier
+      )
+      this.window.setBounds(bounds)
+      this.saveState({ bounds, scaleMultiplier })
+      return
+    }
+
+    this.saveState({ scaleMultiplier })
+  }
+
+  setIgnoreMouseEvents(ignored: boolean): void {
+    if (!this.window || this.window.isDestroyed() || this.mouseEventsIgnored === ignored) return
+    this.mouseEventsIgnored = ignored
+    this.window.setIgnoreMouseEvents(ignored, { forward: true })
+  }
+
+  showContextMenu(): void {
+    if (!this.window || this.window.isDestroyed()) return
+
+    const scaleItems: MenuItemConstructorOptions[] = LIVE2D_PET_SCALE_OPTIONS.map((option) => ({
+      label: option.label,
+      type: 'radio',
+      checked: this.scaleMultiplier === option.value,
+      click: () => this.setScale(option.value)
+    }))
+    const template: MenuItemConstructorOptions[] = [
+      { label: '打开聊天', click: () => this.dependencies.showMainWindow() },
+      {
+        label: this.alwaysOnTop ? '取消置顶' : '保持置顶',
+        click: () => this.setAlwaysOnTop(!this.alwaysOnTop)
+      },
+      {
+        label: '重置位置',
+        click: () => {
+          const bounds = getDefaultLive2DPetBounds(this.dependencies.screen, this.scaleMultiplier)
+          this.window?.setBounds(bounds)
+          this.saveState({ bounds })
+        }
+      },
+      { type: 'separator' },
+      { label: '缩放', submenu: scaleItems },
+      { type: 'separator' },
+      {
+        label: '隐藏桌宠',
+        click: () => {
+          this.window?.hide()
+          this.saveState()
+        }
+      },
+      {
+        label: '关闭桌宠',
+        click: () => {
+          this.saveState()
+          this.window?.close()
+        }
+      }
+    ]
+
+    this.dependencies.buildMenu(template).popup({ window: this.window })
+  }
+
+  beginDrag(point: { screenX?: number; screenY?: number }): void {
+    if (!this.window || this.window.isDestroyed() || !isFiniteDragPoint(point)) return
+    this.dragState = {
+      startScreenX: point.screenX,
+      startScreenY: point.screenY,
+      startBounds: this.window.getBounds()
+    }
+  }
+
+  moveDrag(point: { screenX?: number; screenY?: number }): void {
+    if (!this.window || this.window.isDestroyed() || !this.dragState || !isFiniteDragPoint(point)) {
+      return
+    }
+
+    this.window.setPosition(
+      Math.round(this.dragState.startBounds.x + point.screenX - this.dragState.startScreenX),
+      Math.round(this.dragState.startBounds.y + point.screenY - this.dragState.startScreenY)
+    )
+  }
+
+  endDrag(): void {
+    this.dragState = null
+    this.saveState()
+  }
+
+  getContext(): Live2DPetCharacterContext {
+    return { ...this.context }
+  }
+
+  handleCommand(command: Live2DPetCommand): void {
+    if (command.type === 'select-character') {
+      this.context = {
+        characterId: command.characterId,
+        modelId: command.modelId,
+        emotion: command.emotion
+      }
+    } else if (this.context.characterId === command.characterId) {
+      this.context = { ...this.context, modelId: command.modelId }
+    }
+
+    if (this.window && !this.window.isDestroyed()) {
+      sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, command)
+    }
+  }
+
+  private raise(): void {
+    if (!this.window || this.window.isDestroyed() || !this.alwaysOnTop) return
+    this.window.setAlwaysOnTop(
+      true,
+      LIVE2D_PET_ALWAYS_ON_TOP_LEVEL,
+      LIVE2D_PET_ALWAYS_ON_TOP_RELATIVE_LEVEL
+    )
+    this.window.moveTop()
+  }
+
+  result(): Live2DPetWindowResult {
+    return {
+      visible: !!this.window && !this.window.isDestroyed() && this.window.isVisible(),
+      alwaysOnTop: this.alwaysOnTop,
+      scaleMultiplier: this.scaleMultiplier
+    }
+  }
+
+  getWindow(): BrowserWindow | null {
+    return this.window && !this.window.isDestroyed() ? this.window : null
+  }
+
+  isCurrentSender(sender: WebContents): boolean {
+    return this.getWindow()?.webContents === sender
+  }
+
+  private persistenceSnapshot(): Live2DPetWindowState {
+    return {
+      bounds: this.window && !this.window.isDestroyed() ? this.window.getBounds() : undefined,
+      alwaysOnTop: this.alwaysOnTop,
+      scaleMultiplier: this.scaleMultiplier
+    }
+  }
+
+  private saveState(patch?: Live2DPetWindowState): void {
+    this.dependencies.persistence.save(this.persistenceSnapshot(), patch)
+  }
+}
+
+function isFiniteDragPoint(
+  point: { screenX?: number; screenY?: number } | null | undefined
+): point is { screenX: number; screenY: number } {
+  return (
+    !!point &&
+    typeof point === 'object' &&
+    Number.isFinite(point.screenX) &&
+    Number.isFinite(point.screenY)
+  )
+}

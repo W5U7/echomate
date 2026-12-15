@@ -1,0 +1,157 @@
+import {
+  assertLive2DPetScaleMultiplier,
+  type Live2DPetScaleMultiplier
+} from '../../shared/live2dModelContract'
+
+export const MAIN_WINDOW_SETTINGS_FILE_NAME = 'main-window-settings.json'
+export const LIVE2D_PET_WINDOW_STATE_FILE_NAME = 'live2d-pet-window.json'
+
+export type MainWindowCloseBehavior = 'ask' | 'minimize-to-tray' | 'quit'
+
+export type MainWindowSettings = {
+  closeBehavior?: MainWindowCloseBehavior
+}
+
+export type PersistedWindowBounds = {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export type Live2DPetWindowState = {
+  bounds?: PersistedWindowBounds
+  alwaysOnTop?: boolean
+  scaleMultiplier?: Live2DPetScaleMultiplier
+}
+
+export function decodeMainWindowSettings(value: unknown): MainWindowSettings {
+  if (!isRecord(value)) {
+    throw new Error('INVALID_MAIN_WINDOW_SETTINGS')
+  }
+  assertExactKeys(value, ['closeBehavior'], 'INVALID_MAIN_WINDOW_SETTINGS_FIELDS')
+
+  return {
+    closeBehavior: readMainWindowCloseBehavior(value.closeBehavior)
+  }
+}
+
+export function parseMainWindowSettings(json: string): MainWindowSettings {
+  return decodeMainWindowSettings(JSON.parse(json) as unknown)
+}
+
+export function serializeMainWindowSettings(settings: MainWindowSettings): string {
+  assertExactKeys(settings, ['closeBehavior'], 'INVALID_MAIN_WINDOW_SETTINGS_FIELDS')
+  return JSON.stringify(
+    {
+      closeBehavior: settings.closeBehavior
+    },
+    null,
+    2
+  )
+}
+
+export function decodeLive2DPetWindowState(value: unknown): Live2DPetWindowState {
+  if (!isRecord(value)) {
+    throw new Error('INVALID_LIVE2D_PET_WINDOW_STATE')
+  }
+  assertExactKeys(
+    value,
+    ['bounds', 'alwaysOnTop', 'scaleMultiplier'],
+    'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS'
+  )
+
+  return {
+    bounds: readPersistedWindowBounds(value.bounds),
+    alwaysOnTop: readPersistedAlwaysOnTop(value.alwaysOnTop),
+    scaleMultiplier: readPersistedScaleMultiplier(value.scaleMultiplier)
+  }
+}
+
+export function parseLive2DPetWindowState(json: string): Live2DPetWindowState {
+  return decodeLive2DPetWindowState(JSON.parse(json) as unknown)
+}
+
+export function serializeLive2DPetWindowState(state: Live2DPetWindowState): string {
+  assertExactKeys(
+    state,
+    ['bounds', 'alwaysOnTop', 'scaleMultiplier'],
+    'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS'
+  )
+  const bounds = state.bounds ? readPersistedWindowBounds(state.bounds) : undefined
+
+  return JSON.stringify(
+    {
+      bounds,
+      alwaysOnTop: state.alwaysOnTop,
+      scaleMultiplier: state.scaleMultiplier
+    },
+    null,
+    2
+  )
+}
+
+function readMainWindowCloseBehavior(value: unknown): MainWindowCloseBehavior | undefined {
+  if (value === undefined) return undefined
+  if (value !== 'ask' && value !== 'minimize-to-tray' && value !== 'quit') {
+    throw new Error('INVALID_MAIN_WINDOW_CLOSE_BEHAVIOR')
+  }
+  return value
+}
+
+function readPersistedScaleMultiplier(value: unknown): Live2DPetScaleMultiplier | undefined {
+  if (value === undefined) return undefined
+  return assertLive2DPetScaleMultiplier(value)
+}
+
+function readPersistedAlwaysOnTop(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') {
+    throw new Error('INVALID_LIVE2D_PET_ALWAYS_ON_TOP')
+  }
+  return value
+}
+
+function readPersistedWindowBounds(value: unknown): PersistedWindowBounds | undefined {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) {
+    throw new Error('INVALID_LIVE2D_PET_BOUNDS')
+  }
+  assertExactKeys(value, ['x', 'y', 'width', 'height'], 'INVALID_LIVE2D_PET_BOUNDS_FIELDS')
+
+  const { x, y, width, height } = value
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    !Number.isFinite(width) ||
+    !Number.isFinite(height)
+  ) {
+    throw new Error('INVALID_LIVE2D_PET_BOUNDS')
+  }
+
+  return {
+    x,
+    y,
+    width,
+    height
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function assertExactKeys(
+  value: Record<string, unknown>,
+  allowedKeys: readonly string[],
+  errorCode: string
+): void {
+  const allowed = new Set(allowedKeys)
+  if (Object.keys(value).some((key) => !allowed.has(key))) {
+    throw new Error(errorCode)
+  }
+}

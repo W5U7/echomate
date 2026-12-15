@@ -1,0 +1,68 @@
+{
+  "name": "echomate",
+  "version": "1.0.0",
+  "description": "EchoMate desktop client built with Electron, Vue and TypeScript",
+  "license": "Apache-2.0",
+  "author": "W5U7",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/W5U7/echomate.git"
+  },
+  "engines": {
+    "node": ">=24.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "main": "./out/main/index.js",
+  "packageManager": "pnpm@10.18.3",
+  "scripts": {
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:sandbox": "pnpm run build && electron tools/electron-sandbox-smoke.cjs",
+    "test:watch": "vitest",
+    "lint": "eslint --cache .",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
+    "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json --composite false",
+    "typecheck": "pnpm run typecheck:node && pnpm run typecheck:web",
+    "start": "electron-vite preview",
+    "dev": "electron-vite dev",
+    "build": "pnpm run typecheck && electron-vite build",
+    "postinstall": "node tools/verify-get-windows-binding.cjs",
+    "build:unpack": "pnpm run build && electron-builder --dir",
+    "build:win": "pnpm run build && electron-builder --win",
+    "build:mac": "pnpm run build && electron-builder --mac",
+    "build:linux": "pnpm run build && electron-builder --linux"
+  },
+  "dependencies": {
+    "@electron-toolkit/utils": "^4.0.0",
+    "@element-plus/icons-vue": "^2.3.2",
+    "@pixi/core": "6.5.10",
+    "@pixi/unsafe-eval": "6.5.10",
+    "axios": "^1.13.6",
+    "element-plus": "^2.13.6",
+    "get-windows": "9.3.0",
+    "pixi-live2d-display": "0.4.0",
+    "pixi.js": "6.5.10",
+    "vue": "^3.5.25",
+    "vue-router": "^5.0.3"
+  },
+  "devDependencies": {
+    "@electron-toolkit/eslint-config-prettier": "3.0.0",
+    "@electron-toolkit/eslint-config-ts": "^3.1.0",
+    "@electron-toolkit/tsconfig": "^2.0.0",
+    "@types/node": "^22.19.1",
+    "@vitejs/plugin-vue": "^6.0.2",
+    "@vue/test-utils": "^2.4.11",
+    "electron": "^39.2.6",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "^5.0.0",
+    "eslint": "^9.39.1",
+    "eslint-plugin-vue": "^10.6.2",
+    "jsdom": "^29.1.1",
+    "prettier": "^3.7.4",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.6",
+    "vitest": "^4.1.10",
+    "vue-eslint-parser": "^10.2.0",
+    "vue-tsc": "^3.1.6"
+  }
+}

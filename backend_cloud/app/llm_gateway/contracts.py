@@ -1,0 +1,143 @@
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Literal, Protocol
+
+from pydantic import BaseModel
+
+
+type JSONValue = (
+    str
+    | int
+    | float
+    | bool
+    | None
+    | list["JSONValue"]
+    | dict[str, "JSONValue"]
+)
+type LLMRole = Literal["system", "user", "assistant"]
+type LLMOutputMode = Literal["text", "json_object"]
+@dataclass(frozen=True, slots=True)
+class LLMMessage:
+    role: LLMRole
+    content: str
+
+    def __post_init__(self) -> None:
+        if self.role not in {"system", "user", "assistant"}:
+            raise ValueError(f"unsupported LLM message role: {self.role}")
+        if not isinstance(self.content, str) or not self.content.strip():
+            raise ValueError("LLM message content must not be empty")
+
+
+@dataclass(frozen=True, slots=True)
+class LLMCallContext:
+    purpose: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.purpose, str) or not self.purpose.strip():
+            raise ValueError("LLM call purpose must not be empty")
+
+
+@dataclass(frozen=True, slots=True)
+class LLMOptions:
+    temperature: float | None = None
+    max_output_tokens: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.max_output_tokens is not None and self.max_output_tokens <= 0:
+            raise ValueError("max_output_tokens must be positive")
+
+
+@dataclass(frozen=True, slots=True)
+class LLMPurposePolicy:
+    model: str
+    timeout_seconds: float
+    max_retries: int
+
+    def __post_init__(self) -> None:
+        if not self.model.strip():
+            raise ValueError("LLM policy model must not be empty")
+        if self.timeout_seconds <= 0:
+            raise ValueError("LLM policy timeout_seconds must be positive")
+        if not 0 <= self.max_retries <= 3:
+            raise ValueError("LLM policy max_retries must be between 0 and 3")
+
+
+@dataclass(frozen=True, slots=True)
+class LLMProviderRequest:
+    messages: tuple[LLMMessage, ...]
+    model: str
+    output_mode: LLMOutputMode
+    temperature: float | None = None
+    max_output_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LLMUsage:
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LLMResponse:
+    content: str
+    reasoning_content: str | None = None
+    model: str | None = None
+    response_id: str | None = None
+    finish_reason: str | None = None
+    usage: LLMUsage | None = None
+    metadata: dict[str, JSONValue] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class StructuredLLMResponse[T: BaseModel]:
+    parsed: T
+    raw_content: str
+    reasoning_content: str | None = None
+    model: str | None = None
+    response_id: str | None = None
+    finish_reason: str | None = None
+    usage: LLMUsage | None = None
+    metadata: dict[str, JSONValue] = field(default_factory=dict)
+
+
+class LLMProvider(Protocol):
+    async def complete(self, request: LLMProviderRequest) -> LLMResponse: ...
+
+
+class LLMClient(Protocol):
+    async def complete(
+        self,
+        messages: Sequence[LLMMessage],
+        *,
+        context: LLMCallContext,
+        options: LLMOptions | None = None,
+    ) -> LLMResponse: ...
+
+    async def complete_structured[T: BaseModel](
+        self,
+        messages: Sequence[LLMMessage],
+        *,
+        schema: type[T],
+        context: LLMCallContext,
+        options: LLMOptions | None = None,
+    ) -> StructuredLLMResponse[T]: ...
+
+
+__all__ = [
+    "JSONValue",
+    "LLMCallContext",
+    "LLMClient",
+    "LLMMessage",
+    "LLMOptions",
+    "LLMOutputMode",
+    "LLMProvider",
+    "LLMProviderRequest",
+    "LLMPurposePolicy",
+    "LLMResponse",
+    "LLMRole",
+    "LLMUsage",
+    "StructuredLLMResponse",
+]

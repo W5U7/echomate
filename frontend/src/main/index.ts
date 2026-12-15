@@ -1,0 +1,295 @@
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  dialog,
+  ipcMain,
+  Menu,
+  screen,
+  shell,
+  Tray,
+  type MessageBoxOptions
+} from 'electron'
+import { join } from 'path'
+import { electronApp, is, optimizer } from '@electron-toolkit/utils'
+import icon from '../../resources/icon.png?asset'
+import windowsIcon from '../../resources/icon.ico?asset'
+
+import { registerChatStreamIpc } from './ipc/registerChatStreamIpc'
+import { registerLive2DIpc } from './ipc/registerLive2DIpc'
+import { registerMainWindowIpc } from './ipc/registerMainWindowIpc'
+import { registerScreenObservationIpc } from './ipc/registerScreenObservationIpc'
+import { createIpcAuthorizer, type WindowKind } from './ipc/windowIpcCapabilities'
+import { Live2DPetWindowStateStore } from './persistence/live2dPetWindowStateStore'
+import { MainWindowSettingsRepository } from './persistence/mainWindowSettingsRepository'
+import { ScreenObservationSettingsRepository } from './persistence/screenObservationSettingsRepository'
+import type { MainWindowCloseBehavior } from './persistence/windowStateContract'
+import { createScreenObservationPort } from './screen/screenObservationPort'
+import { AppTrayController } from './tray/appTrayController'
+import { Live2DPetWindowController } from './windows/live2DPetWindowController'
+import {
+  MainWindowCloseCoordinator,
+  type MainWindowCloseDialogResult
+} from './windows/mainWindowCloseCoordinator'
+import { MainWindowController } from './windows/mainWindowController'
+import { loadRendererWindow, type RendererLoaderOptions } from './windows/rendererLoader'
+import { StartupWindowController } from './windows/startupWindowController'
+import {
+  createRendererSecurityPolicy,
+  installWindowSecurityPolicy
+} from './windows/windowSecurityPolicy'
+
+app.enableSandbox()
+
+const APP_USER_MODEL_ID = 'com.echomate.app'
+const DEFAULT_MAIN_WINDOW_CLOSE_BEHAVIOR: MainWindowCloseBehavior = 'ask'
+const LIVE2D_PET_STATE_SAVE_DELAY_MS = 250
+const appWindowIcon = process.platform === 'win32' ? windowsIcon : icon
+
+let isQuitting = false
+let live2DPetStateStore: Live2DPetWindowStateStore | null = null
+let showPrimaryWindow: (() => void) | null = null
+
+function quitApplication(): void {
+  if (isQuitting) return
+  isQuitting = true
+  flushLive2DPetState()
+  app.quit()
+}
+
+function bootstrapMainProcess(): void {
+  electronApp.setAppUserModelId(APP_USER_MODEL_ID)
+  const rendererOptions: RendererLoaderOptions = {
+    dirname: __dirname,
+    isDevelopment: is.dev,
+    rendererUrl: process.env['ELECTRON_RENDERER_URL']
+  }
+  const rendererSecurityPolicy = createRendererSecurityPolicy(rendererOptions)
+
+  app.on('browser-window-created', (_event, window) => {
+    optimizer.watchWindowShortcuts(window)
+    installWindowSecurityPolicy(window.webContents, rendererSecurityPolicy, (url) => {
+      void shell.openExternal(url)
+    })
+  })
+
+  const preloadPath = join(__dirname, '../preload/index.js')
+  const userDataRoot = app.getPath('userData')
+  const mainWindowSettingsRepository = new MainWindowSettingsRepository({ userDataRoot })
+  const petStateStore = new Live2DPetWindowStateStore({
+    userDataRoot,
+    delayMs: LIVE2D_PET_STATE_SAVE_DELAY_MS
+  })
+  live2DPetStateStore = petStateStore
+
+  let closeBehavior: MainWindowCloseBehavior = DEFAULT_MAIN_WINDOW_CLOSE_BEHAVIOR
+
+  const mainWindowController = new MainWindowController({
+    platform: process.platform,
+    icon: appWindowIcon,
+    preloadPath,
+    createBrowserWindow: (options) => new BrowserWindow(options),
+    loadRenderer: (window) => loadRendererWindow(window, 'main', rendererOptions),
+    handleClose: (event) => closeCoordinator.handleClose(event, isQuitting)
+  })
+
+  const startupWindowController = new StartupWindowController({
+    icon: appWindowIcon,
+    preloadPath,
+    createBrowserWindow: (options) => new BrowserWindow(options),
+    loadRenderer: (window) => loadRendererWindow(window, 'startup', rendererOptions),
+    showMainWindow: () => mainWindowController.show(),
+    abortApplication: quitApplication
+  })
+
+  const live2DPetWindowController = new Live2DPetWindowController({
+    icon: appWindowIcon,
+    preloadPath,
+    screen,
+    persistence: petStateStore,
+    createBrowserWindow: (options) => new BrowserWindow(options),
+    loadRenderer: (window) => loadRendererWindow(window, 'live2d-pet', rendererOptions),
+    buildMenu: (template) => Menu.buildFromTemplate(template),
+    showMainWindow: () => mainWindowController.show(),
+    onVisibilityChanged: () => trayController.update()
+  })
+
+  const closeSettings = {
+    getCloseBehavior: (): MainWindowCloseBehavior => closeBehavior,
+    setCloseBehavior: (nextBehavior: MainWindowCloseBehavior): void => {
+      closeBehavior = nextBehavior
+      mainWindowSettingsRepository.write({ closeBehavior: nextBehavior })
+      trayController.update()
+    }
+  }
+
+  const closeCoordinator = new MainWindowCloseCoordinator({
+    settings: closeSettings,
+    renderer: {
+      isAvailable: () => mainWindowController.isRendererAvailable(),
+      sendCloseRequest: (requestId) => mainWindowController.sendCloseRequest(requestId)
+    },
+    timer: {
+      setTimeout: (callback, delayMs) => setTimeout(callback, delayMs),
+      clearTimeout: (timer) => clearTimeout(timer)
+    },
+    hideToTray: () => mainWindowController.hideToTray(),
+    quit: quitApplication,
+    showNativeDialog: () => showNativeMainWindowCloseDialog(mainWindowController)
+  })
+
+  const trayController = new AppTrayController({
+    icon: appWindowIcon,
+    createTray: (trayIcon) => new Tray(trayIcon),
+    buildMenu: (template) => Menu.buildFromTemplate(template),
+    showMainWindow: () => mainWindowController.show(),
+    toggleLive2DPetWindow: () => {
+      live2DPetWindowController.toggle()
+    },
+    isLive2DPetWindowVisible: () => live2DPetWindowController.result().visible,
+    getCloseBehavior: closeSettings.getCloseBehavior,
+    setCloseBehavior: closeSettings.setCloseBehavior,
+    quit: quitApplication
+  })
+
+  const authorizeIpc = createIpcAuthorizer((sender): WindowKind | null => {
+    if (mainWindowController.isCurrentSender(sender)) return 'main'
+    if (startupWindowController.getWindow()?.webContents === sender) return 'startup'
+    if (live2DPetWindowController.isCurrentSender(sender)) return 'live2d-pet'
+    return null
+  }, rendererSecurityPolicy.isTrustedFrameUrl)
+
+  registerChatStreamIpc(ipcMain, authorizeIpc, () => {
+    const window = live2DPetWindowController.getWindow()
+    return window && !window.isDestroyed() ? window.webContents : null
+  })
+
+  registerMainWindowIpc(ipcMain, authorizeIpc, {
+    completeStartup: () => startupWindowController.complete(),
+    minimize: () => {
+      mainWindowController.getWindow()?.minimize()
+      return mainWindowController.getState()
+    },
+    toggleMaximize: () => {
+      const window = mainWindowController.getWindow()
+      if (window) {
+        if (window.isMaximized()) window.unmaximize()
+        else window.maximize()
+      }
+      return mainWindowController.getState()
+    },
+    close: () => {
+      mainWindowController.getWindow()?.close()
+    },
+    getState: () => mainWindowController.getState(),
+    resolveCloseRequest: (payload) => closeCoordinator.resolveRequest(payload),
+    acknowledgeCloseRequest: (payload) => closeCoordinator.acknowledgeRequest(payload)
+  })
+
+  registerLive2DIpc(ipcMain, authorizeIpc, {
+    open: (context) => live2DPetWindowController.open(context),
+    toggle: () => live2DPetWindowController.toggle(),
+    getSettings: () => live2DPetWindowController.getSettings(),
+    getContext: () => live2DPetWindowController.getContext(),
+    setIgnoreMouseEvents: (ignored) => live2DPetWindowController.setIgnoreMouseEvents(ignored),
+    showContextMenu: () => live2DPetWindowController.showContextMenu(),
+    beginDrag: (point) => live2DPetWindowController.beginDrag(point),
+    moveDrag: (point) => live2DPetWindowController.moveDrag(point),
+    endDrag: () => live2DPetWindowController.endDrag(),
+    handleCommand: (command) => live2DPetWindowController.handleCommand(command)
+  })
+
+  const screenObservationSettingsRepository = new ScreenObservationSettingsRepository({
+    userDataRoot
+  })
+  const screenObservationPort = createScreenObservationPort({
+    desktopCapturer,
+    settingsRepository: screenObservationSettingsRepository,
+    getSelfSourceIds: () =>
+      collectSelfMediaSourceIds(mainWindowController, live2DPetWindowController)
+  })
+  registerScreenObservationIpc(ipcMain, authorizeIpc, screenObservationPort)
+
+  closeBehavior =
+    mainWindowSettingsRepository.read().closeBehavior ?? DEFAULT_MAIN_WINDOW_CLOSE_BEHAVIOR
+  trayController.create()
+  startupWindowController.create()
+  showPrimaryWindow = () =>
+    startupWindowController.isCompleted()
+      ? mainWindowController.show()
+      : startupWindowController.create()
+
+  app.on('activate', () => {
+    if (startupWindowController.isCompleted()) {
+      mainWindowController.show()
+      return
+    }
+
+    if (BrowserWindow.getAllWindows().length === 0) {
+      startupWindowController.create()
+    }
+  })
+}
+
+async function showNativeMainWindowCloseDialog(
+  mainWindowController: MainWindowController
+): Promise<MainWindowCloseDialogResult> {
+  const options: MessageBoxOptions = {
+    type: 'question',
+    title: '关闭 EchoMate',
+    message: '要退出 EchoMate，还是最小化到托盘？',
+    detail: '最小化到托盘后，EchoMate 会继续在后台运行。你可以从系统托盘恢复窗口或退出应用。',
+    buttons: ['最小化到托盘', '退出 EchoMate'],
+    defaultId: 0,
+    cancelId: 0,
+    checkboxLabel: '记住我的选择',
+    checkboxChecked: false,
+    noLink: true
+  }
+  const window = mainWindowController.getWindow()
+  const result = window
+    ? await dialog.showMessageBox(window, options)
+    : await dialog.showMessageBox(options)
+
+  return {
+    decision: result.response === 1 ? 'quit' : 'minimize-to-tray',
+    remember: result.checkboxChecked
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => showPrimaryWindow?.())
+  app.whenReady().then(bootstrapMainProcess)
+}
+
+app.on('before-quit', () => {
+  isQuitting = true
+  flushLive2DPetState()
+  live2DPetStateStore?.dispose()
+})
+
+app.on('window-all-closed', () => {
+  if (isQuitting) app.quit()
+})
+
+function flushLive2DPetState(): void {
+  try {
+    live2DPetStateStore?.flush()
+  } catch (error) {
+    console.warn('[Live2D pet state] failed to flush state during quit', error)
+  }
+}
+
+function collectSelfMediaSourceIds(
+  mainWindowController: MainWindowController,
+  live2DPetWindowController: Live2DPetWindowController
+): string[] {
+  return [mainWindowController, live2DPetWindowController]
+    .map((controller) => controller.getWindow())
+    .filter((window): window is BrowserWindow => !!window)
+    .filter((window) => !window.webContents.isDestroyed())
+    .map((window) => window.getMediaSourceId())
+    .filter((id) => id.length > 0)
+}

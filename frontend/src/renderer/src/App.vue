@@ -1,0 +1,340 @@
+<template>
+  <Live2DPet v-if="isLive2DPetWindow" />
+  <div v-else-if="isStartupWindow" class="startup-window-shell">
+    <div class="startup-splash" aria-label="EchoMate starting">
+      <div class="startup-mark">
+        <img :src="startupIconUrl" alt="" />
+      </div>
+      <span class="startup-brand">EchoMate</span>
+      <template v-if="startupFailed">
+        <span class="startup-error">后端服务未启动</span>
+        <div class="startup-actions">
+          <button type="button" @click="completeStartup">重试</button>
+          <button type="button" @click="handleStartupExit">退出</button>
+        </div>
+      </template>
+    </div>
+  </div>
+  <div v-else class="main-window-shell">
+    <AppTitleBar />
+    <div class="main-window-content">
+      <RouterView v-slot="{ Component }">
+        <Transition name="route-page" mode="out-in">
+          <component :is="Component" />
+        </Transition>
+      </RouterView>
+    </div>
+    <MainWindowCloseDialog
+      v-model:visible="closeDialogVisible"
+      @confirm="handleMainWindowCloseConfirm"
+    />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+
+import AppTitleBar from '@renderer/components/AppTitleBar.vue'
+import MainWindowCloseDialog from '@renderer/components/MainWindowCloseDialog.vue'
+import { resolveRendererPublicAssetUrl } from '@renderer/services/rendererPublicAssetUrl'
+import { ensureBackendReady } from '@renderer/services/startupService'
+import type { MainWindowCloseDecision } from '@shared/electronIpcContract'
+
+type AppWindowMode = 'main' | 'startup' | 'live2d-pet'
+
+const appWindowMode = resolveAppWindowMode()
+const startupIconUrl = resolveRendererPublicAssetUrl('echomate-icon.png')
+const isStartupWindow = appWindowMode === 'startup'
+const isLive2DPetWindow = appWindowMode === 'live2d-pet'
+const isMainWindow = appWindowMode === 'main'
+const Live2DPet = defineAsyncComponent(() => import('@renderer/views/Live2DPet/index.vue'))
+const closeDialogVisible = ref(false)
+const startupFailed = ref(false)
+const startupLoading = ref(false)
+const pendingCloseRequestId = ref<number | null>(null)
+let cleanupMainWindowCloseRequest: (() => void) | null = null
+
+onMounted(() => {
+  document.documentElement.dataset.window = appWindowMode
+
+  if (isStartupWindow) {
+    void completeStartup()
+    return
+  }
+
+  if (isMainWindow) {
+    cleanupMainWindowCloseRequest = window.api.mainWindow.onCloseRequested((requestId) => {
+      void window.api.mainWindow.ackCloseRequest(requestId)
+      pendingCloseRequestId.value = requestId
+      closeDialogVisible.value = true
+    })
+  }
+})
+
+onBeforeUnmount(() => {
+  cleanupMainWindowCloseRequest?.()
+  delete document.documentElement.dataset.window
+})
+
+function resolveAppWindowMode(): AppWindowMode {
+  const mode = new URLSearchParams(window.location.search).get('window')
+  if (mode === 'startup' || mode === 'live2d-pet') return mode
+  return 'main'
+}
+
+async function completeStartup(): Promise<void> {
+  if (startupLoading.value) return
+  startupLoading.value = true
+  startupFailed.value = false
+  try {
+    await ensureBackendReady()
+    await window.api.mainWindow.completeStartup()
+  } catch {
+    startupFailed.value = true
+  } finally {
+    startupLoading.value = false
+  }
+}
+
+function handleStartupExit(): void {
+  window.close()
+}
+
+async function handleMainWindowCloseConfirm(payload: {
+  decision: MainWindowCloseDecision
+  remember: boolean
+}): Promise<void> {
+  const requestId = pendingCloseRequestId.value
+  if (!requestId) return
+
+  pendingCloseRequestId.value = null
+  closeDialogVisible.value = false
+  const result = await window.api.mainWindow.resolveCloseRequest({
+    requestId,
+    decision: payload.decision,
+    remember: payload.remember
+  })
+
+  if (!result.accepted) {
+    console.warn('[Main window] close request was not accepted')
+  }
+}
+</script>
+
+<style>
+:root {
+  --app-titlebar-height: 40px;
+  --app-window-radius: 12px;
+  --em-bg: #f6f8ff;
+  --em-panel: #ffffff;
+  --em-panel-soft: #f7f7ff;
+  --em-border: #dfe5f4;
+  --em-border-strong: #c5d0ea;
+  --em-text: #171a21;
+  --em-text-soft: #343b48;
+  --em-muted: #727b88;
+  --em-muted-2: #98a1aa;
+  --em-accent: #5277ff;
+  --em-accent-strong: #3156d8;
+  --em-accent-soft: #eaf0ff;
+  --em-pink: #ff6fae;
+  --em-pink-strong: #d94f92;
+  --em-pink-soft: #fff0f7;
+  --em-violet: #9477ff;
+  --em-cyan: #54c8ff;
+  --em-blue: #5277ff;
+  --em-danger: #c64242;
+  --em-danger-soft: #fff4f2;
+  --em-danger-border: #f1c9c4;
+  --em-shadow: 0 18px 44px rgba(31, 38, 54, 0.1);
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+}
+
+body {
+  background-color: var(--em-bg);
+  color: var(--em-text);
+  font-family:
+    Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+}
+
+html[data-window='main'],
+html[data-window='main'] body,
+html[data-window='main'] #app {
+  overflow: hidden;
+  background: transparent;
+}
+
+.main-window-shell {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--app-window-radius);
+  background:
+    linear-gradient(120deg, rgba(82, 119, 255, 0.08), transparent 36%),
+    linear-gradient(300deg, rgba(255, 111, 174, 0.1), transparent 46%), var(--em-bg);
+  box-shadow: inset 0 0 0 1px rgba(197, 208, 234, 0.72);
+  overflow: hidden;
+}
+
+.main-window-content {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.main-window-content > * {
+  min-height: 100%;
+}
+
+html[data-window='startup'],
+html[data-window='startup'] body,
+html[data-window='startup'] #app,
+html[data-window='live2d-pet'],
+html[data-window='live2d-pet'] body,
+html[data-window='live2d-pet'] #app {
+  overflow: hidden;
+  background: transparent;
+}
+
+.startup-window-shell {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  text-align: center;
+  overflow: hidden;
+}
+
+.startup-splash {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 10px;
+}
+
+.startup-mark {
+  width: 84px;
+  height: 84px;
+  border-radius: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border: 1px solid rgba(197, 208, 234, 0.82);
+  box-shadow: 0 18px 42px rgba(36, 56, 92, 0.14);
+  overflow: hidden;
+  animation: startup-mark-breathe 1.8s ease-in-out infinite;
+}
+
+.startup-mark img {
+  width: 80px;
+  height: 80px;
+  display: block;
+  object-fit: cover;
+}
+
+.startup-brand {
+  color: var(--em-accent);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-shadow: 0 8px 24px rgba(82, 119, 255, 0.24);
+  animation: startup-brand-breathe 1.8s ease-in-out infinite;
+}
+
+.startup-error {
+  color: var(--em-danger);
+  font-size: 12px;
+}
+
+.startup-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.startup-actions button {
+  border: 1px solid var(--em-border-strong);
+  border-radius: 6px;
+  background: var(--em-panel);
+  color: var(--em-text);
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.route-page-enter-active,
+.route-page-leave-active,
+.content-page-enter-active,
+.content-page-leave-active {
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+
+.route-page-enter-from,
+.content-page-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.route-page-leave-to,
+.content-page-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+@keyframes startup-mark-breathe {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+
+  50% {
+    transform: translateY(-3px) scale(1.03);
+  }
+}
+
+@keyframes startup-brand-breathe {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+#app {
+  min-height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>

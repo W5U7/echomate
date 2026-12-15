@@ -1,0 +1,26 @@
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.config import settings
+
+
+engine = create_async_engine(
+    settings.DATABASE_URL,
+    echo=False,
+)
+AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+
+
+async def get_async_db() -> AsyncSession:
+    async with AsyncSessionLocal() as session:
+        yield session
+
+
+def import_models() -> None:
+    from app.models.auth import User, UserSession
+    from app.models.character import Character, CharacterProfile
+    from app.models.chat import Conversation, MergeHistory, Message, MessageDeadLetter
+    from app.models.debug import LLMRawOutput, PromptAssemblyReportRecord
+    from app.models.live2d_proactive_task import Live2DProactiveTask
+    from app.models.lorebook import LorebookEntry
+    from app.models.memory import ConversationSummary, ExplicitNote, RelationshipEvent, UserProfileFact
+    from app.models.screen_observation_debug import ScreenObservationDebugRecord

@@ -1,0 +1,72 @@
+EchoMate
+Copyright 2026 W5U7
+
+This product is licensed under the Apache License, Version 2.0.
+See the LICENSE file in the project root.
+
+Brand Assets and Trademarks
+-----------------------------
+
+The EchoMate name, logo, and associated brand marks are trademarks of the
+copyright holder (W5U7). Under Section 6 of the Apache License, Version 2.0,
+this license does not grant permission to use the trade names, trademarks,
+service marks, or product names of the Licensor.
+
+The following brand icon files included in this repository are original
+EchoMate brand assets owned by W5U7:
+
+* frontend/resources/icon.ico
+* frontend/resources/icon.png
+* frontend/src/renderer/public/echomate-icon.png
+* frontend/src/renderer/public/echomate-auth-icon.png
+
+You may build and run EchoMate from source, but you may not use the EchoMate
+name or these brand icons as product endorsements or as the brand identity of
+a competing or derivative distribution without prior written permission from
+W5U7. If you redistribute modified versions, replace these brand icons and
+product identifiers with your own marks.
+
+Third-party software and materials
+----------------------------------
+
+This repository's original source code is licensed under Apache-2.0. Runtime
+pieces that are not part of this Work must be obtained separately and remain
+under their own terms:
+
+* Live2D Cubism Core (`live2dcubismcore.min.js` and related Redistributable
+  Code) is proprietary software of Live2D Inc. It is not published in this
+  repository, and Live2D SDK redistribution files (`Core/LICENSE.md` and
+  `RedistributableFiles.txt`) are likewise not shipped here. Users must
+  download Cubism Core directly from the official Cubism SDK for Web package
+  and comply with the Live2D Proprietary Software License Agreement:
+  https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_cn.html
+  Official note that Cubism Core is not published on GitHub:
+  https://docs.live2d.com/en/cubism-sdk-manual/cubism-core/
+
+* Live2D official sample models (Haru, Hiyori, Mark, Natori, Rice, Wanko,
+  and others) are not redistributed here. If you install them locally for
+  testing, you must follow the Free Material License Agreement and the
+  Terms of Use for Live2D Cubism Sample Data:
+  https://www.live2d.com/eula/live2d-free-material-license-agreement_en.html
+  https://www.live2d.com/en/learn/sample/model-terms/
+  Jin Natori is a collaboration character and may not be used commercially,
+  altered, or redistributed.
+
+* Major Python runtime and database dependencies (`backend_cloud/uv.lock`):
+  - FastAPI, Pydantic, SQLAlchemy, Alembic, redis — MIT License
+  - asyncpg — Apache License 2.0
+  - Uvicorn, httpx — BSD-3-Clause License
+  - Pillow — MIT-CMU License
+  - certifi — Mozilla Public License 2.0 (MPL-2.0), used unmodified as a
+    runtime dependency
+
+* Major JavaScript/TypeScript runtime, desktop, and build dependencies
+  (`frontend/pnpm-lock.yaml`):
+  - pixi-live2d-display 0.4.0, PixiJS 6.5.10 — MIT License
+  - Vue 3, Vue Router, Element Plus, Axios — MIT License
+  - Electron, electron-vite, electron-builder, get-windows — MIT License
+
+* Remote AI model APIs:
+  DeepSeek and Alibaba Cloud DashScope are remote APIs. This project does
+  not redistribute those services; you supply your own API keys (and optional
+  compatible endpoint/model overrides).

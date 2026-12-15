@@ -1,0 +1,157 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import {
+  IPC_CHANNELS,
+  isChatStreamEventName,
+  isLive2DPetCharacterContext,
+  isLive2DPetCommand,
+  isMainWindowCloseDecision,
+  isMainWindowState,
+  isPositiveInteger,
+  type EchoMatePreloadApi,
+  type ChatStreamEventName,
+  type IpcInvokeContract,
+  type Live2DPetCharacterContext,
+  type Live2DPetCommand,
+  type Live2DPetDragPoint,
+  type MainToRendererEventContract,
+  type MainWindowCloseResponse,
+  type MainWindowState,
+  type RendererToMainEventContract,
+  type ScreenObservationCaptureSettingsInput
+} from '../shared/electronIpcContract'
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function invokeMain<TChannel extends keyof IpcInvokeContract>(
+  channel: TChannel,
+  ...args: IpcInvokeContract[TChannel]['args']
+): Promise<IpcInvokeContract[TChannel]['result']> {
+  return ipcRenderer.invoke(channel, ...args)
+}
+
+function sendToMain<TChannel extends keyof RendererToMainEventContract>(
+  channel: TChannel,
+  ...args: RendererToMainEventContract[TChannel]['args']
+): void {
+  ipcRenderer.send(channel, ...args)
+}
+
+function subscribeToMain<TChannel extends keyof MainToRendererEventContract>(
+  channel: TChannel,
+  listener: (...args: MainToRendererEventContract[TChannel]['args']) => void
+): () => void {
+  const handler = (_event: Electron.IpcRendererEvent, ...args: unknown[]): void => {
+    listener(...(args as unknown as MainToRendererEventContract[TChannel]['args']))
+  }
+
+  ipcRenderer.on(channel, handler)
+  return () => {
+    ipcRenderer.removeListener(channel, handler)
+  }
+}
+
+// Custom APIs for renderer
+const api = {
+  platform: process.platform,
+  chatStream: {
+    forward: (event: ChatStreamEventName, rawData: string) => {
+      if (!isChatStreamEventName(event) || typeof rawData !== 'string') {
+        throw new Error('INVALID_CHAT_STREAM_EVENT')
+      }
+      sendToMain(IPC_CHANNELS.chatStream.event, event, rawData)
+    },
+    onEvent: (listener: (event: ChatStreamEventName, rawData: string) => void) => {
+      return subscribeToMain(IPC_CHANNELS.chatStream.event, (event, rawData) => {
+        if (!isChatStreamEventName(event) || typeof rawData !== 'string') return
+        listener(event, rawData)
+      })
+    }
+  },
+  mainWindow: {
+    completeStartup: async () => {
+      await invokeMain(IPC_CHANNELS.mainWindow.completeStartup)
+    },
+    minimize: () => invokeMain(IPC_CHANNELS.mainWindow.minimize),
+    toggleMaximize: () => invokeMain(IPC_CHANNELS.mainWindow.toggleMaximize),
+    close: () => invokeMain(IPC_CHANNELS.mainWindow.close),
+    getState: () => invokeMain(IPC_CHANNELS.mainWindow.getState),
+    ackCloseRequest: (requestId: number) => {
+      if (!isPositiveInteger(requestId)) {
+        throw new Error('INVALID_MAIN_WINDOW_CLOSE_REQUEST_ID')
+      }
+      return invokeMain(IPC_CHANNELS.mainWindow.ackCloseRequest, { requestId })
+    },
+    resolveCloseRequest: (payload: MainWindowCloseResponse) => {
+      if (
+        !isPositiveInteger(payload.requestId) ||
+        !isMainWindowCloseDecision(payload.decision) ||
+        typeof payload.remember !== 'boolean'
+      ) {
+        throw new Error('INVALID_MAIN_WINDOW_CLOSE_RESPONSE')
+      }
+      return invokeMain(IPC_CHANNELS.mainWindow.resolveCloseRequest, payload)
+    },
+    onCloseRequested: (listener: (requestId: number) => void) => {
+      return subscribeToMain(IPC_CHANNELS.mainWindow.closeRequested, (payload) => {
+        if (!isRecord(payload) || !isPositiveInteger(payload.requestId)) {
+          console.error('[Main window preload] invalid close request payload', payload)
+          return
+        }
+        listener(payload.requestId)
+      })
+    },
+    onStateChanged: (listener: (state: MainWindowState) => void) => {
+      return subscribeToMain(IPC_CHANNELS.mainWindow.stateChanged, (payload) => {
+        if (!isMainWindowState(payload)) {
+          console.error('[Main window preload] invalid state payload', payload)
+          return
+        }
+        listener(payload)
+      })
+    }
+  },
+  live2dPet: {
+    open: (context: Live2DPetCharacterContext) => {
+      if (!isLive2DPetCharacterContext(context)) {
+        throw new Error('INVALID_LIVE2D_PET_CHARACTER_CONTEXT')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.open, context)
+    },
+    toggle: () => invokeMain(IPC_CHANNELS.live2dPet.toggle),
+    setIgnoreMouseEvents: (ignored: boolean) =>
+      sendToMain(IPC_CHANNELS.live2dPet.setIgnoreMouseEvents, ignored),
+    getSettings: () => invokeMain(IPC_CHANNELS.live2dPet.getSettings),
+    getContext: () => invokeMain(IPC_CHANNELS.live2dPet.getContext),
+    showContextMenu: () => sendToMain(IPC_CHANNELS.live2dPet.showContextMenu),
+    startDrag: (point: Live2DPetDragPoint) => sendToMain(IPC_CHANNELS.live2dPet.dragStart, point),
+    moveDrag: (point: Live2DPetDragPoint) => sendToMain(IPC_CHANNELS.live2dPet.dragMove, point),
+    endDrag: () => sendToMain(IPC_CHANNELS.live2dPet.dragEnd),
+    sendCommand: (command: Live2DPetCommand) => {
+      if (!isLive2DPetCommand(command)) {
+        throw new Error('INVALID_LIVE2D_PET_COMMAND')
+      }
+      sendToMain(IPC_CHANNELS.live2dPet.command, command)
+    },
+    onCommand: (listener: (command: Live2DPetCommand) => void) => {
+      return subscribeToMain(IPC_CHANNELS.live2dPet.command, (command) => {
+        if (isLive2DPetCommand(command)) {
+          listener(command)
+          return
+        }
+        console.error('[Live2D pet preload] invalid command payload', command)
+      })
+    }
+  },
+  screenObservation: {
+    captureAllowedWindow: () => invokeMain(IPC_CHANNELS.screenObservation.captureAllowedWindow),
+    listCaptureWindows: () => invokeMain(IPC_CHANNELS.screenObservation.listCaptureWindows),
+    getCaptureSettings: () => invokeMain(IPC_CHANNELS.screenObservation.getCaptureSettings),
+    setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) =>
+      invokeMain(IPC_CHANNELS.screenObservation.setCaptureSettings, settings),
+    clearSessionGrants: () => invokeMain(IPC_CHANNELS.screenObservation.clearSessionGrants)
+  }
+} satisfies EchoMatePreloadApi
+
+contextBridge.exposeInMainWorld('api', api)

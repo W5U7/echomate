@@ -1,0 +1,413 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from app.core.errors import AppError
+from app.contracts.message import ChunkTimingConfig, ReplyChunkPlan
+from app.message.sender import message_sender as message_sender_module
+from app.message.sender.message_sender import MessageSender
+from app.models.enums import MergeHistoryStatus, MessageSenderType
+
+
+class FakeDb:
+    def __init__(self) -> None:
+        self.commit_count = 0
+
+    async def commit(self) -> None:
+        self.commit_count += 1
+
+
+class FakePublisher:
+    def __init__(self) -> None:
+        self.published: list[tuple[int, str, dict[str, object]]] = []
+
+    async def publish(self, user_id: int, *, event: str, data: dict[str, object]) -> None:
+        self.published.append((user_id, event, data))
+
+
+@pytest.mark.asyncio
+async def test_send_reply_plan_writes_assistant_messages_and_publishes_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = FakeDb()
+    publisher = FakePublisher()
+    sender = MessageSender(publisher)  # type: ignore[arg-type]
+    conversation = SimpleNamespace(id=100, user_id=1, character_id=10)
+    merge_history = SimpleNamespace(
+        id=900,
+        source_assistant_message_ids=[],
+        assistant_content="",
+        status=MergeHistoryStatus.PROCESSING,
+    )
+    created_messages: list[object] = []
+    created_merge_history_kwargs: dict[str, object] = {}
+
+    async def fake_get_next_turn_index(*, db: object, conversation_id: int) -> int:
+        assert conversation_id == conversation.id
+        return 3
+
+    async def fake_get_completed_merge_history_by_source_user_message_ids(**kwargs: object) -> object | None:
+        assert kwargs["conversation_id"] == conversation.id
+        assert kwargs["source_user_message_ids"] == [501, 502]
+        return None
+
+    async def fake_create_merge_history(**kwargs: object) -> object:
+        created_merge_history_kwargs.update(kwargs)
+        return merge_history
+
+    async def fake_create_message(
+        *,
+        db: object,
+        conversation_id: int,
+        sender_type: MessageSenderType,
+        content: str,
+        emotion: str | None = None,
+        merge_history_id: int | None = None,
+        turn_sequence: int | None = None,
+        message_group_type: str = "default",
+    ) -> object:
+        message = SimpleNamespace(
+            id=700 + len(created_messages) + 1,
+            conversation_id=conversation_id,
+            sender_type=sender_type,
+            content=content,
+            emotion=emotion,
+            merge_history_id=merge_history_id,
+            turn_sequence=turn_sequence,
+            message_group_type=message_group_type,
+            created_at=datetime.now(timezone.utc),
+        )
+        created_messages.append(message)
+        return message
+
+    async def fake_get_conversation_by_id(*, db: object, conversation_id: int) -> Conversation:
+        assert conversation_id == conversation.id
+        return conversation
+
+    monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_get_next_turn_index)
+    monkeypatch.setattr(
+        message_sender_module,
+        "get_completed_merge_history_by_source_user_message_ids",
+        fake_get_completed_merge_history_by_source_user_message_ids,
+    )
+    monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_merge_history)
+    monkeypatch.setattr(message_sender_module, "create_message", fake_create_message)
+    monkeypatch.setattr(message_sender_module, "get_conversation_by_id", fake_get_conversation_by_id)
+
+    plan = ReplyChunkPlan(
+        user_id=1,
+        character_id=10,
+        conversation_id=100,
+        merged_user_content="hello",
+        full_reply_text="first\nsecond",
+        sanitized_reply_text="first\nsecond",
+        emotion="happy",
+        chunk_list=["first", "second"],
+        chunk_count=2,
+        chunk_strategy="fixed",
+        timing=ChunkTimingConfig(
+            seconds_per_char=0,
+            min_delay_seconds=0,
+            max_delay_seconds=0,
+        ),
+        request_ids=["req-1", "req-2"],
+        trace_id="trace-sender",
+    )
+
+    merge_history_id, assistant_messages = await sender.send_reply_plan(
+        db=db,  # type: ignore[arg-type]
+        conversation=conversation,
+        plan=plan,
+        source_user_message_ids=[501, 502],
+    )
+
+    assert db.commit_count == 1
+    assert merge_history_id == 900
+    assert assistant_messages == created_messages
+    assert [message.content for message in created_messages] == ["first", "second"]
+    assert [message.emotion for message in created_messages] == ["happy", "happy"]
+    assert [message.merge_history_id for message in created_messages] == [900, 900]
+    assert [message.turn_sequence for message in created_messages] == [3, 3]
+    assert [message.message_group_type for message in created_messages] == ["assistant_chunk", "assistant_chunk"]
+
+    assert created_merge_history_kwargs["turn_index"] == 3
+    assert created_merge_history_kwargs["source_user_message_ids"] == [501, 502]
+    assert created_merge_history_kwargs["merged_user_content"] == "hello"
+    assert created_merge_history_kwargs["assistant_chunks"] == ["first", "second"]
+    assert created_merge_history_kwargs["request_ids"] == ["req-1", "req-2"]
+    assert created_merge_history_kwargs["source"] == "user_message"
+    assert created_merge_history_kwargs["turn_kind"] == "user"
+    assert created_merge_history_kwargs["status"] == MergeHistoryStatus.PROCESSING
+    assert merge_history.source_assistant_message_ids == [701, 702]
+    assert merge_history.assistant_content == "first\nsecond"
+    assert merge_history.status == MergeHistoryStatus.COMPLETED
+    assert conversation.last_message_content == "second"
+
+    events = [event for _, event, _ in publisher.published]
+    assert events == ["processing", "reply_chunk", "reply_chunk", "reply_done"]
+    done_payload = publisher.published[-1][2]
+    assert done_payload["merge_history_id"] == 900
+    assert done_payload["assistant_message_ids"] == [701, 702]
+    assert done_payload["assistant_messages"][0]["emotion"] == "happy"
+    assert "assistant_message" not in done_payload
+    assert done_payload["conversation_id"] == conversation.id
+
+
+@pytest.mark.asyncio
+async def test_send_reply_plan_reuses_existing_merge_history_without_creating_messages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = FakeDb()
+    publisher = FakePublisher()
+    sender = MessageSender(publisher)  # type: ignore[arg-type]
+    conversation = SimpleNamespace(id=100, user_id=1, character_id=10)
+    existing_merge_history = SimpleNamespace(id=900)
+    existing_messages = [
+        SimpleNamespace(
+            id=701,
+            conversation_id=100,
+            sender_type=MessageSenderType.ASSISTANT,
+            content="first",
+            emotion="sad",
+            merge_history_id=900,
+            turn_sequence=3,
+            message_group_type="assistant_chunk",
+            created_at=datetime.now(timezone.utc),
+        ),
+        SimpleNamespace(
+            id=702,
+            conversation_id=100,
+            sender_type=MessageSenderType.ASSISTANT,
+            content="second",
+            emotion="sad",
+            merge_history_id=900,
+            turn_sequence=3,
+            message_group_type="assistant_chunk",
+            created_at=datetime.now(timezone.utc),
+        ),
+    ]
+
+    async def fake_get_completed_merge_history_by_source_user_message_ids(**kwargs: object) -> object:
+        assert kwargs["conversation_id"] == conversation.id
+        assert kwargs["source_user_message_ids"] == [501, 502]
+        return existing_merge_history
+
+    async def fake_list_assistant_messages_by_merge_history_id(**kwargs: object) -> list[object]:
+        assert kwargs["merge_history_id"] == 900
+        return existing_messages
+
+    async def fail_create_merge_history(**_: object) -> object:
+        raise AssertionError("create_merge_history should not be called")
+
+    async def fail_create_message(**_: object) -> object:
+        raise AssertionError("create_message should not be called")
+
+    monkeypatch.setattr(
+        message_sender_module,
+        "get_completed_merge_history_by_source_user_message_ids",
+        fake_get_completed_merge_history_by_source_user_message_ids,
+    )
+    monkeypatch.setattr(
+        message_sender_module,
+        "list_assistant_messages_by_merge_history_id",
+        fake_list_assistant_messages_by_merge_history_id,
+    )
+    monkeypatch.setattr(message_sender_module, "create_merge_history", fail_create_merge_history)
+    monkeypatch.setattr(message_sender_module, "create_message", fail_create_message)
+
+    plan = ReplyChunkPlan(
+        user_id=1,
+        character_id=10,
+        conversation_id=100,
+        merged_user_content="hello",
+        full_reply_text="new reply should not be used",
+        sanitized_reply_text="new reply should not be used",
+        emotion="angry",
+        chunk_list=["new reply should not be used"],
+        chunk_count=1,
+        chunk_strategy="fixed",
+        timing=ChunkTimingConfig(
+            seconds_per_char=0,
+            min_delay_seconds=0,
+            max_delay_seconds=0,
+        ),
+        request_ids=["req-1", "req-2"],
+        trace_id="trace-sender",
+    )
+
+    merge_history_id, assistant_messages = await sender.send_reply_plan(
+        db=db,  # type: ignore[arg-type]
+        conversation=conversation,
+        plan=plan,
+        source_user_message_ids=[501, 502],
+    )
+
+    assert db.commit_count == 0
+    assert merge_history_id == 900
+    assert assistant_messages == existing_messages
+    events = [event for _, event, _ in publisher.published]
+    assert events == ["processing", "reply_chunk", "reply_chunk", "reply_done"]
+    assert [publisher.published[1][2]["chunk_text"], publisher.published[2][2]["chunk_text"]] == [
+        "first",
+        "second",
+    ]
+    assert publisher.published[-1][2]["merge_history_id"] == 900
+
+
+@pytest.mark.asyncio
+async def test_send_reply_plan_rejects_missing_conversation_after_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = FakeDb()
+    publisher = FakePublisher()
+    sender = MessageSender(publisher)  # type: ignore[arg-type]
+    conversation = SimpleNamespace(id=100, user_id=1, character_id=10)
+    merge_history = SimpleNamespace(
+        id=900,
+        source_assistant_message_ids=[],
+        assistant_content="",
+        status=MergeHistoryStatus.PROCESSING,
+    )
+
+    async def fake_get_next_turn_index(*, db: object, conversation_id: int) -> int:
+        return 3
+
+    async def fake_get_completed_merge_history_by_source_user_message_ids(**kwargs: object) -> object | None:
+        return None
+
+    async def fake_create_merge_history(**kwargs: object) -> object:
+        return merge_history
+
+    async def fake_create_message(**kwargs: object) -> object:
+        return SimpleNamespace(
+            id=701,
+            conversation_id=kwargs["conversation_id"],
+            sender_type=kwargs["sender_type"],
+            content=kwargs["content"],
+            emotion=kwargs["emotion"],
+            merge_history_id=kwargs["merge_history_id"],
+            turn_sequence=kwargs["turn_sequence"],
+            message_group_type=kwargs["message_group_type"],
+            created_at=datetime.now(timezone.utc),
+        )
+
+    async def fake_get_conversation_by_id(*, db: object, conversation_id: int) -> object | None:
+        return None
+
+    monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_get_next_turn_index)
+    monkeypatch.setattr(
+        message_sender_module,
+        "get_completed_merge_history_by_source_user_message_ids",
+        fake_get_completed_merge_history_by_source_user_message_ids,
+    )
+    monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_merge_history)
+    monkeypatch.setattr(message_sender_module, "create_message", fake_create_message)
+    monkeypatch.setattr(message_sender_module, "get_conversation_by_id", fake_get_conversation_by_id)
+
+    plan = ReplyChunkPlan(
+        user_id=1,
+        character_id=10,
+        conversation_id=100,
+        merged_user_content="hello",
+        full_reply_text="reply",
+        sanitized_reply_text="reply",
+        emotion=None,
+        chunk_list=["reply"],
+        chunk_count=1,
+        chunk_strategy="fixed",
+        timing=ChunkTimingConfig(
+            seconds_per_char=0,
+            min_delay_seconds=0,
+            max_delay_seconds=0,
+        ),
+        request_ids=["req-1"],
+        trace_id="trace-sender",
+    )
+
+    with pytest.raises(AppError, match="Conversation missing after commit"):
+        await sender.send_reply_plan(
+            db=db,  # type: ignore[arg-type]
+            conversation=conversation,
+            plan=plan,
+            source_user_message_ids=[501],
+        )
+
+    assert db.commit_count == 1
+    assert publisher.published == []
+
+
+@pytest.mark.asyncio
+async def test_send_existing_reply_preserves_live2d_delivery_metadata() -> None:
+    publisher = FakePublisher()
+    sender = MessageSender(publisher)  # type: ignore[arg-type]
+    assistant_messages = [
+        SimpleNamespace(
+            id=701,
+            conversation_id=100,
+            sender_type=MessageSenderType.ASSISTANT,
+            content="我来看看你在忙什么。",
+            emotion="happy",
+            merge_history_id=900,
+            turn_sequence=3,
+            message_group_type="assistant_chunk",
+            created_at=datetime.now(timezone.utc),
+        )
+    ]
+
+    await sender.send_existing_reply(
+        user_id=1,
+        character_id=10,
+        conversation_id=100,
+        request_ids=["req-live2d"],
+        trace_id="trace-live2d",
+        merge_history_id=900,
+        assistant_messages=assistant_messages,
+        source="proactive_idle",
+        display_target="live2d",
+        trigger_type="idle",
+        observation_id="obs-1",
+        companion_mode=True,
+    )
+
+    assert [event for _, event, _ in publisher.published] == ["processing", "reply_chunk", "reply_done"]
+    for _, _, payload in publisher.published:
+        assert payload["source"] == "proactive_idle"
+        assert payload["display_target"] == "live2d"
+        assert payload["trigger_type"] == "idle"
+        assert payload["observation_id"] == "obs-1"
+        assert payload["companion_mode"] is True
+
+
+@pytest.mark.asyncio
+async def test_send_existing_reply_rejects_empty_request_ids() -> None:
+    publisher = FakePublisher()
+    sender = MessageSender(publisher)  # type: ignore[arg-type]
+    assistant_messages = [
+        SimpleNamespace(
+            id=701,
+            conversation_id=100,
+            sender_type=MessageSenderType.ASSISTANT,
+            content="reply",
+            emotion=None,
+            merge_history_id=900,
+            turn_sequence=3,
+            message_group_type="assistant_chunk",
+            created_at=datetime.now(timezone.utc),
+        )
+    ]
+
+    with pytest.raises(ValueError, match="requires at least one request_id"):
+        await sender.send_existing_reply(
+            user_id=1,
+            character_id=10,
+            conversation_id=100,
+            request_ids=[],
+            trace_id="trace-empty",
+            merge_history_id=900,
+            assistant_messages=assistant_messages,
+        )
+
+    assert publisher.published == []
