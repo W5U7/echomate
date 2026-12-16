@@ -1,0 +1,206 @@
+<template>
+  <section class="pixel-pet-stage" :class="`variant-${props.variant}`">
+    <div ref="stageRef" class="pixel-canvas-host"></div>
+    <div v-if="props.showOverlay" class="stage-overlay">
+      <span class="status-dot" :class="props.activity"></span>
+      <strong>{{ overlayLabel }}</strong>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
+
+import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifest'
+import { petRendererRegistry } from '@renderer/pet/petRendererRegistry'
+import type {
+  PetBubbleAnchor,
+  PetRenderState,
+  PetRendererAdapter,
+  PetRendererStatus
+} from '@renderer/pet/rendererContract'
+import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
+import { pixelStyleToModelId } from '@shared/petRendererContract'
+
+export interface PixelPetStageProps {
+  pixelStyle: PixelPetStyle
+  emotion: PetEmotion
+  activity: PetActivity
+  variant: 'preview' | 'pet'
+  talkingSignal: { sequence: number; energy: number }
+  scaleMultiplier: number
+  showOverlay: boolean
+}
+
+export interface PixelPetStageExposed {
+  hitTest: (clientX: number, clientY: number) => boolean
+  getBubbleAnchor: () => PetBubbleAnchor
+  getStatus: () => PetRendererStatus
+}
+
+const ACTIVITY_LABELS: Record<PetActivity, string> = {
+  idle: '待机中',
+  thinking: '思考中',
+  talking: '说话中',
+  error: '状态异常'
+}
+
+const props = defineProps<PixelPetStageProps>()
+const stageRef = useTemplateRef<HTMLElement>('stageRef')
+let adapter: PetRendererAdapter | null = null
+
+const overlayLabel = computed(() => {
+  const manifest = getPixelPetManifest(props.pixelStyle)
+  return `${ACTIVITY_LABELS[props.activity]} · ${manifest.name}`
+})
+
+function buildRenderState(): PetRenderState {
+  return {
+    variant: props.variant,
+    renderer: 'pixel',
+    modelId: pixelStyleToModelId(props.pixelStyle),
+    pixelStyle: props.pixelStyle,
+    emotion: props.emotion,
+    activity: props.activity,
+    talkingSignal: props.talkingSignal,
+    scaleMultiplier: props.scaleMultiplier,
+    expression: null,
+    motionRequest: null,
+    showOverlay: props.showOverlay,
+    showStatusMessage: false
+  }
+}
+
+onMounted(() => {
+  const host = stageRef.value
+  if (!host) return
+  adapter = petRendererRegistry.create('pixel')
+  void adapter.mount(host, buildRenderState())
+})
+
+watch(
+  () => [
+    props.pixelStyle,
+    props.emotion,
+    props.activity,
+    props.variant,
+    props.talkingSignal.sequence,
+    props.talkingSignal.energy,
+    props.scaleMultiplier,
+    props.showOverlay
+  ],
+  () => {
+    adapter?.updateState(buildRenderState())
+  }
+)
+
+onBeforeUnmount(() => {
+  adapter?.unmount()
+  adapter = null
+})
+
+function hitTest(clientX: number, clientY: number): boolean {
+  return adapter?.hitTest(clientX, clientY) ?? false
+}
+
+function getBubbleAnchor(): PetBubbleAnchor {
+  return (
+    adapter?.getBubbleAnchor() ?? {
+      centerXRatio: 0.5,
+      headTopPx: 140,
+      maxBubbleBottomPx: 132
+    }
+  )
+}
+
+function getStatus(): PetRendererStatus {
+  return (
+    adapter?.getStatus() ?? {
+      ready: false,
+      activity: props.activity,
+      statusMessage: ''
+    }
+  )
+}
+
+defineExpose<PixelPetStageExposed>({
+  hitTest,
+  getBubbleAnchor,
+  getStatus
+})
+</script>
+
+<style scoped>
+.pixel-pet-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 260px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 32% 22%, rgba(82, 119, 255, 0.16), transparent 28%),
+    radial-gradient(circle at 72% 64%, rgba(255, 111, 174, 0.14), transparent 32%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(246, 248, 255, 0.96)), var(--em-bg);
+}
+
+.pixel-pet-stage.variant-pet {
+  min-height: 0;
+  background: transparent;
+}
+
+.pixel-canvas-host {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+}
+
+.pixel-canvas-host :deep(canvas) {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  pointer-events: none;
+}
+
+.stage-overlay {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(197, 208, 234, 0.86);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--em-text-soft);
+  padding: 5px 9px;
+  font-size: 12px;
+  backdrop-filter: blur(8px);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--em-muted-2);
+}
+
+.status-dot.idle {
+  background: var(--em-cyan);
+}
+
+.status-dot.thinking {
+  background: var(--em-violet);
+}
+
+.status-dot.talking {
+  background: var(--em-accent);
+}
+
+.status-dot.error {
+  background: var(--em-danger);
+}
+</style>

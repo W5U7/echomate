@@ -1,30 +1,67 @@
 <template>
-  <Live2DStage
-    v-if="currentModel"
+  <PetViewport
+    ref="viewportRef"
     class="pet-stage"
     variant="pet"
     :activity="petState.phase"
     :emotion="petState.emotion"
-    :expression="null"
     :model-id="petState.modelId"
-    :motion-request="null"
-    :model-scale="currentModel.petScale"
-    :model-url="currentModel.modelUrl"
-    :model-y-offset="currentModel.petYOffset"
+    :renderer-preferences="petState.rendererPreferences"
+    :scale-multiplier="props.scaleMultiplier"
     :show-overlay="false"
     :show-status-message="false"
+    :talking-signal="talkingSignal"
   />
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 
-import { tryResolveLive2DModelConfig } from '@renderer/services/live2dModelRegistry'
-import Live2DStage from '@renderer/views/Live2DPreview/components/Live2DStage.vue'
+import PetViewport, { type PetViewportExposed } from '@renderer/components/pet/PetViewport.vue'
+import type { PetBubbleAnchor } from '@renderer/pet/rendererContract'
+
 import { live2DPetState } from '../live2dPetState'
 
+export interface Live2DPetCharacterExposed {
+  hitTest: (clientX: number, clientY: number) => boolean
+  getBubbleAnchor: () => PetBubbleAnchor
+}
+
+const props = withDefaults(
+  defineProps<{
+    scaleMultiplier?: number
+  }>(),
+  {
+    scaleMultiplier: 1
+  }
+)
+
 const petState = live2DPetState
-const currentModel = computed(() => tryResolveLive2DModelConfig(petState.modelId))
+const viewportRef = ref<PetViewportExposed | null>(null)
+
+const talkingSignal = computed(() => ({
+  sequence: petState.talkingSequence,
+  energy: petState.phase === 'talking' ? 1 : 0
+}))
+
+function hitTest(clientX: number, clientY: number): boolean {
+  return viewportRef.value?.hitTest(clientX, clientY) ?? false
+}
+
+function getBubbleAnchor(): PetBubbleAnchor {
+  return (
+    viewportRef.value?.getBubbleAnchor() ?? {
+      centerXRatio: 0.5,
+      headTopPx: 140,
+      maxBubbleBottomPx: 132
+    }
+  )
+}
+
+defineExpose<Live2DPetCharacterExposed>({
+  hitTest,
+  getBubbleAnchor
+})
 </script>
 
 <style scoped>

@@ -6,7 +6,8 @@ const PET_MODEL_HIT_RADIUS_Y_RATIO = 0.48
 
 interface UseLive2DPetPointerOptions {
   getBubbleElement: () => HTMLElement | null
-  getModelYOffset: () => number
+  getModelYOffset?: () => number
+  hitTestPet?: (clientX: number, clientY: number) => boolean
 }
 
 export interface Live2DPetPointerController {
@@ -89,7 +90,9 @@ export function useLive2DPetPointer(
   }
 
   function isInteractivePoint(clientX: number, clientY: number): boolean {
-    return isPointInBubble(clientX, clientY) || isPointInPetModelRegion(clientX, clientY)
+    if (isPointInBubble(clientX, clientY)) return true
+    if (options.hitTestPet) return options.hitTestPet(clientX, clientY)
+    return isPointInPetModelRegion(clientX, clientY)
   }
 
   function isPointInBubble(clientX: number, clientY: number): boolean {
@@ -111,7 +114,8 @@ export function useLive2DPetPointer(
     const normalizedX =
       (clientX - width * PET_MODEL_HIT_CENTER_X_RATIO) / (width * PET_MODEL_HIT_RADIUS_X_RATIO)
     const normalizedY =
-      (clientY - height * options.getModelYOffset()) / (height * PET_MODEL_HIT_RADIUS_Y_RATIO)
+      (clientY - height * (options.getModelYOffset?.() ?? 0.52)) /
+      (height * PET_MODEL_HIT_RADIUS_Y_RATIO)
     return normalizedX * normalizedX + normalizedY * normalizedY <= 1
   }
 

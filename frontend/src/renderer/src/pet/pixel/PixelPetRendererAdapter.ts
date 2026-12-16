@@ -476,7 +476,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
   }
 
   private renderCurrentFrame(): void {
-    if (!this.state || !this.canvas || !this.ctx) return
+    if (!this.state) return
 
     const manifest = getPixelPetManifest(this.state.pixelStyle)
     const plan = resolvePixelPetFramePlan({
@@ -491,6 +491,8 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     const spriteSheet = loadedImageCache.get(manifest.spriteSheetUrl) ?? null
     const vfxSheet = loadedImageCache.get(PIXEL_VFX_SHEET_URL) ?? null
     this.currentMaskEntry = resolveHitMaskForFrame(manifest, plan.bodyFrame, spriteSheet)
+
+    if (!this.canvas || !this.ctx) return
 
     this.ctx.setTransform(1, 0, 0, 1, 0, 0)
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)

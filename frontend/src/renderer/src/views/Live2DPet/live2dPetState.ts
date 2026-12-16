@@ -21,6 +21,7 @@ export interface Live2DPetState {
   modelId: Live2DModelId
   emotion: Live2DEmotion
   phase: Live2DPetPhase
+  talkingSequence: number
   rendererPreferences: PetRendererPreferences
 }
 
@@ -48,6 +49,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     modelId: DEFAULT_LIVE2D_MODEL_ID,
     emotion: 'calm',
     phase: 'idle',
+    talkingSequence: 0,
     rendererPreferences: { ...DEFAULT_PET_RENDERER_PREFERENCES }
   })
 
@@ -60,6 +62,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       mutableState.characterId = event.characterId
       mutableState.emotion = event.emotion
       mutableState.phase = 'idle'
+      mutableState.talkingSequence = 0
       return 'applied'
     }
 
@@ -91,6 +94,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     if (event.type === 'reply-chunk') {
       applyEmotion(event.emotion)
       mutableState.phase = 'talking'
+      mutableState.talkingSequence += 1
       return 'applied'
     }
 

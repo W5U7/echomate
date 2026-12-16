@@ -1,9 +1,10 @@
 <template>
   <main class="live2d-pet-page" :class="{ dragging: isDragging }">
-    <Live2DPetCharacter />
+    <Live2DPetCharacter ref="characterComponentRef" :scale-multiplier="scaleMultiplier" />
 
     <Live2DPetBubble
       ref="bubbleComponentRef"
+      :max-bottom-px="bubbleMaxBottomPx"
       :text="bubbleText"
       :tone="bubbleTone"
       :visible="bubbleVisible"
@@ -18,17 +19,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { parseChatStreamEvent } from '@renderer/services/chatStreamManager'
-import { tryResolveLive2DModelConfig } from '@renderer/services/live2dModelRegistry'
 import type { ChatStreamEvent } from '@renderer/types/chatStreamContract'
 import type { Live2DPetCharacterContext, Live2DPetCommand } from '@shared/electronIpcContract'
 import { isLive2DEmotion } from '@shared/live2dModelContract'
 
 import { createLive2DProactiveScheduler } from './application/proactiveScheduler'
 import Live2DPetBubble from './components/Live2DPetBubble.vue'
-import Live2DPetCharacter from './components/Live2DPetCharacter.vue'
+import Live2DPetCharacter, {
+  type Live2DPetCharacterExposed
+} from './components/Live2DPetCharacter.vue'
 import { useLive2DPetBubble } from './composables/useLive2DPetBubble'
 import { useLive2DPetPointer } from './composables/useLive2DPetPointer'
 import { useLive2DPetStreamDelivery } from './composables/useLive2DPetStreamDelivery'
@@ -40,8 +42,10 @@ interface Live2DPetBubbleExposed {
 }
 
 const petState = live2DPetState
-const currentModel = computed(() => tryResolveLive2DModelConfig(petState.modelId))
+const characterComponentRef = ref<Live2DPetCharacterExposed | null>(null)
 const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
+const scaleMultiplier = ref(1)
+const bubbleMaxBottomPx = ref<number | null>(null)
 
 const bubble = useLive2DPetBubble()
 const { text: bubbleText, visible: bubbleVisible, tone: bubbleTone } = bubble
@@ -50,7 +54,7 @@ const proactiveScheduler = createLive2DProactiveScheduler({
 })
 const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
-  getModelYOffset: () => currentModel.value?.petYOffset ?? 0.52
+  hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false
 })
 const { isDragging, openContextMenu, handlePointerDown } = pointer
 const streamDelivery = useLive2DPetStreamDelivery({ bubble })
@@ -99,13 +103,16 @@ function applySelection(context: Live2DPetCharacterContext): void {
 
 async function initializePetRuntime(): Promise<void> {
   try {
-    const [context, preferences] = await Promise.all([
+    const [context, preferences, settings] = await Promise.all([
       window.api.live2dPet.getContext(),
-      window.api.live2dPet.getRendererPreferences()
+      window.api.live2dPet.getRendererPreferences(),
+      window.api.live2dPet.getSettings()
     ])
     if (!mounted) return
+    scaleMultiplier.value = settings.scaleMultiplier
     dispatchLive2DPetEvent({ type: 'set-renderer-preference', preferences })
     if (!receivedSelectionCommand) applySelection(context)
+    syncBubbleAnchor()
   } catch (error) {
     console.error('failed to initialize Live2D pet character context', error)
   }
@@ -145,9 +152,38 @@ function streamCarriesEmotion(event: ChatStreamEvent): boolean {
   return event.data.assistant_messages.some((message) => isLive2DEmotion(message.emotion))
 }
 
+function syncBubbleAnchor(): void {
+  void nextTick(() => {
+    const anchor = characterComponentRef.value?.getBubbleAnchor()
+    bubbleMaxBottomPx.value = anchor ? anchor.maxBubbleBottomPx : null
+  })
+}
+
+function handleWindowResize(): void {
+  syncBubbleAnchor()
+  void window.api.live2dPet
+    .getSettings()
+    .then((settings) => {
+      if (mounted) scaleMultiplier.value = settings.scaleMultiplier
+    })
+    .catch(() => undefined)
+}
+
+watch(
+  () => [
+    petState.modelId,
+    petState.rendererPreferences.rendererMode,
+    petState.rendererPreferences.defaultPixelStyle,
+    petState.rendererPreferences.pixelStyleOverride,
+    bubbleVisible.value
+  ],
+  () => syncBubbleAnchor()
+)
+
 onMounted(() => {
   mounted = true
   pointer.start()
+  window.addEventListener('resize', handleWindowResize)
   removeCommandListener = window.api.live2dPet.onCommand(handleCommand)
   unsubscribeChatStream = window.api.chatStream.onEvent((event, rawData) => {
     handleStreamEvent(parseChatStreamEvent(event, rawData))
@@ -157,6 +193,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   mounted = false
+  window.removeEventListener('resize', handleWindowResize)
   hydrationVersion += 1
   removeCommandListener?.()
   removeCommandListener = null
