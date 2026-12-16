@@ -1,7 +1,8 @@
 import type { PixelPetBodyFrameKey } from '@renderer/assets/pixel-pets/pixelPetManifest'
+import type { PetInteractionEvent } from '@renderer/pet/rendererContract'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
-import type { PixelEyeStyle, PixelMouthStyle } from './pixelPetAnimation'
+import type { PixelBrowStyle, PixelEyeStyle, PixelMouthStyle } from './pixelPetAnimation'
 import {
   pushPixelParticle,
   stepPixelParticles,
@@ -17,12 +18,19 @@ export type IdleBehaviorState =
   | 'dozing'
   | 'napping'
   | 'startled_wake'
+  | 'headpat'
+  | 'poke'
+  | 'poke_angry'
+  | 'drag_dangle'
+  | 'drop_bounce'
 
 export interface IdleBehaviorOverlay {
   state: IdleBehaviorState
   bodyFrameOverride: PixelPetBodyFrameKey | null
   eyeStyleOverride: PixelEyeStyle | null
+  browStyleOverride: PixelBrowStyle | null
   mouthStyleOverride: PixelMouthStyle | null
+  showCheeksOverride: boolean | null
   pupilOffsetX: number
   pupilOffsetY: number
   extraOffsetX: number
@@ -51,12 +59,17 @@ export interface IdleBehaviorDirectorOptions {
 
 const DEFAULT_DOZE_AFTER_MS = 75_000
 const DEFAULT_NAP_AFTER_MS = 90_000
+const CURSOR_DEADZONE_X = 0.22
+const CURSOR_DEADZONE_Y = 0.28
+const HEADPAT_HEART_INTERVAL_MS = 320
 
 const NEUTRAL_OVERLAY: Readonly<IdleBehaviorOverlay> = Object.freeze({
   state: 'base',
   bodyFrameOverride: null,
   eyeStyleOverride: null,
+  browStyleOverride: null,
   mouthStyleOverride: null,
+  showCheeksOverride: null,
   pupilOffsetX: 0,
   pupilOffsetY: 0,
   extraOffsetX: 0,
@@ -66,13 +79,27 @@ const NEUTRAL_OVERLAY: Readonly<IdleBehaviorOverlay> = Object.freeze({
   suppressAmbientVfx: false
 })
 
-const MICRO_IDLE_DURATIONS_MS: Readonly<
-  Record<'look_around' | 'yawn' | 'mini_stretch' | 'startled_wake', number>
+const TIMED_STATE_DURATIONS_MS: Readonly<
+  Record<
+    | 'look_around'
+    | 'yawn'
+    | 'mini_stretch'
+    | 'startled_wake'
+    | 'headpat'
+    | 'poke'
+    | 'poke_angry'
+    | 'drop_bounce',
+    number
+  >
 > = {
   look_around: 2400,
   yawn: 2200,
   mini_stretch: 1700,
-  startled_wake: 480
+  startled_wake: 480,
+  headpat: 1350,
+  poke: 560,
+  poke_angry: 1450,
+  drop_bounce: 260
 }
 
 export class IdleBehaviorDirector {
@@ -82,7 +109,6 @@ export class IdleBehaviorDirector {
 
   private state: IdleBehaviorState = 'base'
   private stateElapsedMs = 0
-  private totalIdleMs = 0
   private breathElapsedMs = 0
   private inactivityMs = 0
   private nextMicroIdleInMs = 0
@@ -93,6 +119,14 @@ export class IdleBehaviorDirector {
   private lookAroundFirstDir: -1 | 1 = -1
   private yawnTearSpawned = false
   private napZzzCooldownMs = 0
+  private headpatHeartCooldownMs = 0
+
+  // Cursor Look-At & Drag physics state
+  private cursorLookX = 0
+  private cursorLookY = 0
+  private hasCursorLook = false
+  private dragVelocityX = 0
+  private dragSwayX = 0
 
   private readonly particles: PixelParticle[] = []
 
@@ -112,12 +146,104 @@ export class IdleBehaviorDirector {
     return this.particles
   }
 
-  /** Notify director of any direct user interaction (pointer click, headpat, drag, etc.) */
+  /** Notify director of any direct user interaction (chat activity change, etc.) */
   notifyInteraction(): void {
     this.inactivityMs = 0
     if (this.state === 'napping' || this.state === 'dozing') {
       this.enterState('startled_wake')
       this.spawnParticle({ kind: 'sparkle', x: 46, y: 12 })
+    }
+  }
+
+  /** Handle rich desktop pointer & workbench preview interactions */
+  handleInteraction(event: PetInteractionEvent, style: PixelPetStyle): void {
+    if (event.type === 'pointer-look') {
+      this.hasCursorLook = true
+      this.cursorLookX = Math.abs(event.dx) < CURSOR_DEADZONE_X ? 0 : event.dx > 0 ? 1 : -1
+      this.cursorLookY = Math.abs(event.dy) < CURSOR_DEADZONE_Y ? 0 : event.dy > 0 ? 1 : -1
+      return
+    }
+
+    if (event.type === 'pointer-clear') {
+      this.hasCursorLook = false
+      this.cursorLookX = 0
+      this.cursorLookY = 0
+      return
+    }
+
+    if (event.type === 'drag-start') {
+      this.inactivityMs = 0
+      this.dragVelocityX = 0
+      this.dragSwayX = 0
+      this.enterState('drag_dangle')
+      return
+    }
+
+    if (event.type === 'drag-move') {
+      this.inactivityMs = 0
+      this.dragVelocityX = Math.max(-40, Math.min(40, event.velocityX))
+      if (this.state !== 'drag_dangle') {
+        this.enterState('drag_dangle')
+      }
+      return
+    }
+
+    if (event.type === 'drag-end') {
+      this.inactivityMs = 0
+      this.dragVelocityX = 0
+      this.dragSwayX = 0
+      this.enterState('drop_bounce')
+      this.spawnParticle({ kind: 'sparkle', x: 16, y: 52 })
+      return
+    }
+
+    if (event.type === 'headpat') {
+      this.inactivityMs = 0
+      if (this.state === 'drag_dangle') return
+      const alreadyPatting = this.state === 'headpat'
+      this.enterState('headpat')
+      if (!alreadyPatting || this.headpatHeartCooldownMs <= 0) {
+        this.spawnHeadpatHeart(style)
+        this.headpatHeartCooldownMs = HEADPAT_HEART_INTERVAL_MS
+      }
+      return
+    }
+
+    if (event.type === 'poke') {
+      this.inactivityMs = 0
+      if (this.state === 'drag_dangle') return
+      if (event.comboCount >= 3) {
+        this.enterState('poke_angry')
+        this.spawnParticle({
+          kind: style === 'slime' ? 'bubble' : 'sparkle',
+          x: 46,
+          y: style === 'slime' ? 22 : 12
+        })
+      } else {
+        this.enterState('poke')
+        this.spawnParticle({
+          kind: style === 'slime' ? 'bubble' : 'sparkle',
+          x: 44,
+          y: style === 'slime' ? 24 : 14
+        })
+      }
+      return
+    }
+
+    if (event.type === 'preview-action') {
+      if (event.action === 'headpat') {
+        this.handleInteraction({ type: 'headpat' }, style)
+      } else if (event.action === 'poke') {
+        this.handleInteraction({ type: 'poke', comboCount: 1 }, style)
+      } else if (event.action === 'poke_angry') {
+        this.handleInteraction({ type: 'poke', comboCount: 4 }, style)
+      } else if (event.action === 'napping') {
+        this.triggerBehavior('napping')
+      } else if (event.action === 'yawn') {
+        this.triggerBehavior('yawn')
+      } else if (event.action === 'mini_stretch') {
+        this.triggerBehavior('mini_stretch')
+      }
     }
   }
 
@@ -138,7 +264,6 @@ export class IdleBehaviorDirector {
   reset(): void {
     this.state = 'base'
     this.stateElapsedMs = 0
-    this.totalIdleMs = 0
     this.breathElapsedMs = 0
     this.inactivityMs = 0
     this.nextMicroIdleInMs = this.randomRange(10_000, 22_000)
@@ -148,6 +273,12 @@ export class IdleBehaviorDirector {
     this.doubleBlinkGapMs = 0
     this.yawnTearSpawned = false
     this.napZzzCooldownMs = 0
+    this.headpatHeartCooldownMs = 0
+    this.cursorLookX = 0
+    this.cursorLookY = 0
+    this.hasCursorLook = false
+    this.dragVelocityX = 0
+    this.dragSwayX = 0
     this.particles.length = 0
   }
 
@@ -155,32 +286,76 @@ export class IdleBehaviorDirector {
     const dt = Math.max(0, input.dtMs)
     stepPixelParticles(this.particles, dt)
 
-    // Strict precedence: error / talking / thinking interrupt idle behaviors immediately.
+    if (this.headpatHeartCooldownMs > 0) {
+      this.headpatHeartCooldownMs = Math.max(0, this.headpatHeartCooldownMs - dt)
+    }
+
+    // Strict precedence: error / talking / thinking interrupt idle behaviors immediately
+    // (except active drag_dangle so dragging while a message finishes still feels physical).
     if (input.activity !== 'idle') {
       const wasSleeping = this.state === 'napping' || this.state === 'dozing'
       this.inactivityMs = 0
       if (wasSleeping) {
         this.spawnParticle({ kind: 'sparkle', x: 46, y: 10 })
       }
-      if (this.state !== 'base') {
+      if (this.state !== 'base' && this.state !== 'drag_dangle') {
         this.enterState('base')
+      }
+      if (this.state === 'drag_dangle') {
+        this.stateElapsedMs += dt
+        return this.buildDragDangleOverlay(dt)
       }
       return NEUTRAL_OVERLAY
     }
 
-    this.totalIdleMs += dt
     this.breathElapsedMs += dt
     this.stateElapsedMs += dt
     this.inactivityMs += dt
 
-    // Strong active emotions keep their expressive posture; only calm & gentle moods run full micro-idles.
+    // Interactive high-priority states run regardless of base emotion
+    if (this.state === 'drag_dangle') {
+      return this.buildDragDangleOverlay(dt)
+    }
+
+    if (this.state === 'drop_bounce') {
+      if (this.stateElapsedMs >= TIMED_STATE_DURATIONS_MS.drop_bounce) {
+        this.enterState('base')
+      } else {
+        return this.buildDropBounceOverlay()
+      }
+    }
+
+    if (this.state === 'headpat') {
+      if (this.stateElapsedMs >= TIMED_STATE_DURATIONS_MS.headpat) {
+        this.enterState('base')
+      } else {
+        return this.buildHeadpatOverlay(input.style)
+      }
+    }
+
+    if (this.state === 'poke') {
+      if (this.stateElapsedMs >= TIMED_STATE_DURATIONS_MS.poke) {
+        this.enterState('base')
+      } else {
+        return this.buildPokeOverlay(input.style)
+      }
+    }
+
+    if (this.state === 'poke_angry') {
+      if (this.stateElapsedMs >= TIMED_STATE_DURATIONS_MS.poke_angry) {
+        this.enterState('base')
+      } else {
+        return this.buildPokeAngryOverlay(input.style)
+      }
+    }
+
     const allowsMicroIdles = input.emotion === 'calm' || input.emotion === 'disappointed'
     const allowsSleep = input.emotion === 'calm' || input.emotion === 'disappointed'
 
     this.stepBlinkClock(dt, input.emotion)
 
     if (this.state === 'startled_wake') {
-      if (this.stateElapsedMs >= MICRO_IDLE_DURATIONS_MS.startled_wake) {
+      if (this.stateElapsedMs >= TIMED_STATE_DURATIONS_MS.startled_wake) {
         this.enterState('base')
       } else {
         return this.buildStartledWakeOverlay()
@@ -188,7 +363,7 @@ export class IdleBehaviorDirector {
     }
 
     if (this.state === 'look_around' || this.state === 'yawn' || this.state === 'mini_stretch') {
-      const duration = MICRO_IDLE_DURATIONS_MS[this.state]
+      const duration = TIMED_STATE_DURATIONS_MS[this.state]
       if (!allowsMicroIdles || this.stateElapsedMs >= duration) {
         this.enterState('base')
         this.nextMicroIdleInMs = this.randomRange(14_000, 34_000)
@@ -228,7 +403,6 @@ export class IdleBehaviorDirector {
       }
     }
 
-    // In base state: check transition to dozing/napping or staggered micro-idle
     if (allowsSleep && this.inactivityMs >= this.dozeAfterMs) {
       this.enterState('dozing')
       return this.buildDozingOverlay(input.style)
@@ -253,6 +427,17 @@ export class IdleBehaviorDirector {
     if (next === 'look_around') {
       this.lookAroundFirstDir = this.rng() < 0.5 ? -1 : 1
     }
+  }
+
+  private spawnHeadpatHeart(style: PixelPetStyle): void {
+    const baseY = style === 'slime' ? 18 : 8
+    const jitterX = Math.round((this.rng() - 0.5) * 20)
+    this.spawnParticle({
+      kind: 'heart',
+      x: 29 + jitterX,
+      y: baseY,
+      phase: this.rng() * Math.PI * 2
+    })
   }
 
   private pickWeightedMicroIdle(hour?: number): 'look_around' | 'yawn' | 'mini_stretch' {
@@ -307,13 +492,12 @@ export class IdleBehaviorDirector {
   }
 
   private buildBaseIdleOverlay(style: PixelPetStyle, emotion: PetEmotion): IdleBehaviorOverlay {
-    // Asymmetric natural breath cycle (~1950ms): inhale 0..700, hold 700..1000, exhale 1000..1950
     const cycleMs = style === 'slime' ? 1650 : 1950
     const t = this.breathElapsedMs % cycleMs
     const inhaleEnd = cycleMs * 0.36
     const holdEnd = cycleMs * 0.51
 
-    let breathPhase = 0 // 0 = relaxed, 1 = peak inhale
+    let breathPhase = 0
     if (t < inhaleEnd) {
       breathPhase = easeInOut(t / inhaleEnd)
     } else if (t < holdEnd) {
@@ -331,17 +515,184 @@ export class IdleBehaviorDirector {
       emotion === 'calm' ? (breathPhase > 0.58 ? 'normal_1' : 'normal_0') : null
 
     return {
+      ...NEUTRAL_OVERLAY,
       state: 'base',
       bodyFrameOverride,
       eyeStyleOverride: isBlinking ? 'blink' : null,
-      mouthStyleOverride: null,
-      pupilOffsetX: 0,
-      pupilOffsetY: 0,
-      extraOffsetX: 0,
-      extraOffsetY: 0,
+      pupilOffsetX: this.hasCursorLook && !isBlinking ? this.cursorLookX : 0,
+      pupilOffsetY: this.hasCursorLook && !isBlinking ? this.cursorLookY : 0,
       scaleX,
-      scaleY,
-      suppressAmbientVfx: false
+      scaleY
+    }
+  }
+
+  private buildHeadpatOverlay(style: PixelPetStyle): IdleBehaviorOverlay {
+    const wobble = Math.sin(this.stateElapsedMs / 150)
+    return {
+      ...NEUTRAL_OVERLAY,
+      state: 'headpat',
+      bodyFrameOverride: style === 'slime' ? 'happy_1' : 'normal_0',
+      eyeStyleOverride: 'happy',
+      mouthStyleOverride: style === 'dog' ? 'tongue' : style === 'slime' ? 'smile-d' : 'cat-w',
+      showCheeksOverride: true,
+      extraOffsetY: 1,
+      scaleX: 1.07 + wobble * 0.02,
+      scaleY: 0.93 - wobble * 0.02,
+      suppressAmbientVfx: true
+    }
+  }
+
+  private buildPokeOverlay(style: PixelPetStyle): IdleBehaviorOverlay {
+    const p = Math.min(1, this.stateElapsedMs / TIMED_STATE_DURATIONS_MS.poke)
+    if (p < 0.35) {
+      const sq = easeInOut(p / 0.35)
+      return {
+        ...NEUTRAL_OVERLAY,
+        state: 'poke',
+        bodyFrameOverride: style === 'slime' ? 'happy_1' : 'normal_0',
+        eyeStyleOverride: 'error-wide',
+        mouthStyleOverride: 'small-o',
+        scaleX: 1 + sq * (style === 'slime' ? 0.16 : 0.1),
+        scaleY: 1 - sq * (style === 'slime' ? 0.16 : 0.09),
+        suppressAmbientVfx: true
+      }
+    }
+    const rebound = Math.sin(((p - 0.35) / 0.65) * Math.PI)
+    return {
+      ...NEUTRAL_OVERLAY,
+      state: 'poke',
+      bodyFrameOverride: 'happy_0',
+      eyeStyleOverride: p < 0.72 ? 'normal' : 'happy',
+      mouthStyleOverride: style === 'slime' ? 'smile-d' : 'cat-w',
+      extraOffsetY: -Math.round(rebound * 2),
+      scaleX: 1 - rebound * 0.06,
+      scaleY: 1 + rebound * 0.08,
+      suppressAmbientVfx: true
+    }
+  }
+
+  private buildPokeAngryOverlay(style: PixelPetStyle): IdleBehaviorOverlay {
+    const p = Math.min(1, this.stateElapsedMs / TIMED_STATE_DURATIONS_MS.poke_angry)
+
+    if (style === 'slime') {
+      // Pancake squish -> dramatic boing launch -> elastic wobble settle!
+      if (p < 0.36) {
+        return {
+          ...NEUTRAL_OVERLAY,
+          state: 'poke_angry',
+          bodyFrameOverride: 'sad',
+          eyeStyleOverride: 'error-x',
+          mouthStyleOverride: 'small-o',
+          scaleX: 1.22,
+          scaleY: 0.74,
+          suppressAmbientVfx: true
+        }
+      }
+      if (p < 0.75) {
+        const hop = Math.sin(((p - 0.36) / 0.39) * Math.PI)
+        return {
+          ...NEUTRAL_OVERLAY,
+          state: 'poke_angry',
+          bodyFrameOverride: 'happy_0',
+          eyeStyleOverride: 'error-wide',
+          mouthStyleOverride: 'talk-open',
+          extraOffsetY: -Math.round(hop * 4),
+          scaleX: 1 - hop * 0.12,
+          scaleY: 1 + hop * 0.16,
+          suppressAmbientVfx: true
+        }
+      }
+      const settle = Math.sin(((p - 0.75) / 0.25) * Math.PI)
+      return {
+        ...NEUTRAL_OVERLAY,
+        state: 'poke_angry',
+        bodyFrameOverride: 'happy_1',
+        eyeStyleOverride: 'angry',
+        browStyleOverride: 'angry',
+        mouthStyleOverride: 'fang',
+        scaleX: 1 + settle * 0.09,
+        scaleY: 1 - settle * 0.08,
+        suppressAmbientVfx: true
+      }
+    }
+
+    if (style === 'dog') {
+      // Sheepish flustered ear-fold wobble
+      const shake = Math.floor(this.stateElapsedMs / 90) % 2 === 0 ? -1 : 1
+      return {
+        ...NEUTRAL_OVERLAY,
+        state: 'poke_angry',
+        bodyFrameOverride: p < 0.7 ? 'sad' : 'disappointed',
+        eyeStyleOverride: p < 0.5 ? 'error-wide' : 'sad',
+        browStyleOverride: 'sad',
+        mouthStyleOverride: 'small-o',
+        extraOffsetX: p < 0.6 ? shake : 0,
+        scaleX: 1.05,
+        scaleY: 0.95,
+        suppressAmbientVfx: true
+      }
+    }
+
+    // Cat: puffed hiss with angry brows + fang!
+    const jitter = p < 0.55 ? (Math.floor(this.stateElapsedMs / 80) % 2 === 0 ? -1 : 1) : 0
+    return {
+      ...NEUTRAL_OVERLAY,
+      state: 'poke_angry',
+      bodyFrameOverride: 'angry',
+      eyeStyleOverride: 'angry',
+      browStyleOverride: 'angry',
+      mouthStyleOverride: 'fang',
+      extraOffsetX: jitter,
+      scaleX: 1.05,
+      scaleY: 1.04,
+      suppressAmbientVfx: true
+    }
+  }
+
+  private buildDragDangleOverlay(dtMs: number): IdleBehaviorOverlay {
+    // Damped spring sway responding to horizontal drag velocity
+    const targetSway = Math.max(-3, Math.min(3, -this.dragVelocityX * 0.14))
+    const blend = Math.min(1, dtMs / 90)
+    this.dragSwayX += (targetSway - this.dragSwayX) * blend
+    this.dragVelocityX *= Math.max(0, 1 - dtMs / 160)
+    const swing = Math.sin(this.stateElapsedMs / 140) * 0.8
+
+    return {
+      ...NEUTRAL_OVERLAY,
+      state: 'drag_dangle',
+      bodyFrameOverride: 'happy_0',
+      eyeStyleOverride: 'error-wide',
+      mouthStyleOverride: 'small-o',
+      extraOffsetX: Math.round(this.dragSwayX + swing),
+      extraOffsetY: -2,
+      scaleX: 0.93,
+      scaleY: 1.09,
+      suppressAmbientVfx: true
+    }
+  }
+
+  private buildDropBounceOverlay(): IdleBehaviorOverlay {
+    const p = Math.min(1, this.stateElapsedMs / TIMED_STATE_DURATIONS_MS.drop_bounce)
+    if (p < 0.45) {
+      const impact = Math.sin((p / 0.45) * Math.PI)
+      return {
+        ...NEUTRAL_OVERLAY,
+        state: 'drop_bounce',
+        bodyFrameOverride: 'normal_1',
+        eyeStyleOverride: 'blink',
+        scaleX: 1 + impact * 0.16,
+        scaleY: 1 - impact * 0.16,
+        suppressAmbientVfx: true
+      }
+    }
+    const rebound = Math.sin(((p - 0.45) / 0.55) * Math.PI)
+    return {
+      ...NEUTRAL_OVERLAY,
+      state: 'drop_bounce',
+      bodyFrameOverride: 'normal_0',
+      scaleX: 1 - rebound * 0.06,
+      scaleY: 1 + rebound * 0.07,
+      suppressAmbientVfx: true
     }
   }
 
@@ -419,7 +770,6 @@ export class IdleBehaviorDirector {
     // mini_stretch
     const t = this.stateElapsedMs
     if (t < 380) {
-      // Anticipation squish
       const p = easeInOut(t / 380)
       return {
         ...NEUTRAL_OVERLAY,
@@ -431,7 +781,6 @@ export class IdleBehaviorDirector {
       }
     }
     if (t < 1180) {
-      // Cozy upward stretch
       const p = Math.sin(((t - 380) / 800) * Math.PI)
       return {
         ...NEUTRAL_OVERLAY,
@@ -443,7 +792,6 @@ export class IdleBehaviorDirector {
         scaleY: 1 + p * 0.1
       }
     }
-    // Gentle bounce settle
     const settle = 1 - (t - 1180) / 520
     return {
       ...NEUTRAL_OVERLAY,
@@ -484,7 +832,7 @@ export class IdleBehaviorDirector {
   }
 
   private buildStartledWakeOverlay(): IdleBehaviorOverlay {
-    const p = Math.min(1, this.stateElapsedMs / MICRO_IDLE_DURATIONS_MS.startled_wake)
+    const p = Math.min(1, this.stateElapsedMs / TIMED_STATE_DURATIONS_MS.startled_wake)
     const hop = Math.sin(p * Math.PI)
     return {
       ...NEUTRAL_OVERLAY,

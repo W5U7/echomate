@@ -15,6 +15,8 @@ import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifes
 import { petRendererRegistry } from '@renderer/pet/petRendererRegistry'
 import type {
   PetBubbleAnchor,
+  PetInteractionEvent,
+  PetInteractiveBounds,
   PetRenderState,
   PetRendererAdapter,
   PetRendererStatus
@@ -34,8 +36,10 @@ export interface PixelPetStageProps {
 
 export interface PixelPetStageExposed {
   hitTest: (clientX: number, clientY: number) => boolean
+  getInteractiveBounds: () => PetInteractiveBounds | null
   getBubbleAnchor: () => PetBubbleAnchor
   getStatus: () => PetRendererStatus
+  handleInteraction: (event: PetInteractionEvent) => void
 }
 
 const ACTIVITY_LABELS: Record<PetActivity, string> = {
@@ -103,6 +107,10 @@ function hitTest(clientX: number, clientY: number): boolean {
   return adapter?.hitTest(clientX, clientY) ?? false
 }
 
+function getInteractiveBounds(): PetInteractiveBounds | null {
+  return adapter?.getInteractiveBounds() ?? null
+}
+
 function getBubbleAnchor(): PetBubbleAnchor {
   return (
     adapter?.getBubbleAnchor() ?? {
@@ -123,10 +131,16 @@ function getStatus(): PetRendererStatus {
   )
 }
 
+function handleInteraction(event: PetInteractionEvent): void {
+  adapter?.handleInteraction?.(event)
+}
+
 defineExpose<PixelPetStageExposed>({
   hitTest,
+  getInteractiveBounds,
   getBubbleAnchor,
-  getStatus
+  getStatus,
+  handleInteraction
 })
 </script>
 

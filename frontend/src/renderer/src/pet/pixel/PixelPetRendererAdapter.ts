@@ -11,6 +11,7 @@ import {
 } from '@renderer/assets/pixel-pets/pixelPetManifest'
 import type {
   PetBubbleAnchor,
+  PetInteractionEvent,
   PetInteractiveBounds,
   PetRenderState,
   PetRendererAdapter,
@@ -455,6 +456,14 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     }
   }
 
+  handleInteraction(event: PetInteractionEvent): void {
+    if (!this.state) return
+    this.idleDirector.handleInteraction(event, this.state.pixelStyle)
+    if (this.mounted && event.type !== 'pointer-look') {
+      this.renderCurrentFrame(0)
+    }
+  }
+
   unmount(): void {
     this.mounted = false
     if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
@@ -566,14 +575,16 @@ function applyIdleOverlayToPlan(
   basePlan: PixelPetFramePlan,
   overlay: IdleBehaviorOverlay
 ): PixelPetFramePlan {
-  if (basePlan.activity !== 'idle') {
+  if (basePlan.activity !== 'idle' && overlay.state !== 'drag_dangle') {
     return basePlan
   }
   const hasDynamicIdle =
     overlay.state !== 'base' ||
     overlay.bodyFrameOverride !== null ||
     overlay.eyeStyleOverride !== null ||
+    overlay.browStyleOverride !== null ||
     overlay.mouthStyleOverride !== null ||
+    overlay.showCheeksOverride !== null ||
     overlay.extraOffsetX !== 0 ||
     overlay.extraOffsetY !== 0
   if (!hasDynamicIdle) {
@@ -584,7 +595,9 @@ function applyIdleOverlayToPlan(
     ...basePlan,
     bodyFrame: overlay.bodyFrameOverride ?? basePlan.bodyFrame,
     eyeStyle: overlay.eyeStyleOverride ?? basePlan.eyeStyle,
+    browStyle: overlay.browStyleOverride ?? basePlan.browStyle,
     mouthStyle: overlay.mouthStyleOverride ?? basePlan.mouthStyle,
+    showCheeks: overlay.showCheeksOverride ?? basePlan.showCheeks,
     bodyOffsetX: basePlan.bodyOffsetX + overlay.extraOffsetX,
     bodyOffsetY:
       overlay.state === 'base' && basePlan.emotion === 'calm'

@@ -41,7 +41,12 @@
 import { computed, ref, type ComputedRef } from 'vue'
 
 import { hitTestLive2DEllipse } from '@renderer/pet/live2d/Live2DRendererAdapter'
-import type { PetBubbleAnchor, PetRendererStatus } from '@renderer/pet/rendererContract'
+import type {
+  PetBubbleAnchor,
+  PetInteractionEvent,
+  PetInteractiveBounds,
+  PetRendererStatus
+} from '@renderer/pet/rendererContract'
 import {
   LIVE2D_MODEL_IDS,
   tryResolveLive2DModelConfig,
@@ -77,7 +82,9 @@ export interface PetViewportProps {
 
 export interface PetViewportExposed {
   hitTest: (clientX: number, clientY: number) => boolean
+  getInteractiveBounds: () => PetInteractiveBounds | null
   getBubbleAnchor: () => PetBubbleAnchor
+  handleInteraction: (event: PetInteractionEvent) => void
   resolvedTarget: ComputedRef<ResolvedPetRenderTarget>
   status: ComputedRef<PetRendererStatus>
 }
@@ -154,6 +161,19 @@ function hitTest(clientX: number, clientY: number): boolean {
   )
 }
 
+function getInteractiveBounds(): PetInteractiveBounds | null {
+  if (isRenderingPixel.value) {
+    return pixelStageRef.value?.getInteractiveBounds() ?? null
+  }
+  return {
+    kind: 'ellipse',
+    centerXRatio: 0.5,
+    centerYRatio: live2dModel.value?.petYOffset ?? 0.52,
+    radiusXRatio: 0.43,
+    radiusYRatio: 0.48
+  }
+}
+
 function getBubbleAnchor(): PetBubbleAnchor {
   if (isRenderingPixel.value) {
     return (
@@ -171,9 +191,17 @@ function getBubbleAnchor(): PetBubbleAnchor {
   }
 }
 
+function handleInteraction(event: PetInteractionEvent): void {
+  if (isRenderingPixel.value) {
+    pixelStageRef.value?.handleInteraction(event)
+  }
+}
+
 defineExpose<PetViewportExposed>({
   hitTest,
+  getInteractiveBounds,
   getBubbleAnchor,
+  handleInteraction,
   resolvedTarget,
   status
 })

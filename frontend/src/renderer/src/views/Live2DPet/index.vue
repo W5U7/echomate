@@ -54,7 +54,9 @@ const proactiveScheduler = createLive2DProactiveScheduler({
 })
 const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
-  hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false
+  hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false,
+  getInteractiveBounds: () => characterComponentRef.value?.getInteractiveBounds() ?? null,
+  onInteraction: (event) => characterComponentRef.value?.handleInteraction(event)
 })
 const { isDragging, openContextMenu, handlePointerDown } = pointer
 const streamDelivery = useLive2DPetStreamDelivery({ bubble })

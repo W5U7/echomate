@@ -132,4 +132,66 @@ describe('IdleBehaviorDirector & PixelParticles (Phase 1)', () => {
     stepPixelParticles(particles, 600)
     expect(particles.length).toBe(0)
   })
+
+  it('handles cursor look-at with deadzone, headpat hearts, poke combo, and drag/drop physics (Phase 2)', () => {
+    const director = new IdleBehaviorDirector({ rng: () => 0.5 })
+
+    // Cursor inside deadzone keeps gaze centered; outside shifts pupil
+    director.handleInteraction({ type: 'pointer-look', dx: 0.1, dy: -0.1 }, 'cat')
+    const centerFrame = director.tick({ dtMs: 16, style: 'cat', emotion: 'calm', activity: 'idle' })
+    expect(centerFrame.pupilOffsetX).toBe(0)
+    expect(centerFrame.pupilOffsetY).toBe(0)
+
+    director.handleInteraction({ type: 'pointer-look', dx: 0.8, dy: -0.7 }, 'cat')
+    const rightUp = director.tick({ dtMs: 16, style: 'cat', emotion: 'calm', activity: 'idle' })
+    expect(rightUp.pupilOffsetX).toBe(1)
+    expect(rightUp.pupilOffsetY).toBe(-1)
+
+    director.handleInteraction({ type: 'pointer-clear' }, 'cat')
+    const cleared = director.tick({ dtMs: 16, style: 'cat', emotion: 'calm', activity: 'idle' })
+    expect(cleared.pupilOffsetX).toBe(0)
+
+    // Headpat spawns heart particles and renders happy welcoming squish
+    director.handleInteraction({ type: 'headpat' }, 'dog')
+    const pat = director.tick({ dtMs: 50, style: 'dog', emotion: 'calm', activity: 'idle' })
+    expect(pat.state).toBe('headpat')
+    expect(pat.eyeStyleOverride).toBe('happy')
+    expect(pat.scaleX).toBeGreaterThan(1.04)
+    expect(director.getParticles().some((p) => p.kind === 'heart')).toBe(true)
+
+    // Single poke vs 3-combo angry poke on slime (pancake squish -> boing!)
+    director.handleInteraction({ type: 'poke', comboCount: 1 }, 'slime')
+    const singlePoke = director.tick({
+      dtMs: 60,
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle'
+    })
+    expect(singlePoke.state).toBe('poke')
+
+    director.handleInteraction({ type: 'poke', comboCount: 3 }, 'slime')
+    const comboSquish = director.tick({
+      dtMs: 120,
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle'
+    })
+    expect(comboSquish.state).toBe('poke_angry')
+    expect(comboSquish.scaleX).toBeGreaterThan(1.15)
+    expect(comboSquish.scaleY).toBeLessThan(0.8)
+
+    // Drag dangle responds to velocity sway, then drop_bounce squashes on landing
+    director.handleInteraction({ type: 'drag-start' }, 'cat')
+    director.handleInteraction({ type: 'drag-move', velocityX: 25 }, 'cat')
+    const dangling = director.tick({ dtMs: 50, style: 'cat', emotion: 'calm', activity: 'idle' })
+    expect(dangling.state).toBe('drag_dangle')
+    expect(dangling.eyeStyleOverride).toBe('error-wide')
+    expect(dangling.scaleY).toBeGreaterThan(1.05)
+
+    director.handleInteraction({ type: 'drag-end' }, 'cat')
+    const landing = director.tick({ dtMs: 50, style: 'cat', emotion: 'calm', activity: 'idle' })
+    expect(landing.state).toBe('drop_bounce')
+    expect(landing.scaleX).toBeGreaterThan(1.08)
+    expect(landing.scaleY).toBeLessThan(0.92)
+  })
 })

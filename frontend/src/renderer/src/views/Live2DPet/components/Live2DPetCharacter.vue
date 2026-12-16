@@ -18,13 +18,19 @@
 import { computed, ref } from 'vue'
 
 import PetViewport, { type PetViewportExposed } from '@renderer/components/pet/PetViewport.vue'
-import type { PetBubbleAnchor } from '@renderer/pet/rendererContract'
+import type {
+  PetBubbleAnchor,
+  PetInteractionEvent,
+  PetInteractiveBounds
+} from '@renderer/pet/rendererContract'
 
 import { live2DPetState } from '../live2dPetState'
 
 export interface Live2DPetCharacterExposed {
   hitTest: (clientX: number, clientY: number) => boolean
+  getInteractiveBounds: () => PetInteractiveBounds | null
   getBubbleAnchor: () => PetBubbleAnchor
+  handleInteraction: (event: PetInteractionEvent) => void
 }
 
 const props = withDefaults(
@@ -48,6 +54,10 @@ function hitTest(clientX: number, clientY: number): boolean {
   return viewportRef.value?.hitTest(clientX, clientY) ?? false
 }
 
+function getInteractiveBounds(): PetInteractiveBounds | null {
+  return viewportRef.value?.getInteractiveBounds() ?? null
+}
+
 function getBubbleAnchor(): PetBubbleAnchor {
   return (
     viewportRef.value?.getBubbleAnchor() ?? {
@@ -58,9 +68,15 @@ function getBubbleAnchor(): PetBubbleAnchor {
   )
 }
 
+function handleInteraction(event: PetInteractionEvent): void {
+  viewportRef.value?.handleInteraction(event)
+}
+
 defineExpose<Live2DPetCharacterExposed>({
   hitTest,
-  getBubbleAnchor
+  getInteractiveBounds,
+  getBubbleAnchor,
+  handleInteraction
 })
 </script>
 

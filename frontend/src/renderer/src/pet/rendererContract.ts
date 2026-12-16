@@ -66,6 +66,25 @@ export interface PetRendererStatus {
   statusMessage: string
 }
 
+export type PetPreviewAction =
+  | 'headpat'
+  | 'poke'
+  | 'poke_angry'
+  | 'napping'
+  | 'yawn'
+  | 'mini_stretch'
+  | 'species_special'
+
+export type PetInteractionEvent =
+  | { type: 'pointer-look'; dx: number; dy: number }
+  | { type: 'pointer-clear' }
+  | { type: 'headpat' }
+  | { type: 'poke'; comboCount: number }
+  | { type: 'drag-start' }
+  | { type: 'drag-move'; velocityX: number }
+  | { type: 'drag-end' }
+  | { type: 'preview-action'; action: PetPreviewAction }
+
 export interface PetRendererAdapter {
   readonly type: PetRendererType
   readonly capabilities: PetRendererCapabilities
@@ -76,5 +95,6 @@ export interface PetRendererAdapter {
   getInteractiveBounds(): PetInteractiveBounds
   getBubbleAnchor(): PetBubbleAnchor
   getStatus(): PetRendererStatus
+  handleInteraction?(event: PetInteractionEvent): void
   unmount(): void
 }

@@ -1,13 +1,34 @@
 import { ref, type Ref } from 'vue'
 
+import type { PetInteractionEvent, PetInteractiveBounds } from '@renderer/pet/rendererContract'
+
+import {
+  PetGestureTracker,
+  hasExceededDragThreshold,
+  resolveBoundsRect
+} from './petPointerGestures'
+
 const PET_MODEL_HIT_CENTER_X_RATIO = 0.5
 const PET_MODEL_HIT_RADIUS_X_RATIO = 0.43
 const PET_MODEL_HIT_RADIUS_Y_RATIO = 0.48
+
+interface PendingPointerPress {
+  pointerId: number
+  startClientX: number
+  startClientY: number
+  startScreenX: number
+  startScreenY: number
+  lastScreenX: number
+  startedOnBubble: boolean
+  captureTarget: HTMLElement | null
+}
 
 interface UseLive2DPetPointerOptions {
   getBubbleElement: () => HTMLElement | null
   getModelYOffset?: () => number
   hitTestPet?: (clientX: number, clientY: number) => boolean
+  getInteractiveBounds?: () => PetInteractiveBounds | null
+  onInteraction?: (event: PetInteractionEvent) => void
 }
 
 export interface Live2DPetPointerController {
@@ -22,7 +43,8 @@ export function useLive2DPetPointer(
   options: UseLive2DPetPointerOptions
 ): Live2DPetPointerController {
   const isDragging = ref(false)
-  const activePointerId = ref<number | null>(null)
+  const gestureTracker = new PetGestureTracker()
+  let pendingPress: PendingPointerPress | null = null
   let mouseEventsIgnored: boolean | null = null
 
   function openContextMenu(event: MouseEvent): void {
@@ -36,19 +58,36 @@ export function useLive2DPetPointer(
 
   function handlePointerDown(event: PointerEvent): void {
     if (event.button !== 0) return
-    if (!isInteractivePoint(event.clientX, event.clientY)) {
+    const onBubble = isPointInBubble(event.clientX, event.clientY)
+    const onPet = !onBubble && isPointOnPet(event.clientX, event.clientY)
+    if (!onBubble && !onPet) {
       setMouseEventsIgnored(true)
       return
     }
 
     event.preventDefault()
     setMouseEventsIgnored(false)
-    isDragging.value = true
-    activePointerId.value = event.pointerId
-    if (event.currentTarget instanceof HTMLElement) {
-      event.currentTarget.setPointerCapture(event.pointerId)
+    const captureTarget = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+    if (captureTarget) {
+      captureTarget.setPointerCapture(event.pointerId)
     }
-    window.api.live2dPet.startDrag({ screenX: event.screenX, screenY: event.screenY })
+
+    pendingPress = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startScreenX: event.screenX,
+      startScreenY: event.screenY,
+      lastScreenX: event.screenX,
+      startedOnBubble: onBubble,
+      captureTarget
+    }
+
+    // Bubble presses keep immediate window drag; pet presses wait for >4px threshold to distinguish Poke vs Drag
+    if (onBubble) {
+      beginWindowDrag(pendingPress, false)
+    }
+
     window.addEventListener('pointermove', handleWindowPointerMove)
     window.addEventListener('pointerup', handleWindowPointerUp, { once: true })
     window.addEventListener('pointercancel', handleWindowPointerUp, { once: true })
@@ -61,6 +100,9 @@ export function useLive2DPetPointer(
   }
 
   function stop(): void {
+    pendingPress = null
+    isDragging.value = false
+    gestureTracker.resetAll()
     setMouseEventsIgnored(true)
     window.removeEventListener('mousemove', handleWindowMouseMove)
     window.removeEventListener('mouseleave', handleWindowMouseLeave)
@@ -76,21 +118,51 @@ export function useLive2DPetPointer(
   }
 
   function handleWindowMouseMove(event: MouseEvent): void {
-    if (isDragging.value) {
+    if (isDragging.value || pendingPress !== null) {
       setMouseEventsIgnored(false)
       return
     }
-    setMouseEventsIgnored(!isInteractivePoint(event.clientX, event.clientY))
+
+    const interactive = isInteractivePoint(event.clientX, event.clientY)
+    setMouseEventsIgnored(!interactive)
+
+    const rect = resolveBoundsRect(
+      options.getInteractiveBounds?.(),
+      window.innerWidth,
+      window.innerHeight
+    )
+    const hoverResult = gestureTracker.recordHoverMove(
+      event.clientX,
+      event.clientY,
+      rect,
+      performance.now()
+    )
+    if (hoverResult.look) {
+      options.onInteraction?.({
+        type: 'pointer-look',
+        dx: hoverResult.look.dx,
+        dy: hoverResult.look.dy
+      })
+    }
+    if (hoverResult.headpatTriggered && interactive) {
+      options.onInteraction?.({ type: 'headpat' })
+    }
   }
 
   function handleWindowMouseLeave(): void {
+    gestureTracker.resetHeadStroke()
     if (!isDragging.value) {
       setMouseEventsIgnored(true)
+      options.onInteraction?.({ type: 'pointer-clear' })
     }
   }
 
   function isInteractivePoint(clientX: number, clientY: number): boolean {
     if (isPointInBubble(clientX, clientY)) return true
+    return isPointOnPet(clientX, clientY)
+  }
+
+  function isPointOnPet(clientX: number, clientY: number): boolean {
     if (options.hitTestPet) return options.hitTestPet(clientX, clientY)
     return isPointInPetModelRegion(clientX, clientY)
   }
@@ -119,18 +191,63 @@ export function useLive2DPetPointer(
     return normalizedX * normalizedX + normalizedY * normalizedY <= 1
   }
 
+  function beginWindowDrag(press: PendingPointerPress, emitDangle: boolean): void {
+    isDragging.value = true
+    window.api.live2dPet.startDrag({ screenX: press.startScreenX, screenY: press.startScreenY })
+    if (emitDangle) {
+      options.onInteraction?.({ type: 'drag-start' })
+    }
+  }
+
   function handleWindowPointerMove(event: PointerEvent): void {
-    if (!isDragging.value) return
+    if (!pendingPress || event.pointerId !== pendingPress.pointerId) return
+
+    if (!isDragging.value) {
+      if (
+        !hasExceededDragThreshold(
+          pendingPress.startClientX,
+          pendingPress.startClientY,
+          event.clientX,
+          event.clientY
+        )
+      ) {
+        return
+      }
+      beginWindowDrag(pendingPress, !pendingPress.startedOnBubble)
+    }
+
+    const velocityX = event.screenX - pendingPress.lastScreenX
+    pendingPress.lastScreenX = event.screenX
     window.api.live2dPet.moveDrag({ screenX: event.screenX, screenY: event.screenY })
+    if (!pendingPress.startedOnBubble) {
+      options.onInteraction?.({ type: 'drag-move', velocityX })
+    }
   }
 
   function handleWindowPointerUp(event: PointerEvent): void {
-    if (!isDragging.value) return
-    isDragging.value = false
-    activePointerId.value = null
+    if (!pendingPress || event.pointerId !== pendingPress.pointerId) return
+
+    const press = pendingPress
+    pendingPress = null
     window.removeEventListener('pointermove', handleWindowPointerMove)
+    window.removeEventListener('pointerup', handleWindowPointerUp)
     window.removeEventListener('pointercancel', handleWindowPointerUp)
-    window.api.live2dPet.endDrag()
+
+    if (press.captureTarget?.hasPointerCapture?.(press.pointerId)) {
+      press.captureTarget.releasePointerCapture(press.pointerId)
+    }
+
+    if (isDragging.value) {
+      isDragging.value = false
+      window.api.live2dPet.endDrag()
+      if (!press.startedOnBubble) {
+        options.onInteraction?.({ type: 'drag-end' })
+      }
+    } else if (!press.startedOnBubble && event.type === 'pointerup') {
+      const comboCount = gestureTracker.recordPoke(performance.now())
+      options.onInteraction?.({ type: 'poke', comboCount })
+    }
+
     setMouseEventsIgnored(!isInteractivePoint(event.clientX, event.clientY))
   }
 
