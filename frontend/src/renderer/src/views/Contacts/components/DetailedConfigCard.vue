@@ -53,20 +53,76 @@
     </div>
 
     <div class="form-section">
-      <h3>Live2D</h3>
+      <h3>桌宠外观与互动</h3>
 
       <div class="field">
-        <label>桌宠模型</label>
-        <select v-model="live2DModelIdModel" :disabled="live2DModelOptions.length === 0">
-          <option
-            v-if="
-              live2DModelId && !live2DModelOptions.some((option) => option.id === live2DModelId)
-            "
-            :value="live2DModelId"
+        <label>渲染模式</label>
+        <div class="renderer-mode-switch" role="tablist" aria-label="桌宠渲染模式">
+          <button
+            type="button"
+            class="renderer-mode-btn"
+            :class="{ active: rendererTab === 'pixel' }"
+            :aria-selected="rendererTab === 'pixel'"
+            @click="switchRendererTab('pixel')"
           >
-            {{ live2DModelId }}（未安装）
+            像素桌宠（默认）
+          </button>
+          <button
+            type="button"
+            class="renderer-mode-btn"
+            :class="{ active: rendererTab === 'live2d' }"
+            :aria-selected="rendererTab === 'live2d'"
+            @click="switchRendererTab('live2d')"
+          >
+            Live2D 模型
+          </button>
+        </div>
+      </div>
+
+      <div v-if="rendererTab === 'pixel'" class="field">
+        <label>像素桌宠风格</label>
+        <div class="pixel-style-grid" role="radiogroup" aria-label="像素桌宠风格">
+          <button
+            v-for="option in pixelPetStyleOptions"
+            :key="option.style"
+            type="button"
+            role="radio"
+            class="pixel-style-card"
+            :class="{ active: activePixelStyle === option.style }"
+            :aria-checked="activePixelStyle === option.style"
+            @click="selectPixelStyle(option.style)"
+          >
+            <PixelPetThumbnail :size="44" :style-id="option.style" />
+            <span class="pixel-style-copy">
+              <span class="pixel-style-title">
+                <strong>{{ option.name }}</strong>
+                <span
+                  v-if="isDefaultSentinel && option.style === defaultPixelStyle"
+                  class="pixel-default-badge"
+                >
+                  默认
+                </span>
+              </span>
+              <small>{{ option.trait }}</small>
+            </span>
+          </button>
+        </div>
+        <p v-if="isDefaultSentinel" class="field-hint">
+          当前使用系统默认像素风格（未改动时将保持 default 配置，跟随桌宠工作台默认风格）。
+        </p>
+      </div>
+
+      <div v-else class="field">
+        <label>Live2D 模型</label>
+        <select v-model="live2DSelectModel" :disabled="live2DModelOptions.length === 0">
+          <option v-if="uninstalledExplicitLive2DModelId" :value="uninstalledExplicitLive2DModelId">
+            {{ uninstalledExplicitLive2DModelId }}（未安装）
           </option>
-          <option v-if="live2DModelOptions.length === 0 && !live2DModelId" value="" disabled>
+          <option
+            v-if="live2DModelOptions.length === 0 && !uninstalledExplicitLive2DModelId"
+            value=""
+            disabled
+          >
             未安装模型
           </option>
           <option v-for="option in live2DModelOptions" :key="option.id" :value="option.id">
@@ -74,7 +130,8 @@
           </option>
         </select>
         <p v-if="live2DModelOptions.length === 0" class="field-hint">
-          尚未安装 Live2D 模型。请按 docs/live2d-setup.md 放入 Cubism Core 与 manifest.json。
+          未安装 Live2D 模型；保存时将保留原桌宠配置。如需使用请按 docs/live2d-setup.md 放入 Cubism
+          Core 与 manifest.json。
         </p>
       </div>
 
@@ -182,16 +239,31 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, ref } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { Lock, Monitor } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
 
+import { PIXEL_PET_STYLE_OPTIONS } from '@renderer/assets/pixel-pets/pixelPetManifest'
+import PixelPetThumbnail from '@renderer/components/pet/PixelPetThumbnail.vue'
 import { LIVE2D_PROACTIVE_FREQUENCY_OPTIONS } from '@renderer/services/live2dProactiveFrequency'
-import { LIVE2D_MODEL_OPTIONS, type Live2DModelId } from '@renderer/services/live2dModelRegistry'
+import {
+  DEFAULT_INSTALLED_LIVE2D_MODEL_ID,
+  DEFAULT_LIVE2D_MODEL_ID,
+  LIVE2D_MODEL_OPTIONS,
+  type Live2DModelId
+} from '@renderer/services/live2dModelRegistry'
 import { deleteScreenObservationImagesByCharacter } from '@renderer/services/screenObservationService'
 import type { Live2DProactiveFrequencyMode } from '@renderer/types/characterServiceType'
+import {
+  DEFAULT_PIXEL_PET_STYLE,
+  isPixelPetModelId,
+  modelIdToPixelStyle,
+  pixelStyleToModelId,
+  type PetRendererType,
+  type PixelPetStyle
+} from '@shared/petRendererContract'
 import ScreenObservationWindowPicker from './ScreenObservationWindowPicker.vue'
 
 interface Props {
@@ -213,7 +285,21 @@ interface Props {
 const props = defineProps<Props>()
 const privacyCleanupPending = ref(false)
 const live2DModelOptions = LIVE2D_MODEL_OPTIONS
+const pixelPetStyleOptions = PIXEL_PET_STYLE_OPTIONS
 const live2DProactiveFrequencyOptions = LIVE2D_PROACTIVE_FREQUENCY_OPTIONS
+const defaultPixelStyle = ref<PixelPetStyle>(DEFAULT_PIXEL_PET_STYLE)
+
+function resolveTabForModelId(modelId: Live2DModelId): PetRendererType {
+  return !isPixelPetModelId(modelId) && modelId !== DEFAULT_LIVE2D_MODEL_ID ? 'live2d' : 'pixel'
+}
+
+const rendererTab = ref<PetRendererType>(resolveTabForModelId(props.live2DModelId))
+const lastPixelStyle = ref<PixelPetStyle>(
+  modelIdToPixelStyle(props.live2DModelId) ?? DEFAULT_PIXEL_PET_STYLE
+)
+const lastLive2DModelId = ref<Live2DModelId | null>(
+  resolveTabForModelId(props.live2DModelId) === 'live2d' ? props.live2DModelId : null
+)
 
 const emit = defineEmits<{
   (event: 'update:personalityTraits', value: string): void
@@ -265,9 +351,93 @@ const mergeWindowSecondsModel = computed({
   set: (value: number) => emit('update:mergeWindowSeconds', value)
 })
 
-const live2DModelIdModel = computed({
-  get: () => props.live2DModelId,
-  set: (value: Live2DModelId) => emit('update:live2DModelId', value)
+const isDefaultSentinel = computed(() => props.live2DModelId === DEFAULT_LIVE2D_MODEL_ID)
+
+const activePixelStyle = computed<PixelPetStyle>(
+  () => modelIdToPixelStyle(props.live2DModelId) ?? defaultPixelStyle.value
+)
+
+const uninstalledExplicitLive2DModelId = computed<Live2DModelId | null>(() => {
+  if (isPixelPetModelId(props.live2DModelId) || props.live2DModelId === DEFAULT_LIVE2D_MODEL_ID) {
+    return null
+  }
+  return live2DModelOptions.some((option) => option.id === props.live2DModelId)
+    ? null
+    : props.live2DModelId
+})
+
+const live2DSelectModel = computed({
+  get: () => {
+    if (isPixelPetModelId(props.live2DModelId) || props.live2DModelId === DEFAULT_LIVE2D_MODEL_ID) {
+      return ''
+    }
+    return props.live2DModelId
+  },
+  set: (value: string) => {
+    if (!value) return
+    lastLive2DModelId.value = value as Live2DModelId
+    emit('update:live2DModelId', value as Live2DModelId)
+  }
+})
+
+function selectPixelStyle(style: PixelPetStyle): void {
+  lastPixelStyle.value = style
+  emit('update:live2DModelId', pixelStyleToModelId(style))
+}
+
+function switchRendererTab(nextTab: PetRendererType): void {
+  if (rendererTab.value === nextTab) return
+  rendererTab.value = nextTab
+
+  if (nextTab === 'pixel') {
+    emit('update:live2DModelId', pixelStyleToModelId(lastPixelStyle.value))
+    return
+  }
+
+  if (live2DModelOptions.length > 0) {
+    const candidate =
+      lastLive2DModelId.value ?? DEFAULT_INSTALLED_LIVE2D_MODEL_ID ?? live2DModelOptions[0].id
+    lastLive2DModelId.value = candidate
+    emit('update:live2DModelId', candidate)
+  }
+}
+
+watch(
+  () => props.characterId,
+  () => {
+    const nextTab = resolveTabForModelId(props.live2DModelId)
+    rendererTab.value = nextTab
+    lastPixelStyle.value = modelIdToPixelStyle(props.live2DModelId) ?? defaultPixelStyle.value
+    lastLive2DModelId.value = nextTab === 'live2d' ? props.live2DModelId : null
+  }
+)
+
+watch(
+  () => props.live2DModelId,
+  (nextModelId) => {
+    const parsedPixel = modelIdToPixelStyle(nextModelId)
+    if (parsedPixel) {
+      lastPixelStyle.value = parsedPixel
+      rendererTab.value = 'pixel'
+      return
+    }
+    if (nextModelId !== DEFAULT_LIVE2D_MODEL_ID) {
+      lastLive2DModelId.value = nextModelId
+      rendererTab.value = 'live2d'
+    }
+  }
+)
+
+onMounted(() => {
+  void window.api?.live2dPet
+    ?.getRendererPreferences()
+    .then((preferences) => {
+      defaultPixelStyle.value = preferences.defaultPixelStyle
+      if (isDefaultSentinel.value) {
+        lastPixelStyle.value = preferences.defaultPixelStyle
+      }
+    })
+    .catch(() => undefined)
 })
 
 const live2DProactiveFrequencyModeModel = computed({
@@ -502,6 +672,106 @@ textarea {
   line-height: 1.45;
 }
 
+.renderer-mode-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.renderer-mode-btn {
+  height: 36px;
+  border: 1px solid var(--em-border);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--em-text-soft);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.renderer-mode-btn:hover {
+  border-color: rgba(82, 119, 255, 0.36);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+}
+
+.renderer-mode-btn.active {
+  border-color: var(--em-accent);
+  background: var(--em-accent);
+  color: #ffffff;
+}
+
+.pixel-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pixel-style-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--em-border);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--em-text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.pixel-style-card:hover {
+  border-color: rgba(82, 119, 255, 0.36);
+  background: rgba(82, 119, 255, 0.04);
+}
+
+.pixel-style-card.active {
+  border-color: var(--em-accent);
+  background: var(--em-accent-soft);
+  box-shadow: 0 4px 12px rgba(82, 119, 255, 0.12);
+}
+
+.pixel-style-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pixel-style-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pixel-style-title strong {
+  font-size: 13px;
+  color: var(--em-text);
+}
+
+.pixel-style-copy small {
+  font-size: 11px;
+  color: var(--em-muted);
+  line-height: 1.35;
+}
+
+.pixel-default-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--em-accent-strong);
+  background: rgba(82, 119, 255, 0.14);
+}
+
 .screen-observation-card {
   display: grid;
   gap: 12px;
@@ -718,7 +988,8 @@ textarea {
 
 @media (max-width: 960px) {
   .field-row,
-  .number-grid {
+  .number-grid,
+  .pixel-style-grid {
     grid-template-columns: 1fr;
   }
 

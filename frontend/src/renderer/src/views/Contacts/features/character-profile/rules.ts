@@ -1,8 +1,4 @@
-import {
-  DEFAULT_INSTALLED_LIVE2D_MODEL_ID,
-  DEFAULT_LIVE2D_MODEL_ID,
-  type Live2DModelId
-} from '@renderer/services/live2dModelRegistry'
+import { DEFAULT_LIVE2D_MODEL_ID, type Live2DModelId } from '@renderer/services/live2dModelRegistry'
 import type {
   CharacterResponse,
   CharacterUpdatePayload,
@@ -69,7 +65,7 @@ export function createCharacterProfileEditorForm(): CharacterProfileEditorForm {
     chunk_seconds_per_char: 0.3,
     chunk_min_delay_seconds: 0.2,
     chunk_max_delay_seconds: 4,
-    live2d_model_id: DEFAULT_INSTALLED_LIVE2D_MODEL_ID ?? DEFAULT_LIVE2D_MODEL_ID,
+    live2d_model_id: DEFAULT_LIVE2D_MODEL_ID,
     live2d_proactive_frequency_mode: 'medium',
     live2d_proactive_custom_interval_minutes: 30,
     live2d_proactive_custom_probability: 80,

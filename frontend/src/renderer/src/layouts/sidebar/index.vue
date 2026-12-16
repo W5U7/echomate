@@ -19,7 +19,12 @@
         <User class="icon" />
       </router-link>
 
-      <router-link to="/live2d" class="icon-btn" :class="{ active: isLive2DActive }" title="Live2D">
+      <router-link
+        to="/live2d"
+        class="icon-btn"
+        :class="{ active: isLive2DActive }"
+        title="桌宠工作台"
+      >
         <Monitor class="icon" />
       </router-link>
     </div>

@@ -10,10 +10,18 @@ import {
   Tray,
   type MessageBoxOptions
 } from 'electron'
+import { existsSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import windowsIcon from '../../resources/icon.ico?asset'
+
+import {
+  DEFAULT_LIVE2D_MODEL_ID,
+  isLive2DModelId,
+  type Live2DModelId
+} from '../shared/live2dModelContract'
+import { isPixelPetModelId } from '../shared/petRendererContract'
 
 import { registerChatStreamIpc } from './ipc/registerChatStreamIpc'
 import { registerLive2DIpc } from './ipc/registerLive2DIpc'
@@ -110,6 +118,7 @@ function bootstrapMainProcess(): void {
     createBrowserWindow: (options) => new BrowserWindow(options),
     loadRenderer: (window) => loadRendererWindow(window, 'live2d-pet', rendererOptions),
     buildMenu: (template) => Menu.buildFromTemplate(template),
+    listInstalledLive2DModelIds: () => discoverInstalledLive2DModelIds(__dirname, is.dev),
     showMainWindow: () => mainWindowController.show(),
     onVisibilityChanged: () => trayController.update()
   })
@@ -294,4 +303,34 @@ function collectSelfMediaSourceIds(
     .filter((window) => !window.webContents.isDestroyed())
     .map((window) => window.getMediaSourceId())
     .filter((id) => id.length > 0)
+}
+
+function discoverInstalledLive2DModelIds(dirname: string, isDevelopment: boolean): Live2DModelId[] {
+  const candidates = isDevelopment
+    ? [join(dirname, '../../src/renderer/public/live2d'), join(dirname, '../renderer/live2d')]
+    : [join(dirname, '../renderer/live2d')]
+  const discovered = new Set<Live2DModelId>()
+
+  for (const live2dDir of candidates) {
+    if (!existsSync(live2dDir)) continue
+    try {
+      for (const entry of readdirSync(live2dDir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue
+        const id = entry.name
+        if (
+          !isLive2DModelId(id) ||
+          isPixelPetModelId(id) ||
+          id === DEFAULT_LIVE2D_MODEL_ID ||
+          !existsSync(join(live2dDir, id, 'manifest.json'))
+        ) {
+          continue
+        }
+        discovered.add(id)
+      }
+    } catch {
+      // Ignore unreadable asset directories
+    }
+  }
+
+  return [...discovered].sort()
 }

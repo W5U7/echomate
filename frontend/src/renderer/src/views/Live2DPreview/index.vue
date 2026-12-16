@@ -2,9 +2,9 @@
   <main class="live2d-preview-page">
     <header class="preview-header">
       <div>
-        <span class="section-kicker">Live2D</span>
+        <span class="section-kicker">桌面伙伴</span>
         <h1>桌宠工作台</h1>
-        <p>调整模型、情绪和运行状态。</p>
+        <p>切换像素桌宠或 Live2D 渲染器，实时预览状态与情绪。</p>
       </div>
       <div class="header-actions">
         <button class="desktop-pet-button" type="button" @click="toggleDesktopPet">
@@ -19,40 +19,92 @@
     </header>
 
     <section class="preview-layout">
-      <Live2DStage
-        v-if="currentModel"
+      <PetViewport
         class="preview-stage"
         :activity="previewState.activity"
         :emotion="previewState.emotion"
-        :expression="null"
-        :model-id="previewState.modelId"
-        :motion-request="null"
-        :model-scale="currentModel.previewScale"
-        :model-url="currentModel.modelUrl"
-        :model-y-offset="currentModel.previewYOffset"
-        variant="preview"
+        :model-id="previewModelId"
+        :renderer-preferences="previewRendererPreferences"
         :show-overlay="true"
         :show-status-message="true"
+        :talking-signal="talkingSignal"
+        variant="preview"
       />
-      <section v-else class="preview-stage preview-empty">
-        <p>未安装可渲染的 Live2D 模型。</p>
-        <p>
-          请阅读仓库根目录的 docs/live2d-setup.md，放入 Cubism 4 Core 与带 manifest.json
-          的模型文件夹。
-        </p>
-      </section>
 
       <aside class="control-panel">
         <section class="control-group">
-          <span class="control-label">模型</span>
-          <select v-model="modelIdModel" class="model-select" :disabled="modelOptions.length === 0">
-            <option v-if="modelOptions.length === 0" :value="previewState.modelId">
-              未安装模型
-            </option>
-            <option v-for="option in modelOptions" :key="option.id" :value="option.id">
+          <span class="control-label">渲染器</span>
+          <div class="segmented">
+            <button
+              v-for="option in rendererOptions"
+              :key="option.value"
+              type="button"
+              :class="{ active: previewState.renderer === option.value }"
+              @click="setRenderer(option.value)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+        </section>
+
+        <section v-if="previewState.renderer === 'pixel'" class="control-group">
+          <span class="control-label">宠物风格</span>
+          <div class="style-card-list">
+            <button
+              v-for="option in pixelStyleOptions"
+              :key="option.style"
+              type="button"
+              class="style-card"
+              :class="{ active: previewState.pixelStyle === option.style }"
+              @click="setPixelStyle(option.style)"
+            >
+              <PixelPetThumbnail
+                :activity="previewState.activity"
+                :emotion="previewState.emotion"
+                :size="40"
+                :style-id="option.style"
+              />
+              <span class="style-card-copy">
+                <span class="style-card-title">
+                  <strong>{{ option.name }}</strong>
+                  <span v-if="defaultPixelStyle === option.style" class="default-badge">默认</span>
+                </span>
+                <small>{{ option.trait }}</small>
+              </span>
+            </button>
+          </div>
+          <button
+            class="default-style-button"
+            type="button"
+            :disabled="savingDefaultStyle || defaultPixelStyle === previewState.pixelStyle"
+            @click="setDefaultPixelStyle"
+          >
+            {{
+              defaultPixelStyle === previewState.pixelStyle
+                ? '当前已是默认桌宠风格'
+                : savingDefaultStyle
+                  ? '保存中…'
+                  : '设为默认桌宠风格'
+            }}
+          </button>
+        </section>
+
+        <section v-else class="control-group">
+          <span class="control-label">Live2D 模型</span>
+          <select
+            v-model="live2DModelIdModel"
+            class="model-select"
+            :disabled="live2DModelOptions.length === 0"
+          >
+            <option v-if="live2DModelOptions.length === 0" value="">未安装模型</option>
+            <option v-for="option in live2DModelOptions" :key="option.id" :value="option.id">
               {{ option.label }}
             </option>
           </select>
+          <p v-if="live2DModelOptions.length === 0" class="control-hint">
+            未安装 Live2D 模型；如需使用请按 docs/live2d-setup.md 放入 Cubism Core 与
+            manifest.json。
+          </p>
         </section>
 
         <section class="control-group">
@@ -92,19 +144,30 @@
 <script setup lang="ts">
 import { Monitor } from '@element-plus/icons-vue'
 
-import Live2DStage from './components/Live2DStage.vue'
+import PetViewport from '@renderer/components/pet/PetViewport.vue'
+import PixelPetThumbnail from '@renderer/components/pet/PixelPetThumbnail.vue'
+
 import { useLive2DPreview } from './useLive2DPreview'
 
 const {
   activityOptions,
-  currentModel,
+  defaultPixelStyle,
   emotionOptions,
-  modelIdModel,
-  modelOptions,
+  live2DModelIdModel,
+  live2DModelOptions,
+  pixelStyleOptions,
+  previewModelId,
+  previewRendererPreferences,
   previewState,
+  rendererOptions,
+  savingDefaultStyle,
   setActivity,
+  setDefaultPixelStyle,
   setEmotion,
+  setPixelStyle,
+  setRenderer,
   statusText,
+  talkingSignal,
   toggleDesktopPet
 } = useLive2DPreview()
 </script>
@@ -222,7 +285,7 @@ const {
   flex: 0 0 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr) 320px;
   gap: 12px;
   padding-bottom: 14px;
   box-sizing: border-box;
@@ -233,16 +296,7 @@ const {
   border: 1px solid rgba(197, 208, 234, 0.92);
   border-radius: 8px;
   box-shadow: 0 16px 36px rgba(31, 38, 54, 0.08);
-}
-
-.preview-empty {
-  display: grid;
-  place-content: center;
-  gap: 8px;
-  padding: 32px;
-  text-align: center;
-  color: var(--em-muted);
-  background: rgba(255, 255, 255, 0.9);
+  overflow: hidden;
 }
 
 .control-panel {
@@ -272,6 +326,99 @@ const {
   color: var(--em-muted);
   font-size: 12px;
   font-weight: 800;
+}
+
+.control-hint {
+  margin: 0;
+  color: var(--em-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.style-card-list {
+  display: grid;
+  gap: 8px;
+}
+
+.style-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--em-border);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--em-text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.style-card:hover {
+  border-color: rgba(82, 119, 255, 0.36);
+  background: rgba(82, 119, 255, 0.04);
+}
+
+.style-card.active {
+  border-color: var(--em-accent);
+  background: var(--em-accent-soft);
+  box-shadow: 0 4px 12px rgba(82, 119, 255, 0.12);
+}
+
+.style-card-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.style-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.style-card-title strong {
+  font-size: 13px;
+  color: var(--em-text);
+}
+
+.style-card-copy small {
+  font-size: 11px;
+  color: var(--em-muted);
+}
+
+.default-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--em-accent-strong);
+  background: rgba(82, 119, 255, 0.14);
+}
+
+.default-style-button {
+  height: 34px;
+  border: 1px solid rgba(82, 119, 255, 0.36);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--em-accent-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.default-style-button:hover:not(:disabled) {
+  background: var(--em-accent-soft);
+}
+
+.default-style-button:disabled {
+  border-color: var(--em-border);
+  color: var(--em-muted);
+  cursor: default;
 }
 
 .model-select {

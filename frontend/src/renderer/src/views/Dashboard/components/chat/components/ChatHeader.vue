@@ -34,8 +34,8 @@
         type="button"
         class="header-action-btn"
         :disabled="clearingMessages"
-        :title="`显示 ${activeCharacter.name} 的 Live2D`"
-        aria-label="显示 Live2D"
+        :title="`打开 ${activeCharacter.name} 的桌面伙伴`"
+        aria-label="打开桌面伙伴"
         @click="emit('showLive2D')"
       >
         <el-icon><Monitor /></el-icon>
