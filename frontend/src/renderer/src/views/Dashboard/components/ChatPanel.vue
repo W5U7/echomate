@@ -37,7 +37,7 @@
         :pending="pendingRequests > 0"
         @send="sendMessage"
       />
-      <footer v-else class="history-readonly">Live2D 记录由桌宠事件生成。</footer>
+      <footer v-else class="history-readonly">桌宠记录由桌宠主动互动事件生成。</footer>
     </template>
 
     <div v-else class="chat-empty">
@@ -265,7 +265,7 @@ async function showActiveCharacterLive2D(): Promise<void> {
   try {
     await openLive2DForCharacter(character)
   } catch (error) {
-    const message = getErrorMessage(error, '打开 Live2D 桌宠失败')
+    const message = getErrorMessage(error, '打开桌面伙伴失败')
     errorMessage.value = message
     ElMessage.error(message)
   }

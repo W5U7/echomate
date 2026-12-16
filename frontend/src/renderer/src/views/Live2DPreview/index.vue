@@ -4,7 +4,13 @@
       <div>
         <span class="section-kicker">桌面伙伴</span>
         <h1>桌宠工作台</h1>
-        <p>切换像素桌宠或 Live2D 渲染器，实时预览状态与情绪。</p>
+        <p>
+          {{
+            live2dUiEnabled
+              ? '切换像素桌宠或 Live2D 渲染器，实时预览状态与情绪。'
+              : '切换像素桌宠风格，实时预览状态与情绪。'
+          }}
+        </p>
       </div>
       <div class="header-actions">
         <button class="desktop-pet-button" type="button" @click="toggleDesktopPet">
@@ -32,7 +38,7 @@
       />
 
       <aside class="control-panel">
-        <section class="control-group">
+        <section v-if="live2dUiEnabled" class="control-group">
           <span class="control-label">渲染器</span>
           <div class="segmented">
             <button
@@ -47,7 +53,7 @@
           </div>
         </section>
 
-        <section v-if="previewState.renderer === 'pixel'" class="control-group">
+        <section v-if="!live2dUiEnabled || previewState.renderer === 'pixel'" class="control-group">
           <span class="control-label">宠物风格</span>
           <div class="style-card-list">
             <button
@@ -89,7 +95,7 @@
           </button>
         </section>
 
-        <section v-else class="control-group">
+        <section v-else-if="live2dUiEnabled" class="control-group">
           <span class="control-label">Live2D 模型</span>
           <select
             v-model="live2DModelIdModel"
@@ -155,6 +161,7 @@ const {
   emotionOptions,
   live2DModelIdModel,
   live2DModelOptions,
+  live2dUiEnabled,
   pixelStyleOptions,
   previewModelId,
   previewRendererPreferences,

@@ -36,7 +36,7 @@
     <StateBlock
       v-else
       class="chat-state"
-      :title="isLive2DHistory ? '暂无 Live2D 记录' : '还没有消息'"
+      :title="isLive2DHistory ? '暂无桌宠记录' : '还没有消息'"
       :description="isLive2DHistory ? '桌宠事件生成后会出现在这里。' : '从下方输入框发送第一句话。'"
     />
   </div>

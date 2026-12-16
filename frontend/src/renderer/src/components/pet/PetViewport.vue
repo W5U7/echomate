@@ -1,6 +1,6 @@
 <template>
   <PixelPetStage
-    v-if="resolvedTarget.renderer === 'pixel'"
+    v-if="!shouldRenderLive2D && !(LIVE2D_UI_ENABLED && resolvedTarget.renderer === 'live2d')"
     ref="pixelStageRef"
     class="viewport-stage"
     :activity="props.activity"
@@ -12,7 +12,7 @@
     :variant="props.variant"
   />
   <Live2DStage
-    v-else-if="live2dModel"
+    v-else-if="shouldRenderLive2D && live2dModel"
     class="viewport-stage"
     :activity="props.activity"
     :emotion="props.emotion"
@@ -26,7 +26,10 @@
     :show-status-message="props.showStatusMessage"
     :variant="props.variant"
   />
-  <section v-else-if="props.variant === 'preview'" class="viewport-stage viewport-empty">
+  <section
+    v-else-if="LIVE2D_UI_ENABLED && props.variant === 'preview'"
+    class="viewport-stage viewport-empty"
+  >
     <p>{{ emptyTitle }}</p>
     <p>
       请阅读仓库根目录的 docs/live2d-setup.md，放入 Cubism 4 Core 与带 manifest.json 的模型文件夹。
@@ -48,6 +51,7 @@ import {
 } from '@renderer/services/live2dModelRegistry'
 import Live2DStage from '@renderer/views/Live2DPreview/components/Live2DStage.vue'
 import {
+  LIVE2D_UI_ENABLED,
   resolvePetRenderTarget,
   type PetActivity,
   type PetEmotion,
@@ -102,6 +106,17 @@ const live2dModel = computed(() => {
   return tryResolveLive2DModelConfig(resolvedTarget.value.live2dModelId)
 })
 
+const shouldRenderLive2D = computed(() => {
+  if (resolvedTarget.value.renderer !== 'live2d') return false
+  if (!live2dModel.value) return false
+  return LIVE2D_UI_ENABLED || resolvedTarget.value.resolutionSource === 'live2d-model-id'
+})
+
+const isRenderingPixel = computed(
+  () =>
+    !shouldRenderLive2D.value && !(LIVE2D_UI_ENABLED && resolvedTarget.value.renderer === 'live2d')
+)
+
 const emptyTitle = computed(() => {
   if (resolvedTarget.value.live2dModelId) {
     return `未安装 Live2D 模型：${resolvedTarget.value.live2dModelId}`
@@ -110,7 +125,7 @@ const emptyTitle = computed(() => {
 })
 
 const status = computed<PetRendererStatus>(() => {
-  if (resolvedTarget.value.renderer === 'pixel') {
+  if (isRenderingPixel.value) {
     return (
       pixelStageRef.value?.getStatus() ?? {
         ready: true,
@@ -127,7 +142,7 @@ const status = computed<PetRendererStatus>(() => {
 })
 
 function hitTest(clientX: number, clientY: number): boolean {
-  if (resolvedTarget.value.renderer === 'pixel') {
+  if (isRenderingPixel.value) {
     return pixelStageRef.value?.hitTest(clientX, clientY) ?? false
   }
   return hitTestLive2DEllipse(
@@ -140,7 +155,7 @@ function hitTest(clientX: number, clientY: number): boolean {
 }
 
 function getBubbleAnchor(): PetBubbleAnchor {
-  if (resolvedTarget.value.renderer === 'pixel') {
+  if (isRenderingPixel.value) {
     return (
       pixelStageRef.value?.getBubbleAnchor() ?? {
         centerXRatio: 0.5,

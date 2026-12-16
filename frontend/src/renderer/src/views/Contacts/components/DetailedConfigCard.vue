@@ -55,7 +55,7 @@
     <div class="form-section">
       <h3>桌宠外观与互动</h3>
 
-      <div class="field">
+      <div v-if="live2dUiEnabled" class="field">
         <label>渲染模式</label>
         <div class="renderer-mode-switch" role="tablist" aria-label="桌宠渲染模式">
           <button
@@ -79,7 +79,7 @@
         </div>
       </div>
 
-      <div v-if="rendererTab === 'pixel'" class="field">
+      <div v-if="!live2dUiEnabled || rendererTab === 'pixel'" class="field">
         <label>像素桌宠风格</label>
         <div class="pixel-style-grid" role="radiogroup" aria-label="像素桌宠风格">
           <button
@@ -112,7 +112,7 @@
         </p>
       </div>
 
-      <div v-else class="field">
+      <div v-else-if="live2dUiEnabled" class="field">
         <label>Live2D 模型</label>
         <select v-model="live2DSelectModel" :disabled="live2DModelOptions.length === 0">
           <option v-if="uninstalledExplicitLive2DModelId" :value="uninstalledExplicitLive2DModelId">
@@ -258,6 +258,7 @@ import { deleteScreenObservationImagesByCharacter } from '@renderer/services/scr
 import type { Live2DProactiveFrequencyMode } from '@renderer/types/characterServiceType'
 import {
   DEFAULT_PIXEL_PET_STYLE,
+  LIVE2D_UI_ENABLED,
   isPixelPetModelId,
   modelIdToPixelStyle,
   pixelStyleToModelId,
@@ -287,9 +288,11 @@ const privacyCleanupPending = ref(false)
 const live2DModelOptions = LIVE2D_MODEL_OPTIONS
 const pixelPetStyleOptions = PIXEL_PET_STYLE_OPTIONS
 const live2DProactiveFrequencyOptions = LIVE2D_PROACTIVE_FREQUENCY_OPTIONS
+const live2dUiEnabled = LIVE2D_UI_ENABLED
 const defaultPixelStyle = ref<PixelPetStyle>(DEFAULT_PIXEL_PET_STYLE)
 
 function resolveTabForModelId(modelId: Live2DModelId): PetRendererType {
+  if (!LIVE2D_UI_ENABLED) return 'pixel'
   return !isPixelPetModelId(modelId) && modelId !== DEFAULT_LIVE2D_MODEL_ID ? 'live2d' : 'pixel'
 }
 
@@ -386,6 +389,7 @@ function selectPixelStyle(style: PixelPetStyle): void {
 }
 
 function switchRendererTab(nextTab: PetRendererType): void {
+  if (!LIVE2D_UI_ENABLED && nextTab === 'live2d') return
   if (rendererTab.value === nextTab) return
   rendererTab.value = nextTab
 
@@ -423,7 +427,7 @@ watch(
     }
     if (nextModelId !== DEFAULT_LIVE2D_MODEL_ID) {
       lastLive2DModelId.value = nextModelId
-      rendererTab.value = 'live2d'
+      rendererTab.value = LIVE2D_UI_ENABLED ? 'live2d' : 'pixel'
     }
   }
 )

@@ -95,7 +95,7 @@ const emit = defineEmits<{
 
 const historyChannelOptions: { value: ConversationChannel; label: string }[] = [
   { value: 'chat', label: '伙伴对话' },
-  { value: 'live2d', label: 'Live2D' }
+  { value: 'live2d', label: '桌宠记录' }
 ]
 
 function handleCommand(command: string | number | object): void {

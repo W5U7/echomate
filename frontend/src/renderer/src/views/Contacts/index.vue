@@ -20,7 +20,7 @@
 
         <article v-if="!characters.length" class="empty-card">
           <strong>还没有伙伴</strong>
-          <p>先创建一个桌面伙伴，再配置设定、记忆和 Live2D 模型。</p>
+          <p>先创建一个桌面伙伴，再配置设定、记忆和桌宠外观。</p>
         </article>
 
         <button

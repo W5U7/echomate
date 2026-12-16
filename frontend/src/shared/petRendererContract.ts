@@ -9,6 +9,12 @@ import {
 export const PET_RENDERER_TYPES = ['pixel', 'live2d'] as const
 export type PetRendererType = (typeof PET_RENDERER_TYPES)[number]
 
+/**
+ * Controls whether Live2D renderer UI entries (switches, model selectors, context menu items)
+ * are exposed to users. Underlying Live2D rendering code remains preserved for future reuse.
+ */
+export const LIVE2D_UI_ENABLED = false
+
 export const PET_RENDERER_MODES = ['auto', 'pixel', 'live2d'] as const
 export type PetRendererMode = (typeof PET_RENDERER_MODES)[number]
 

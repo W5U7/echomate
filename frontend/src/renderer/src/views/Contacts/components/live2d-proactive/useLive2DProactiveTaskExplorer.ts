@@ -107,7 +107,7 @@ export function useLive2DProactiveTaskExplorer(
       void loadTaskDetail(nextSelectedTask?.task_id || null)
     } catch (error) {
       if (!isCurrentListRequest(requestEpoch, requestedCharacterId)) return
-      errorMessage.value = getErrorMessage(error, '加载 Live2D 主动任务失败')
+      errorMessage.value = getErrorMessage(error, '加载桌宠主动任务失败')
       options.onListError?.(errorMessage.value)
     } finally {
       if (isCurrentListRequest(requestEpoch, requestedCharacterId)) {
@@ -144,7 +144,7 @@ export function useLive2DProactiveTaskExplorer(
       selectedTask.value = task
     } catch (error) {
       if (!isCurrentDetailRequest(requestEpoch, requestedCharacterId, taskId)) return
-      taskErrorMessage.value = getErrorMessage(error, '加载 Live2D 主动任务失败')
+      taskErrorMessage.value = getErrorMessage(error, '加载桌宠主动任务失败')
     } finally {
       if (isCurrentDetailRequest(requestEpoch, requestedCharacterId, taskId)) {
         loadingTask.value = false

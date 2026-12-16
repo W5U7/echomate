@@ -26,6 +26,7 @@ import {
 import type { Live2DActivity, Live2DEmotion } from '@shared/live2dModelContract'
 import {
   DEFAULT_PIXEL_PET_STYLE,
+  LIVE2D_UI_ENABLED,
   pixelStyleToModelId,
   type PetRendererPreferences,
   type PetRendererType,
@@ -56,6 +57,7 @@ interface Live2DPreview {
   emotionOptions: typeof LIVE2D_EMOTION_OPTIONS
   live2DModelIdModel: WritableComputedRef<string>
   live2DModelOptions: typeof LIVE2D_MODEL_OPTIONS
+  live2dUiEnabled: boolean
   pixelStyleOptions: readonly PixelPetStyleManifest[]
   previewModelId: ComputedRef<Live2DModelId>
   previewRendererPreferences: ComputedRef<Partial<PetRendererPreferences>>
@@ -156,6 +158,10 @@ export function useLive2DPreview(): Live2DPreview {
   })
 
   function setRenderer(nextRenderer: PetRendererType): void {
+    if (!LIVE2D_UI_ENABLED) {
+      previewState.renderer = 'pixel'
+      return
+    }
     previewState.renderer = nextRenderer
   }
 
@@ -249,6 +255,7 @@ export function useLive2DPreview(): Live2DPreview {
     emotionOptions,
     live2DModelIdModel,
     live2DModelOptions,
+    live2dUiEnabled: LIVE2D_UI_ENABLED,
     pixelStyleOptions,
     previewModelId,
     previewRendererPreferences,
