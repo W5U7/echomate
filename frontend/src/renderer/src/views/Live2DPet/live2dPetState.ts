@@ -77,6 +77,10 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       return 'applied'
     }
 
+    if (event.type === 'set-gravity-enabled' || event.type === 'physics-event') {
+      return 'ignored'
+    }
+
     if (mutableState.characterId === null || mutableState.characterId !== event.characterId) {
       return 'ignored'
     }

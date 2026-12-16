@@ -30,6 +30,7 @@ export const IPC_CHANNELS = {
     open: 'live2d-pet:open',
     toggle: 'live2d-pet:toggle',
     getSettings: 'live2d-pet:get-settings',
+    setGravityEnabled: 'live2d-pet:set-gravity-enabled',
     getContext: 'live2d-pet:get-context',
     getRendererPreferences: 'live2d-pet:get-renderer-preferences',
     setRendererPreferences: 'live2d-pet:set-renderer-preferences',
@@ -61,6 +62,7 @@ export const IPC_CHANNEL_GROUPS = {
     IPC_CHANNELS.live2dPet.open,
     IPC_CHANNELS.live2dPet.toggle,
     IPC_CHANNELS.live2dPet.getSettings,
+    IPC_CHANNELS.live2dPet.setGravityEnabled,
     IPC_CHANNELS.live2dPet.getContext,
     IPC_CHANNELS.live2dPet.getRendererPreferences,
     IPC_CHANNELS.live2dPet.setRendererPreferences,
@@ -121,8 +123,11 @@ export type MainWindowState = {
 export type Live2DPetWindowResult = {
   visible: boolean
   alwaysOnTop: boolean
+  gravityEnabled: boolean
   scaleMultiplier: Live2DPetScaleMultiplier
 }
+
+export type Live2DPetPhysicsPhase = 'fall' | 'bounce' | 'wall-bonk' | 'land'
 
 export type Live2DPetDragPoint = {
   screenX: number
@@ -195,6 +200,17 @@ export type Live2DPetCommand =
       type: 'set-renderer-preference'
       preferences: PetRendererPreferences
     }
+  | {
+      type: 'set-gravity-enabled'
+      enabled: boolean
+    }
+  | {
+      type: 'physics-event'
+      phase: Live2DPetPhysicsPhase
+      impactSpeed: number
+      vx: number
+      vy: number
+    }
 
 export type IpcInvokeContract = {
   [IPC_CHANNELS.mainWindow.completeStartup]: { args: []; result: void }
@@ -216,6 +232,10 @@ export type IpcInvokeContract = {
   }
   [IPC_CHANNELS.live2dPet.toggle]: { args: []; result: Live2DPetWindowResult }
   [IPC_CHANNELS.live2dPet.getSettings]: { args: []; result: Live2DPetWindowResult }
+  [IPC_CHANNELS.live2dPet.setGravityEnabled]: {
+    args: [enabled: boolean]
+    result: Live2DPetWindowResult
+  }
   [IPC_CHANNELS.live2dPet.getContext]: { args: []; result: Live2DPetCharacterContext }
   [IPC_CHANNELS.live2dPet.getRendererPreferences]: { args: []; result: PetRendererPreferences }
   [IPC_CHANNELS.live2dPet.setRendererPreferences]: {
@@ -283,6 +303,7 @@ export type EchoMatePreloadApi = {
     toggle: () => Promise<Live2DPetWindowResult>
     setIgnoreMouseEvents: (ignored: boolean) => void
     getSettings: () => Promise<Live2DPetWindowResult>
+    setGravityEnabled: (enabled: boolean) => Promise<Live2DPetWindowResult>
     getContext: () => Promise<Live2DPetCharacterContext>
     getRendererPreferences: () => Promise<PetRendererPreferences>
     setRendererPreferences: (patch: PetRendererPreferencesPatch) => Promise<PetRendererPreferences>
@@ -327,11 +348,29 @@ export function isLive2DPetCharacterContext(value: unknown): value is Live2DPetC
   )
 }
 
+export function isLive2DPetPhysicsPhase(value: unknown): value is Live2DPetPhysicsPhase {
+  return value === 'fall' || value === 'bounce' || value === 'wall-bonk' || value === 'land'
+}
+
 export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
   if (!isRecord(value)) return false
   if (value.type === 'select-character') return isLive2DPetCharacterContext(value)
   if (value.type === 'set-renderer-preference') {
     return isPetRendererPreferences(value.preferences)
+  }
+  if (value.type === 'set-gravity-enabled') {
+    return typeof value.enabled === 'boolean'
+  }
+  if (value.type === 'physics-event') {
+    return (
+      isLive2DPetPhysicsPhase(value.phase) &&
+      typeof value.impactSpeed === 'number' &&
+      Number.isFinite(value.impactSpeed) &&
+      typeof value.vx === 'number' &&
+      Number.isFinite(value.vx) &&
+      typeof value.vy === 'number' &&
+      Number.isFinite(value.vy)
+    )
   }
   return (
     value.type === 'character-config-changed' &&

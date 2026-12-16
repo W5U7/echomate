@@ -583,7 +583,12 @@ function applyIdleOverlayToPlan(
   basePlan: PixelPetFramePlan,
   overlay: IdleBehaviorOverlay
 ): PixelPetFramePlan {
-  if (basePlan.activity !== 'idle' && overlay.state !== 'drag_dangle') {
+  const isPhysicalOverlay =
+    overlay.state === 'drag_dangle' ||
+    overlay.state === 'physics_fall' ||
+    overlay.state === 'physics_bounce' ||
+    overlay.state === 'physics_land'
+  if (basePlan.activity !== 'idle' && !isPhysicalOverlay) {
     return basePlan
   }
   const hasDynamicIdle =
@@ -599,6 +604,12 @@ function applyIdleOverlayToPlan(
     return basePlan
   }
 
+  const nextBodyOffsetY =
+    overlay.state === 'base' && basePlan.emotion === 'calm'
+      ? overlay.extraOffsetY
+      : basePlan.bodyOffsetY + overlay.extraOffsetY
+  const heightShrink = nextBodyOffsetY < 0 ? Math.max(0.45, 1 + nextBodyOffsetY * 0.025) : 1
+
   return {
     ...basePlan,
     bodyFrame: overlay.bodyFrameOverride ?? basePlan.bodyFrame,
@@ -607,10 +618,8 @@ function applyIdleOverlayToPlan(
     mouthStyle: overlay.mouthStyleOverride ?? basePlan.mouthStyle,
     showCheeks: overlay.showCheeksOverride ?? basePlan.showCheeks,
     bodyOffsetX: basePlan.bodyOffsetX + overlay.extraOffsetX,
-    bodyOffsetY:
-      overlay.state === 'base' && basePlan.emotion === 'calm'
-        ? overlay.extraOffsetY
-        : basePlan.bodyOffsetY + overlay.extraOffsetY,
+    bodyOffsetY: nextBodyOffsetY,
+    shadowScaleX: basePlan.shadowScaleX * heightShrink,
     primaryVfx: overlay.suppressAmbientVfx ? null : basePlan.primaryVfx
   }
 }

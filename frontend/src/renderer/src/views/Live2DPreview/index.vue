@@ -145,6 +145,26 @@
         </section>
 
         <section v-if="!live2dUiEnabled || previewState.renderer === 'pixel'" class="control-group">
+          <span class="control-label">物理重力</span>
+          <button
+            class="gravity-toggle-card"
+            :class="{ active: gravityEnabled }"
+            type="button"
+            :disabled="savingGravityEnabled"
+            :aria-pressed="gravityEnabled"
+            @click="toggleGravityEnabled"
+          >
+            <span class="gravity-toggle-copy">
+              <strong>重力模式（可选）</strong>
+              <small>拖拽抛掷后受重力落体，触底及撞墙弹性反弹</small>
+            </span>
+            <span class="gravity-switch" :class="{ active: gravityEnabled }" aria-hidden="true">
+              <span class="gravity-switch-thumb"></span>
+            </span>
+          </button>
+        </section>
+
+        <section v-if="!live2dUiEnabled || previewState.renderer === 'pixel'" class="control-group">
           <span class="control-label">趣味互动试玩</span>
           <div class="segmented">
             <button
@@ -178,6 +198,8 @@ const previewActions: ReadonlyArray<{ value: PetPreviewAction; label: string }> 
   { value: 'poke', label: '轻戳一下' },
   { value: 'poke_angry', label: '连戳彩蛋' },
   { value: 'species_special', label: '专属彩蛋' },
+  { value: 'gravity_drop', label: '重力抛落' },
+  { value: 'mini_stretch', label: '伸个懒腰' },
   { value: 'yawn', label: '打哈欠' },
   { value: 'napping', label: '小憩打盹' }
 ]
@@ -186,6 +208,7 @@ const {
   activityOptions,
   defaultPixelStyle,
   emotionOptions,
+  gravityEnabled,
   live2DModelIdModel,
   live2DModelOptions,
   live2dUiEnabled,
@@ -195,6 +218,7 @@ const {
   previewState,
   rendererOptions,
   savingDefaultStyle,
+  savingGravityEnabled,
   setActivity,
   setDefaultPixelStyle,
   setEmotion,
@@ -202,7 +226,8 @@ const {
   setRenderer,
   statusText,
   talkingSignal,
-  toggleDesktopPet
+  toggleDesktopPet,
+  toggleGravityEnabled
 } = useLive2DPreview()
 
 function triggerPreviewAction(action: PetPreviewAction): void {
@@ -520,6 +545,89 @@ function triggerPreviewAction(action: PetPreviewAction): void {
   border-color: var(--em-accent);
   background: var(--em-accent);
   color: #ffffff;
+}
+
+.gravity-toggle-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--em-border);
+  border-radius: 10px;
+  background: #ffffff;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.gravity-toggle-card:hover:not(:disabled) {
+  border-color: rgba(82, 119, 255, 0.42);
+  background: var(--em-accent-soft);
+}
+
+.gravity-toggle-card.active {
+  border-color: var(--em-accent);
+  background: rgba(82, 119, 255, 0.1);
+  box-shadow: 0 4px 12px rgba(82, 119, 255, 0.12);
+}
+
+.gravity-toggle-card:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.gravity-toggle-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gravity-toggle-copy strong {
+  font-size: 13px;
+  color: var(--em-text);
+}
+
+.gravity-toggle-copy small {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--em-muted);
+}
+
+.gravity-switch {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(133, 146, 179, 0.36);
+  padding: 2px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  transition: background-color 0.16s ease;
+}
+
+.gravity-switch.active {
+  background: var(--em-accent);
+}
+
+.gravity-switch-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(31, 38, 54, 0.22);
+  transform: translateX(0);
+  transition: transform 0.16s ease;
+}
+
+.gravity-switch.active .gravity-switch-thumb {
+  transform: translateX(16px);
 }
 
 @media (max-width: 920px) {

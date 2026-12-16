@@ -24,6 +24,7 @@ export interface Live2DIpcPort {
   open(context: Live2DPetCharacterContext): MaybePromise<Live2DPetWindowResult>
   toggle(): MaybePromise<Live2DPetWindowResult>
   getSettings(): MaybePromise<Live2DPetWindowResult>
+  setGravityEnabled(enabled: boolean): MaybePromise<Live2DPetWindowResult>
   getContext(): MaybePromise<Live2DPetCharacterContext>
   getRendererPreferences(): MaybePromise<PetRendererPreferences>
   setRendererPreferences(patch: PetRendererPreferencesPatch): MaybePromise<PetRendererPreferences>
@@ -51,6 +52,18 @@ export function registerLive2DIpc(
 
   registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getSettings, () =>
     port.getSettings()
+  )
+
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.live2dPet.setGravityEnabled,
+    (_event, enabled) => {
+      if (typeof enabled !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_GRAVITY_ENABLED')
+      }
+      return port.setGravityEnabled(enabled)
+    }
   )
 
   registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getContext, () =>

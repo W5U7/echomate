@@ -28,6 +28,7 @@ interface UseLive2DPetPointerOptions {
   getModelYOffset?: () => number
   hitTestPet?: (clientX: number, clientY: number) => boolean
   getInteractiveBounds?: () => PetInteractiveBounds | null
+  isGravityEnabled?: () => boolean
   onInteraction?: (event: PetInteractionEvent) => void
 }
 
@@ -240,7 +241,7 @@ export function useLive2DPetPointer(
     if (isDragging.value) {
       isDragging.value = false
       window.api.live2dPet.endDrag()
-      if (!press.startedOnBubble) {
+      if (!press.startedOnBubble && !options.isGravityEnabled?.()) {
         options.onInteraction?.({ type: 'drag-end' })
       }
     } else if (!press.startedOnBubble && event.type === 'pointerup') {

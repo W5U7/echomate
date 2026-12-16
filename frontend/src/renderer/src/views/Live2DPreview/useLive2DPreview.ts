@@ -1,5 +1,6 @@
 import {
   computed,
+  onBeforeUnmount,
   onMounted,
   reactive,
   ref,
@@ -55,6 +56,7 @@ interface Live2DPreview {
   currentLive2DModel: ComputedRef<Live2DModelConfig | null>
   defaultPixelStyle: Ref<PixelPetStyle>
   emotionOptions: typeof LIVE2D_EMOTION_OPTIONS
+  gravityEnabled: Ref<boolean>
   live2DModelIdModel: WritableComputedRef<string>
   live2DModelOptions: typeof LIVE2D_MODEL_OPTIONS
   live2dUiEnabled: boolean
@@ -64,6 +66,7 @@ interface Live2DPreview {
   previewState: Live2DPreviewState
   rendererOptions: typeof PET_RENDERER_OPTIONS
   savingDefaultStyle: Ref<boolean>
+  savingGravityEnabled: Ref<boolean>
   setActivity: (activity: Live2DActivity) => void
   setDefaultPixelStyle: () => Promise<void>
   setEmotion: (emotion: Live2DEmotion) => void
@@ -72,11 +75,14 @@ interface Live2DPreview {
   statusText: ComputedRef<string>
   talkingSignal: ComputedRef<{ sequence: number; energy: number }>
   toggleDesktopPet: () => Promise<void>
+  toggleGravityEnabled: () => Promise<void>
 }
 
 export function useLive2DPreview(): Live2DPreview {
   const defaultPixelStyle = ref<PixelPetStyle>(DEFAULT_PIXEL_PET_STYLE)
   const savingDefaultStyle = ref(false)
+  const gravityEnabled = ref(false)
+  const savingGravityEnabled = ref(false)
   const previewState = reactive<Live2DPreviewState>({
     renderer: 'pixel',
     pixelStyle: DEFAULT_PIXEL_PET_STYLE,
@@ -235,7 +241,38 @@ export function useLive2DPreview(): Live2DPreview {
     }
   }
 
+  async function toggleGravityEnabled(): Promise<void> {
+    if (savingGravityEnabled.value) return
+    savingGravityEnabled.value = true
+    const nextEnabled = !gravityEnabled.value
+    try {
+      const updated = await window.api.live2dPet.setGravityEnabled(nextEnabled)
+      gravityEnabled.value = updated.gravityEnabled
+      ElMessage.success(
+        updated.gravityEnabled
+          ? '已开启重力模式：拖拽抛掷桌面桌宠将自由下落并弹性反弹'
+          : '已关闭重力模式：桌宠可自由悬浮在任意位置'
+      )
+    } catch (error) {
+      console.error('[PetWorkbench] failed to toggle gravity mode', error)
+      ElMessage.error('切换重力模式失败，请稍后重试')
+    } finally {
+      savingGravityEnabled.value = false
+    }
+  }
+
+  function syncGravitySetting(): void {
+    void window.api.live2dPet
+      .getSettings()
+      .then((settings) => {
+        gravityEnabled.value = Boolean(settings.gravityEnabled)
+      })
+      .catch(() => undefined)
+  }
+
   onMounted(() => {
+    syncGravitySetting()
+    window.addEventListener('focus', syncGravitySetting)
     void window.api.live2dPet
       .getRendererPreferences()
       .then((preferences) => {
@@ -248,11 +285,16 @@ export function useLive2DPreview(): Live2DPreview {
       .catch(() => undefined)
   })
 
+  onBeforeUnmount(() => {
+    window.removeEventListener('focus', syncGravitySetting)
+  })
+
   return {
     activityOptions,
     currentLive2DModel,
     defaultPixelStyle,
     emotionOptions,
+    gravityEnabled,
     live2DModelIdModel,
     live2DModelOptions,
     live2dUiEnabled: LIVE2D_UI_ENABLED,
@@ -262,6 +304,7 @@ export function useLive2DPreview(): Live2DPreview {
     previewState,
     rendererOptions,
     savingDefaultStyle,
+    savingGravityEnabled,
     setActivity,
     setDefaultPixelStyle,
     setEmotion,
@@ -269,6 +312,7 @@ export function useLive2DPreview(): Live2DPreview {
     setRenderer,
     statusText,
     talkingSignal,
-    toggleDesktopPet
+    toggleDesktopPet,
+    toggleGravityEnabled
   }
 }

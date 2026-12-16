@@ -25,6 +25,10 @@ export type IdleBehaviorState =
   | 'poke_angry'
   | 'drag_dangle'
   | 'drop_bounce'
+  | 'physics_fall'
+  | 'physics_bounce'
+  | 'physics_land'
+  | 'gravity_preview'
 
 export interface IdleBehaviorOverlay {
   state: IdleBehaviorState
@@ -92,7 +96,9 @@ const TIMED_STATE_DURATIONS_MS: Readonly<
     | 'headpat'
     | 'poke'
     | 'poke_angry'
-    | 'drop_bounce',
+    | 'drop_bounce'
+    | 'physics_bounce'
+    | 'physics_land',
     number
   >
 > = {
@@ -105,8 +111,12 @@ const TIMED_STATE_DURATIONS_MS: Readonly<
   headpat: 1350,
   poke: 560,
   poke_angry: 1450,
-  drop_bounce: 260
+  drop_bounce: 260,
+  physics_bounce: 190,
+  physics_land: 420
 }
+
+const MAX_PHYSICS_FALL_MS = 9000
 
 export class IdleBehaviorDirector {
   private readonly rng: () => number
@@ -130,12 +140,20 @@ export class IdleBehaviorDirector {
   private napExtraCooldownMs = 0
   private headpatHeartCooldownMs = 0
 
-  // Cursor Look-At & Drag physics state
+  // Cursor Look-At & Drag / Gravity physics state
   private cursorLookX = 0
   private cursorLookY = 0
   private hasCursorLook = false
   private dragVelocityX = 0
   private dragSwayX = 0
+  private physicsVx = 0
+  private physicsVy = 0
+  private physicsImpactSpeed = 0
+  private physicsImpactKind: 'floor' | 'wall' = 'floor'
+  private previewDropY = 0
+  private previewDropVy = 0
+  private previewBounceFlashMs = 0
+  private previewDropSettledMs = -1
 
   private readonly particles: PixelParticle[] = []
 
@@ -206,6 +224,37 @@ export class IdleBehaviorDirector {
       return
     }
 
+    if (event.type === 'physics-event') {
+      this.inactivityMs = 0
+      this.dragVelocityX = 0
+      this.dragSwayX = 0
+      this.physicsVx = event.vx
+      this.physicsVy = event.vy
+      this.physicsImpactSpeed = event.impactSpeed
+
+      if (event.phase === 'fall') {
+        this.enterState('physics_fall')
+        return
+      }
+      if (event.phase === 'bounce') {
+        this.physicsImpactKind = 'floor'
+        this.enterState('physics_bounce')
+        this.spawnImpactParticles(style, 'floor', event.vx)
+        return
+      }
+      if (event.phase === 'wall-bonk') {
+        this.physicsImpactKind = 'wall'
+        this.enterState('physics_bounce')
+        this.spawnImpactParticles(style, 'wall', event.vx)
+        return
+      }
+      this.enterState('physics_land')
+      if (event.impactSpeed >= 60) {
+        this.spawnImpactParticles(style, 'floor', 0)
+      }
+      return
+    }
+
     if (event.type === 'headpat') {
       this.inactivityMs = 0
       if (this.state === 'drag_dangle') return
@@ -256,6 +305,13 @@ export class IdleBehaviorDirector {
         const chosen = this.nextSpeciesToggle
         this.nextSpeciesToggle = chosen === 'species_a' ? 'species_b' : 'species_a'
         this.triggerBehavior(chosen)
+      } else if (event.action === 'gravity_drop') {
+        this.inactivityMs = 0
+        this.previewDropY = -18
+        this.previewDropVy = -14
+        this.previewBounceFlashMs = 0
+        this.previewDropSettledMs = -1
+        this.enterState('gravity_preview')
       }
     }
   }
@@ -295,6 +351,14 @@ export class IdleBehaviorDirector {
     this.hasCursorLook = false
     this.dragVelocityX = 0
     this.dragSwayX = 0
+    this.physicsVx = 0
+    this.physicsVy = 0
+    this.physicsImpactSpeed = 0
+    this.physicsImpactKind = 'floor'
+    this.previewDropY = 0
+    this.previewDropVy = 0
+    this.previewBounceFlashMs = 0
+    this.previewDropSettledMs = -1
     this.particles.length = 0
   }
 
@@ -307,19 +371,32 @@ export class IdleBehaviorDirector {
     }
 
     // Strict precedence: error / talking / thinking interrupt idle behaviors immediately
-    // (except active drag_dangle so dragging while a message finishes still feels physical).
+    // (except active drag_dangle and desktop gravity physics so physical motion stays smooth).
     if (input.activity !== 'idle') {
       const wasSleeping = this.state === 'napping' || this.state === 'dozing'
       this.inactivityMs = 0
       if (wasSleeping) {
         this.spawnParticle({ kind: 'sparkle', x: 46, y: 10 })
       }
-      if (this.state !== 'base' && this.state !== 'drag_dangle') {
+      const isPhysical =
+        this.state === 'drag_dangle' ||
+        this.state === 'physics_fall' ||
+        this.state === 'physics_bounce' ||
+        this.state === 'physics_land'
+      if (this.state !== 'base' && !isPhysical) {
         this.enterState('base')
       }
       if (this.state === 'drag_dangle') {
         this.stateElapsedMs += dt
         return this.buildDragDangleOverlay(dt)
+      }
+      if (
+        this.state === 'physics_fall' ||
+        this.state === 'physics_bounce' ||
+        this.state === 'physics_land'
+      ) {
+        this.stateElapsedMs += dt
+        return this.stepActivePhysicsOverlay(input.style)
       }
       return NEUTRAL_OVERLAY
     }
@@ -331,6 +408,18 @@ export class IdleBehaviorDirector {
     // Interactive high-priority states run regardless of base emotion
     if (this.state === 'drag_dangle') {
       return this.buildDragDangleOverlay(dt)
+    }
+
+    if (
+      this.state === 'physics_fall' ||
+      this.state === 'physics_bounce' ||
+      this.state === 'physics_land'
+    ) {
+      return this.stepActivePhysicsOverlay(input.style)
+    }
+
+    if (this.state === 'gravity_preview') {
+      return this.stepGravityPreviewOverlay(input.style, dt)
     }
 
     if (this.state === 'drop_bounce') {
@@ -737,6 +826,209 @@ export class IdleBehaviorDirector {
       bodyFrameOverride: 'normal_0',
       scaleX: 1 - rebound * 0.06,
       scaleY: 1 + rebound * 0.07,
+      suppressAmbientVfx: true
+    }
+  }
+
+  private spawnImpactParticles(
+    style: PixelPetStyle,
+    kind: 'floor' | 'wall',
+    vxAfterImpact: number
+  ): void {
+    if (kind === 'wall') {
+      const sideX = vxAfterImpact >= 0 ? 10 : 50
+      this.spawnParticle({
+        kind: style === 'slime' ? 'bubble' : 'sparkle',
+        x: sideX,
+        y: style === 'slime' ? 36 : 24
+      })
+      return
+    }
+
+    if (style === 'slime') {
+      this.spawnParticle({ kind: 'bubble', x: 14, y: 44 })
+      this.spawnParticle({ kind: 'bubble', x: 46, y: 42 })
+    } else {
+      this.spawnParticle({ kind: 'sparkle', x: 14, y: 50 })
+      this.spawnParticle({ kind: 'sparkle', x: 46, y: 50 })
+    }
+  }
+
+  private stepActivePhysicsOverlay(style: PixelPetStyle): IdleBehaviorOverlay {
+    if (this.state === 'physics_bounce') {
+      if (this.stateElapsedMs >= TIMED_STATE_DURATIONS_MS.physics_bounce) {
+        this.enterState('physics_fall')
+      } else {
+        return this.buildPhysicsBounceOverlay(style)
+      }
+    }
+
+    if (this.state === 'physics_land') {
+      if (this.stateElapsedMs >= TIMED_STATE_DURATIONS_MS.physics_land) {
+        this.enterState('base')
+        return NEUTRAL_OVERLAY
+      }
+      return this.buildPhysicsLandOverlay(style)
+    }
+
+    if (this.stateElapsedMs >= MAX_PHYSICS_FALL_MS) {
+      this.enterState('base')
+      return NEUTRAL_OVERLAY
+    }
+    return this.buildPhysicsFallOverlay(style)
+  }
+
+  private buildPhysicsFallOverlay(style: PixelPetStyle): IdleBehaviorOverlay {
+    const speedRatio = Math.min(1, Math.abs(this.physicsVy) / 1100)
+    const stretch = 0.05 + speedRatio * (style === 'slime' ? 0.11 : 0.07)
+    const lookX = Math.abs(this.physicsVx) < 90 ? 0 : this.physicsVx > 0 ? 1 : -1
+    const lookY = this.physicsVy < -140 ? -1 : 1
+    const leanX = Math.max(-2, Math.min(2, Math.round(this.physicsVx / 480)))
+
+    return {
+      ...NEUTRAL_OVERLAY,
+      state: 'physics_fall',
+      bodyFrameOverride: 'happy_0',
+      eyeStyleOverride: 'error-wide',
+      mouthStyleOverride: 'small-o',
+      pupilOffsetX: lookX,
+      pupilOffsetY: lookY,
+      extraOffsetX: leanX,
+      scaleX: 1 - stretch * 0.72,
+      scaleY: 1 + stretch,
+      suppressAmbientVfx: true
+    }
+  }
+
+  private buildPhysicsBounceOverlay(style: PixelPetStyle): IdleBehaviorOverlay {
+    const p = Math.min(1, this.stateElapsedMs / TIMED_STATE_DURATIONS_MS.physics_bounce)
+    const pulse = Math.sin(p * Math.PI)
+    const strength = Math.min(1, Math.max(0.35, this.physicsImpactSpeed / 920))
+
+    if (this.physicsImpactKind === 'wall') {
+      const amp = strength * (style === 'slime' ? 0.2 : 0.14)
+      return {
+        ...NEUTRAL_OVERLAY,
+        state: 'physics_bounce',
+        bodyFrameOverride: 'normal_1',
+        eyeStyleOverride: 'error-wide',
+        mouthStyleOverride: 'small-o',
+        extraOffsetX: this.physicsVx >= 0 ? -2 : 2,
+        scaleX: 1 - pulse * amp,
+        scaleY: 1 + pulse * (amp * 0.85),
+        suppressAmbientVfx: true
+      }
+    }
+
+    const amp = strength * (style === 'slime' ? 0.24 : 0.17)
+    return {
+      ...NEUTRAL_OVERLAY,
+      state: 'physics_bounce',
+      bodyFrameOverride: style === 'slime' ? 'happy_1' : 'normal_1',
+      eyeStyleOverride: strength > 0.68 ? 'blink' : 'happy',
+      mouthStyleOverride: style === 'slime' ? 'smile-d' : 'small-o',
+      scaleX: 1 + pulse * amp,
+      scaleY: 1 - pulse * amp,
+      suppressAmbientVfx: true
+    }
+  }
+
+  private buildPhysicsLandOverlay(style: PixelPetStyle): IdleBehaviorOverlay {
+    const p = Math.min(1, this.stateElapsedMs / TIMED_STATE_DURATIONS_MS.physics_land)
+    const damping = Math.exp(-p * 3.8)
+    const freq = style === 'slime' ? Math.PI * 3.2 : Math.PI * 2
+    const wave = Math.sin(p * freq) * damping
+    const amp = style === 'slime' ? 0.17 : 0.11
+
+    return {
+      ...NEUTRAL_OVERLAY,
+      state: 'physics_land',
+      bodyFrameOverride: p < 0.35 ? 'normal_1' : 'normal_0',
+      eyeStyleOverride: p < 0.32 ? 'blink' : p < 0.72 ? 'happy' : 'normal',
+      mouthStyleOverride: style === 'slime' ? 'smile-d' : 'cat-w',
+      showCheeksOverride: p < 0.72 ? true : null,
+      scaleX: 1 + wave * amp,
+      scaleY: 1 - wave * amp,
+      suppressAmbientVfx: true
+    }
+  }
+
+  private stepGravityPreviewOverlay(style: PixelPetStyle, dtMs: number): IdleBehaviorOverlay {
+    const dt = Math.min(0.035, Math.max(0.001, dtMs / 1000))
+    const gravity = style === 'slime' ? 195 : 220
+    const restitution = style === 'slime' ? 0.72 : style === 'dog' ? 0.54 : 0.48
+
+    if (this.previewBounceFlashMs > 0) {
+      this.previewBounceFlashMs = Math.max(0, this.previewBounceFlashMs - dtMs)
+    }
+
+    if (this.previewDropSettledMs >= 0) {
+      this.previewDropSettledMs += dtMs
+      if (this.previewDropSettledMs >= TIMED_STATE_DURATIONS_MS.physics_land) {
+        this.enterState('base')
+        return NEUTRAL_OVERLAY
+      }
+      const p = Math.min(1, this.previewDropSettledMs / TIMED_STATE_DURATIONS_MS.physics_land)
+      const wave =
+        Math.sin(p * (style === 'slime' ? Math.PI * 3.2 : Math.PI * 2)) * Math.exp(-p * 3.8)
+      const amp = style === 'slime' ? 0.16 : 0.1
+      return {
+        ...NEUTRAL_OVERLAY,
+        state: 'gravity_preview',
+        bodyFrameOverride: p < 0.3 ? 'normal_1' : 'normal_0',
+        eyeStyleOverride: p < 0.3 ? 'blink' : 'happy',
+        mouthStyleOverride: style === 'slime' ? 'smile-d' : 'cat-w',
+        showCheeksOverride: true,
+        scaleX: 1 + wave * amp,
+        scaleY: 1 - wave * amp,
+        suppressAmbientVfx: true
+      }
+    }
+
+    this.previewDropVy += gravity * dt
+    this.previewDropY += this.previewDropVy * dt
+
+    if (this.previewDropY >= 0) {
+      const impact = Math.abs(this.previewDropVy)
+      this.previewDropY = 0
+      if (impact > 24) {
+        this.previewDropVy = -impact * restitution
+        this.previewBounceFlashMs = 150
+        this.spawnImpactParticles(style, 'floor', 0)
+      } else {
+        this.previewDropVy = 0
+        this.previewDropSettledMs = 0
+        this.spawnImpactParticles(style, 'floor', 0)
+      }
+    }
+
+    if (this.previewBounceFlashMs > 0) {
+      const pulse = Math.sin((1 - this.previewBounceFlashMs / 150) * Math.PI)
+      const amp = style === 'slime' ? 0.22 : 0.15
+      return {
+        ...NEUTRAL_OVERLAY,
+        state: 'gravity_preview',
+        bodyFrameOverride: style === 'slime' ? 'happy_1' : 'normal_1',
+        eyeStyleOverride: 'happy',
+        mouthStyleOverride: style === 'slime' ? 'smile-d' : 'small-o',
+        extraOffsetY: Math.round(this.previewDropY),
+        scaleX: 1 + pulse * amp,
+        scaleY: 1 - pulse * amp,
+        suppressAmbientVfx: true
+      }
+    }
+
+    const stretch = Math.min(0.12, 0.04 + (Math.abs(this.previewDropVy) / 110) * 0.08)
+    return {
+      ...NEUTRAL_OVERLAY,
+      state: 'gravity_preview',
+      bodyFrameOverride: 'happy_0',
+      eyeStyleOverride: 'error-wide',
+      mouthStyleOverride: 'small-o',
+      pupilOffsetY: this.previewDropVy < -10 ? -1 : 1,
+      extraOffsetY: Math.round(this.previewDropY),
+      scaleX: 1 - stretch * 0.7,
+      scaleY: 1 + stretch,
       suppressAmbientVfx: true
     }
   }

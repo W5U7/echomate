@@ -45,6 +45,7 @@ const petState = live2DPetState
 const characterComponentRef = ref<Live2DPetCharacterExposed | null>(null)
 const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
 const scaleMultiplier = ref(1)
+const gravityEnabled = ref(false)
 const bubbleMaxBottomPx = ref<number | null>(null)
 
 const bubble = useLive2DPetBubble()
@@ -56,6 +57,7 @@ const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
   hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false,
   getInteractiveBounds: () => characterComponentRef.value?.getInteractiveBounds() ?? null,
+  isGravityEnabled: () => gravityEnabled.value,
   onInteraction: (event) => characterComponentRef.value?.handleInteraction(event)
 })
 const { isDragging, openContextMenu, handlePointerDown } = pointer
@@ -77,6 +79,22 @@ function handleCommand(command: Live2DPetCommand): void {
 
   if (command.type === 'set-renderer-preference') {
     dispatchLive2DPetEvent(command)
+    return
+  }
+
+  if (command.type === 'set-gravity-enabled') {
+    gravityEnabled.value = command.enabled
+    return
+  }
+
+  if (command.type === 'physics-event') {
+    characterComponentRef.value?.handleInteraction({
+      type: 'physics-event',
+      phase: command.phase,
+      impactSpeed: command.impactSpeed,
+      vx: command.vx,
+      vy: command.vy
+    })
     return
   }
 
@@ -112,6 +130,7 @@ async function initializePetRuntime(): Promise<void> {
     ])
     if (!mounted) return
     scaleMultiplier.value = settings.scaleMultiplier
+    gravityEnabled.value = settings.gravityEnabled
     dispatchLive2DPetEvent({ type: 'set-renderer-preference', preferences })
     if (!receivedSelectionCommand) applySelection(context)
     syncBubbleAnchor()
@@ -166,7 +185,10 @@ function handleWindowResize(): void {
   void window.api.live2dPet
     .getSettings()
     .then((settings) => {
-      if (mounted) scaleMultiplier.value = settings.scaleMultiplier
+      if (mounted) {
+        scaleMultiplier.value = settings.scaleMultiplier
+        gravityEnabled.value = settings.gravityEnabled
+      }
     })
     .catch(() => undefined)
 }

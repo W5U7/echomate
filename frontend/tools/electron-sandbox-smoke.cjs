@@ -18,6 +18,7 @@ const CHANNELS = {
   completeStartup: 'main-window:complete-startup',
   getMainWindowState: 'main-window:get-state',
   getPetSettings: 'live2d-pet:get-settings',
+  setPetGravityEnabled: 'live2d-pet:set-gravity-enabled',
   getPetContext: 'live2d-pet:get-context',
   getPetRendererPreferences: 'live2d-pet:get-renderer-preferences',
   setPetRendererPreferences: 'live2d-pet:set-renderer-preferences',
@@ -57,6 +58,7 @@ const skipped = []
 let dragState = null
 let live2dContext = { ...LIVE2D_CONTEXT }
 let rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
+let gravityEnabled = false
 
 app.enableSandbox()
 
@@ -146,7 +148,18 @@ function registerIpc() {
   })
   ipcMain.handle(CHANNELS.getPetSettings, (event) => {
     senderIds.set('live2d-pet', event.sender.id)
-    return { visible: true, alwaysOnTop: true, scaleMultiplier: 1 }
+    return { visible: true, alwaysOnTop: true, gravityEnabled, scaleMultiplier: 1 }
+  })
+  ipcMain.handle(CHANNELS.setPetGravityEnabled, (_event, enabled) => {
+    gravityEnabled = Boolean(enabled)
+    const petWindow = windows.get('live2d-pet')
+    if (petWindow && !petWindow.isDestroyed()) {
+      petWindow.webContents.send(CHANNELS.command, {
+        type: 'set-gravity-enabled',
+        enabled: gravityEnabled
+      })
+    }
+    return { visible: true, alwaysOnTop: true, gravityEnabled, scaleMultiplier: 1 }
   })
   ipcMain.handle(CHANNELS.getPetContext, () => ({ ...live2dContext }))
   ipcMain.handle(CHANNELS.getPetRendererPreferences, () => ({ ...rendererPreferences }))
@@ -282,8 +295,22 @@ async function verifyPreloadAndWindowIpc() {
     'window.api.live2dPet.setRendererPreferences({ defaultPixelStyle: "cat" })'
   )
 
+  const enabledGravity = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setGravityEnabled(true)'
+  )
+  const disabledGravity = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setGravityEnabled(false)'
+  )
+
   assert.deepEqual(mainState, { maximized: false })
-  assert.deepEqual(petSettings, { visible: true, alwaysOnTop: true, scaleMultiplier: 1 })
+  assert.deepEqual(petSettings, {
+    visible: true,
+    alwaysOnTop: true,
+    gravityEnabled: false,
+    scaleMultiplier: 1
+  })
+  assert.equal(enabledGravity.gravityEnabled, true)
+  assert.equal(disabledGravity.gravityEnabled, false)
   assert.deepEqual(initialPrefs, DEFAULT_RENDERER_PREFERENCES)
   assert.equal(updatedPrefs.defaultPixelStyle, 'dog')
   assert.equal(resetPrefs.defaultPixelStyle, 'cat')

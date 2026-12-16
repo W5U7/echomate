@@ -199,6 +199,7 @@ function bootstrapMainProcess(): void {
     open: (context) => live2DPetWindowController.open(context),
     toggle: () => live2DPetWindowController.toggle(),
     getSettings: () => live2DPetWindowController.getSettings(),
+    setGravityEnabled: (enabled) => live2DPetWindowController.setGravityEnabled(enabled),
     getContext: () => live2DPetWindowController.getContext(),
     getRendererPreferences: () => live2DPetWindowController.getRendererPreferences(),
     setRendererPreferences: (patch) => live2DPetWindowController.setRendererPreferences(patch),

@@ -3,6 +3,7 @@ import type {
   Live2DModelId,
   Live2DMotionRequest
 } from '@renderer/services/live2dModelRegistry'
+import type { Live2DPetPhysicsPhase } from '@shared/electronIpcContract'
 import type {
   PetActivity,
   PetEmotion,
@@ -74,6 +75,7 @@ export type PetPreviewAction =
   | 'yawn'
   | 'mini_stretch'
   | 'species_special'
+  | 'gravity_drop'
 
 export type PetInteractionEvent =
   | { type: 'pointer-look'; dx: number; dy: number }
@@ -83,6 +85,13 @@ export type PetInteractionEvent =
   | { type: 'drag-start' }
   | { type: 'drag-move'; velocityX: number }
   | { type: 'drag-end' }
+  | {
+      type: 'physics-event'
+      phase: Live2DPetPhysicsPhase
+      impactSpeed: number
+      vx: number
+      vy: number
+    }
   | { type: 'preview-action'; action: PetPreviewAction }
 
 export interface PetRendererAdapter {

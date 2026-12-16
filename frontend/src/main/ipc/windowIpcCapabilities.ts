@@ -23,6 +23,7 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.live2dPet.open,
     IPC_CHANNELS.live2dPet.toggle,
     IPC_CHANNELS.live2dPet.getSettings,
+    IPC_CHANNELS.live2dPet.setGravityEnabled,
     IPC_CHANNELS.live2dPet.getContext,
     IPC_CHANNELS.live2dPet.getRendererPreferences,
     IPC_CHANNELS.live2dPet.setRendererPreferences,
@@ -35,6 +36,7 @@ export const WINDOW_IPC_CAPABILITIES = {
   ],
   'live2d-pet': [
     IPC_CHANNELS.live2dPet.getSettings,
+    IPC_CHANNELS.live2dPet.setGravityEnabled,
     IPC_CHANNELS.live2dPet.getContext,
     IPC_CHANNELS.live2dPet.getRendererPreferences,
     IPC_CHANNELS.live2dPet.setRendererPreferences,

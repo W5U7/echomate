@@ -38,6 +38,17 @@ import {
   resolveScaledLive2DPetBounds,
   type Live2DPetScreenGeometryPort
 } from './live2DPetGeometry'
+import {
+  DragVelocityTracker,
+  GRAVITY_TICK_INTERVAL_MS,
+  getGravityPhysicsProfile,
+  needsGravitySimulation,
+  resolveGravityPlayBounds,
+  stepGravityBody,
+  type GravityBodyState,
+  type GravityPhysicsProfile,
+  type GravityPlayBounds
+} from './live2DPetGravityPhysics'
 
 export const LIVE2D_PET_ALWAYS_ON_TOP_LEVEL = 'screen-saver'
 export const LIVE2D_PET_ALWAYS_ON_TOP_RELATIVE_LEVEL = 1
@@ -81,9 +92,16 @@ export class Live2DPetWindowController {
     emotion: 'calm'
   }
   private alwaysOnTop = true
+  private gravityEnabled = false
   private scaleMultiplier = DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER
   private rendererPreferences: PetRendererPreferences = { ...DEFAULT_PET_RENDERER_PREFERENCES }
   private dragState: Live2DPetDragState | null = null
+  private readonly dragVelocityTracker = new DragVelocityTracker()
+  private gravityTimer: ReturnType<typeof setInterval> | null = null
+  private gravityBody: GravityBodyState | null = null
+  private gravityLastTickMs = 0
+  private gravityLastPosX = Number.NaN
+  private gravityLastPosY = Number.NaN
 
   constructor(private readonly dependencies: Live2DPetWindowControllerDependencies) {}
 
@@ -105,6 +123,7 @@ export class Live2DPetWindowController {
       persistedState.bounds
     )
     this.alwaysOnTop = persistedState.alwaysOnTop ?? true
+    this.gravityEnabled = persistedState.gravityEnabled ?? false
 
     const window = this.dependencies.createBrowserWindow({
       width: bounds.width,
@@ -143,15 +162,22 @@ export class Live2DPetWindowController {
       this.raise()
       this.dependencies.onVisibilityChanged()
     })
-    window.on('hide', () => this.dependencies.onVisibilityChanged())
+    window.on('hide', () => {
+      this.stopGravitySimulation(false)
+      this.dependencies.onVisibilityChanged()
+    })
     window.on('closed', () => {
       if (this.window !== window) return
+      this.stopGravitySimulation(false)
       this.window = null
       this.mouseEventsIgnored = null
       this.dragState = null
       this.dependencies.onVisibilityChanged()
     })
-    window.on('moved', () => this.dependencies.persistence.scheduleSave(this.persistenceSnapshot()))
+    window.on('moved', () => {
+      if (this.gravityTimer !== null) return
+      this.dependencies.persistence.scheduleSave(this.persistenceSnapshot())
+    })
     window.on('resized', () =>
       this.dependencies.persistence.scheduleSave(this.persistenceSnapshot())
     )
@@ -167,6 +193,7 @@ export class Live2DPetWindowController {
 
   toggle(): Live2DPetWindowResult {
     if (this.window && !this.window.isDestroyed() && this.window.isVisible()) {
+      this.stopGravitySimulation(false)
       this.window.hide()
       this.saveState()
       return this.result()
@@ -178,6 +205,7 @@ export class Live2DPetWindowController {
 
   close(): Live2DPetWindowResult {
     if (this.window && !this.window.isDestroyed()) {
+      this.stopGravitySimulation(false)
       this.saveState()
       this.window.close()
     }
@@ -190,6 +218,7 @@ export class Live2DPetWindowController {
   }
 
   resetPosition(): Live2DPetWindowResult {
+    this.stopGravitySimulation(false)
     const bounds = getDefaultLive2DPetBounds(this.dependencies.screen, this.scaleMultiplier)
     if (this.window && !this.window.isDestroyed()) this.window.setBounds(bounds)
     this.saveState({ bounds })
@@ -216,9 +245,26 @@ export class Live2DPetWindowController {
     return this.result()
   }
 
+  setGravityEnabled(enabled: boolean): Live2DPetWindowResult {
+    this.gravityEnabled = enabled
+    this.saveState({ gravityEnabled: enabled })
+    this.handleCommand({ type: 'set-gravity-enabled', enabled })
+
+    if (!enabled) {
+      this.stopGravitySimulation(true)
+      return this.result()
+    }
+
+    if (this.window && !this.window.isDestroyed() && this.window.isVisible() && !this.dragState) {
+      this.startGravitySimulation(0, 0)
+    }
+    return this.result()
+  }
+
   getSettings(): Live2DPetWindowResult {
     const state = this.dependencies.persistence.read()
     this.alwaysOnTop = state.alwaysOnTop ?? this.alwaysOnTop
+    this.gravityEnabled = state.gravityEnabled ?? this.gravityEnabled
     this.scaleMultiplier = state.scaleMultiplier ?? this.scaleMultiplier
     if (state.rendererPreferences) {
       this.rendererPreferences = normalizePetRendererPreferences(state.rendererPreferences)
@@ -247,6 +293,7 @@ export class Live2DPetWindowController {
   }
 
   private setScale(value: unknown): void {
+    this.stopGravitySimulation(false)
     const scaleMultiplier = assertLive2DPetScaleMultiplier(value)
     this.scaleMultiplier = scaleMultiplier
 
@@ -388,11 +435,15 @@ export class Live2DPetWindowController {
         click: () => this.setAlwaysOnTop(!this.alwaysOnTop)
       },
       {
+        label: '重力模式',
+        type: 'checkbox',
+        checked: this.gravityEnabled,
+        click: () => this.setGravityEnabled(!this.gravityEnabled)
+      },
+      {
         label: '重置位置',
         click: () => {
-          const bounds = getDefaultLive2DPetBounds(this.dependencies.screen, this.scaleMultiplier)
-          this.window?.setBounds(bounds)
-          this.saveState({ bounds })
+          this.resetPosition()
         }
       },
       { type: 'separator' },
@@ -430,11 +481,18 @@ export class Live2DPetWindowController {
 
   beginDrag(point: { screenX?: number; screenY?: number }): void {
     if (!this.window || this.window.isDestroyed() || !isFiniteDragPoint(point)) return
+    this.stopGravitySimulation(false)
+    const startBounds = this.window.getBounds()
     this.dragState = {
       startScreenX: point.screenX,
       startScreenY: point.screenY,
-      startBounds: this.window.getBounds()
+      startBounds
     }
+    this.dragVelocityTracker.reset({
+      x: startBounds.x,
+      y: startBounds.y,
+      timestampMs: Date.now()
+    })
   }
 
   moveDrag(point: { screenX?: number; screenY?: number }): void {
@@ -442,15 +500,130 @@ export class Live2DPetWindowController {
       return
     }
 
-    this.window.setPosition(
-      Math.round(this.dragState.startBounds.x + point.screenX - this.dragState.startScreenX),
-      Math.round(this.dragState.startBounds.y + point.screenY - this.dragState.startScreenY)
+    const nextX = Math.round(
+      this.dragState.startBounds.x + point.screenX - this.dragState.startScreenX
     )
+    const nextY = Math.round(
+      this.dragState.startBounds.y + point.screenY - this.dragState.startScreenY
+    )
+    this.window.setPosition(nextX, nextY)
+    this.dragVelocityTracker.record(nextX, nextY, Date.now())
   }
 
   endDrag(): void {
+    const releaseVelocity = this.dragVelocityTracker.computeReleaseVelocity(Date.now())
     this.dragState = null
+
+    if (this.gravityEnabled && this.window && !this.window.isDestroyed()) {
+      this.startGravitySimulation(releaseVelocity.vx, releaseVelocity.vy)
+      return
+    }
+
     this.saveState()
+  }
+
+  private resolveActivePixelStyle(): PixelPetStyle {
+    const target = resolvePetRenderTarget(this.context.modelId, {
+      preferences: this.rendererPreferences
+    })
+    return target.pixelStyle
+  }
+
+  private startGravitySimulation(vx: number, vy: number): void {
+    if (!this.window || this.window.isDestroyed()) return
+    this.stopGravitySimulation(false)
+
+    const currentBounds = this.window.getBounds()
+    const workArea = this.dependencies.screen.getDisplayMatching(currentBounds).workArea
+    const playBounds = resolveGravityPlayBounds(workArea, currentBounds)
+    const profile = getGravityPhysicsProfile(this.resolveActivePixelStyle())
+
+    if (
+      !needsGravitySimulation(
+        { x: currentBounds.x, y: currentBounds.y, vx, vy },
+        playBounds,
+        profile
+      )
+    ) {
+      this.emitPhysicsCommand({ phase: 'land', impactSpeed: 0, vx: 0, vy: 0 })
+      this.saveState()
+      return
+    }
+
+    this.gravityBody = {
+      x: currentBounds.x,
+      y: currentBounds.y,
+      vx,
+      vy,
+      elapsedMs: 0
+    }
+    this.gravityLastTickMs = Date.now()
+    this.gravityLastPosX = currentBounds.x
+    this.gravityLastPosY = currentBounds.y
+
+    this.emitPhysicsCommand({ phase: 'fall', impactSpeed: 0, vx, vy })
+    this.gravityTimer = setInterval(() => {
+      this.tickGravitySimulation(playBounds, profile)
+    }, GRAVITY_TICK_INTERVAL_MS)
+  }
+
+  private tickGravitySimulation(
+    playBounds: GravityPlayBounds,
+    profile: GravityPhysicsProfile
+  ): void {
+    if (!this.window || this.window.isDestroyed() || !this.gravityBody || !this.gravityEnabled) {
+      this.stopGravitySimulation(false)
+      return
+    }
+
+    const now = Date.now()
+    const dtSec = Math.max(0.001, (now - this.gravityLastTickMs) / 1000)
+    this.gravityLastTickMs = now
+
+    const step = stepGravityBody(this.gravityBody, playBounds, profile, dtSec)
+    this.gravityBody = step.body
+
+    const nextX = Math.round(step.body.x)
+    const nextY = Math.round(step.body.y)
+    if (nextX !== this.gravityLastPosX || nextY !== this.gravityLastPosY) {
+      this.gravityLastPosX = nextX
+      this.gravityLastPosY = nextY
+      this.window.setPosition(nextX, nextY)
+    }
+
+    for (const event of step.events) {
+      this.emitPhysicsCommand(event)
+    }
+
+    if (step.settled) {
+      this.stopGravitySimulation(true)
+    }
+  }
+
+  private stopGravitySimulation(persistPosition: boolean): void {
+    if (this.gravityTimer !== null) {
+      clearInterval(this.gravityTimer)
+      this.gravityTimer = null
+    }
+    this.gravityBody = null
+    this.gravityLastPosX = Number.NaN
+    this.gravityLastPosY = Number.NaN
+    if (persistPosition) {
+      this.saveState()
+    }
+  }
+
+  private emitPhysicsCommand(event: {
+    phase: 'fall' | 'bounce' | 'wall-bonk' | 'land'
+    impactSpeed: number
+    vx: number
+    vy: number
+  }): void {
+    if (!this.window || this.window.isDestroyed()) return
+    sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, {
+      type: 'physics-event',
+      ...event
+    })
   }
 
   getContext(): Live2DPetCharacterContext {
@@ -466,8 +639,12 @@ export class Live2DPetWindowController {
       }
     } else if (command.type === 'set-renderer-preference') {
       this.rendererPreferences = normalizePetRendererPreferences(command.preferences)
-    } else if (this.context.characterId === command.characterId) {
-      this.context = { ...this.context, modelId: command.modelId }
+    } else if (command.type === 'set-gravity-enabled') {
+      this.gravityEnabled = command.enabled
+    } else if (command.type === 'character-config-changed') {
+      if (this.context.characterId === command.characterId) {
+        this.context = { ...this.context, modelId: command.modelId }
+      }
     }
 
     if (this.window && !this.window.isDestroyed()) {
@@ -489,6 +666,7 @@ export class Live2DPetWindowController {
     return {
       visible: !!this.window && !this.window.isDestroyed() && this.window.isVisible(),
       alwaysOnTop: this.alwaysOnTop,
+      gravityEnabled: this.gravityEnabled,
       scaleMultiplier: this.scaleMultiplier
     }
   }
@@ -505,6 +683,7 @@ export class Live2DPetWindowController {
     return {
       bounds: this.window && !this.window.isDestroyed() ? this.window.getBounds() : undefined,
       alwaysOnTop: this.alwaysOnTop,
+      gravityEnabled: this.gravityEnabled,
       scaleMultiplier: this.scaleMultiplier,
       rendererPreferences: { ...this.rendererPreferences }
     }

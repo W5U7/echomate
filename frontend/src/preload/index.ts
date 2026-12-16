@@ -127,6 +127,12 @@ const api = {
     setIgnoreMouseEvents: (ignored: boolean) =>
       sendToMain(IPC_CHANNELS.live2dPet.setIgnoreMouseEvents, ignored),
     getSettings: () => invokeMain(IPC_CHANNELS.live2dPet.getSettings),
+    setGravityEnabled: (enabled: boolean) => {
+      if (typeof enabled !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_GRAVITY_ENABLED')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.setGravityEnabled, enabled)
+    },
     getContext: () => invokeMain(IPC_CHANNELS.live2dPet.getContext),
     getRendererPreferences: () => invokeMain(IPC_CHANNELS.live2dPet.getRendererPreferences),
     setRendererPreferences: (patch: PetRendererPreferencesPatch) => {
