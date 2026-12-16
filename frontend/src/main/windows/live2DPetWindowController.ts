@@ -19,6 +19,12 @@ import {
   LIVE2D_PET_SCALE_OPTIONS,
   assertLive2DPetScaleMultiplier
 } from '../../shared/live2dModelContract'
+import {
+  DEFAULT_PET_RENDERER_PREFERENCES,
+  normalizePetRendererPreferences,
+  type PetRendererPreferences,
+  type PetRendererPreferencesPatch
+} from '../../shared/petRendererContract'
 import { sendToRenderer } from '../ipc/typedIpc'
 import type { Live2DPetWindowState } from '../persistence/windowStateContract'
 import {
@@ -64,6 +70,7 @@ export class Live2DPetWindowController {
   }
   private alwaysOnTop = true
   private scaleMultiplier = DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER
+  private rendererPreferences: PetRendererPreferences = { ...DEFAULT_PET_RENDERER_PREFERENCES }
   private dragState: Live2DPetDragState | null = null
 
   constructor(private readonly dependencies: Live2DPetWindowControllerDependencies) {}
@@ -79,6 +86,7 @@ export class Live2DPetWindowController {
 
     const persistedState = this.dependencies.persistence.read()
     this.scaleMultiplier = persistedState.scaleMultiplier ?? DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER
+    this.rendererPreferences = normalizePetRendererPreferences(persistedState.rendererPreferences)
     const bounds = resolveLive2DPetBounds(
       this.dependencies.screen,
       this.scaleMultiplier,
@@ -200,7 +208,30 @@ export class Live2DPetWindowController {
     const state = this.dependencies.persistence.read()
     this.alwaysOnTop = state.alwaysOnTop ?? this.alwaysOnTop
     this.scaleMultiplier = state.scaleMultiplier ?? this.scaleMultiplier
+    if (state.rendererPreferences) {
+      this.rendererPreferences = normalizePetRendererPreferences(state.rendererPreferences)
+    }
     return this.result()
+  }
+
+  getRendererPreferences(): PetRendererPreferences {
+    const state = this.dependencies.persistence.read()
+    if (state.rendererPreferences) {
+      this.rendererPreferences = normalizePetRendererPreferences(state.rendererPreferences)
+    }
+    return { ...this.rendererPreferences }
+  }
+
+  setRendererPreferences(patch: PetRendererPreferencesPatch): PetRendererPreferences {
+    const current = this.getRendererPreferences()
+    const next = normalizePetRendererPreferences({
+      ...current,
+      ...patch
+    })
+    this.rendererPreferences = next
+    this.saveState({ rendererPreferences: next })
+    this.handleCommand({ type: 'set-renderer-preference', preferences: next })
+    return { ...next }
   }
 
   private setScale(value: unknown): void {
@@ -308,6 +339,8 @@ export class Live2DPetWindowController {
         modelId: command.modelId,
         emotion: command.emotion
       }
+    } else if (command.type === 'set-renderer-preference') {
+      this.rendererPreferences = normalizePetRendererPreferences(command.preferences)
     } else if (this.context.characterId === command.characterId) {
       this.context = { ...this.context, modelId: command.modelId }
     }
@@ -347,7 +380,8 @@ export class Live2DPetWindowController {
     return {
       bounds: this.window && !this.window.isDestroyed() ? this.window.getBounds() : undefined,
       alwaysOnTop: this.alwaysOnTop,
-      scaleMultiplier: this.scaleMultiplier
+      scaleMultiplier: this.scaleMultiplier,
+      rendererPreferences: { ...this.rendererPreferences }
     }
   }
 

@@ -191,6 +191,8 @@ function bootstrapMainProcess(): void {
     toggle: () => live2DPetWindowController.toggle(),
     getSettings: () => live2DPetWindowController.getSettings(),
     getContext: () => live2DPetWindowController.getContext(),
+    getRendererPreferences: () => live2DPetWindowController.getRendererPreferences(),
+    setRendererPreferences: (patch) => live2DPetWindowController.setRendererPreferences(patch),
     setIgnoreMouseEvents: (ignored) => live2DPetWindowController.setIgnoreMouseEvents(ignored),
     showContextMenu: () => live2DPetWindowController.showContextMenu(),
     beginDrag: (point) => live2DPetWindowController.beginDrag(point),

@@ -19,6 +19,10 @@ import {
   type RendererToMainEventContract,
   type ScreenObservationCaptureSettingsInput
 } from '../shared/electronIpcContract'
+import {
+  isPetRendererPreferencesPatch,
+  type PetRendererPreferencesPatch
+} from '../shared/petRendererContract'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -124,6 +128,13 @@ const api = {
       sendToMain(IPC_CHANNELS.live2dPet.setIgnoreMouseEvents, ignored),
     getSettings: () => invokeMain(IPC_CHANNELS.live2dPet.getSettings),
     getContext: () => invokeMain(IPC_CHANNELS.live2dPet.getContext),
+    getRendererPreferences: () => invokeMain(IPC_CHANNELS.live2dPet.getRendererPreferences),
+    setRendererPreferences: (patch: PetRendererPreferencesPatch) => {
+      if (!isPetRendererPreferencesPatch(patch)) {
+        throw new Error('INVALID_PET_RENDERER_PREFERENCES')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.setRendererPreferences, patch)
+    },
     showContextMenu: () => sendToMain(IPC_CHANNELS.live2dPet.showContextMenu),
     startDrag: (point: Live2DPetDragPoint) => sendToMain(IPC_CHANNELS.live2dPet.dragStart, point),
     moveDrag: (point: Live2DPetDragPoint) => sendToMain(IPC_CHANNELS.live2dPet.dragMove, point),

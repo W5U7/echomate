@@ -8,6 +8,11 @@ import {
   type Live2DPetWindowResult
 } from '../../shared/electronIpcContract'
 import {
+  isPetRendererPreferencesPatch,
+  type PetRendererPreferences,
+  type PetRendererPreferencesPatch
+} from '../../shared/petRendererContract'
+import {
   registerInvokeHandler,
   registerRendererEvent,
   type IpcMainRegistrar,
@@ -20,6 +25,8 @@ export interface Live2DIpcPort {
   toggle(): MaybePromise<Live2DPetWindowResult>
   getSettings(): MaybePromise<Live2DPetWindowResult>
   getContext(): MaybePromise<Live2DPetCharacterContext>
+  getRendererPreferences(): MaybePromise<PetRendererPreferences>
+  setRendererPreferences(patch: PetRendererPreferencesPatch): MaybePromise<PetRendererPreferences>
   setIgnoreMouseEvents(ignored: boolean): void
   showContextMenu(): void
   beginDrag(point: Live2DPetDragPoint): void
@@ -48,6 +55,22 @@ export function registerLive2DIpc(
 
   registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getContext, () =>
     port.getContext()
+  )
+
+  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getRendererPreferences, () =>
+    port.getRendererPreferences()
+  )
+
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.live2dPet.setRendererPreferences,
+    (_event, patch) => {
+      if (!isPetRendererPreferencesPatch(patch)) {
+        throw new Error('INVALID_PET_RENDERER_PREFERENCES')
+      }
+      return port.setRendererPreferences(patch)
+    }
   )
 
   registerRendererEvent(

@@ -69,6 +69,11 @@ function handleCommand(command: Live2DPetCommand): void {
     return
   }
 
+  if (command.type === 'set-renderer-preference') {
+    dispatchLive2DPetEvent(command)
+    return
+  }
+
   const result = dispatchLive2DPetEvent(command)
   if (result === 'applied') {
     proactiveScheduler.handleCharacterConfigChanged(command.characterId)
@@ -94,8 +99,12 @@ function applySelection(context: Live2DPetCharacterContext): void {
 
 async function initializePetRuntime(): Promise<void> {
   try {
-    const context = await window.api.live2dPet.getContext()
+    const [context, preferences] = await Promise.all([
+      window.api.live2dPet.getContext(),
+      window.api.live2dPet.getRendererPreferences()
+    ])
     if (!mounted) return
+    dispatchLive2DPetEvent({ type: 'set-renderer-preference', preferences })
     if (!receivedSelectionCommand) applySelection(context)
   } catch (error) {
     console.error('failed to initialize Live2D pet character context', error)

@@ -5,6 +5,11 @@ import {
   type Live2DModelId,
   type Live2DPetScaleMultiplier
 } from './live2dModelContract'
+import {
+  isPetRendererPreferences,
+  type PetRendererPreferences,
+  type PetRendererPreferencesPatch
+} from './petRendererContract'
 
 export const IPC_CHANNELS = {
   chatStream: {
@@ -26,6 +31,8 @@ export const IPC_CHANNELS = {
     toggle: 'live2d-pet:toggle',
     getSettings: 'live2d-pet:get-settings',
     getContext: 'live2d-pet:get-context',
+    getRendererPreferences: 'live2d-pet:get-renderer-preferences',
+    setRendererPreferences: 'live2d-pet:set-renderer-preferences',
     setIgnoreMouseEvents: 'live2d-pet:set-ignore-mouse-events',
     showContextMenu: 'live2d-pet:show-context-menu',
     dragStart: 'live2d-pet:drag-start',
@@ -55,6 +62,8 @@ export const IPC_CHANNEL_GROUPS = {
     IPC_CHANNELS.live2dPet.toggle,
     IPC_CHANNELS.live2dPet.getSettings,
     IPC_CHANNELS.live2dPet.getContext,
+    IPC_CHANNELS.live2dPet.getRendererPreferences,
+    IPC_CHANNELS.live2dPet.setRendererPreferences,
     IPC_CHANNELS.screenObservation.captureAllowedWindow,
     IPC_CHANNELS.screenObservation.listCaptureWindows,
     IPC_CHANNELS.screenObservation.getCaptureSettings,
@@ -182,6 +191,10 @@ export type Live2DPetCommand =
       characterId: number
       modelId: Live2DModelId
     }
+  | {
+      type: 'set-renderer-preference'
+      preferences: PetRendererPreferences
+    }
 
 export type IpcInvokeContract = {
   [IPC_CHANNELS.mainWindow.completeStartup]: { args: []; result: void }
@@ -204,6 +217,11 @@ export type IpcInvokeContract = {
   [IPC_CHANNELS.live2dPet.toggle]: { args: []; result: Live2DPetWindowResult }
   [IPC_CHANNELS.live2dPet.getSettings]: { args: []; result: Live2DPetWindowResult }
   [IPC_CHANNELS.live2dPet.getContext]: { args: []; result: Live2DPetCharacterContext }
+  [IPC_CHANNELS.live2dPet.getRendererPreferences]: { args: []; result: PetRendererPreferences }
+  [IPC_CHANNELS.live2dPet.setRendererPreferences]: {
+    args: [patch: PetRendererPreferencesPatch]
+    result: PetRendererPreferences
+  }
   [IPC_CHANNELS.screenObservation.captureAllowedWindow]: {
     args: []
     result: CaptureAllowedWindowResult
@@ -266,6 +284,8 @@ export type EchoMatePreloadApi = {
     setIgnoreMouseEvents: (ignored: boolean) => void
     getSettings: () => Promise<Live2DPetWindowResult>
     getContext: () => Promise<Live2DPetCharacterContext>
+    getRendererPreferences: () => Promise<PetRendererPreferences>
+    setRendererPreferences: (patch: PetRendererPreferencesPatch) => Promise<PetRendererPreferences>
     showContextMenu: () => void
     startDrag: (point: Live2DPetDragPoint) => void
     moveDrag: (point: Live2DPetDragPoint) => void
@@ -310,6 +330,9 @@ export function isLive2DPetCharacterContext(value: unknown): value is Live2DPetC
 export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
   if (!isRecord(value)) return false
   if (value.type === 'select-character') return isLive2DPetCharacterContext(value)
+  if (value.type === 'set-renderer-preference') {
+    return isPetRendererPreferences(value.preferences)
+  }
   return (
     value.type === 'character-config-changed' &&
     isPositiveInteger(value.characterId) &&

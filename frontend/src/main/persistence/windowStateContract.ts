@@ -2,6 +2,10 @@ import {
   assertLive2DPetScaleMultiplier,
   type Live2DPetScaleMultiplier
 } from '../../shared/live2dModelContract'
+import {
+  isPetRendererPreferences,
+  type PetRendererPreferences
+} from '../../shared/petRendererContract'
 
 export const MAIN_WINDOW_SETTINGS_FILE_NAME = 'main-window-settings.json'
 export const LIVE2D_PET_WINDOW_STATE_FILE_NAME = 'live2d-pet-window.json'
@@ -23,6 +27,7 @@ export type Live2DPetWindowState = {
   bounds?: PersistedWindowBounds
   alwaysOnTop?: boolean
   scaleMultiplier?: Live2DPetScaleMultiplier
+  rendererPreferences?: PetRendererPreferences
 }
 
 export function decodeMainWindowSettings(value: unknown): MainWindowSettings {
@@ -57,14 +62,15 @@ export function decodeLive2DPetWindowState(value: unknown): Live2DPetWindowState
   }
   assertExactKeys(
     value,
-    ['bounds', 'alwaysOnTop', 'scaleMultiplier'],
+    ['bounds', 'alwaysOnTop', 'scaleMultiplier', 'rendererPreferences'],
     'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS'
   )
 
   return {
     bounds: readPersistedWindowBounds(value.bounds),
     alwaysOnTop: readPersistedAlwaysOnTop(value.alwaysOnTop),
-    scaleMultiplier: readPersistedScaleMultiplier(value.scaleMultiplier)
+    scaleMultiplier: readPersistedScaleMultiplier(value.scaleMultiplier),
+    rendererPreferences: readPersistedRendererPreferences(value.rendererPreferences)
   }
 }
 
@@ -75,16 +81,18 @@ export function parseLive2DPetWindowState(json: string): Live2DPetWindowState {
 export function serializeLive2DPetWindowState(state: Live2DPetWindowState): string {
   assertExactKeys(
     state,
-    ['bounds', 'alwaysOnTop', 'scaleMultiplier'],
+    ['bounds', 'alwaysOnTop', 'scaleMultiplier', 'rendererPreferences'],
     'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS'
   )
   const bounds = state.bounds ? readPersistedWindowBounds(state.bounds) : undefined
+  const rendererPreferences = readPersistedRendererPreferences(state.rendererPreferences)
 
   return JSON.stringify(
     {
       bounds,
       alwaysOnTop: state.alwaysOnTop,
-      scaleMultiplier: state.scaleMultiplier
+      scaleMultiplier: state.scaleMultiplier,
+      rendererPreferences
     },
     null,
     2
@@ -110,6 +118,14 @@ function readPersistedAlwaysOnTop(value: unknown): boolean | undefined {
     throw new Error('INVALID_LIVE2D_PET_ALWAYS_ON_TOP')
   }
   return value
+}
+
+function readPersistedRendererPreferences(value: unknown): PetRendererPreferences | undefined {
+  if (value === undefined) return undefined
+  if (!isPetRendererPreferences(value)) {
+    throw new Error('INVALID_LIVE2D_PET_RENDERER_PREFERENCES')
+  }
+  return { ...value }
 }
 
 function readPersistedWindowBounds(value: unknown): PersistedWindowBounds | undefined {

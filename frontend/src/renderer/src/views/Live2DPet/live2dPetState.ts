@@ -8,6 +8,11 @@ import {
   type Live2DEmotion,
   type Live2DModelId
 } from '@shared/live2dModelContract'
+import {
+  DEFAULT_PET_RENDERER_PREFERENCES,
+  normalizePetRendererPreferences,
+  type PetRendererPreferences
+} from '@shared/petRendererContract'
 
 export type Live2DPetPhase = Live2DActivity
 
@@ -16,6 +21,7 @@ export interface Live2DPetState {
   modelId: Live2DModelId
   emotion: Live2DEmotion
   phase: Live2DPetPhase
+  rendererPreferences: PetRendererPreferences
 }
 
 export type Live2DPetStreamEvent =
@@ -41,7 +47,8 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     characterId: null,
     modelId: DEFAULT_LIVE2D_MODEL_ID,
     emotion: 'calm',
-    phase: 'idle'
+    phase: 'idle',
+    rendererPreferences: { ...DEFAULT_PET_RENDERER_PREFERENCES }
   })
 
   function dispatch(event: Live2DPetEvent): Live2DPetDispatchResult {
@@ -59,6 +66,11 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     if (event.type === 'character-config-changed') {
       if (mutableState.characterId !== event.characterId) return 'ignored'
       mutableState.modelId = event.modelId
+      return 'applied'
+    }
+
+    if (event.type === 'set-renderer-preference') {
+      mutableState.rendererPreferences = normalizePetRendererPreferences(event.preferences)
       return 'applied'
     }
 

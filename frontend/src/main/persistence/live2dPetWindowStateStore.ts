@@ -91,7 +91,9 @@ export class Live2DPetWindowStateStore {
       bounds: patch?.bounds ?? runtime.bounds ?? persisted.bounds,
       alwaysOnTop: patch?.alwaysOnTop ?? runtime.alwaysOnTop ?? persisted.alwaysOnTop,
       scaleMultiplier:
-        patch?.scaleMultiplier ?? runtime.scaleMultiplier ?? persisted.scaleMultiplier
+        patch?.scaleMultiplier ?? runtime.scaleMultiplier ?? persisted.scaleMultiplier,
+      rendererPreferences:
+        patch?.rendererPreferences ?? runtime.rendererPreferences ?? persisted.rendererPreferences
     }
   }
 }
