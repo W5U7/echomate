@@ -19,6 +19,7 @@ import type {
 } from '@renderer/pet/rendererContract'
 import type { PixelPetStyle } from '@shared/petRendererContract'
 
+import { IdleBehaviorDirector, type IdleBehaviorOverlay } from './idleBehaviorDirector'
 import {
   PIXEL_PET_LIP_SYNC_WINDOW_MS,
   advanceLipSyncWindow,
@@ -28,6 +29,7 @@ import {
   type PixelMouthStyle,
   type PixelPetFramePlan
 } from './pixelPetAnimation'
+import { renderPixelParticles, type PixelParticle } from './pixelPetParticles'
 import {
   PIXEL_HIT_MASK_DILATION_RADIUS,
   buildMaskFromRgbaAlpha,
@@ -142,6 +144,11 @@ export interface PixelPetRenderOptions {
   scale: number
   spriteSheet: HTMLImageElement | null
   vfxSheet: HTMLImageElement | null
+  scaleX?: number
+  scaleY?: number
+  pupilOffsetX?: number
+  pupilOffsetY?: number
+  particles?: readonly PixelParticle[]
 }
 
 export function renderPixelPetToContext(
@@ -149,18 +156,34 @@ export function renderPixelPetToContext(
   options: PixelPetRenderOptions
 ): void {
   const { manifest, plan, destX, destY, scale, spriteSheet, vfxSheet } = options
+  const sx = options.scaleX ?? 1
+  const sy = options.scaleY ?? 1
+  const pupilOffsetX = options.pupilOffsetX ?? 0
+  const pupilOffsetY = options.pupilOffsetY ?? 0
   const ox = destX + plan.bodyOffsetX * scale
   const oy = destY + plan.bodyOffsetY * scale
 
   ctx.imageSmoothingEnabled = false
 
   // Layer 1: Ground contact shadow (fixed at base Y, scales width with bounce/squash)
-  const shadowWidth = Math.round(32 * plan.shadowScaleX * scale)
+  const shadowWidth = Math.round(32 * plan.shadowScaleX * sx * scale)
   const shadowHeight = Math.max(1, Math.round(3 * scale))
   const shadowLeft = destX + Math.round((PIXEL_PET_GRID_SIZE * scale - shadowWidth) / 2)
   const shadowTop = destY + Math.round(60 * scale)
   ctx.fillStyle = 'rgba(24, 34, 64, 0.18)'
   ctx.fillRect(shadowLeft, shadowTop, shadowWidth, shadowHeight)
+
+  // Layers 2 & 3: Base body + Facial expression with bottom-center anchored squash & stretch
+  const needsSquashTransform = Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001
+  if (needsSquashTransform) {
+    const pivotX = destX + 32 * scale
+    const pivotY = destY + 60 * scale
+    ctx.save()
+    ctx.translate(pivotX, pivotY)
+    ctx.scale(sx, sy)
+    ctx.translate(-pivotX, -pivotY)
+    ctx.imageSmoothingEnabled = false
+  }
 
   // Layer 2: Base body & posture sprite
   if (spriteSheet && spriteSheet.complete && spriteSheet.naturalWidth > 0) {
@@ -193,7 +216,12 @@ export function renderPixelPetToContext(
   }
 
   // Layer 3: Facial expression & mouth layer
-  drawFacialExpressionLayer(ctx, manifest, plan, ox, oy, scale)
+  drawFacialExpressionLayer(ctx, manifest, plan, ox, oy, scale, pupilOffsetX, pupilOffsetY)
+
+  if (needsSquashTransform) {
+    ctx.restore()
+    ctx.imageSmoothingEnabled = false
+  }
 
   // Layer 4: Activity & emotion VFX overlay layer
   if (plan.primaryVfx) {
@@ -215,6 +243,11 @@ export function renderPixelPetToContext(
       destY + (manifest.faceAnchor.vfxSecondaryY - plan.vfxBobY) * scale,
       scale
     )
+  }
+
+  // Layer 5: Lightweight pixel particles (Zzz, tears, hearts, bubbles, sparkles, etc.)
+  if (options.particles && options.particles.length > 0) {
+    renderPixelParticles(ctx, options.particles, destX, destY, scale)
   }
 }
 
@@ -275,6 +308,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
   private lipSyncRemainingMs = 0
   private currentPlan: PixelPetFramePlan | null = null
   private currentMaskEntry: CachedMaskEntry | null = null
+  private readonly idleDirector = new IdleBehaviorDirector()
   private mounted = false
 
   mount(host: HTMLElement, initialState: PetRenderState): void {
@@ -286,6 +320,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     this.lipSyncRemainingMs = initialState.activity === 'talking' ? PIXEL_PET_LIP_SYNC_WINDOW_MS : 0
     this.elapsedMs = 0
     this.lastTimestamp = null
+    this.idleDirector.reset()
 
     const canvas = document.createElement('canvas')
     canvas.className = 'pixel-pet-canvas'
@@ -319,6 +354,9 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
 
     if (!prev || prev.pixelStyle !== nextState.pixelStyle) {
       this.preloadAssets(nextState.pixelStyle)
+      this.idleDirector.reset()
+    } else if (prev.activity !== nextState.activity || prev.emotion !== nextState.emotion) {
+      this.idleDirector.notifyInteraction()
     }
 
     const lipSync = advanceLipSyncWindow(
@@ -470,22 +508,31 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       this.lastTalkingSequence = lipSync.sequence
       this.lipSyncRemainingMs = lipSync.remainingMs
 
-      this.renderCurrentFrame()
+      this.renderCurrentFrame(dt)
       this.scheduleNextFrame()
     })
   }
 
-  private renderCurrentFrame(): void {
+  private renderCurrentFrame(dtMs = 0): void {
     if (!this.state) return
 
     const manifest = getPixelPetManifest(this.state.pixelStyle)
-    const plan = resolvePixelPetFramePlan({
+    const basePlan = resolvePixelPetFramePlan({
       style: this.state.pixelStyle,
       emotion: this.state.emotion,
       activity: this.state.activity,
       elapsedMs: this.elapsedMs,
       lipSyncRemainingMs: this.lipSyncRemainingMs
     })
+
+    const idleOverlay = this.idleDirector.tick({
+      dtMs,
+      style: this.state.pixelStyle,
+      emotion: this.state.emotion,
+      activity: this.state.activity
+    })
+
+    const plan = applyIdleOverlayToPlan(basePlan, idleOverlay)
     this.currentPlan = plan
 
     const spriteSheet = loadedImageCache.get(manifest.spriteSheetUrl) ?? null
@@ -505,8 +552,45 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       destY: this.layout.spriteTopCss,
       scale: this.layout.zoom,
       spriteSheet,
-      vfxSheet
+      vfxSheet,
+      scaleX: idleOverlay.scaleX,
+      scaleY: idleOverlay.scaleY,
+      pupilOffsetX: idleOverlay.pupilOffsetX,
+      pupilOffsetY: idleOverlay.pupilOffsetY,
+      particles: this.idleDirector.getParticles()
     })
+  }
+}
+
+function applyIdleOverlayToPlan(
+  basePlan: PixelPetFramePlan,
+  overlay: IdleBehaviorOverlay
+): PixelPetFramePlan {
+  if (basePlan.activity !== 'idle') {
+    return basePlan
+  }
+  const hasDynamicIdle =
+    overlay.state !== 'base' ||
+    overlay.bodyFrameOverride !== null ||
+    overlay.eyeStyleOverride !== null ||
+    overlay.mouthStyleOverride !== null ||
+    overlay.extraOffsetX !== 0 ||
+    overlay.extraOffsetY !== 0
+  if (!hasDynamicIdle) {
+    return basePlan
+  }
+
+  return {
+    ...basePlan,
+    bodyFrame: overlay.bodyFrameOverride ?? basePlan.bodyFrame,
+    eyeStyle: overlay.eyeStyleOverride ?? basePlan.eyeStyle,
+    mouthStyle: overlay.mouthStyleOverride ?? basePlan.mouthStyle,
+    bodyOffsetX: basePlan.bodyOffsetX + overlay.extraOffsetX,
+    bodyOffsetY:
+      overlay.state === 'base' && basePlan.emotion === 'calm'
+        ? overlay.extraOffsetY
+        : basePlan.bodyOffsetY + overlay.extraOffsetY,
+    primaryVfx: overlay.suppressAmbientVfx ? null : basePlan.primaryVfx
   }
 }
 
@@ -548,7 +632,9 @@ function drawFacialExpressionLayer(
   plan: PixelPetFramePlan,
   ox: number,
   oy: number,
-  scale: number
+  scale: number,
+  pupilOffsetX = 0,
+  pupilOffsetY = 0
 ): void {
   const { faceAnchor, palette } = manifest
   const yShift = resolveFaceYShift(manifest.style, plan.bodyFrame)
@@ -571,8 +657,8 @@ function drawFacialExpressionLayer(
     px(rx + 4, ey + 5, 4, 2, palette.cheek)
   }
 
-  // Eyes
-  drawEyePair(px, plan.eyeStyle, lx, rx, ey, palette.eye)
+  // Eyes (supports discrete pixel pupil look-at offset for look-around and cursor tracking)
+  drawEyePair(px, plan.eyeStyle, lx, rx, ey, palette.eye, pupilOffsetX, pupilOffsetY)
 
   // Brows
   drawBrowPair(px, plan.browStyle, lx, rx, ey, palette.outline)
@@ -603,7 +689,9 @@ function drawEyePair(
   lx: number,
   rx: number,
   ey: number,
-  color: string
+  color: string,
+  pupilOffsetX = 0,
+  pupilOffsetY = 0
 ): void {
   if (style === 'blink') {
     px(lx, ey + 2, 4, 2, color)
@@ -718,10 +806,14 @@ function drawEyePair(
     return
   }
 
-  // Normal friendly shiny eyes
+  // Normal friendly shiny eyes with subtle gaze shift (Look-Around / Cursor Look-At)
+  const gx = Math.max(-1, Math.min(1, Math.round(pupilOffsetX)))
+  const gy = Math.max(-1, Math.min(1, Math.round(pupilOffsetY)))
+  const hiX = gx > 0 ? 2 : 0
+  const hiY = gy > 0 ? 2 : 0
   for (const ex of [lx, rx]) {
-    px(ex, ey, 4, 4, color)
-    px(ex, ey, 2, 2, '#FFFFFF')
+    px(ex + gx, ey + gy, 4, 4, color)
+    px(ex + gx + hiX, ey + gy + hiY, 2, 2, '#FFFFFF')
   }
 }
 
