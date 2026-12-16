@@ -583,11 +583,11 @@ function drawFacialExpressionLayer(
 
 function resolveFaceYShift(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey): number {
   if (style === 'slime') {
-    if (bodyFrame === 'happy_0') return -5
-    if (bodyFrame === 'thinking') return -2
-    if (bodyFrame === 'normal_1' || bodyFrame === 'happy_1') return 2
+    if (bodyFrame === 'happy_0') return -6
+    if (bodyFrame === 'angry' || bodyFrame === 'thinking') return -2
+    if (bodyFrame === 'normal_1') return 2
+    if (bodyFrame === 'happy_1' || bodyFrame === 'disappointed') return 4
     if (bodyFrame === 'sad') return 5
-    if (bodyFrame === 'disappointed') return 4
     return 0
   }
   if (bodyFrame === 'happy_1') return -2

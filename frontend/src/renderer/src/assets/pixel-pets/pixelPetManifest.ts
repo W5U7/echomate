@@ -187,40 +187,40 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
     style: 'slime',
     modelId: PIXEL_PET_MODEL_IDS.slime,
     name: '像素史莱姆',
-    trait: '半透明凝胶 · Q弹史莱姆',
+    trait: '晶透凝胶史莱姆 · 迷你小皇冠',
     spriteSheetUrl: slimeSheetUrl,
     cellSize: PIXEL_PET_GRID_SIZE,
     frameIndexByKey: STANDARD_FRAME_INDEX,
     palette: {
-      outline: '#1A3E7A',
-      body: '#4BC8FF',
-      shade: '#2A9DF4',
-      accent: '#9EEBFF',
+      outline: '#163973',
+      body: '#57D0FF',
+      shade: '#2FA3F7',
+      accent: '#FFE066',
       eye: '#142952',
-      cheek: '#FF7EB6',
+      cheek: '#FF86BA',
       mouth: '#142952',
       mouthOpen: '#FF6FAE'
     },
     faceAnchor: {
-      eyeY: 44,
-      leftEyeX: 24,
-      rightEyeX: 36,
+      eyeY: 42,
+      leftEyeX: 22,
+      rightEyeX: 38,
       mouthX: 31,
       mouthY: 50,
-      vfxPrimaryX: 46,
+      vfxPrimaryX: 47,
       vfxPrimaryY: 16,
-      vfxSecondaryX: 6,
-      vfxSecondaryY: 20
+      vfxSecondaryX: 3,
+      vfxSecondaryY: 18
     },
     silhouetteByFrame: {
-      normal_0: { left: 10, top: 28, right: 54, bottom: 60 },
-      normal_1: { left: 8, top: 30, right: 56, bottom: 60 },
-      happy_0: { left: 12, top: 20, right: 52, bottom: 56 },
-      happy_1: { left: 8, top: 32, right: 56, bottom: 60 },
-      sad: { left: 6, top: 36, right: 58, bottom: 60 },
-      angry: { left: 10, top: 26, right: 54, bottom: 60 },
-      disappointed: { left: 8, top: 34, right: 56, bottom: 60 },
-      thinking: { left: 10, top: 26, right: 54, bottom: 60 }
+      normal_0: { left: 8, top: 20, right: 55, bottom: 61 },
+      normal_1: { left: 6, top: 22, right: 57, bottom: 61 },
+      happy_0: { left: 10, top: 12, right: 53, bottom: 55 },
+      happy_1: { left: 6, top: 24, right: 57, bottom: 61 },
+      sad: { left: 4, top: 30, right: 59, bottom: 61 },
+      angry: { left: 8, top: 18, right: 55, bottom: 61 },
+      disappointed: { left: 6, top: 26, right: 57, bottom: 61 },
+      thinking: { left: 10, top: 18, right: 53, bottom: 61 }
     }
   }
 }
