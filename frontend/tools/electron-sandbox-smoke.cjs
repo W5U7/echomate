@@ -19,6 +19,8 @@ const CHANNELS = {
   getMainWindowState: 'main-window:get-state',
   getPetSettings: 'live2d-pet:get-settings',
   getPetContext: 'live2d-pet:get-context',
+  getPetRendererPreferences: 'live2d-pet:get-renderer-preferences',
+  setPetRendererPreferences: 'live2d-pet:set-renderer-preferences',
   captureAllowedWindow: 'screen-observation:capture-allowed-window',
   clearScreenObservationGrants: 'screen-observation:clear-session-grants',
   dragStart: 'live2d-pet:drag-start',
@@ -40,6 +42,13 @@ const LIVE2D_COMMAND = {
   emotion: 'happy'
 }
 
+const DEFAULT_RENDERER_PREFERENCES = {
+  rendererMode: 'auto',
+  defaultPixelStyle: 'cat',
+  pixelStyleOverride: null,
+  preferredLive2DModelId: null
+}
+
 const windows = new Map()
 const senderIds = new Map()
 const dragEvents = []
@@ -47,6 +56,7 @@ const checks = []
 const skipped = []
 let dragState = null
 let live2dContext = { ...LIVE2D_CONTEXT }
+let rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
 
 app.enableSandbox()
 
@@ -139,6 +149,21 @@ function registerIpc() {
     return { visible: true, alwaysOnTop: true, scaleMultiplier: 1 }
   })
   ipcMain.handle(CHANNELS.getPetContext, () => ({ ...live2dContext }))
+  ipcMain.handle(CHANNELS.getPetRendererPreferences, () => ({ ...rendererPreferences }))
+  ipcMain.handle(CHANNELS.setPetRendererPreferences, (_event, patch) => {
+    rendererPreferences = {
+      ...rendererPreferences,
+      ...patch
+    }
+    const petWindow = windows.get('live2d-pet')
+    if (petWindow && !petWindow.isDestroyed()) {
+      petWindow.webContents.send(CHANNELS.command, {
+        type: 'set-renderer-preference',
+        preferences: { ...rendererPreferences }
+      })
+    }
+    return { ...rendererPreferences }
+  })
   ipcMain.handle(CHANNELS.captureAllowedWindow, async (event) => {
     senderIds.set('capture', event.sender.id)
     return captureSmokeImage()
@@ -151,6 +176,11 @@ function registerIpc() {
         characterId: command.characterId,
         modelId: command.modelId,
         emotion: command.emotion
+      }
+    } else if (command.type === 'set-renderer-preference') {
+      rendererPreferences = {
+        ...rendererPreferences,
+        ...command.preferences
       }
     } else if (live2dContext.characterId === command.characterId) {
       live2dContext = {
@@ -242,9 +272,21 @@ async function verifyPreloadAndWindowIpc() {
   const petSettings = await petWindow.webContents.executeJavaScript(
     'window.api.live2dPet.getSettings()'
   )
+  const initialPrefs = await petWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.getRendererPreferences()'
+  )
+  const updatedPrefs = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setRendererPreferences({ defaultPixelStyle: "dog" })'
+  )
+  const resetPrefs = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setRendererPreferences({ defaultPixelStyle: "cat" })'
+  )
 
   assert.deepEqual(mainState, { maximized: false })
   assert.deepEqual(petSettings, { visible: true, alwaysOnTop: true, scaleMultiplier: 1 })
+  assert.deepEqual(initialPrefs, DEFAULT_RENDERER_PREFERENCES)
+  assert.equal(updatedPrefs.defaultPixelStyle, 'dog')
+  assert.equal(resetPrefs.defaultPixelStyle, 'cat')
   assert.equal(senderIds.get('startup'), startupWindow.webContents.id)
   assert.equal(senderIds.get('main'), mainWindow.webContents.id)
   assert.equal(senderIds.get('live2d-pet'), petWindow.webContents.id)
@@ -331,6 +373,44 @@ async function verifyCubismAndPixi({ hasCubismCore, installedModelIds }) {
   petWindow.webContents.on('pageerror', onPageError)
 
   try {
+    // 1. Verify default Pixel Pet renderer mounts cleanly with modelId='default' and zero Cubism Core
+    live2dContext = { ...LIVE2D_CONTEXT }
+    rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
+    await petWindow.loadFile(RENDERER_PATH, { query: { window: 'live2d-pet' } })
+
+    const pixelRuntime = await waitForRendererValue(
+      petWindow,
+      '(function () {' +
+        ' const datasetWindow = document.documentElement.dataset.window;' +
+        ' const page = document.querySelector(".live2d-pet-page");' +
+        ' const hitLayer = document.querySelector(".pet-hit-layer");' +
+        ' const stage = document.querySelector(".pixel-pet-stage");' +
+        ' const canvas = document.querySelector(".pixel-pet-stage canvas");' +
+        ' if (datasetWindow !== "live2d-pet" || !page || !hitLayer || !stage || !canvas) return null;' +
+        ' return {' +
+        ' datasetWindow: datasetWindow,' +
+        ' hasPage: Boolean(page),' +
+        ' hasHitLayer: Boolean(hitLayer),' +
+        ' canvasWidth: canvas.width,' +
+        ' canvasHeight: canvas.height,' +
+        ' live2dStageExists: document.querySelector(".live2d-stage") !== null,' +
+        ' cubismCoreType: typeof window.Live2DCubismCore' +
+        ' };' +
+        '})()',
+      (value) => value && value.canvasWidth > 0 && value.canvasHeight > 0
+    )
+
+    assert.equal(pixelRuntime.datasetWindow, 'live2d-pet')
+    assert.equal(pixelRuntime.hasPage, true)
+    assert.equal(pixelRuntime.hasHitLayer, true)
+    assert.ok(pixelRuntime.canvasWidth > 0)
+    assert.ok(pixelRuntime.canvasHeight > 0)
+    assert.equal(pixelRuntime.live2dStageExists, false)
+    assert.equal(pixelRuntime.cubismCoreType, 'undefined')
+    assert.deepEqual(pageErrors, [])
+    checks.push('default-pixel-pet-production-renderer')
+
+    // 2. Preserve --require-live2d verification when local Cubism 4 Core and model manifests are present
     if (hasCubismCore && installedModelIds.length > 0) {
       live2dContext = {
         ...live2dContext,
@@ -365,71 +445,9 @@ async function verifyCubismAndPixi({ hasCubismCore, installedModelIds }) {
       return
     }
 
-    if (installedModelIds.length === 0) {
-      await petWindow.loadFile(RENDERER_PATH, { query: { window: 'live2d-pet' } })
-
-      const emptyState = await waitForRendererValue(
-        petWindow,
-        '(function () {' +
-          ' const datasetWindow = document.documentElement.dataset.window;' +
-          ' const page = document.querySelector(".live2d-pet-page");' +
-          ' const hitLayer = document.querySelector(".pet-hit-layer");' +
-          ' if (datasetWindow !== "live2d-pet" || !page || !hitLayer) return null;' +
-          ' return {' +
-          ' datasetWindow: datasetWindow,' +
-          ' hasPage: Boolean(page),' +
-          ' hasHitLayer: Boolean(hitLayer),' +
-          ' stageExists: document.querySelector(".live2d-stage") !== null,' +
-          ' canvasExists: document.querySelector(".live2d-canvas-host canvas") !== null,' +
-          ' cubismCoreType: typeof window.Live2DCubismCore' +
-          ' };' +
-          '})()',
-        (value) => Boolean(value)
-      )
-
-      assert.equal(emptyState.datasetWindow, 'live2d-pet')
-      assert.equal(emptyState.hasPage, true)
-      assert.equal(emptyState.hasHitLayer, true)
-      assert.equal(emptyState.stageExists, false)
-      assert.equal(emptyState.canvasExists, false)
-      assert.equal(emptyState.cubismCoreType, 'undefined')
-      assert.deepEqual(pageErrors, [])
-      checks.push('live2d-empty-state-degraded')
-      skipped.push('cubism4-pixi-production-renderer')
-      console.log(
-        '[smoke] skipped cubism4-pixi-production-renderer: Live2D Cubism Core or model manifests not installed'
-      )
-      return
-    }
-
-    live2dContext = {
-      ...live2dContext,
-      modelId: installedModelIds[0]
-    }
-    await petWindow.loadFile(RENDERER_PATH, { query: { window: 'live2d-pet' } })
-
-    const partialState = await waitForRendererValue(
-      petWindow,
-      '(function () {' +
-        ' const datasetWindow = document.documentElement.dataset.window;' +
-        ' const page = document.querySelector(".live2d-pet-page");' +
-        ' const hitLayer = document.querySelector(".pet-hit-layer");' +
-        ' if (datasetWindow !== "live2d-pet" || !page || !hitLayer) return null;' +
-        ' return { datasetWindow: datasetWindow, hasPage: Boolean(page), hasHitLayer: Boolean(hitLayer) };' +
-        '})()',
-      (value) => Boolean(value)
-    )
-
-    assert.equal(partialState.datasetWindow, 'live2d-pet')
-    assert.equal(partialState.hasPage, true)
-    assert.equal(partialState.hasHitLayer, true)
-    assert.deepEqual(pageErrors, [])
-    checks.push('live2d-partial-assets-diagnostic')
     skipped.push('cubism4-pixi-production-renderer')
     console.log(
-      '[smoke] skipped cubism4-pixi-production-renderer: Live2D model manifests found (' +
-        installedModelIds.join(', ') +
-        '), but Core/cubism4/live2dcubismcore.min.js is missing'
+      '[smoke] skipped cubism4-pixi-production-renderer: Live2D Cubism Core or model manifests not installed'
     )
   } finally {
     petWindow.webContents.removeListener('pageerror', onPageError)
