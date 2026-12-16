@@ -187,40 +187,40 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
     style: 'slime',
     modelId: PIXEL_PET_MODEL_IDS.slime,
     name: '像素史莱姆',
-    trait: '天蓝果冻史莱姆 · Q弹形变',
+    trait: '半透明凝胶 · Q弹史莱姆',
     spriteSheetUrl: slimeSheetUrl,
     cellSize: PIXEL_PET_GRID_SIZE,
     frameIndexByKey: STANDARD_FRAME_INDEX,
     palette: {
-      outline: '#21325E',
-      body: '#54C8FF',
-      shade: '#5277FF',
-      accent: '#6BE3C0',
-      eye: '#182449',
-      cheek: '#FF88B8',
-      mouth: '#182449',
+      outline: '#1A3E7A',
+      body: '#4BC8FF',
+      shade: '#2A9DF4',
+      accent: '#9EEBFF',
+      eye: '#142952',
+      cheek: '#FF7EB6',
+      mouth: '#142952',
       mouthOpen: '#FF6FAE'
     },
     faceAnchor: {
-      eyeY: 38,
-      leftEyeX: 23,
-      rightEyeX: 37,
+      eyeY: 44,
+      leftEyeX: 24,
+      rightEyeX: 36,
       mouthX: 31,
-      mouthY: 45,
+      mouthY: 50,
       vfxPrimaryX: 46,
-      vfxPrimaryY: 12,
+      vfxPrimaryY: 16,
       vfxSecondaryX: 6,
-      vfxSecondaryY: 16
+      vfxSecondaryY: 20
     },
     silhouetteByFrame: {
-      normal_0: { left: 12, top: 22, right: 52, bottom: 60 },
-      normal_1: { left: 10, top: 24, right: 54, bottom: 60 },
-      happy_0: { left: 12, top: 18, right: 52, bottom: 60 },
-      happy_1: { left: 8, top: 24, right: 56, bottom: 60 },
-      sad: { left: 8, top: 32, right: 56, bottom: 60 },
-      angry: { left: 12, top: 22, right: 52, bottom: 60 },
-      disappointed: { left: 8, top: 30, right: 56, bottom: 60 },
-      thinking: { left: 14, top: 18, right: 50, bottom: 60 }
+      normal_0: { left: 10, top: 28, right: 54, bottom: 60 },
+      normal_1: { left: 8, top: 30, right: 56, bottom: 60 },
+      happy_0: { left: 12, top: 20, right: 52, bottom: 56 },
+      happy_1: { left: 8, top: 32, right: 56, bottom: 60 },
+      sad: { left: 6, top: 36, right: 58, bottom: 60 },
+      angry: { left: 10, top: 26, right: 54, bottom: 60 },
+      disappointed: { left: 8, top: 34, right: 56, bottom: 60 },
+      thinking: { left: 10, top: 26, right: 54, bottom: 60 }
     }
   }
 }

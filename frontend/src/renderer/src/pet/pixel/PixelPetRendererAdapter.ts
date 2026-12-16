@@ -551,12 +551,7 @@ function drawFacialExpressionLayer(
   scale: number
 ): void {
   const { faceAnchor, palette } = manifest
-  const yShift =
-    manifest.style === 'slime' && (plan.bodyFrame === 'sad' || plan.bodyFrame === 'disappointed')
-      ? 4
-      : plan.bodyFrame === 'happy_1'
-        ? -2
-        : 0
+  const yShift = resolveFaceYShift(manifest.style, plan.bodyFrame)
   const xShift = plan.bodyFrame === 'thinking' && manifest.style === 'cat' ? 1 : 0
 
   const lx = faceAnchor.leftEyeX + xShift
@@ -584,6 +579,18 @@ function drawFacialExpressionLayer(
 
   // Mouth
   drawMouth(px, plan.mouthStyle, mx, my, palette.mouth, palette.mouthOpen)
+}
+
+function resolveFaceYShift(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey): number {
+  if (style === 'slime') {
+    if (bodyFrame === 'happy_0') return -5
+    if (bodyFrame === 'thinking') return -2
+    if (bodyFrame === 'normal_1' || bodyFrame === 'happy_1') return 2
+    if (bodyFrame === 'sad') return 5
+    if (bodyFrame === 'disappointed') return 4
+    return 0
+  }
+  return bodyFrame === 'happy_1' ? -2 : 0
 }
 
 type PixelPlotter = (x: number, y: number, w: number, h: number, color: string) => void
