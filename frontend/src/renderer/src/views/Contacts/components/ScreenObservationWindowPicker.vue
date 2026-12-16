@@ -182,8 +182,8 @@ import { computed, ref } from 'vue'
 
 import type {
   CaptureWindowInfo,
+  PartialScreenObservationCaptureSettingsInput,
   ScreenObservationCaptureMode,
-  ScreenObservationCaptureSettings,
   ScreenObservationForegroundScope
 } from '@shared/electronIpcContract'
 
@@ -345,9 +345,11 @@ async function confirmPinnedMode(): Promise<boolean> {
   }
 }
 
-type SettingsOverrides = Partial<ScreenObservationCaptureSettings>
+type SettingsOverrides = Partial<PartialScreenObservationCaptureSettingsInput>
 
-function buildSettings(overrides: SettingsOverrides = {}): ScreenObservationCaptureSettings {
+function buildSettings(
+  overrides: SettingsOverrides = {}
+): PartialScreenObservationCaptureSettingsInput {
   return {
     mode: overrides.mode ?? mode.value ?? 'follow_foreground',
     foregroundScope: overrides.foregroundScope ?? foregroundScope.value,
@@ -357,7 +359,9 @@ function buildSettings(overrides: SettingsOverrides = {}): ScreenObservationCapt
   }
 }
 
-async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<boolean> {
+async function persist(
+  nextSettings: PartialScreenObservationCaptureSettingsInput
+): Promise<boolean> {
   saving.value = true
   saved.value = false
   saveError.value = ''

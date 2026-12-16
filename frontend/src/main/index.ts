@@ -5,8 +5,10 @@ import {
   dialog,
   ipcMain,
   Menu,
+  powerMonitor,
   screen,
   shell,
+  systemPreferences,
   Tray,
   type MessageBoxOptions
 } from 'electron'
@@ -32,7 +34,10 @@ import { Live2DPetWindowStateStore } from './persistence/live2dPetWindowStateSto
 import { MainWindowSettingsRepository } from './persistence/mainWindowSettingsRepository'
 import { ScreenObservationSettingsRepository } from './persistence/screenObservationSettingsRepository'
 import type { MainWindowCloseBehavior } from './persistence/windowStateContract'
-import { createScreenObservationPort } from './screen/screenObservationPort'
+import {
+  createScreenObservationPort,
+  type DisposableScreenObservationIpcPort
+} from './screen/screenObservationPort'
 import { AppTrayController } from './tray/appTrayController'
 import { Live2DPetWindowController } from './windows/live2DPetWindowController'
 import {
@@ -56,6 +61,7 @@ const appWindowIcon = process.platform === 'win32' ? windowsIcon : icon
 
 let isQuitting = false
 let live2DPetStateStore: Live2DPetWindowStateStore | null = null
+let activeScreenObservationPort: DisposableScreenObservationIpcPort | null = null
 let showPrimaryWindow: (() => void) | null = null
 
 function quitApplication(): void {
@@ -217,8 +223,12 @@ function bootstrapMainProcess(): void {
     desktopCapturer,
     settingsRepository: screenObservationSettingsRepository,
     getSelfSourceIds: () =>
-      collectSelfMediaSourceIds(mainWindowController, live2DPetWindowController)
+      collectSelfMediaSourceIds(mainWindowController, live2DPetWindowController),
+    powerMonitor,
+    systemPreferences,
+    displayLookup: screen
   })
+  activeScreenObservationPort = screenObservationPort
   registerScreenObservationIpc(ipcMain, authorizeIpc, screenObservationPort)
 
   closeBehavior =
@@ -279,6 +289,8 @@ app.on('before-quit', () => {
   isQuitting = true
   flushLive2DPetState()
   live2DPetStateStore?.dispose()
+  activeScreenObservationPort?.dispose()
+  activeScreenObservationPort = null
 })
 
 app.on('window-all-closed', () => {

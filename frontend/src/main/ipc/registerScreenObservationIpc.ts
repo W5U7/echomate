@@ -1,15 +1,20 @@
 import {
   IPC_CHANNELS,
   type CaptureAllowedWindowResult,
+  type CaptureAndDiffOptions,
+  type CaptureAndDiffResult,
   type CaptureWindowInfo,
   type ScreenObservationCaptureSettings,
-  type ScreenObservationCaptureSettingsInput
+  type ScreenObservationCaptureSettingsInput,
+  type ScreenObservationPermissionStatus
 } from '../../shared/electronIpcContract'
 import { registerInvokeHandler, type IpcMainRegistrar, type MaybePromise } from './typedIpc'
 import type { IpcAuthorizer } from './windowIpcCapabilities'
 
 export interface ScreenObservationIpcPort {
   captureAllowedWindow(): MaybePromise<CaptureAllowedWindowResult>
+  captureAndDiff(options?: CaptureAndDiffOptions): MaybePromise<CaptureAndDiffResult>
+  getCapturePermissionStatus(): MaybePromise<ScreenObservationPermissionStatus>
   listCaptureWindows(): MaybePromise<CaptureWindowInfo[]>
   getCaptureSettings(): MaybePromise<ScreenObservationCaptureSettings>
   setCaptureSettings(settings: ScreenObservationCaptureSettingsInput): MaybePromise<void>
@@ -26,6 +31,18 @@ export function registerScreenObservationIpc(
     authorizer,
     IPC_CHANNELS.screenObservation.captureAllowedWindow,
     () => guardRejection('captureAllowedWindow', () => port.captureAllowedWindow())
+  )
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.screenObservation.captureAndDiff,
+    (_event, options) => guardRejection('captureAndDiff', () => port.captureAndDiff(options))
+  )
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.screenObservation.getCapturePermissionStatus,
+    () => guardRejection('getCapturePermissionStatus', () => port.getCapturePermissionStatus())
   )
   registerInvokeHandler(
     ipcMain,

@@ -19,6 +19,14 @@ from app.screen_observation.domain.image import detect_screen_observation_image_
 
 COMPARE_WIDTH = 64
 COMPARE_HEIGHT = 36
+GRID_DIFF_MAX_WIDTH = 128
+GRID_DIFF_MAX_HEIGHT = 72
+GRID_DIFF_COLS = 8
+GRID_DIFF_ROWS = 6
+GRID_LUMA_DELTA_THRESHOLD = 18
+LOCAL_MAJOR_BLOCK_CHANGED_RATIO = 0.30
+JITTER_MAX_BLOCKS = 1
+JITTER_MAX_GLOBAL_RATIO = 0.015
 DHASH_SIZE = 16
 DHASH_BITS = DHASH_SIZE * DHASH_SIZE
 PIXEL_DELTA_THRESHOLD = 24
@@ -92,6 +100,16 @@ class ImageFeatures:
     canonical: CanonicalRGBImage
     dhash_fingerprint: str
     thumbnail_rgb: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class GridBlockDiffResult:
+    """8×6 网格局部突变与全屏亮度变化比例结果。"""
+
+    changed_pixel_ratio: float
+    max_block_changed_ratio: float
+    active_block_count: int
+    block_ratios: tuple[float, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,6 +374,135 @@ def changed_pixel_ratio(
         ):
             changed_pixels += 1
     return changed_pixels / (len(previous) // 3)
+
+
+def extract_grid_luma(
+    canonical: CanonicalRGBImage,
+    *,
+    max_width: int = GRID_DIFF_MAX_WIDTH,
+    max_height: int = GRID_DIFF_MAX_HEIGHT,
+) -> tuple[int, int, bytes]:
+    """按原始纵横比缩放至不超过 ``max_width×max_height`` 并转为亮度矩阵。"""
+
+    scale = min(1.0, max_width / max(1, canonical.width), max_height / max(1, canonical.height))
+    target_width = max(1, round(canonical.width * scale))
+    target_height = max(1, round(canonical.height * scale))
+    with Image.frombytes(
+        "RGB",
+        (canonical.width, canonical.height),
+        canonical.rgb_bytes,
+    ) as rgb_image:
+        with rgb_image.resize(
+            (target_width, target_height),
+            Image.Resampling.LANCZOS,
+        ) as resized:
+            rgb_bytes = resized.tobytes()
+
+    luma = bytearray(target_width * target_height)
+    for index in range(target_width * target_height):
+        offset = index * 3
+        r = rgb_bytes[offset]
+        g = rgb_bytes[offset + 1]
+        b = rgb_bytes[offset + 2]
+        luma[index] = round(0.299 * r + 0.587 * g + 0.114 * b)
+    return target_width, target_height, bytes(luma)
+
+
+def grid_block_diff(
+    previous_luma: bytes | bytearray | memoryview,
+    current_luma: bytes | bytearray | memoryview,
+    width: int,
+    height: int,
+    *,
+    grid_cols: int = GRID_DIFF_COLS,
+    grid_rows: int = GRID_DIFF_ROWS,
+    luma_delta_threshold: int = GRID_LUMA_DELTA_THRESHOLD,
+) -> GridBlockDiffResult:
+    """与端侧同源的 8×6 网格局部突变与全屏亮度变化统计。"""
+
+    prev = bytes(previous_luma)
+    curr = bytes(current_luma)
+    pixel_count = width * height
+    if width <= 0 or height <= 0 or len(prev) != pixel_count or len(curr) != pixel_count:
+        raise ValueError("Luma buffers must match width * height")
+    if not 1 <= luma_delta_threshold <= 255:
+        raise ValueError("luma_delta_threshold must be between 1 and 255")
+
+    cols = max(1, min(grid_cols, width))
+    rows = max(1, min(grid_rows, height))
+    block_totals = [0] * (cols * rows)
+    block_changed = [0] * (cols * rows)
+    total_changed = 0
+
+    for y in range(height):
+        grid_row = min(rows - 1, (y * rows) // height)
+        row_offset = y * width
+        block_row_offset = grid_row * cols
+        for x in range(width):
+            grid_col = min(cols - 1, (x * cols) // width)
+            block_index = block_row_offset + grid_col
+            block_totals[block_index] += 1
+            pixel_index = row_offset + x
+            if abs(prev[pixel_index] - curr[pixel_index]) >= luma_delta_threshold:
+                block_changed[block_index] += 1
+                total_changed += 1
+
+    ratios: list[float] = []
+    max_block_ratio = 0.0
+    active_blocks = 0
+    for total, changed in zip(block_totals, block_changed, strict=True):
+        ratio = changed / total if total > 0 else 0.0
+        ratios.append(ratio)
+        if ratio > max_block_ratio:
+            max_block_ratio = ratio
+        if changed > 0:
+            active_blocks += 1
+
+    return GridBlockDiffResult(
+        changed_pixel_ratio=total_changed / pixel_count,
+        max_block_changed_ratio=max_block_ratio,
+        active_block_count=active_blocks,
+        block_ratios=tuple(ratios),
+    )
+
+
+def classify_grid_change(
+    hash_similarity: float | None,
+    grid_diff: GridBlockDiffResult,
+    *,
+    exact_equal: bool = False,
+    unchanged_hash_similarity: float = UNCHANGED_HASH_SIMILARITY,
+    unchanged_changed_pixel_ratio: float = UNCHANGED_CHANGED_PIXEL_RATIO,
+    minor_hash_similarity: float = MINOR_HASH_SIMILARITY,
+    minor_changed_pixel_ratio: float = MINOR_CHANGED_PIXEL_RATIO,
+    local_major_block_ratio: float = LOCAL_MAJOR_BLOCK_CHANGED_RATIO,
+    jitter_max_blocks: int = JITTER_MAX_BLOCKS,
+    jitter_max_global_ratio: float = JITTER_MAX_GLOBAL_RATIO,
+) -> LocalChangeLevel:
+    """结合 8×6 网格局部突变与单格抖动抑制的本地分级规则。"""
+
+    if exact_equal:
+        return "unchanged"
+    if hash_similarity is None:
+        return "candidate_major"
+    if grid_diff.max_block_changed_ratio >= local_major_block_ratio:
+        return "candidate_major"
+    if (
+        grid_diff.active_block_count <= jitter_max_blocks
+        and grid_diff.changed_pixel_ratio < jitter_max_global_ratio
+    ):
+        return "unchanged"
+    if (
+        hash_similarity >= unchanged_hash_similarity
+        and grid_diff.changed_pixel_ratio <= unchanged_changed_pixel_ratio
+    ):
+        return "unchanged"
+    if (
+        hash_similarity >= minor_hash_similarity
+        and grid_diff.changed_pixel_ratio <= minor_changed_pixel_ratio
+    ):
+        return "minor"
+    return "candidate_major"
 
 
 def classify_change(
@@ -657,7 +804,16 @@ __all__ = [
     "DHASH_SIZE",
     "EXACT_FINGERPRINT_ALGORITHM",
     "FINGERPRINT_VERSION",
+    "GRID_DIFF_COLS",
+    "GRID_DIFF_MAX_HEIGHT",
+    "GRID_DIFF_MAX_WIDTH",
+    "GRID_DIFF_ROWS",
+    "GRID_LUMA_DELTA_THRESHOLD",
+    "GridBlockDiffResult",
     "ImageFeatures",
+    "JITTER_MAX_BLOCKS",
+    "JITTER_MAX_GLOBAL_RATIO",
+    "LOCAL_MAJOR_BLOCK_CHANGED_RATIO",
     "LocalChangeLevel",
     "MINOR_CHANGED_PIXEL_RATIO",
     "MINOR_HASH_SIMILARITY",
@@ -673,10 +829,13 @@ __all__ = [
     "canonicalize_image",
     "changed_pixel_ratio",
     "classify_change",
+    "classify_grid_change",
     "create_exact_fingerprint",
     "dhash_similarity",
     "exact_fingerprints_equal",
+    "extract_grid_luma",
     "extract_image_features",
     "fingerprints_compatible",
+    "grid_block_diff",
     "parse_fingerprint",
 ]

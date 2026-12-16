@@ -1,19 +1,51 @@
 import type { ScreenObservationSettingsRepository } from '../persistence/screenObservationSettingsRepository'
 import type { ScreenObservationIpcPort } from '../ipc/registerScreenObservationIpc'
 import { captureAllowedWindow } from './captureAllowedWindow'
-import { getForegroundWindowHandle } from './foregroundWindow'
+import { captureAndDiff } from './captureAndDiff'
+import {
+  createCaptureAvailabilityMonitor,
+  type CaptureAvailabilityMonitor,
+  type ScreenPowerMonitorPort,
+  type ScreenSystemPreferencesPort
+} from './captureAvailability'
+import {
+  getForegroundWindowHandle,
+  getForegroundWindowMetadata,
+  type DisplayScaleLookup
+} from './foregroundWindow'
 import { listCaptureWindows } from './listCaptureWindows'
+import { MemoryAnchorRingCache, WindowDwellTracker } from './localScreenDiff'
 import type { ScreenCaptureDesktopCapturerPort } from './screenCapturePorts'
 
 export type ScreenObservationPortDependencies = {
   desktopCapturer: ScreenCaptureDesktopCapturerPort
   settingsRepository: ScreenObservationSettingsRepository
   getSelfSourceIds: () => readonly string[]
+  powerMonitor?: ScreenPowerMonitorPort | null
+  systemPreferences?: ScreenSystemPreferencesPort | null
+  displayLookup?: DisplayScaleLookup | null
+  platform?: NodeJS.Platform
+  availabilityMonitor?: CaptureAvailabilityMonitor
+}
+
+export type DisposableScreenObservationIpcPort = ScreenObservationIpcPort & {
+  dispose(): void
 }
 
 export function createScreenObservationPort(
   dependencies: ScreenObservationPortDependencies
-): ScreenObservationIpcPort {
+): DisposableScreenObservationIpcPort {
+  const ownsAvailabilityMonitor = !dependencies.availabilityMonitor
+  const availabilityMonitor =
+    dependencies.availabilityMonitor ??
+    createCaptureAvailabilityMonitor({
+      platform: dependencies.platform,
+      powerMonitor: dependencies.powerMonitor,
+      systemPreferences: dependencies.systemPreferences
+    })
+  const dwellTracker = new WindowDwellTracker()
+  const anchorCache = new MemoryAnchorRingCache()
+
   return {
     captureAllowedWindow: () =>
       captureAllowedWindow({
@@ -22,13 +54,43 @@ export function createScreenObservationPort(
         getSelfSourceIds: dependencies.getSelfSourceIds,
         getForegroundWindowHandle
       }),
+    captureAndDiff: (options) =>
+      captureAndDiff(
+        {
+          desktopCapturer: dependencies.desktopCapturer,
+          getCaptureContext: () => dependencies.settingsRepository.readContext(),
+          getSelfSourceIds: dependencies.getSelfSourceIds,
+          getForegroundWindowMetadata,
+          availabilityMonitor,
+          displayLookup: dependencies.displayLookup,
+          dwellTracker,
+          anchorCache,
+          platform: dependencies.platform
+        },
+        options
+      ),
+    getCapturePermissionStatus: () => availabilityMonitor.getPermissionStatus(),
     listCaptureWindows: () =>
       listCaptureWindows({
         desktopCapturer: dependencies.desktopCapturer,
         selfSourceIds: dependencies.getSelfSourceIds()
       }),
     getCaptureSettings: () => dependencies.settingsRepository.read(),
-    setCaptureSettings: (settings) => dependencies.settingsRepository.write(settings),
-    clearSessionGrants: () => dependencies.settingsRepository.clearSessionGrants()
+    setCaptureSettings: (settings) => {
+      dependencies.settingsRepository.write(settings)
+      anchorCache.clear()
+    },
+    clearSessionGrants: () => {
+      dependencies.settingsRepository.clearSessionGrants()
+      anchorCache.clear()
+      dwellTracker.reset()
+    },
+    dispose: () => {
+      anchorCache.clear()
+      dwellTracker.reset()
+      if (ownsAvailabilityMonitor) {
+        availabilityMonitor.dispose()
+      }
+    }
   }
 }

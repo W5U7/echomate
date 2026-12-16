@@ -7,6 +7,7 @@ import {
   isMainWindowCloseDecision,
   isMainWindowState,
   isPositiveInteger,
+  type CaptureAndDiffOptions,
   type EchoMatePreloadApi,
   type ChatStreamEventName,
   type IpcInvokeContract,
@@ -157,6 +158,10 @@ const api = {
   },
   screenObservation: {
     captureAllowedWindow: () => invokeMain(IPC_CHANNELS.screenObservation.captureAllowedWindow),
+    captureAndDiff: (options?: CaptureAndDiffOptions) =>
+      invokeMain(IPC_CHANNELS.screenObservation.captureAndDiff, options),
+    getCapturePermissionStatus: () =>
+      invokeMain(IPC_CHANNELS.screenObservation.getCapturePermissionStatus),
     listCaptureWindows: () => invokeMain(IPC_CHANNELS.screenObservation.listCaptureWindows),
     getCaptureSettings: () => invokeMain(IPC_CHANNELS.screenObservation.getCaptureSettings),
     setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) =>

@@ -42,6 +42,8 @@ export const IPC_CHANNELS = {
   },
   screenObservation: {
     captureAllowedWindow: 'screen-observation:capture-allowed-window',
+    captureAndDiff: 'screen-observation:capture-and-diff',
+    getCapturePermissionStatus: 'screen-observation:get-capture-permission-status',
     listCaptureWindows: 'screen-observation:list-capture-windows',
     getCaptureSettings: 'screen-observation:get-capture-settings',
     setCaptureSettings: 'screen-observation:set-capture-settings',
@@ -65,6 +67,8 @@ export const IPC_CHANNEL_GROUPS = {
     IPC_CHANNELS.live2dPet.getRendererPreferences,
     IPC_CHANNELS.live2dPet.setRendererPreferences,
     IPC_CHANNELS.screenObservation.captureAllowedWindow,
+    IPC_CHANNELS.screenObservation.captureAndDiff,
+    IPC_CHANNELS.screenObservation.getCapturePermissionStatus,
     IPC_CHANNELS.screenObservation.listCaptureWindows,
     IPC_CHANNELS.screenObservation.getCaptureSettings,
     IPC_CHANNELS.screenObservation.setCaptureSettings,
@@ -145,6 +149,20 @@ export type ScreenObservationLegacyCaptureMode = 'active_window' | 'allowed_wind
 
 export type ScreenObservationForegroundScope = 'all' | 'allowlist'
 
+export type ScreenCaptureSkipReason =
+  | 'unchanged_frame'
+  | 'dwell_too_short'
+  | 'privacy_blocked'
+  | 'pinned_window_not_selected'
+  | 'target_window_unavailable'
+  | 'os_locked_or_idle'
+  | 'permission_denied'
+  | 'self_window'
+  | 'chat_active_suppressed'
+  | 'no_active_window'
+  | 'active_window_not_allowed'
+  | 'capture_settings_changed'
+
 export type ScreenObservationCaptureSkipReason =
   | 'no_active_window'
   | 'active_window_not_allowed'
@@ -152,9 +170,23 @@ export type ScreenObservationCaptureSkipReason =
   | 'pinned_window_unavailable'
   | 'capture_settings_changed'
 
+export type ScreenObservationCaptureRule = {
+  id: string
+  appKey: string
+  titlePattern?: string | null
+  displayLabel: string
+}
+
+export type ScreenObservationPermissionStatus = {
+  granted: boolean
+  platform: string
+  canOpenSettings: boolean
+}
+
 export type CaptureWindowInfo = {
   id: string
   title: string
+  appName?: string
   thumbnail?: string
 }
 
@@ -163,6 +195,23 @@ export type ScreenObservationCaptureSettings = {
   foregroundScope: ScreenObservationForegroundScope
   pinnedSourceId: string | null
   allowlist: string[]
+  allowlistRules: ScreenObservationCaptureRule[]
+  denylistPatterns: string[]
+  pinnedAppHint: ScreenObservationCaptureRule | null
+  idlePauseSeconds: number
+  dwellThresholdMs: number
+}
+
+export type PartialScreenObservationCaptureSettingsInput = {
+  mode: ScreenObservationCanonicalCaptureMode
+  foregroundScope: ScreenObservationForegroundScope
+  pinnedSourceId: string | null
+  allowlist: string[]
+  allowlistRules?: ScreenObservationCaptureRule[]
+  denylistPatterns?: string[]
+  pinnedAppHint?: ScreenObservationCaptureRule | null
+  idlePauseSeconds?: number
+  dwellThresholdMs?: number
 }
 
 export type LegacyScreenObservationCaptureSettings = {
@@ -172,7 +221,49 @@ export type LegacyScreenObservationCaptureSettings = {
 
 export type ScreenObservationCaptureSettingsInput =
   | ScreenObservationCaptureSettings
+  | PartialScreenObservationCaptureSettingsInput
   | LegacyScreenObservationCaptureSettings
+
+export type CapturedRawFrame = {
+  pixelFormat: 'png'
+  bytes: Uint8Array
+  width: number
+  height: number
+  capturedAt: string
+}
+
+export type LocalDiffMetrics = {
+  dhashFingerprint: string
+  hashSimilarity: number | null
+  changedPixelRatio: number | null
+  maxBlockChangedRatio: number | null
+  localChangeLevel: 'initial' | 'candidate_major' | 'anchor_refresh'
+  localSuppressedCount: number
+  contextSwitched: boolean
+  dwellMs: number
+}
+
+export type CaptureAndDiffOptions = {
+  lastChatActivityAtMs?: number | null
+  forceAnchorRefresh?: boolean
+}
+
+export type CaptureAndDiffResult =
+  | {
+      kind: 'skipped'
+      reason: ScreenCaptureSkipReason
+      fallbackToTextNudge: boolean
+    }
+  | {
+      kind: 'ready'
+      captureSessionId: string
+      sourceName: string
+      appName: string
+      currentFrame: CapturedRawFrame
+      anchorFrame: CapturedRawFrame | null
+      anchorObservationId: string | null
+      diffMetrics: LocalDiffMetrics
+    }
 
 export type CaptureAllowedWindowResult =
   | ({ kind: 'captured'; captureSessionId: string } & WindowCaptureResult)
@@ -225,6 +316,14 @@ export type IpcInvokeContract = {
   [IPC_CHANNELS.screenObservation.captureAllowedWindow]: {
     args: []
     result: CaptureAllowedWindowResult
+  }
+  [IPC_CHANNELS.screenObservation.captureAndDiff]: {
+    args: [options?: CaptureAndDiffOptions]
+    result: CaptureAndDiffResult
+  }
+  [IPC_CHANNELS.screenObservation.getCapturePermissionStatus]: {
+    args: []
+    result: ScreenObservationPermissionStatus
   }
   [IPC_CHANNELS.screenObservation.listCaptureWindows]: {
     args: []
@@ -295,6 +394,8 @@ export type EchoMatePreloadApi = {
   }
   screenObservation: {
     captureAllowedWindow: () => Promise<CaptureAllowedWindowResult>
+    captureAndDiff: (options?: CaptureAndDiffOptions) => Promise<CaptureAndDiffResult>
+    getCapturePermissionStatus: () => Promise<ScreenObservationPermissionStatus>
     listCaptureWindows: () => Promise<CaptureWindowInfo[]>
     getCaptureSettings: () => Promise<ScreenObservationCaptureSettings>
     setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) => Promise<void>

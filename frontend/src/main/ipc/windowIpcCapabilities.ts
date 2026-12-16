@@ -28,6 +28,8 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.live2dPet.setRendererPreferences,
     IPC_CHANNELS.live2dPet.command,
     IPC_CHANNELS.screenObservation.captureAllowedWindow,
+    IPC_CHANNELS.screenObservation.captureAndDiff,
+    IPC_CHANNELS.screenObservation.getCapturePermissionStatus,
     IPC_CHANNELS.screenObservation.listCaptureWindows,
     IPC_CHANNELS.screenObservation.getCaptureSettings,
     IPC_CHANNELS.screenObservation.setCaptureSettings,
@@ -44,6 +46,8 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.live2dPet.dragMove,
     IPC_CHANNELS.live2dPet.dragEnd,
     IPC_CHANNELS.screenObservation.captureAllowedWindow,
+    IPC_CHANNELS.screenObservation.captureAndDiff,
+    IPC_CHANNELS.screenObservation.getCapturePermissionStatus,
     IPC_CHANNELS.screenObservation.clearSessionGrants
   ]
 } as const satisfies Record<WindowKind, readonly IncomingIpcChannel[]>

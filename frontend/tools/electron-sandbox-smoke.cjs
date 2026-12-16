@@ -22,6 +22,8 @@ const CHANNELS = {
   getPetRendererPreferences: 'live2d-pet:get-renderer-preferences',
   setPetRendererPreferences: 'live2d-pet:set-renderer-preferences',
   captureAllowedWindow: 'screen-observation:capture-allowed-window',
+  captureAndDiff: 'screen-observation:capture-and-diff',
+  getCapturePermissionStatus: 'screen-observation:get-capture-permission-status',
   clearScreenObservationGrants: 'screen-observation:clear-session-grants',
   dragStart: 'live2d-pet:drag-start',
   dragMove: 'live2d-pet:drag-move',
@@ -168,6 +170,15 @@ function registerIpc() {
     senderIds.set('capture', event.sender.id)
     return captureSmokeImage()
   })
+  ipcMain.handle(CHANNELS.captureAndDiff, async (event) => {
+    senderIds.set('capture-and-diff', event.sender.id)
+    return captureSmokeDiffFrame()
+  })
+  ipcMain.handle(CHANNELS.getCapturePermissionStatus, () => ({
+    granted: true,
+    platform: process.platform,
+    canOpenSettings: process.platform === 'darwin'
+  }))
   ipcMain.handle(CHANNELS.clearScreenObservationGrants, () => undefined)
 
   ipcMain.on(CHANNELS.command, (_event, command) => {
@@ -342,6 +353,36 @@ async function verifyScreenCapture() {
   assert.equal(typeof result.sourceName, 'string')
   assert.ok(Number.isFinite(Date.parse(result.capturedAt)))
   assert.equal(senderIds.get('capture'), mainWindow.webContents.id)
+  const diffResult = await mainWindow.webContents.executeJavaScript(
+    'window.api.screenObservation.captureAndDiff().then(async function (value) {' +
+      ' if (value.kind !== "ready") return { kind: value.kind };' +
+      ' const copy = new Uint8Array(value.currentFrame.bytes.byteLength);' +
+      ' copy.set(value.currentFrame.bytes);' +
+      ' const bitmap = await createImageBitmap(new Blob([copy], { type: "image/png" }));' +
+      ' const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);' +
+      ' const ctx = canvas.getContext("2d");' +
+      ' ctx.drawImage(bitmap, 0, 0);' +
+      ' bitmap.close();' +
+      ' const webp = await canvas.convertToBlob({ type: "image/webp", quality: 0.85 });' +
+      ' return {' +
+      ' kind: value.kind,' +
+      ' pixelFormat: value.currentFrame.pixelFormat,' +
+      ' pngBytes: value.currentFrame.bytes.byteLength,' +
+      ' webpType: webp.type,' +
+      ' webpBytes: webp.size,' +
+      ' width: value.currentFrame.width,' +
+      ' height: value.currentFrame.height' +
+      ' };' +
+      '})'
+  )
+  assert.equal(diffResult.kind, 'ready')
+  assert.equal(diffResult.pixelFormat, 'png')
+  assert.ok(diffResult.pngBytes > 0)
+  assert.equal(diffResult.webpType, 'image/webp')
+  assert.ok(diffResult.webpBytes > 0 && diffResult.webpBytes <= 350 * 1024)
+  assert.ok(diffResult.width > 0 && diffResult.width <= 1280)
+  assert.ok(diffResult.height > 0 && diffResult.height <= 720)
+  assert.equal(senderIds.get('capture-and-diff'), mainWindow.webContents.id)
   checks.push('screen-capture-through-preload-ipc')
 }
 
@@ -451,6 +492,53 @@ async function verifyCubismAndPixi({ hasCubismCore, installedModelIds }) {
     )
   } finally {
     petWindow.webContents.removeListener('pageerror', onPageError)
+  }
+}
+
+async function captureSmokeDiffFrame() {
+  const display = screen.getPrimaryDisplay()
+  const width = Math.max(1, Math.round(display.size.width * display.scaleFactor))
+  const height = Math.max(1, Math.round(display.size.height * display.scaleFactor))
+  const scale = Math.min(1, 1280 / width, 720 / height)
+  const thumbnailSize = {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale))
+  }
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize,
+    fetchWindowIcons: false
+  })
+  const source = sources.find((item) => item.display_id === String(display.id))
+
+  assert.ok(source, 'primary display capture-and-diff source')
+  assert.equal(source.thumbnail.isEmpty(), false)
+  const size = source.thumbnail.getSize()
+  const pngBuffer = source.thumbnail.toPNG()
+  return {
+    kind: 'ready',
+    captureSessionId: 'smoke-session',
+    sourceName: source.name,
+    appName: 'SmokeScreen',
+    currentFrame: {
+      pixelFormat: 'png',
+      bytes: new Uint8Array(pngBuffer.buffer, pngBuffer.byteOffset, pngBuffer.byteLength),
+      width: size.width,
+      height: size.height,
+      capturedAt: new Date().toISOString()
+    },
+    anchorFrame: null,
+    anchorObservationId: null,
+    diffMetrics: {
+      dhashFingerprint: 'dhash256-v1:' + '0'.repeat(64),
+      hashSimilarity: null,
+      changedPixelRatio: null,
+      maxBlockChangedRatio: null,
+      localChangeLevel: 'initial',
+      localSuppressedCount: 0,
+      contextSwitched: false,
+      dwellMs: 8000
+    }
   }
 }
 
