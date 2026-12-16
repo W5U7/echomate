@@ -17,7 +17,10 @@ export const PIXEL_BODY_FRAME_KEYS = [
   'sad',
   'angry',
   'disappointed',
-  'thinking'
+  'thinking',
+  'special_0',
+  'special_1',
+  'sleep'
 ] as const
 
 export type PixelPetBodyFrameKey = (typeof PIXEL_BODY_FRAME_KEYS)[number]
@@ -86,7 +89,10 @@ const STANDARD_FRAME_INDEX: Readonly<Record<PixelPetBodyFrameKey, number>> = {
   sad: 4,
   angry: 5,
   disappointed: 6,
-  thinking: 7
+  thinking: 7,
+  special_0: 8,
+  special_1: 9,
+  sleep: 10
 }
 
 export const PIXEL_VFX_SHEET_URL = vfxSheetUrl
@@ -140,7 +146,10 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       sad: { left: 6, top: 16, right: 59, bottom: 61 },
       angry: { left: 8, top: 14, right: 59, bottom: 61 },
       disappointed: { left: 8, top: 18, right: 59, bottom: 63 },
-      thinking: { left: 14, top: 8, right: 57, bottom: 61 }
+      thinking: { left: 14, top: 8, right: 57, bottom: 61 },
+      special_0: { left: 12, top: 8, right: 59, bottom: 61 },
+      special_1: { left: 12, top: 6, right: 59, bottom: 59 },
+      sleep: { left: 8, top: 20, right: 59, bottom: 61 }
     }
   },
   dog: {
@@ -180,7 +189,10 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       sad: { left: 6, top: 16, right: 57, bottom: 61 },
       angry: { left: 8, top: 16, right: 57, bottom: 61 },
       disappointed: { left: 6, top: 18, right: 57, bottom: 63 },
-      thinking: { left: 6, top: 10, right: 59, bottom: 61 }
+      thinking: { left: 6, top: 10, right: 59, bottom: 61 },
+      special_0: { left: 8, top: 10, right: 59, bottom: 61 },
+      special_1: { left: 10, top: 8, right: 63, bottom: 59 },
+      sleep: { left: 6, top: 20, right: 57, bottom: 61 }
     }
   },
   slime: {
@@ -220,7 +232,10 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       sad: { left: 4, top: 30, right: 59, bottom: 61 },
       angry: { left: 8, top: 18, right: 55, bottom: 61 },
       disappointed: { left: 6, top: 26, right: 57, bottom: 61 },
-      thinking: { left: 10, top: 18, right: 53, bottom: 61 }
+      thinking: { left: 10, top: 18, right: 53, bottom: 61 },
+      special_0: { left: 6, top: 24, right: 57, bottom: 61 },
+      special_1: { left: 8, top: 20, right: 55, bottom: 61 },
+      sleep: { left: 4, top: 32, right: 59, bottom: 61 }
     }
   }
 }

@@ -26,6 +26,7 @@
 
     <section class="preview-layout">
       <PetViewport
+        ref="viewportRef"
         class="preview-stage"
         :activity="previewState.activity"
         :emotion="previewState.emotion"
@@ -142,18 +143,44 @@
             </button>
           </div>
         </section>
+
+        <section v-if="!live2dUiEnabled || previewState.renderer === 'pixel'" class="control-group">
+          <span class="control-label">趣味互动试玩</span>
+          <div class="segmented">
+            <button
+              v-for="action in previewActions"
+              :key="action.value"
+              type="button"
+              @click="triggerPreviewAction(action.value)"
+            >
+              {{ action.label }}
+            </button>
+          </div>
+        </section>
       </aside>
     </section>
   </main>
 </template>
 
 <script setup lang="ts">
+import { nextTick, ref } from 'vue'
 import { Monitor } from '@element-plus/icons-vue'
 
-import PetViewport from '@renderer/components/pet/PetViewport.vue'
+import PetViewport, { type PetViewportExposed } from '@renderer/components/pet/PetViewport.vue'
 import PixelPetThumbnail from '@renderer/components/pet/PixelPetThumbnail.vue'
+import type { PetPreviewAction } from '@renderer/pet/rendererContract'
 
 import { useLive2DPreview } from './useLive2DPreview'
+
+const viewportRef = ref<PetViewportExposed | null>(null)
+const previewActions: ReadonlyArray<{ value: PetPreviewAction; label: string }> = [
+  { value: 'headpat', label: '摸头杀' },
+  { value: 'poke', label: '轻戳一下' },
+  { value: 'poke_angry', label: '连戳彩蛋' },
+  { value: 'species_special', label: '专属彩蛋' },
+  { value: 'yawn', label: '打哈欠' },
+  { value: 'napping', label: '小憩打盹' }
+]
 
 const {
   activityOptions,
@@ -177,6 +204,21 @@ const {
   talkingSignal,
   toggleDesktopPet
 } = useLive2DPreview()
+
+function triggerPreviewAction(action: PetPreviewAction): void {
+  if (previewState.activity !== 'idle') {
+    setActivity('idle')
+  }
+  if (
+    (action === 'yawn' || action === 'napping' || action === 'species_special') &&
+    previewState.emotion !== 'calm'
+  ) {
+    setEmotion('calm')
+  }
+  void nextTick(() => {
+    viewportRef.value?.handleInteraction({ type: 'preview-action', action })
+  })
+}
 </script>
 
 <style scoped>
@@ -299,7 +341,9 @@ const {
 }
 
 .preview-stage {
-  min-height: 560px;
+  align-self: start;
+  height: 520px;
+  min-height: 480px;
   border: 1px solid rgba(197, 208, 234, 0.92);
   border-radius: 8px;
   box-shadow: 0 16px 36px rgba(31, 38, 54, 0.08);

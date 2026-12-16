@@ -194,4 +194,76 @@ describe('IdleBehaviorDirector & PixelParticles (Phase 1)', () => {
     expect(landing.scaleX).toBeGreaterThan(1.08)
     expect(landing.scaleY).toBeLessThan(0.92)
   })
+
+  it('plays dedicated species easter eggs, sleep loaf/cushion frames, and late-night circadian sleepiness (Phase 3)', () => {
+    const director = new IdleBehaviorDirector({
+      rng: () => 0.5,
+      dozeAfterMs: 1000,
+      napAfterMs: 2000
+    })
+
+    // Cat species_a (grooming) & species_b (butterfly chase)
+    director.handleInteraction({ type: 'preview-action', action: 'species_special' }, 'cat')
+    const catGroom = director.tick({ dtMs: 100, style: 'cat', emotion: 'calm', activity: 'idle' })
+    expect(catGroom.state).toBe('species_a')
+    expect(catGroom.bodyFrameOverride).toBe('special_0')
+
+    director.handleInteraction({ type: 'preview-action', action: 'species_special' }, 'cat')
+    const catButterfly = director.tick({
+      dtMs: 1200,
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle'
+    })
+    expect(catButterfly.state).toBe('species_b')
+    expect(catButterfly.bodyFrameOverride).toBe('special_1')
+    expect(director.getParticles().some((p) => p.kind === 'butterfly')).toBe(true)
+
+    // Dog species_a (Shiba head-tilt '?') & species_b (panting fast-wag)
+    director.triggerBehavior('species_a')
+    const dogTilt = director.tick({ dtMs: 320, style: 'dog', emotion: 'calm', activity: 'idle' })
+    expect(dogTilt.bodyFrameOverride).toBe('special_0')
+    expect(director.getParticles().some((p) => p.kind === 'question')).toBe(true)
+
+    director.triggerBehavior('species_b')
+    const dogPant = director.tick({ dtMs: 50, style: 'dog', emotion: 'calm', activity: 'idle' })
+    expect(dogPant.mouthStyleOverride).toBe('tongue')
+
+    // Slime species_a (crown slip -> boing back) & species_b (belly star -> star + bubble pop)
+    director.triggerBehavior('species_a')
+    const crownSlipped = director.tick({
+      dtMs: 400,
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle'
+    })
+    expect(crownSlipped.bodyFrameOverride).toBe('special_0')
+
+    director.triggerBehavior('species_b')
+    const bellyStar = director.tick({
+      dtMs: 500,
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle'
+    })
+    expect(bellyStar.bodyFrameOverride).toBe('special_1')
+    director.tick({ dtMs: 1200, style: 'slime', emotion: 'calm', activity: 'idle' })
+    expect(director.getParticles().some((p) => p.kind === 'star')).toBe(true)
+    expect(director.getParticles().some((p) => p.kind === 'bubble')).toBe(true)
+
+    // Dedicated sleep frame & late-night accelerated dozing threshold (0.65x)
+    director.reset()
+    const lateNightDoze = director.tick({
+      dtMs: 700,
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle',
+      hour: 1
+    })
+    expect(lateNightDoze.state).toBe('dozing')
+
+    director.triggerBehavior('napping')
+    const catLoafNap = director.tick({ dtMs: 100, style: 'cat', emotion: 'calm', activity: 'idle' })
+    expect(catLoafNap.bodyFrameOverride).toBe('sleep')
+  })
 })

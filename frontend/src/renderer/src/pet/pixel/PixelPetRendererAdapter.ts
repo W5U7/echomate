@@ -57,7 +57,7 @@ interface CachedMaskEntry {
 }
 
 const loadedImageCache = new Map<string, HTMLImageElement>()
-const pendingImageLoads = new Set<string>()
+const pendingImageLoads = new Map<string, Set<() => void>>()
 const extractedMaskCache = new Map<string, CachedMaskEntry>()
 
 function ensureImageLoaded(url: string, onLoaded?: () => void): HTMLImageElement | null {
@@ -65,22 +65,30 @@ function ensureImageLoaded(url: string, onLoaded?: () => void): HTMLImageElement
   if (existing) return existing
   if (typeof Image === 'undefined') return null
 
-  if (!pendingImageLoads.has(url)) {
-    pendingImageLoads.add(url)
-    const image = new Image()
-    image.decoding = 'async'
-    image.onload = () => {
-      pendingImageLoads.delete(url)
-      if (image.naturalWidth > 0 && image.naturalHeight > 0) {
-        loadedImageCache.set(url, image)
-        onLoaded?.()
-      }
-    }
-    image.onerror = () => {
-      pendingImageLoads.delete(url)
-    }
-    image.src = url
+  const existingListeners = pendingImageLoads.get(url)
+  if (existingListeners) {
+    if (onLoaded) existingListeners.add(onLoaded)
+    return null
   }
+
+  const listeners = new Set<() => void>()
+  if (onLoaded) listeners.add(onLoaded)
+  pendingImageLoads.set(url, listeners)
+
+  const image = new Image()
+  image.decoding = 'async'
+  image.onload = () => {
+    const callbacks = pendingImageLoads.get(url)
+    pendingImageLoads.delete(url)
+    if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+      loadedImageCache.set(url, image)
+      callbacks?.forEach((cb) => cb())
+    }
+  }
+  image.onerror = () => {
+    pendingImageLoads.delete(url)
+  }
+  image.src = url
   return null
 }
 
@@ -651,7 +659,11 @@ function drawFacialExpressionLayer(
 ): void {
   const { faceAnchor, palette } = manifest
   const yShift = resolveFaceYShift(manifest.style, plan.bodyFrame)
-  const xShift = plan.bodyFrame === 'thinking' && manifest.style === 'cat' ? 2 : 0
+  const xShift =
+    (plan.bodyFrame === 'thinking' && manifest.style === 'cat') ||
+    (plan.bodyFrame === 'special_0' && manifest.style === 'dog')
+      ? 2
+      : 0
 
   const lx = faceAnchor.leftEyeX + xShift
   const rx = faceAnchor.rightEyeX + xShift
@@ -684,13 +696,15 @@ function resolveFaceYShift(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey
   if (style === 'slime') {
     if (bodyFrame === 'happy_0') return -6
     if (bodyFrame === 'angry' || bodyFrame === 'thinking') return -2
-    if (bodyFrame === 'normal_1') return 2
+    if (bodyFrame === 'normal_1' || bodyFrame === 'special_0') return 2
     if (bodyFrame === 'happy_1' || bodyFrame === 'disappointed') return 4
     if (bodyFrame === 'sad') return 5
+    if (bodyFrame === 'sleep') return 6
     return 0
   }
-  if (bodyFrame === 'happy_1') return -2
+  if (bodyFrame === 'happy_1' || bodyFrame === 'special_1') return -2
   if (bodyFrame === 'disappointed') return 2
+  if (bodyFrame === 'sleep') return 4
   return 0
 }
 
