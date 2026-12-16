@@ -38,7 +38,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, type ComputedRef } from 'vue'
+import { computed, defineAsyncComponent, ref, type ComputedRef } from 'vue'
 
 import { hitTestLive2DEllipse } from '@renderer/pet/live2d/Live2DRendererAdapter'
 import type {
@@ -54,7 +54,9 @@ import {
   type Live2DModelId,
   type Live2DMotionRequest
 } from '@renderer/services/live2dModelRegistry'
-import Live2DStage from '@renderer/views/Live2DPreview/components/Live2DStage.vue'
+const Live2DStage = defineAsyncComponent(
+  () => import('@renderer/views/Live2DPreview/components/Live2DStage.vue')
+)
 import {
   LIVE2D_UI_ENABLED,
   resolvePetRenderTarget,
