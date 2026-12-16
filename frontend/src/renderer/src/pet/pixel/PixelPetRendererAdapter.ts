@@ -552,7 +552,7 @@ function drawFacialExpressionLayer(
 ): void {
   const { faceAnchor, palette } = manifest
   const yShift = resolveFaceYShift(manifest.style, plan.bodyFrame)
-  const xShift = plan.bodyFrame === 'thinking' && manifest.style === 'cat' ? 1 : 0
+  const xShift = plan.bodyFrame === 'thinking' && manifest.style === 'cat' ? 2 : 0
 
   const lx = faceAnchor.leftEyeX + xShift
   const rx = faceAnchor.rightEyeX + xShift
@@ -590,7 +590,9 @@ function resolveFaceYShift(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey
     if (bodyFrame === 'disappointed') return 4
     return 0
   }
-  return bodyFrame === 'happy_1' ? -2 : 0
+  if (bodyFrame === 'happy_1') return -2
+  if (bodyFrame === 'disappointed') return 2
+  return 0
 }
 
 type PixelPlotter = (x: number, y: number, w: number, h: number, color: string) => void
@@ -760,10 +762,12 @@ function drawMouth(
   openColor: string
 ): void {
   if (style === 'cat-w') {
-    px(mx - 3, my, 2, 2, outlineColor)
-    px(mx - 1, my + 1, 2, 1, outlineColor)
-    px(mx + 1, my, 2, 2, outlineColor)
-    px(mx + 3, my + 1, 2, 1, outlineColor)
+    // Symmetrical kawaii 'w' mouth centered around mx + 1 (= 32 on 64x64)
+    px(mx - 3, my, 1, 2, outlineColor)
+    px(mx - 2, my + 1, 2, 2, outlineColor)
+    px(mx, my, 2, 2, outlineColor)
+    px(mx + 2, my + 1, 2, 2, outlineColor)
+    px(mx + 4, my, 1, 2, outlineColor)
     return
   }
   if (style === 'smile-d') {
@@ -773,7 +777,8 @@ function drawMouth(
   }
   if (style === 'tongue') {
     px(mx - 2, my, 6, 2, outlineColor)
-    px(mx, my + 2, 3, 3, openColor)
+    px(mx - 1, my + 2, 4, 2, openColor)
+    px(mx, my + 4, 2, 1, openColor)
     return
   }
   if (style === 'fang') {

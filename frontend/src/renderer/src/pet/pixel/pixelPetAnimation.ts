@@ -101,7 +101,8 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
   const bodyFrame = resolveBodyFrame(style, emotion, activity, safeElapsed)
   const browStyle = resolveBrowStyle(emotion)
   const showCheeks =
-    emotion === 'happy' || (style === 'cat' && emotion === 'calm' && activity !== 'error')
+    emotion === 'happy' ||
+    ((style === 'cat' || style === 'dog') && emotion === 'calm' && activity !== 'error')
 
   // Precedence: error > talking > thinking > idle
   if (activity === 'error') {
