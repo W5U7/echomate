@@ -160,6 +160,68 @@ describe('useLive2DPetStreamDelivery and dual-layer bubble closed loop', () => {
     })
     delivery.dispose()
   })
+
+  it('suppresses premature processing thinking/ellipsis bubble during screen observation until reply_chunk arrives', () => {
+    const machine = createLive2DPetStateMachine()
+    machine.dispatch({
+      type: 'select-character',
+      characterId: 9,
+      modelId: 'default',
+      emotion: 'calm'
+    })
+
+    const bubble = useLive2DPetBubble()
+    const delivery = useLive2DPetStreamDelivery({
+      bubble,
+      dependencies: { dispatch: machine.dispatch }
+    })
+
+    const processingResult = delivery.handleEvent({
+      event: 'processing',
+      data: {
+        event_id: 'evt_obs_proc_1',
+        ts: '2026-05-24T10:02:00Z',
+        batch_count: 1,
+        conversation_id: 99,
+        character_id: 9,
+        request_id: 'req_obs_1',
+        display_target: 'live2d',
+        source: 'proactive_screen_observation',
+        trigger_type: 'screen',
+        observation_id: 'obs_10'
+      }
+    })
+
+    expect(processingResult).toBe('ignored')
+    expect(machine.state.phase).toBe('idle')
+    expect(bubble.visible.value).toBe(false)
+    expect(bubble.text.value).toBe('')
+
+    delivery.handleEvent({
+      event: 'reply_chunk',
+      data: {
+        event_id: 'evt_obs_chunk_1',
+        request_id: 'req_obs_1',
+        character_id: 9,
+        conversation_id: 99,
+        chunk_index: 0,
+        chunk_total: 1,
+        chunk_text: '这组单测全绿啦！',
+        compact_text: '单测全绿啦！',
+        emotion: 'happy',
+        display_target: 'live2d',
+        source: 'proactive_screen_observation',
+        trigger_type: 'screen',
+        observation_id: 'obs_10',
+        ts: '2026-05-24T10:02:01Z'
+      }
+    })
+
+    expect(machine.state.phase).toBe('talking')
+    expect(bubble.visible.value).toBe(true)
+    expect(bubble.text.value).toBe('这组单测全绿啦！')
+    delivery.dispose()
+  })
 })
 
 describe('useLive2DPetStreamDelivery resilience', () => {

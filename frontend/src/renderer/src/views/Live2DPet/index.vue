@@ -17,24 +17,6 @@
       @bubble-context-menu="openContextMenu"
     />
 
-    <button
-      v-if="screenObservationArmed && !quickReplyVisible"
-      ref="privacyPillRef"
-      type="button"
-      class="pet-privacy-pill"
-      :class="{ 'is-paused': screenObservationPaused }"
-      :title="
-        screenObservationPaused
-          ? '屏幕观察已暂停，点击恢复'
-          : '当前伙伴已开启屏幕观察，点击立即暂停'
-      "
-      @pointerdown.stop
-      @click.stop="toggleScreenObservationPaused"
-    >
-      <span class="privacy-dot"></span>
-      <span>{{ screenObservationPaused ? '观察已暂停' : '观察中' }}</span>
-    </button>
-
     <Live2DPetQuickReply
       ref="quickReplyComponentRef"
       :visible="quickReplyVisible"
@@ -93,11 +75,8 @@ const petState = live2DPetState
 const characterComponentRef = ref<Live2DPetCharacterExposed | null>(null)
 const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
 const quickReplyComponentRef = ref<Live2DPetQuickReplyExposed | null>(null)
-const privacyPillRef = ref<HTMLElement | null>(null)
 const scaleMultiplier = ref(1)
 const gravityEnabled = ref(false)
-const screenObservationArmed = ref(false)
-const screenObservationPaused = ref(false)
 const bubbleMaxBottomPx = ref<number | null>(null)
 const quickReplyVisible = ref(false)
 const quickReplySending = ref(false)
@@ -124,22 +103,10 @@ const {
   visible: bubbleVisible,
   tone: bubbleTone
 } = bubble
-const proactiveScheduler = createLive2DProactiveScheduler({
-  notifyScreenObservation: () => {
-    if (petState.characterId !== null) {
-      dispatchLive2DPetEvent({ type: 'observing', characterId: petState.characterId })
-    }
-  },
-  onScreenObservationConfigChange: (armed) => {
-    screenObservationArmed.value = armed
-  }
-})
+const proactiveScheduler = createLive2DProactiveScheduler()
 const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
-  getExtraInteractiveElements: () => [
-    privacyPillRef.value,
-    quickReplyComponentRef.value?.getElement() ?? null
-  ],
+  getExtraInteractiveElements: () => [quickReplyComponentRef.value?.getElement() ?? null],
   hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false,
   getInteractiveBounds: () => characterComponentRef.value?.getInteractiveBounds() ?? null,
   isGravityEnabled: () => gravityEnabled.value,
@@ -210,15 +177,6 @@ function handleBubbleHoverChange(hovered: boolean): void {
     bubble.pauseAutoHide()
   } else {
     bubble.resumeAutoHide()
-  }
-}
-
-async function toggleScreenObservationPaused(): Promise<void> {
-  const nextPaused = !screenObservationPaused.value
-  try {
-    screenObservationPaused.value = await window.api.screenObservation.setPaused(nextPaused)
-  } catch {
-    // Ignore when IPC handler is unavailable (e.g. sandbox smoke)
   }
 }
 
@@ -391,16 +349,14 @@ function applySelection(context: Live2DPetCharacterContext): void {
 
 async function initializePetRuntime(): Promise<void> {
   try {
-    const [context, preferences, settings, paused] = await Promise.all([
+    const [context, preferences, settings] = await Promise.all([
       window.api.live2dPet.getContext(),
       window.api.live2dPet.getRendererPreferences(),
-      window.api.live2dPet.getSettings(),
-      window.api.screenObservation.getPaused().catch(() => false)
+      window.api.live2dPet.getSettings()
     ])
     if (!mounted) return
     scaleMultiplier.value = settings.scaleMultiplier
     gravityEnabled.value = settings.gravityEnabled
-    screenObservationPaused.value = paused
     dispatchLive2DPetEvent({ type: 'set-renderer-preference', preferences })
     if (!receivedSelectionCommand) applySelection(context)
     syncBubbleAnchor()
@@ -483,7 +439,6 @@ onMounted(() => {
   removeStateSyncListener = window.api.live2dPet.onStateSync((snapshot) => {
     scaleMultiplier.value = snapshot.scaleMultiplier
     gravityEnabled.value = snapshot.gravityEnabled
-    screenObservationPaused.value = snapshot.screenObservationPaused
   })
   unsubscribeChatStream = window.api.chatStream.onEvent((event, rawData) => {
     handleStreamEvent(parseChatStreamEvent(event, rawData))
@@ -536,47 +491,5 @@ onBeforeUnmount(() => {
 
 .live2d-pet-page.dragging .pet-hit-layer {
   cursor: grabbing;
-}
-
-.pet-privacy-pill {
-  position: absolute;
-  left: 50%;
-  bottom: 8px;
-  transform: translateX(-50%);
-  z-index: 25;
-  height: 22px;
-  padding: 0 9px;
-  border: 1px solid rgba(82, 119, 255, 0.34);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.86);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: #264170;
-  font-size: 10px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  white-space: nowrap;
-  box-shadow: 0 4px 12px rgba(24, 34, 62, 0.14);
-}
-
-.pet-privacy-pill.is-paused {
-  border-color: rgba(217, 130, 43, 0.45);
-  background: rgba(255, 248, 236, 0.92);
-  color: #8f4f0e;
-}
-
-.privacy-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: #2f9e44;
-  flex: 0 0 6px;
-}
-
-.pet-privacy-pill.is-paused .privacy-dot {
-  background: #d9822b;
 }
 </style>

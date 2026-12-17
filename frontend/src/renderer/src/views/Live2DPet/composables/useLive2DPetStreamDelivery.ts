@@ -98,6 +98,9 @@ export function useLive2DPetStreamDelivery(
 
     if (event.event === 'processing') {
       const payload = event.data
+      if (isScreenObservationEvent(payload)) {
+        return 'ignored'
+      }
       clearReactionTimer()
       clearErrorResetTimer()
       const result = dependencies.dispatch({
@@ -125,7 +128,17 @@ export function useLive2DPetStreamDelivery(
         emotion: payload.emotion
       })
       if (result === 'applied' && shouldRenderInLive2D(payload)) {
-        options.bubble.appendChunk(payload.chunk_text, payload.compact_text)
+        const isFirstChunk = !options.bubble.hasReplyText()
+        if (isFirstChunk) {
+          options.bubble.setMetadata(null)
+        }
+        const compactValue =
+          payload.compact_text !== undefined
+            ? payload.compact_text
+            : isFirstChunk
+              ? null
+              : undefined
+        options.bubble.appendChunk(payload.chunk_text, compactValue)
       }
       return result
     }
@@ -235,6 +248,14 @@ export function useLive2DPetStreamDelivery(
 
 export function shouldRenderInLive2D(payload: ChatDeliveryMetadata): boolean {
   return payload.display_target === 'live2d'
+}
+
+function isScreenObservationEvent(payload: ChatDeliveryMetadata): boolean {
+  return (
+    payload.source === 'proactive_screen_observation' ||
+    payload.source === 'screen_observation' ||
+    payload.trigger_type === 'screen'
+  )
 }
 
 function resolveLastAssistantEmotion(payload: ChatReplyDoneEventData): Live2DEmotion | null {
