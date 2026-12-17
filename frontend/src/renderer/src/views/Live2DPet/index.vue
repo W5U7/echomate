@@ -8,7 +8,29 @@
       :text="bubbleText"
       :tone="bubbleTone"
       :visible="bubbleVisible"
+      @hover-change="handleBubbleHoverChange"
+      @dismiss="bubble.reset()"
+      @bubble-pointer-down="handlePointerDown"
+      @bubble-context-menu="openContextMenu"
     />
+
+    <button
+      v-if="screenObservationArmed"
+      ref="privacyPillRef"
+      type="button"
+      class="pet-privacy-pill"
+      :class="{ 'is-paused': screenObservationPaused }"
+      :title="
+        screenObservationPaused
+          ? '屏幕观察已暂停，点击恢复'
+          : '当前伙伴已开启屏幕观察，点击立即暂停'
+      "
+      @pointerdown.stop
+      @click.stop="toggleScreenObservationPaused"
+    >
+      <span class="privacy-dot"></span>
+      <span>{{ screenObservationPaused ? '观察已暂停' : '观察中' }}</span>
+    </button>
 
     <div
       class="pet-hit-layer"
@@ -44,31 +66,58 @@ interface Live2DPetBubbleExposed {
 const petState = live2DPetState
 const characterComponentRef = ref<Live2DPetCharacterExposed | null>(null)
 const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
+const privacyPillRef = ref<HTMLElement | null>(null)
 const scaleMultiplier = ref(1)
 const gravityEnabled = ref(false)
+const screenObservationArmed = ref(false)
+const screenObservationPaused = ref(false)
 const bubbleMaxBottomPx = ref<number | null>(null)
 
 const bubble = useLive2DPetBubble()
 const { text: bubbleText, visible: bubbleVisible, tone: bubbleTone } = bubble
 const proactiveScheduler = createLive2DProactiveScheduler({
-  notifyScreenObservation: () => bubble.show('👀 已截取观察窗口，正在上传并处理…', 'normal', 3000)
+  notifyScreenObservation: () => bubble.show('👀 已截取观察窗口，正在上传并处理…', 'normal', 3000),
+  onScreenObservationConfigChange: (armed) => {
+    screenObservationArmed.value = armed
+  }
 })
 const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
+  getExtraInteractiveElements: () => [privacyPillRef.value],
   hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false,
   getInteractiveBounds: () => characterComponentRef.value?.getInteractiveBounds() ?? null,
   isGravityEnabled: () => gravityEnabled.value,
-  onInteraction: (event) => characterComponentRef.value?.handleInteraction(event)
+  onInteraction: (event) => characterComponentRef.value?.handleInteraction(event),
+  onBubbleClick: () => window.api.live2dPet.openChat(),
+  onPetDoubleClick: () => window.api.live2dPet.openChat()
 })
 const { isDragging, openContextMenu, handlePointerDown } = pointer
 const streamDelivery = useLive2DPetStreamDelivery({ bubble })
 
 let removeCommandListener: (() => void) | null = null
+let removeStateSyncListener: (() => void) | null = null
 let unsubscribeChatStream: (() => void) | null = null
 let stopActivePetCharacterWatcher: (() => void) | null = null
 let mounted = false
 let receivedSelectionCommand = false
 let hydrationVersion = 0
+
+function handleBubbleHoverChange(hovered: boolean): void {
+  if (hovered) {
+    bubble.pauseAutoHide()
+  } else {
+    bubble.resumeAutoHide()
+  }
+}
+
+async function toggleScreenObservationPaused(): Promise<void> {
+  const nextPaused = !screenObservationPaused.value
+  try {
+    screenObservationPaused.value = await window.api.screenObservation.setPaused(nextPaused)
+  } catch {
+    // Ignore when IPC handler is unavailable (e.g. sandbox smoke)
+  }
+}
 
 function handleCommand(command: Live2DPetCommand): void {
   if (command.type === 'select-character') {
@@ -84,6 +133,11 @@ function handleCommand(command: Live2DPetCommand): void {
 
   if (command.type === 'set-gravity-enabled') {
     gravityEnabled.value = command.enabled
+    return
+  }
+
+  if (command.type === 'system-power-state') {
+    proactiveScheduler.setSystemPowerPaused(command.paused)
     return
   }
 
@@ -132,14 +186,16 @@ function applySelection(context: Live2DPetCharacterContext): void {
 
 async function initializePetRuntime(): Promise<void> {
   try {
-    const [context, preferences, settings] = await Promise.all([
+    const [context, preferences, settings, paused] = await Promise.all([
       window.api.live2dPet.getContext(),
       window.api.live2dPet.getRendererPreferences(),
-      window.api.live2dPet.getSettings()
+      window.api.live2dPet.getSettings(),
+      window.api.screenObservation.getPaused().catch(() => false)
     ])
     if (!mounted) return
     scaleMultiplier.value = settings.scaleMultiplier
     gravityEnabled.value = settings.gravityEnabled
+    screenObservationPaused.value = paused
     dispatchLive2DPetEvent({ type: 'set-renderer-preference', preferences })
     if (!receivedSelectionCommand) applySelection(context)
     syncBubbleAnchor()
@@ -218,6 +274,11 @@ onMounted(() => {
   pointer.start()
   window.addEventListener('resize', handleWindowResize)
   removeCommandListener = window.api.live2dPet.onCommand(handleCommand)
+  removeStateSyncListener = window.api.live2dPet.onStateSync((snapshot) => {
+    scaleMultiplier.value = snapshot.scaleMultiplier
+    gravityEnabled.value = snapshot.gravityEnabled
+    screenObservationPaused.value = snapshot.screenObservationPaused
+  })
   unsubscribeChatStream = window.api.chatStream.onEvent((event, rawData) => {
     handleStreamEvent(parseChatStreamEvent(event, rawData))
   })
@@ -230,10 +291,13 @@ onBeforeUnmount(() => {
   hydrationVersion += 1
   removeCommandListener?.()
   removeCommandListener = null
+  removeStateSyncListener?.()
+  removeStateSyncListener = null
   unsubscribeChatStream?.()
   unsubscribeChatStream = null
   stopActivePetCharacterWatcher?.()
   stopActivePetCharacterWatcher = null
+  streamDelivery.dispose()
   proactiveScheduler.stop()
   bubble.stop()
   pointer.stop()
@@ -264,5 +328,47 @@ onBeforeUnmount(() => {
 
 .live2d-pet-page.dragging .pet-hit-layer {
   cursor: grabbing;
+}
+
+.pet-privacy-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 25;
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid rgba(82, 119, 255, 0.34);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #264170;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(24, 34, 62, 0.14);
+}
+
+.pet-privacy-pill.is-paused {
+  border-color: rgba(217, 130, 43, 0.45);
+  background: rgba(255, 248, 236, 0.92);
+  color: #8f4f0e;
+}
+
+.privacy-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #2f9e44;
+  flex: 0 0 6px;
+}
+
+.pet-privacy-pill.is-paused .privacy-dot {
+  background: #d9822b;
 }
 </style>

@@ -52,11 +52,20 @@
           <Lock class="field-icon" />
           <input
             v-model="form.passwordResetAnswer"
-            type="password"
+            :type="showRecoveryAnswer ? 'text' : 'password'"
             placeholder="请输入密保答案"
             autocomplete="off"
             :disabled="loading"
           />
+          <button
+            type="button"
+            class="toggle-btn"
+            :aria-label="showRecoveryAnswer ? '隐藏密保答案' : '显示密保答案'"
+            :disabled="loading"
+            @click="showRecoveryAnswer = !showRecoveryAnswer"
+          >
+            <component :is="showRecoveryAnswer ? Hide : View" class="toggle-icon" />
+          </button>
         </div>
       </label>
 
@@ -127,7 +136,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Hide, Lock, User, View } from '@element-plus/icons-vue'
 
 import AuthLayout from '@renderer/views/Auth/components/AuthLayout.vue'
@@ -142,10 +151,12 @@ import {
 type ResetStep = 'account' | 'reset' | 'done'
 
 const router = useRouter()
+const route = useRoute()
 
 const step = ref<ResetStep>('account')
 const loading = ref(false)
 const showPassword = ref(false)
+const showRecoveryAnswer = ref(false)
 const errorMessage = ref('')
 const passwordResetQuestion = ref('')
 
@@ -237,6 +248,7 @@ function backToAccountStep(): void {
 
 function goToLogin(): void {
   if (loading.value) return
-  router.push({ name: 'login' })
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : undefined
+  void router.push({ name: 'login', query: redirect ? { redirect } : undefined })
 }
 </script>

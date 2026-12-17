@@ -23,12 +23,18 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.mainWindow.toggleMaximize,
     IPC_CHANNELS.mainWindow.close,
     IPC_CHANNELS.mainWindow.getState,
+    IPC_CHANNELS.mainWindow.getCloseBehavior,
+    IPC_CHANNELS.mainWindow.setCloseBehavior,
     IPC_CHANNELS.mainWindow.resolveCloseRequest,
     IPC_CHANNELS.mainWindow.ackCloseRequest,
     IPC_CHANNELS.live2dPet.open,
     IPC_CHANNELS.live2dPet.toggle,
     IPC_CHANNELS.live2dPet.getSettings,
     IPC_CHANNELS.live2dPet.setGravityEnabled,
+    IPC_CHANNELS.live2dPet.setScale,
+    IPC_CHANNELS.live2dPet.setAlwaysOnTop,
+    IPC_CHANNELS.live2dPet.resetPosition,
+    IPC_CHANNELS.live2dPet.getSyncSnapshot,
     IPC_CHANNELS.live2dPet.getContext,
     IPC_CHANNELS.live2dPet.getRendererPreferences,
     IPC_CHANNELS.live2dPet.setRendererPreferences,
@@ -37,7 +43,9 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.screenObservation.listCaptureWindows,
     IPC_CHANNELS.screenObservation.getCaptureSettings,
     IPC_CHANNELS.screenObservation.setCaptureSettings,
-    IPC_CHANNELS.screenObservation.clearSessionGrants
+    IPC_CHANNELS.screenObservation.clearSessionGrants,
+    IPC_CHANNELS.screenObservation.getPaused,
+    IPC_CHANNELS.screenObservation.setPaused
   ],
   'live2d-pet': [
     IPC_CHANNELS.auth.beginRefresh,
@@ -46,16 +54,20 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.chatStream.getStatus,
     IPC_CHANNELS.live2dPet.getSettings,
     IPC_CHANNELS.live2dPet.setGravityEnabled,
+    IPC_CHANNELS.live2dPet.getSyncSnapshot,
     IPC_CHANNELS.live2dPet.getContext,
     IPC_CHANNELS.live2dPet.getRendererPreferences,
     IPC_CHANNELS.live2dPet.setRendererPreferences,
     IPC_CHANNELS.live2dPet.setIgnoreMouseEvents,
     IPC_CHANNELS.live2dPet.showContextMenu,
+    IPC_CHANNELS.live2dPet.openChat,
     IPC_CHANNELS.live2dPet.dragStart,
     IPC_CHANNELS.live2dPet.dragMove,
     IPC_CHANNELS.live2dPet.dragEnd,
     IPC_CHANNELS.screenObservation.captureAllowedWindow,
-    IPC_CHANNELS.screenObservation.clearSessionGrants
+    IPC_CHANNELS.screenObservation.clearSessionGrants,
+    IPC_CHANNELS.screenObservation.getPaused,
+    IPC_CHANNELS.screenObservation.setPaused
   ]
 } as const satisfies Record<WindowKind, readonly IncomingIpcChannel[]>
 

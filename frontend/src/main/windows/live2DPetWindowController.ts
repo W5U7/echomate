@@ -11,6 +11,7 @@ import {
   IPC_CHANNELS,
   type Live2DPetCharacterContext,
   type Live2DPetCommand,
+  type Live2DPetSyncSnapshot,
   type Live2DPetWindowResult
 } from '../../shared/electronIpcContract'
 import {
@@ -74,7 +75,11 @@ export interface Live2DPetWindowControllerDependencies {
   buildMenu(template: MenuItemConstructorOptions[]): Menu
   listInstalledLive2DModelIds?(): Live2DModelId[]
   showMainWindow(): void
+  openChatForCharacter?(characterId: number | null): void
+  isScreenObservationPaused?(): boolean
+  setScreenObservationPaused?(paused: boolean): void
   onVisibilityChanged(): void
+  onStateChanged?(): void
 }
 
 interface Live2DPetDragState {
@@ -161,10 +166,12 @@ export class Live2DPetWindowController {
     window.on('show', () => {
       this.raise()
       this.dependencies.onVisibilityChanged()
+      this.notifyStateChanged()
     })
     window.on('hide', () => {
       this.stopGravitySimulation(false)
       this.dependencies.onVisibilityChanged()
+      this.notifyStateChanged()
     })
     window.on('closed', () => {
       if (this.window !== window) return
@@ -173,6 +180,7 @@ export class Live2DPetWindowController {
       this.mouseEventsIgnored = null
       this.dragState = null
       this.dependencies.onVisibilityChanged()
+      this.notifyStateChanged()
     })
     window.on('moved', () => {
       if (this.gravityTimer !== null) return
@@ -223,6 +231,15 @@ export class Live2DPetWindowController {
       this.saveState()
       this.window.close()
     }
+    this.notifyStateChanged()
+  }
+
+  openChat(): void {
+    if (this.dependencies.openChatForCharacter) {
+      this.dependencies.openChatForCharacter(this.context.characterId)
+      return
+    }
+    this.dependencies.showMainWindow()
   }
 
   showMainWindow(): Live2DPetWindowResult {
@@ -235,7 +252,36 @@ export class Live2DPetWindowController {
     const bounds = getDefaultLive2DPetBounds(this.dependencies.screen, this.scaleMultiplier)
     if (this.window && !this.window.isDestroyed()) this.window.setBounds(bounds)
     this.saveState({ bounds })
+    this.notifyStateChanged()
     return this.result()
+  }
+
+  ensureOnVisibleDisplay(): void {
+    if (!this.window || this.window.isDestroyed()) return
+    this.stopGravitySimulation(false)
+    const currentBounds = this.window.getBounds()
+    const nextBounds = resolveLive2DPetBounds(
+      this.dependencies.screen,
+      this.scaleMultiplier,
+      currentBounds
+    )
+    if (
+      nextBounds.x !== currentBounds.x ||
+      nextBounds.y !== currentBounds.y ||
+      nextBounds.width !== currentBounds.width ||
+      nextBounds.height !== currentBounds.height
+    ) {
+      this.window.setBounds(nextBounds)
+      this.saveState({ bounds: nextBounds })
+    }
+  }
+
+  setSystemPowerPaused(paused: boolean): void {
+    if (!this.window || this.window.isDestroyed() || this.window.webContents.isDestroyed()) return
+    sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, {
+      type: 'system-power-state',
+      paused
+    })
   }
 
   setAlwaysOnTop(alwaysOnTop: boolean): Live2DPetWindowResult {
@@ -255,6 +301,7 @@ export class Live2DPetWindowController {
       }
     }
     this.saveState({ alwaysOnTop })
+    this.notifyStateChanged()
     return this.result()
   }
 
@@ -285,6 +332,16 @@ export class Live2DPetWindowController {
     return this.result()
   }
 
+  getSyncSnapshot(): Live2DPetSyncSnapshot {
+    const settings = this.getSettings()
+    return {
+      ...settings,
+      context: this.getContext(),
+      rendererPreferences: this.getRendererPreferences(),
+      screenObservationPaused: this.dependencies.isScreenObservationPaused?.() ?? false
+    }
+  }
+
   getRendererPreferences(): PetRendererPreferences {
     const state = this.dependencies.persistence.read()
     if (state.rendererPreferences) {
@@ -305,7 +362,7 @@ export class Live2DPetWindowController {
     return { ...next }
   }
 
-  private setScale(value: unknown): void {
+  setScale(value: unknown): Live2DPetWindowResult {
     this.stopGravitySimulation(false)
     const scaleMultiplier = assertLive2DPetScaleMultiplier(value)
     this.scaleMultiplier = scaleMultiplier
@@ -318,10 +375,12 @@ export class Live2DPetWindowController {
       )
       this.window.setBounds(bounds)
       this.saveState({ bounds, scaleMultiplier })
-      return
+    } else {
+      this.saveState({ scaleMultiplier })
     }
 
-    this.saveState({ scaleMultiplier })
+    this.notifyStateChanged()
+    return this.result()
   }
 
   setIgnoreMouseEvents(ignored: boolean): void {
@@ -435,6 +494,21 @@ export class Live2DPetWindowController {
       checked: this.scaleMultiplier === option.value,
       click: () => this.setScale(option.value)
     }))
+    const observationPaused = this.dependencies.isScreenObservationPaused?.() ?? false
+    const observationMenuItems: MenuItemConstructorOptions[] = this.dependencies
+      .setScreenObservationPaused
+      ? [
+          {
+            label: '暂停屏幕观察',
+            type: 'checkbox',
+            checked: observationPaused,
+            click: () => {
+              this.dependencies.setScreenObservationPaused?.(!observationPaused)
+            }
+          }
+        ]
+      : []
+
     const template: MenuItemConstructorOptions[] = [
       {
         label: '桌宠风格',
@@ -442,7 +516,7 @@ export class Live2DPetWindowController {
       },
       ...rendererModeMenuItems,
       { type: 'separator' },
-      { label: '打开聊天', click: () => this.dependencies.showMainWindow() },
+      { label: '打开聊天', click: () => this.openChat() },
       {
         label: this.alwaysOnTop ? '取消置顶' : '保持置顶',
         click: () => this.setAlwaysOnTop(!this.alwaysOnTop)
@@ -453,6 +527,7 @@ export class Live2DPetWindowController {
         checked: this.gravityEnabled,
         click: () => this.setGravityEnabled(!this.gravityEnabled)
       },
+      ...observationMenuItems,
       {
         label: '重置位置',
         click: () => {
@@ -679,6 +754,14 @@ export class Live2DPetWindowController {
       this.window.hide()
       this.saveState()
     }
+
+    if (command.type !== 'physics-event' && command.type !== 'system-power-state') {
+      this.notifyStateChanged()
+    }
+  }
+
+  private notifyStateChanged(): void {
+    this.dependencies.onStateChanged?.()
   }
 
   private raise(): void {

@@ -44,10 +44,12 @@ export interface ConversationHistory {
   loadingOlderMessages: Ref<boolean>
   clearingMessages: Ref<boolean>
   hasMoreMessages: Ref<boolean>
+  loadFailed: Ref<boolean>
+  olderLoadFailed: Ref<boolean>
   nextBeforeMessageId: Ref<number | null>
   load: (characterId: number) => Promise<void>
   reconcile: (characterId: number) => Promise<void>
-  loadOlder: (characterId: number) => Promise<void>
+  loadOlder: (characterId: number, options?: { manual?: boolean }) => Promise<void>
   clear: (characterId: number) => Promise<ConversationClearResponse | null>
   dispose: () => void
   reset: () => void
@@ -66,6 +68,8 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
   const loadingOlderMessages = ref(false)
   const clearingMessages = ref(false)
   const hasMoreMessages = ref(false)
+  const loadFailed = ref(false)
+  const olderLoadFailed = ref(false)
   const nextBeforeMessageId = ref<number | null>(null)
   let generation = 0
   let disposed = false
@@ -75,6 +79,8 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
     loadingOlderMessages.value = false
     clearingMessages.value = false
     hasMoreMessages.value = false
+    loadFailed.value = false
+    olderLoadFailed.value = false
     nextBeforeMessageId.value = null
     messages.value = []
     activeConversation.value = null
@@ -101,6 +107,8 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
     loadingMessages.value = true
     loadingOlderMessages.value = false
     hasMoreMessages.value = false
+    loadFailed.value = false
+    olderLoadFailed.value = false
     nextBeforeMessageId.value = null
     options.setError('')
     let shouldScroll = false
@@ -125,6 +133,7 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
     } catch (error) {
       if (!isCurrent(operationGeneration)) return
       messages.value = []
+      loadFailed.value = true
       options.setError(getErrorMessage(error, '加载会话失败'))
     } finally {
       if (isCurrent(operationGeneration)) loadingMessages.value = false
@@ -150,19 +159,23 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
     }
   }
 
-  async function loadOlder(characterId: number): Promise<void> {
+  async function loadOlder(
+    characterId: number,
+    loadOptions: { manual?: boolean } = {}
+  ): Promise<void> {
     if (disposed) return
     const beforeId = nextBeforeMessageId.value
     if (!hasMoreMessages.value || !beforeId) return
     if (loadingMessages.value || loadingOlderMessages.value || clearingMessages.value) return
+    if (!loadOptions.manual && olderLoadFailed.value) return
     const operationGeneration = generation
 
-    const body = options.getScrollElement()
-    const previousScrollHeight = body?.scrollHeight ?? 0
-    const previousScrollTop = body?.scrollTop ?? 0
     loadingOlderMessages.value = true
+    olderLoadFailed.value = false
     options.setError('')
     let shouldRestoreScroll = false
+    let previousScrollHeight = 0
+    let previousScrollTop = 0
 
     try {
       const response = await gateway.getMessages(characterId, {
@@ -171,6 +184,9 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
         channel: options.getActiveChannel()
       })
       if (!isCurrent(operationGeneration)) return
+      const body = options.getScrollElement()
+      previousScrollHeight = body?.scrollHeight ?? 0
+      previousScrollTop = body?.scrollTop ?? 0
       messages.value = mergeMessages(messages.value, response.messages)
       hasMoreMessages.value = response.has_more
       nextBeforeMessageId.value = response.next_before_id ?? null
@@ -179,6 +195,7 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
       shouldRestoreScroll = true
     } catch (error) {
       if (!isCurrent(operationGeneration)) return
+      olderLoadFailed.value = true
       options.setError(getErrorMessage(error, '加载更早消息失败'))
     } finally {
       if (isCurrent(operationGeneration)) loadingOlderMessages.value = false
@@ -213,6 +230,8 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
     loadingOlderMessages,
     clearingMessages,
     hasMoreMessages,
+    loadFailed,
+    olderLoadFailed,
     nextBeforeMessageId,
     load,
     reconcile,

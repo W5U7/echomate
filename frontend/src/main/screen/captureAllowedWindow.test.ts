@@ -112,4 +112,29 @@ describe('captureAllowedWindow privacy pre-check and TOCTOU guard', () => {
       expect(result.captureSessionId).toBe('session-1')
     }
   })
+
+  it('skips without calling desktopCapturer.getSources when global observation is paused', async () => {
+    const getSources = vi.fn()
+    const getForegroundWindowHandle = vi.fn(async () => '200')
+
+    const result = await captureAllowedWindow({
+      desktopCapturer: { getSources },
+      getCaptureContext: () => ({
+        observationSessionId: 'session-1',
+        settings: {
+          mode: 'follow_foreground',
+          foregroundScope: 'all',
+          pinnedSourceId: null,
+          allowlist: []
+        }
+      }),
+      getSelfSourceIds: () => [],
+      getForegroundWindowHandle,
+      isPaused: () => true
+    })
+
+    expect(result).toEqual({ kind: 'skipped', reason: 'observation_paused' })
+    expect(getSources).not.toHaveBeenCalled()
+    expect(getForegroundWindowHandle).not.toHaveBeenCalled()
+  })
 })

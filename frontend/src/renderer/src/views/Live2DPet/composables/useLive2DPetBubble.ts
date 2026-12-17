@@ -1,6 +1,7 @@
 import { ref, type Ref } from 'vue'
 
 export const BUBBLE_AUTO_HIDE_MS = 5200
+const MIN_RESUMED_HIDE_DELAY_MS = 1200
 
 export type Live2DPetBubbleTone = 'normal' | 'error'
 
@@ -13,6 +14,8 @@ export interface Live2DPetBubbleController {
   appendChunk: (value: string) => void
   hasReplyText: () => boolean
   finishReply: () => void
+  pauseAutoHide: () => void
+  resumeAutoHide: () => void
   reset: () => void
   scheduleHide: (delayMs: number) => void
   stop: () => void
@@ -24,6 +27,9 @@ export function useLive2DPetBubble(): Live2DPetBubbleController {
   const tone = ref<Live2DPetBubbleTone>('normal')
   let replyText = ''
   let hideTimer: ReturnType<typeof setTimeout> | null = null
+  let hideDeadlineMs: number | null = null
+  let remainingHideMs: number | null = null
+  let autoHidePaused = false
 
   function show(value: string, nextTone: Live2DPetBubbleTone = 'normal', autoHideMs = 0): void {
     const nextText = value.trim()
@@ -57,20 +63,59 @@ export function useLive2DPetBubble(): Live2DPetBubbleController {
 
   function scheduleHide(delayMs: number): void {
     clearHideTimer()
+    if (delayMs <= 0) return
+
+    if (autoHidePaused) {
+      remainingHideMs = delayMs
+      return
+    }
+
+    hideDeadlineMs = Date.now() + delayMs
     hideTimer = setTimeout(() => {
       hideTimer = null
+      hideDeadlineMs = null
+      remainingHideMs = null
       visible.value = false
     }, delayMs)
   }
 
+  function pauseAutoHide(): void {
+    if (autoHidePaused) return
+    autoHidePaused = true
+    if (hideTimer && hideDeadlineMs !== null) {
+      remainingHideMs = Math.max(MIN_RESUMED_HIDE_DELAY_MS, hideDeadlineMs - Date.now())
+      clearTimeout(hideTimer)
+      hideTimer = null
+      hideDeadlineMs = null
+    }
+  }
+
+  function resumeAutoHide(): void {
+    if (!autoHidePaused) return
+    autoHidePaused = false
+    if (!visible.value) {
+      remainingHideMs = null
+      return
+    }
+    if (remainingHideMs !== null) {
+      const nextDelay = Math.max(MIN_RESUMED_HIDE_DELAY_MS, remainingHideMs)
+      remainingHideMs = null
+      scheduleHide(nextDelay)
+    }
+  }
+
   function clearHideTimer(): void {
-    if (!hideTimer) return
-    clearTimeout(hideTimer)
-    hideTimer = null
+    if (hideTimer) {
+      clearTimeout(hideTimer)
+      hideTimer = null
+    }
+    hideDeadlineMs = null
+    remainingHideMs = null
   }
 
   function reset(): void {
     clearHideTimer()
+    autoHidePaused = false
     replyText = ''
     text.value = ''
     visible.value = false
@@ -86,6 +131,8 @@ export function useLive2DPetBubble(): Live2DPetBubbleController {
     appendChunk,
     hasReplyText,
     finishReply,
+    pauseAutoHide,
+    resumeAutoHide,
     reset,
     scheduleHide,
     stop: reset

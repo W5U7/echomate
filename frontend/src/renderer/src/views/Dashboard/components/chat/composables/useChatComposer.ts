@@ -1,4 +1,4 @@
-import { ref, type Ref } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
 import { sendConversationMessageByCharacter } from '@renderer/services/conversationService'
@@ -25,6 +25,11 @@ export interface ChatComposerGateway {
   connectStream: () => void
 }
 
+export interface ChatDraftStorage {
+  get: (characterId: number | null) => string
+  set: (characterId: number | null, value: string) => void
+}
+
 export interface ChatComposerOptions {
   messages: Ref<ChatMessageItem[]>
   activeConversation: Ref<ConversationSummary | null>
@@ -32,10 +37,12 @@ export interface ChatComposerOptions {
   getCharacterId: () => number | null
   isBlocked: () => boolean
   onConversationUpdated: (conversation: ConversationSummary) => void
+  onMessageQueued?: (characterId: number) => void
   onConnectionError: (message: string) => void
   setError: (message: string) => void
   scrollToBottom: () => Promise<void>
   allocateTemporaryMessageId: () => number
+  draftStorage?: ChatDraftStorage
   gateway?: ChatComposerGateway
 }
 
@@ -44,6 +51,7 @@ export interface ChatComposer {
   pendingRequests: Ref<number>
   dispose: () => void
   reset: () => void
+  syncDraft: () => void
   sendMessage: () => Promise<void>
   retryFailedMessage: (tempId: number) => Promise<void>
   restoreFailedMessage: (tempId: number) => void
@@ -57,16 +65,28 @@ const defaultGateway: ChatComposerGateway = {
 
 export function useChatComposer(options: ChatComposerOptions): ChatComposer {
   const gateway = options.gateway ?? defaultGateway
-  const chatInput = ref('')
+  const chatInput = ref(options.draftStorage?.get(options.getCharacterId()) ?? '')
   const pendingRequests = ref(0)
   const trackedTemporaryMessageIds = new Set<number>()
   let generation = 0
   let clientOrderSequence = 0
   let disposed = false
+  let hydratingDraft = false
+
+  const stopDraftWatcher = watch(chatInput, (nextValue) => {
+    if (hydratingDraft || disposed) return
+    options.draftStorage?.set(options.getCharacterId(), nextValue)
+  })
+
+  function syncDraft(): void {
+    hydratingDraft = true
+    chatInput.value = options.draftStorage?.get(options.getCharacterId()) ?? ''
+    hydratingDraft = false
+  }
 
   function reset(): void {
     generation += 1
-    chatInput.value = ''
+    syncDraft()
     pendingRequests.value = 0
     if (trackedTemporaryMessageIds.size) {
       options.messages.value = options.messages.value.filter(
@@ -78,7 +98,15 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
 
   function dispose(): void {
     disposed = true
-    reset()
+    stopDraftWatcher()
+    generation += 1
+    pendingRequests.value = 0
+    if (trackedTemporaryMessageIds.size) {
+      options.messages.value = options.messages.value.filter(
+        (message) => !trackedTemporaryMessageIds.has(message.id)
+      )
+      trackedTemporaryMessageIds.clear()
+    }
   }
 
   function isCurrent(operationGeneration: number): boolean {
@@ -106,6 +134,7 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
       )
       options.activeConversation.value = response.conversation
       options.onConversationUpdated(response.conversation)
+      options.onMessageQueued?.(characterId)
       void options.scrollToBottom()
     } catch (error) {
       const message = getErrorMessage(error, '发送消息失败')
@@ -149,6 +178,7 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
     trackedTemporaryMessageIds.add(temporaryMessage.id)
     options.messages.value = [...options.messages.value, temporaryMessage]
     chatInput.value = ''
+    options.draftStorage?.set(characterId, '')
     void options.scrollToBottom()
 
     await dispatchTemporaryMessage(characterId, temporaryMessage.id, content, operationGeneration)
@@ -193,6 +223,7 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
     pendingRequests,
     dispose,
     reset,
+    syncDraft,
     sendMessage,
     retryFailedMessage,
     restoreFailedMessage,

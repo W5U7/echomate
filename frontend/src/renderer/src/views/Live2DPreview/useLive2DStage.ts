@@ -68,6 +68,7 @@ installUnsafeEval({ ShaderSystem })
 
 interface Live2DStage {
   activity: ComputedRef<Live2DActivity>
+  loadFailed: Ref<boolean>
   modelReady: Ref<boolean>
   statusLabel: ComputedRef<string>
   statusMessage: Ref<string>
@@ -78,12 +79,16 @@ export function useLive2DStage(
   stageRef: Readonly<ShallowRef<HTMLElement | null>>
 ): Live2DStage {
   const modelReady = ref(false)
+  const loadFailed = ref(false)
   const statusMessage = ref('')
 
   let pixiApp: PIXI.Application | null = null
   let live2dModel: PixiLive2DModel | null = null
   let resizeObserver: ResizeObserver | null = null
   let modelTicker: ((delta: number) => void) | null = null
+  let canvasElement: HTMLCanvasElement | null = null
+  let handleContextLost: ((event: Event) => void) | null = null
+  let handleContextRestored: (() => void) | null = null
   let loadRunId = 0
   let expressionRunId = 0
   let motionRunId = 0
@@ -102,6 +107,7 @@ export function useLive2DStage(
     let candidateApp: PIXI.Application | null = null
     let candidateModel: PixiLive2DModel | null = null
     modelReady.value = false
+    loadFailed.value = false
     statusMessage.value = LIVE2D_LOADING_MESSAGE
     cleanupModel()
 
@@ -110,6 +116,7 @@ export function useLive2DStage(
     if (!host) return
 
     if (!props.modelUrl) {
+      loadFailed.value = true
       statusMessage.value = live2DErrorMessage(new Error('LIVE2D_MODEL_URL_MISSING'))
       return
     }
@@ -134,7 +141,8 @@ export function useLive2DStage(
           })
       )
 
-      host.replaceChildren(candidateApp.view as HTMLCanvasElement)
+      const viewCanvas = candidateApp.view as HTMLCanvasElement
+      host.replaceChildren(viewCanvas)
 
       candidateModel = await runAsyncStep('加载 Live2D 模型', () =>
         cubism4.Live2DModel.from(props.modelUrl, {
@@ -160,6 +168,18 @@ export function useLive2DStage(
       pixiApp = committedApp
       live2dModel = committedModel
       modelTicker = committedTicker
+      canvasElement = viewCanvas
+      handleContextLost = (event: Event): void => {
+        event.preventDefault()
+        modelReady.value = false
+        statusMessage.value = '渲染上下文已中断，正在等待恢复…'
+      }
+      handleContextRestored = (): void => {
+        void loadModel()
+      }
+      viewCanvas.addEventListener('webglcontextlost', handleContextLost)
+      viewCanvas.addEventListener('webglcontextrestored', handleContextRestored)
+
       candidateApp = null
       candidateModel = null
       resizeObserver = new ResizeObserver(() => {
@@ -172,6 +192,7 @@ export function useLive2DStage(
       fitModelToStage()
       committedApp.start()
       modelReady.value = true
+      loadFailed.value = false
       statusMessage.value = ''
       await applyExpression()
       await applyMotion()
@@ -181,7 +202,18 @@ export function useLive2DStage(
       console.error('[Live2DStage] load failed', error)
       cleanupModel()
       modelReady.value = false
+      loadFailed.value = true
       statusMessage.value = live2DErrorMessage(error)
+    }
+  }
+
+  function releaseWebGLContext(app: PIXI.Application | null): void {
+    if (!app) return
+    try {
+      const renderer = app.renderer as { gl?: WebGLRenderingContext | WebGL2RenderingContext }
+      renderer.gl?.getExtension('WEBGL_lose_context')?.loseContext()
+    } catch {
+      // Ignore context teardown errors
     }
   }
 
@@ -191,12 +223,24 @@ export function useLive2DStage(
   ): void {
     if (app && model && model.parent === app.stage) app.stage.removeChild(model)
     model?.destroy({ children: true })
+    releaseWebGLContext(app)
     app?.destroy(true, { children: true, texture: true, baseTexture: true })
   }
 
   function cleanupModel(): void {
     resizeObserver?.disconnect()
     resizeObserver = null
+    if (canvasElement) {
+      if (handleContextLost) {
+        canvasElement.removeEventListener('webglcontextlost', handleContextLost)
+      }
+      if (handleContextRestored) {
+        canvasElement.removeEventListener('webglcontextrestored', handleContextRestored)
+      }
+    }
+    canvasElement = null
+    handleContextLost = null
+    handleContextRestored = null
     if (pixiApp && modelTicker) pixiApp.ticker.remove(modelTicker)
     modelTicker = null
     live2dModel?.destroy({ children: true })
@@ -205,6 +249,7 @@ export function useLive2DStage(
     motionRunId += 1
     lastAppliedExpression = null
     lastAppliedMotionSequence = 0
+    releaseWebGLContext(pixiApp)
     pixiApp?.destroy(true, { children: true, texture: true, baseTexture: true })
     pixiApp = null
   }
@@ -311,7 +356,7 @@ export function useLive2DStage(
     cleanupModel()
   })
 
-  return { activity, modelReady, statusLabel, statusMessage }
+  return { activity, loadFailed, modelReady, statusLabel, statusMessage }
 }
 
 function ensureCubismCore(): Promise<void> {
@@ -326,7 +371,7 @@ function ensureCubismCore(): Promise<void> {
   }
   if (cubismCorePromise) return cubismCorePromise
 
-  cubismCorePromise = new Promise((resolve, reject) => {
+  cubismCorePromise = new Promise<void>((resolve, reject) => {
     const finish = (): void => {
       const core = (window as Live2DWindow).Live2DCubismCore
       if (!core) {
@@ -342,26 +387,48 @@ function ensureCubismCore(): Promise<void> {
     }
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${CUBISM_CORE_URL}"]`)
     if (existing) {
-      existing.addEventListener('load', finish, { once: true })
-      existing.addEventListener('error', () => reject(new Error('CUBISM_CORE_MISSING')), {
-        once: true
-      })
-      return
+      if (existing.dataset.cubismLoaded === 'true') {
+        finish()
+        return
+      }
+      if (existing.dataset.cubismFailed === 'true') {
+        existing.remove()
+      } else {
+        existing.addEventListener('load', finish, { once: true })
+        existing.addEventListener('error', () => reject(new Error('CUBISM_CORE_MISSING')), {
+          once: true
+        })
+        return
+      }
     }
 
     const script = document.createElement('script')
     script.src = CUBISM_CORE_URL
     script.async = true
-    script.onload = finish
-    script.onerror = () => reject(new Error('CUBISM_CORE_MISSING'))
+    script.onload = () => {
+      script.dataset.cubismLoaded = 'true'
+      finish()
+    }
+    script.onerror = () => {
+      script.dataset.cubismFailed = 'true'
+      reject(new Error('CUBISM_CORE_MISSING'))
+    }
     document.head.appendChild(script)
+  }).catch((error) => {
+    cubismCorePromise = null
+    throw error
   })
   return cubismCorePromise
 }
 
 async function loadCubism4Module(): Promise<Cubism4Module> {
   await ensureCubismCore()
-  cubism4ModulePromise ??= import('pixi-live2d-display/cubism4')
+  if (!cubism4ModulePromise) {
+    cubism4ModulePromise = import('pixi-live2d-display/cubism4').catch((error) => {
+      cubism4ModulePromise = null
+      throw error
+    })
+  }
   return cubism4ModulePromise
 }
 

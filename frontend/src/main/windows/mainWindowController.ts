@@ -1,12 +1,16 @@
 import type { BrowserWindow, BrowserWindowConstructorOptions, Event, WebContents } from 'electron'
 
-import { IPC_CHANNELS, type MainWindowState } from '../../shared/electronIpcContract'
+import {
+  IPC_CHANNELS,
+  type MainWindowNavigatePayload,
+  type MainWindowState
+} from '../../shared/electronIpcContract'
 import { sendToRenderer } from '../ipc/typedIpc'
 
 export const MAIN_WINDOW_WIDTH = 1250
 export const MAIN_WINDOW_HEIGHT = 850
-export const MAIN_WINDOW_MIN_WIDTH = 1200
-export const MAIN_WINDOW_MIN_HEIGHT = 800
+export const MAIN_WINDOW_MIN_WIDTH = 920
+export const MAIN_WINDOW_MIN_HEIGHT = 640
 
 export interface MainWindowControllerDependencies {
   platform: NodeJS.Platform
@@ -15,10 +19,13 @@ export interface MainWindowControllerDependencies {
   createBrowserWindow(options: BrowserWindowConstructorOptions): BrowserWindow
   loadRenderer(window: BrowserWindow): void
   handleClose(event: Event): void | Promise<void>
+  getPrimaryWorkAreaSize?(): { width: number; height: number }
+  onRendererReset?(): void
 }
 
 export class MainWindowController {
   private window: BrowserWindow | null = null
+  private pendingNavigation: MainWindowNavigatePayload | null = null
 
   constructor(private readonly dependencies: MainWindowControllerDependencies) {}
 
@@ -32,6 +39,22 @@ export class MainWindowController {
       window.show()
       this.sendState(window)
     })
+    window.webContents.on('did-finish-load', () => {
+      this.sendState(window)
+      if (this.pendingNavigation) {
+        const nextNavigation = this.pendingNavigation
+        this.pendingNavigation = null
+        sendToRenderer(window.webContents, IPC_CHANNELS.mainWindow.navigate, nextNavigation)
+      }
+    })
+    window.webContents.on('render-process-gone', () => {
+      this.dependencies.onRendererReset?.()
+    })
+    window.webContents.on('did-start-navigation', (_event, _url, isInPlace) => {
+      if (!isInPlace) {
+        this.dependencies.onRendererReset?.()
+      }
+    })
     window.on('close', (event) => {
       void this.dependencies.handleClose(event)
     })
@@ -39,6 +62,7 @@ export class MainWindowController {
     window.on('unmaximize', () => this.sendState(window))
     window.on('restore', () => this.sendState(window))
     window.on('closed', () => {
+      this.dependencies.onRendererReset?.()
       if (this.window === window) this.window = null
     })
 
@@ -55,6 +79,23 @@ export class MainWindowController {
     if (this.window.isMinimized()) this.window.restore()
     this.window.show()
     this.window.focus()
+  }
+
+  navigate(payload: MainWindowNavigatePayload): void {
+    this.show()
+    const window = this.getWindow()
+    if (!window || window.webContents.isDestroyed()) {
+      this.pendingNavigation = payload
+      return
+    }
+
+    if (window.webContents.isLoading()) {
+      this.pendingNavigation = payload
+      return
+    }
+
+    this.pendingNavigation = null
+    sendToRenderer(window.webContents, IPC_CHANNELS.mainWindow.navigate, payload)
   }
 
   hideToTray(): void {
@@ -115,9 +156,17 @@ export class MainWindowController {
               }
             }
 
+    const workArea = this.dependencies.getPrimaryWorkAreaSize?.()
+    const resolvedWidth = workArea
+      ? Math.min(MAIN_WINDOW_WIDTH, Math.max(MAIN_WINDOW_MIN_WIDTH, workArea.width - 40))
+      : MAIN_WINDOW_WIDTH
+    const resolvedHeight = workArea
+      ? Math.min(MAIN_WINDOW_HEIGHT, Math.max(MAIN_WINDOW_MIN_HEIGHT, workArea.height - 40))
+      : MAIN_WINDOW_HEIGHT
+
     return {
-      width: MAIN_WINDOW_WIDTH,
-      height: MAIN_WINDOW_HEIGHT,
+      width: resolvedWidth,
+      height: resolvedHeight,
       title: 'EchoMate',
       backgroundColor: this.dependencies.platform === 'win32' ? '#00000000' : '#f6f8ff',
       ...platformOptions,

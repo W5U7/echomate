@@ -13,12 +13,17 @@
         </p>
       </div>
       <div class="header-actions">
-        <button class="desktop-pet-button" type="button" @click="toggleDesktopPet">
+        <button
+          class="desktop-pet-button"
+          :class="{ active: petVisible }"
+          type="button"
+          @click="toggleDesktopPet"
+        >
           <Monitor class="button-icon" />
-          <span>桌宠窗口</span>
+          <span>{{ petVisible ? '隐藏桌宠' : '唤起桌宠' }}</span>
         </button>
         <div class="status-pill">
-          <span class="status-dot"></span>
+          <span class="status-dot" :class="{ online: petVisible }"></span>
           <strong>{{ statusText }}</strong>
         </div>
       </div>
@@ -144,6 +149,43 @@
           </div>
         </section>
 
+        <section class="control-group">
+          <span class="control-label">桌面窗口控制</span>
+          <div class="scale-grid">
+            <button
+              v-for="option in scaleOptions"
+              :key="option.value"
+              type="button"
+              :class="{ active: scaleMultiplier === option.value }"
+              :disabled="savingScale"
+              @click="setPetScale(option.value)"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+          <div class="window-quick-actions">
+            <button
+              class="gravity-toggle-card compact"
+              :class="{ active: alwaysOnTop }"
+              type="button"
+              :disabled="savingAlwaysOnTop"
+              :aria-pressed="alwaysOnTop"
+              @click="toggleAlwaysOnTop"
+            >
+              <span class="gravity-toggle-copy">
+                <strong>保持置顶</strong>
+                <small>始终显示在其他应用上方</small>
+              </span>
+              <span class="gravity-switch" :class="{ active: alwaysOnTop }" aria-hidden="true">
+                <span class="gravity-switch-thumb"></span>
+              </span>
+            </button>
+            <button class="reset-position-button" type="button" @click="resetPetPosition">
+              重置桌宠位置
+            </button>
+          </div>
+        </section>
+
         <section v-if="!live2dUiEnabled || previewState.renderer === 'pixel'" class="control-group">
           <span class="control-label">物理重力</span>
           <button
@@ -206,26 +248,35 @@ const previewActions: ReadonlyArray<{ value: PetPreviewAction; label: string }> 
 
 const {
   activityOptions,
+  alwaysOnTop,
   defaultPixelStyle,
   emotionOptions,
   gravityEnabled,
   live2DModelIdModel,
   live2DModelOptions,
   live2dUiEnabled,
+  petVisible,
   pixelStyleOptions,
   previewModelId,
   previewRendererPreferences,
   previewState,
   rendererOptions,
+  resetPetPosition,
+  savingAlwaysOnTop,
   savingDefaultStyle,
   savingGravityEnabled,
+  savingScale,
+  scaleMultiplier,
+  scaleOptions,
   setActivity,
   setDefaultPixelStyle,
   setEmotion,
+  setPetScale,
   setPixelStyle,
   setRenderer,
   statusText,
   talkingSignal,
+  toggleAlwaysOnTop,
   toggleDesktopPet,
   toggleGravityEnabled
 } = useLive2DPreview()
@@ -235,7 +286,10 @@ function triggerPreviewAction(action: PetPreviewAction): void {
     setActivity('idle')
   }
   if (
-    (action === 'yawn' || action === 'napping' || action === 'species_special') &&
+    (action === 'yawn' ||
+      action === 'napping' ||
+      action === 'species_special' ||
+      action === 'mini_stretch') &&
     previewState.emotion !== 'calm'
   ) {
     setEmotion('calm')
@@ -325,6 +379,74 @@ function triggerPreviewAction(action: PetPreviewAction): void {
   border-color: rgba(82, 119, 255, 0.34);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
+}
+
+.desktop-pet-button.active {
+  border-color: var(--em-accent);
+  background: var(--em-accent);
+  color: #ffffff;
+}
+
+.status-dot.online {
+  background: #2f9e44;
+  box-shadow: 0 0 0 3px rgba(47, 158, 68, 0.18);
+}
+
+.scale-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.scale-grid button {
+  height: 32px;
+  border: 1px solid var(--em-border);
+  border-radius: 7px;
+  background: #ffffff;
+  color: var(--em-text-soft);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.scale-grid button:hover:not(:disabled) {
+  background: var(--em-accent-soft);
+  border-color: rgba(82, 119, 255, 0.34);
+  color: var(--em-accent-strong);
+}
+
+.scale-grid button.active {
+  border-color: var(--em-accent);
+  background: var(--em-accent);
+  color: #ffffff;
+}
+
+.window-quick-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.gravity-toggle-card.compact {
+  padding: 8px 10px;
+}
+
+.reset-position-button {
+  height: 34px;
+  border: 1px solid var(--em-border);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--em-text-soft);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.reset-position-button:hover {
+  background: var(--em-panel-soft);
+  border-color: var(--em-border-strong);
+  color: var(--em-text);
 }
 
 .button-icon {

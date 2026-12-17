@@ -33,7 +33,9 @@ const imageFailed = ref(false)
 const imageUrl = computed(() => resolveMediaUrl(props.src))
 const fallbackText = computed(() => {
   const value = props.name?.trim()
-  return value ? value.slice(0, 1).toUpperCase() : props.fallback
+  if (!value) return props.fallback
+  const firstChar = Array.from(value)[0]
+  return firstChar ? firstChar.toUpperCase() : props.fallback
 })
 
 watch(

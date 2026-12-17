@@ -10,13 +10,25 @@
 </template>
 
 <script setup lang="ts">
-import { useTemplateRef } from 'vue'
+import { useTemplateRef, watch } from 'vue'
 
 import { useLive2DStage, type Live2DStageProps } from '@renderer/views/Live2DPreview/useLive2DStage'
 
 const props = defineProps<Live2DStageProps>()
+const emit = defineEmits<{
+  loadFailed: [reason: string]
+}>()
 const stageRef = useTemplateRef<HTMLElement>('stageRef')
-const { activity, modelReady, statusLabel, statusMessage } = useLive2DStage(props, stageRef)
+const { activity, loadFailed, modelReady, statusLabel, statusMessage } = useLive2DStage(
+  props,
+  stageRef
+)
+
+watch(loadFailed, (failed) => {
+  if (failed) {
+    emit('loadFailed', statusMessage.value)
+  }
+})
 </script>
 
 <style scoped>

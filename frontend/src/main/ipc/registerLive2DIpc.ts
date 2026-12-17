@@ -5,8 +5,13 @@ import {
   type Live2DPetCharacterContext,
   type Live2DPetCommand,
   type Live2DPetDragPoint,
+  type Live2DPetSyncSnapshot,
   type Live2DPetWindowResult
 } from '../../shared/electronIpcContract'
+import {
+  isLive2DPetScaleMultiplier,
+  type Live2DPetScaleMultiplier
+} from '../../shared/live2dModelContract'
 import {
   isPetRendererPreferencesPatch,
   type PetRendererPreferences,
@@ -25,11 +30,16 @@ export interface Live2DIpcPort {
   toggle(): MaybePromise<Live2DPetWindowResult>
   getSettings(): MaybePromise<Live2DPetWindowResult>
   setGravityEnabled(enabled: boolean): MaybePromise<Live2DPetWindowResult>
+  setScale(scaleMultiplier: Live2DPetScaleMultiplier): MaybePromise<Live2DPetWindowResult>
+  setAlwaysOnTop(alwaysOnTop: boolean): MaybePromise<Live2DPetWindowResult>
+  resetPosition(): MaybePromise<Live2DPetWindowResult>
+  getSyncSnapshot(): MaybePromise<Live2DPetSyncSnapshot>
   getContext(): MaybePromise<Live2DPetCharacterContext>
   getRendererPreferences(): MaybePromise<PetRendererPreferences>
   setRendererPreferences(patch: PetRendererPreferencesPatch): MaybePromise<PetRendererPreferences>
   setIgnoreMouseEvents(ignored: boolean): void
   showContextMenu(): void
+  openChat(): void
   beginDrag(point: Live2DPetDragPoint): void
   moveDrag(point: Live2DPetDragPoint): void
   endDrag(): void
@@ -66,6 +76,38 @@ export function registerLive2DIpc(
     }
   )
 
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.live2dPet.setScale,
+    (_event, scaleMultiplier) => {
+      if (!isLive2DPetScaleMultiplier(scaleMultiplier)) {
+        throw new Error('INVALID_LIVE2D_PET_SCALE')
+      }
+      return port.setScale(scaleMultiplier)
+    }
+  )
+
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.live2dPet.setAlwaysOnTop,
+    (_event, alwaysOnTop) => {
+      if (typeof alwaysOnTop !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_ALWAYS_ON_TOP')
+      }
+      return port.setAlwaysOnTop(alwaysOnTop)
+    }
+  )
+
+  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.resetPosition, () =>
+    port.resetPosition()
+  )
+
+  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getSyncSnapshot, () =>
+    port.getSyncSnapshot()
+  )
+
   registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getContext, () =>
     port.getContext()
   )
@@ -98,6 +140,10 @@ export function registerLive2DIpc(
 
   registerRendererEvent(ipcMain, authorizer, IPC_CHANNELS.live2dPet.showContextMenu, () => {
     port.showContextMenu()
+  })
+
+  registerRendererEvent(ipcMain, authorizer, IPC_CHANNELS.live2dPet.openChat, () => {
+    port.openChat()
   })
 
   registerRendererEvent(

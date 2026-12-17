@@ -23,6 +23,7 @@ export type CaptureAllowedWindowDependencies = {
   getCaptureContext: () => CaptureSettingsContext
   getSelfSourceIds: () => readonly string[]
   getForegroundWindowHandle: () => Promise<string | null>
+  isPaused?: () => boolean
   now?: () => Date
 }
 
@@ -42,8 +43,13 @@ export async function captureAllowedWindow({
   getCaptureContext,
   getSelfSourceIds,
   getForegroundWindowHandle,
+  isPaused,
   now = () => new Date()
 }: CaptureAllowedWindowDependencies): Promise<CaptureAllowedWindowResult> {
+  if (isPaused?.()) {
+    return { kind: 'skipped', reason: 'observation_paused' }
+  }
+
   const context = getCaptureContext()
   const { settings } = context
   const initialSelfSourceIds = getSelfSourceIds()
@@ -95,6 +101,10 @@ export async function captureAllowedWindow({
     thumbnailSize: WINDOW_CAPTURE_THUMBNAIL_SIZE,
     fetchWindowIcons: false
   })
+
+  if (isPaused?.()) {
+    return { kind: 'skipped', reason: 'observation_paused' }
+  }
 
   if (captureContextChanged(context, getCaptureContext())) {
     return { kind: 'skipped', reason: 'capture_settings_changed' }

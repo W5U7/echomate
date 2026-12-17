@@ -11,6 +11,8 @@ import {
 const PET_MODEL_HIT_CENTER_X_RATIO = 0.5
 const PET_MODEL_HIT_RADIUS_X_RATIO = 0.43
 const PET_MODEL_HIT_RADIUS_Y_RATIO = 0.48
+const DOUBLE_CLICK_MAX_INTERVAL_MS = 340
+const DOUBLE_CLICK_MAX_DISTANCE_PX = 18
 
 interface PendingPointerPress {
   pointerId: number
@@ -25,11 +27,14 @@ interface PendingPointerPress {
 
 interface UseLive2DPetPointerOptions {
   getBubbleElement: () => HTMLElement | null
+  getExtraInteractiveElements?: () => ReadonlyArray<HTMLElement | null>
   getModelYOffset?: () => number
   hitTestPet?: (clientX: number, clientY: number) => boolean
   getInteractiveBounds?: () => PetInteractiveBounds | null
   isGravityEnabled?: () => boolean
   onInteraction?: (event: PetInteractionEvent) => void
+  onBubbleClick?: () => void
+  onPetDoubleClick?: () => void
 }
 
 export interface Live2DPetPointerController {
@@ -47,6 +52,7 @@ export function useLive2DPetPointer(
   const gestureTracker = new PetGestureTracker()
   let pendingPress: PendingPointerPress | null = null
   let mouseEventsIgnored: boolean | null = null
+  let lastPetTap: { timeMs: number; clientX: number; clientY: number } | null = null
 
   function openContextMenu(event: MouseEvent): void {
     if (isDragging.value) return
@@ -82,11 +88,6 @@ export function useLive2DPetPointer(
       lastScreenX: event.screenX,
       startedOnBubble: onBubble,
       captureTarget
-    }
-
-    // Bubble presses keep immediate window drag; pet presses wait for >4px threshold to distinguish Poke vs Drag
-    if (onBubble) {
-      beginWindowDrag(pendingPress, false)
     }
 
     window.addEventListener('pointermove', handleWindowPointerMove)
@@ -187,7 +188,16 @@ export function useLive2DPetPointer(
 
   function isInteractivePoint(clientX: number, clientY: number): boolean {
     if (isPointInBubble(clientX, clientY)) return true
+    if (isPointInExtraElements(clientX, clientY)) return true
     return isPointOnPet(clientX, clientY)
+  }
+
+  function isPointInExtraElements(clientX: number, clientY: number): boolean {
+    const extras = options.getExtraInteractiveElements?.()
+    if (!extras?.length) return false
+    return extras.some(
+      (element) => !!element && isPointInRect(clientX, clientY, element.getBoundingClientRect())
+    )
   }
 
   function isPointOnPet(clientX: number, clientY: number): boolean {
@@ -271,9 +281,24 @@ export function useLive2DPetPointer(
       if (!press.startedOnBubble && !options.isGravityEnabled?.()) {
         options.onInteraction?.({ type: 'drag-end' })
       }
+    } else if (press.startedOnBubble && event.type === 'pointerup') {
+      options.onBubbleClick?.()
     } else if (!press.startedOnBubble && event.type === 'pointerup') {
-      const comboCount = gestureTracker.recordPoke(performance.now())
-      options.onInteraction?.({ type: 'poke', comboCount })
+      const now = performance.now()
+      const isDoubleClick =
+        lastPetTap !== null &&
+        now - lastPetTap.timeMs <= DOUBLE_CLICK_MAX_INTERVAL_MS &&
+        Math.hypot(event.clientX - lastPetTap.clientX, event.clientY - lastPetTap.clientY) <=
+          DOUBLE_CLICK_MAX_DISTANCE_PX
+
+      if (isDoubleClick) {
+        lastPetTap = null
+        options.onPetDoubleClick?.()
+      } else {
+        lastPetTap = { timeMs: now, clientX: event.clientX, clientY: event.clientY }
+        const comboCount = gestureTracker.recordPoke(now)
+        options.onInteraction?.({ type: 'poke', comboCount })
+      }
     }
 
     setMouseEventsIgnored(!isInteractivePoint(event.clientX, event.clientY))

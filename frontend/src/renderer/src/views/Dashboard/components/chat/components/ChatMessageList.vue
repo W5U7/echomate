@@ -7,14 +7,26 @@
       description="稍等片刻，正在同步当前伙伴的消息。"
       tone="loading"
     />
-    <template v-else-if="messages.length">
-      <StateBlock
-        v-if="loadingOlderMessages"
-        class="history-loading-tip"
-        title="正在加载更早消息"
-        tone="loading"
-        compact
-      />
+    <template v-else-if="messages.length || isThinking">
+      <div v-if="messages.length" class="history-top-bar">
+        <StateBlock
+          v-if="loadingOlderMessages"
+          class="history-loading-tip"
+          title="正在加载更早消息"
+          tone="loading"
+          compact
+        />
+        <button
+          v-else-if="hasMoreMessages"
+          type="button"
+          class="load-older-btn"
+          @click="emit('loadOlder')"
+        >
+          {{ olderLoadFailed ? '重试加载更早消息' : '加载更早消息' }}
+        </button>
+        <span v-else class="history-end-tip">已加载全部消息</span>
+      </div>
+
       <article
         v-for="message in messages"
         :key="messageRenderKey(message)"
@@ -61,6 +73,28 @@
           </div>
         </div>
       </article>
+
+      <article
+        v-if="isThinking && !isLive2DHistory"
+        class="msg-row assistant thinking-row"
+        role="status"
+        aria-live="polite"
+      >
+        <AvatarImage
+          class="message-avatar"
+          :src="activeCharacter.avatar_url"
+          :name="activeCharacter.name"
+          fallback="AI"
+        />
+        <div class="bubble thinking-bubble">
+          <div class="typing-dots" aria-hidden="true">
+            <span></span>
+            <span></span>
+            <span></span>
+          </div>
+          <span class="thinking-label">{{ activeCharacter.name }} 正在思考...</span>
+        </div>
+      </article>
     </template>
     <StateBlock
       v-else
@@ -81,17 +115,28 @@ import type { CharacterItem } from '@renderer/types/characterServiceType'
 
 import { formatTime, messageRenderKey, type ChatMessageItem } from '../presentation'
 
-const props = defineProps<{
-  messages: ChatMessageItem[]
-  loadingMessages: boolean
-  loadingOlderMessages: boolean
-  isLive2DHistory: boolean
-  currentUser: UserMeResponse | null
-  activeCharacter: CharacterItem
-}>()
+const props = withDefaults(
+  defineProps<{
+    messages: ChatMessageItem[]
+    loadingMessages: boolean
+    loadingOlderMessages: boolean
+    hasMoreMessages?: boolean
+    olderLoadFailed?: boolean
+    isThinking?: boolean
+    isLive2DHistory: boolean
+    currentUser: UserMeResponse | null
+    activeCharacter: CharacterItem
+  }>(),
+  {
+    hasMoreMessages: false,
+    olderLoadFailed: false,
+    isThinking: false
+  }
+)
 
 const emit = defineEmits<{
   scroll: []
+  loadOlder: []
   retryMessage: [tempId: number]
   restoreMessage: [tempId: number]
   dismissMessage: [tempId: number]
@@ -145,6 +190,39 @@ defineExpose({ getScrollElement })
   background: transparent;
 }
 
+.history-top-bar {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+
+.load-older-btn {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--em-border);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--em-accent-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.load-older-btn:hover {
+  background: var(--em-accent-soft);
+  border-color: rgba(82, 119, 255, 0.35);
+}
+
+.history-end-tip {
+  color: var(--em-muted-2);
+  font-size: 11px;
+  padding: 2px 10px;
+}
+
 .msg-row {
   display: flex;
   align-items: flex-end;
@@ -189,6 +267,54 @@ defineExpose({ getScrollElement })
   background: #ffffff;
   border: 1px solid var(--em-border);
   color: var(--em-text-soft);
+}
+
+.thinking-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+}
+
+.typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.typing-dots span {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--em-accent);
+  animation: typing-dot-bounce 1.2s ease-in-out infinite;
+}
+
+.typing-dots span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.typing-dots span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+.thinking-label {
+  color: var(--em-muted);
+  font-size: 12px;
+}
+
+@keyframes typing-dot-bounce {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
 }
 
 .bubble p {
@@ -268,6 +394,7 @@ defineExpose({ getScrollElement })
 }
 
 .history-loading-tip {
+  max-width: 240px;
   margin-bottom: 4px;
 }
 </style>

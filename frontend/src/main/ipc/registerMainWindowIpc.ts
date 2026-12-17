@@ -1,6 +1,8 @@
 import {
   IPC_CHANNELS,
+  isMainWindowCloseBehavior,
   type IpcAcceptedResult,
+  type MainWindowCloseBehavior,
   type MainWindowState
 } from '../../shared/electronIpcContract'
 import { registerInvokeHandler, type IpcMainRegistrar, type MaybePromise } from './typedIpc'
@@ -12,6 +14,8 @@ export interface MainWindowIpcPort {
   toggleMaximize(): MaybePromise<MainWindowState>
   close(): MaybePromise<void>
   getState(): MaybePromise<MainWindowState>
+  getCloseBehavior(): MaybePromise<MainWindowCloseBehavior>
+  setCloseBehavior(behavior: MainWindowCloseBehavior): MaybePromise<MainWindowCloseBehavior>
   resolveCloseRequest(payload: unknown): MaybePromise<IpcAcceptedResult>
   acknowledgeCloseRequest(payload: unknown): MaybePromise<IpcAcceptedResult>
 }
@@ -37,6 +41,22 @@ export function registerMainWindowIpc(
 
   registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.mainWindow.getState, () =>
     port.getState()
+  )
+
+  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.mainWindow.getCloseBehavior, () =>
+    port.getCloseBehavior()
+  )
+
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.mainWindow.setCloseBehavior,
+    (_event, behavior: unknown) => {
+      if (!isMainWindowCloseBehavior(behavior)) {
+        throw new Error('INVALID_MAIN_WINDOW_CLOSE_BEHAVIOR')
+      }
+      return port.setCloseBehavior(behavior)
+    }
   )
 
   registerInvokeHandler(

@@ -31,6 +31,7 @@
               draggable="false"
               alt=""
               @load="handleImageLoad"
+              @error="handleImageError"
             />
             <div class="crop-grid"></div>
           </div>
@@ -52,14 +53,16 @@
         </div>
 
         <footer class="crop-actions">
-          <button class="secondary-btn" type="button" :disabled="busy" @click="close">取消</button>
+          <button class="secondary-btn" type="button" :disabled="isSubmitting" @click="close">
+            取消
+          </button>
           <button
             class="primary-btn"
             type="button"
-            :disabled="busy || !canConfirm"
+            :disabled="isSubmitting || !canConfirm"
             @click="confirmCrop"
           >
-            {{ busy ? '处理中...' : '使用头像' }}
+            {{ isSubmitting ? '处理中...' : '使用头像' }}
           </button>
         </footer>
       </section>
@@ -70,11 +73,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024
+
 interface Props {
   modelValue: boolean
   file?: File | null
   title?: string
   busy?: boolean
+  autoClose?: boolean
   outputSize?: number
 }
 
@@ -82,6 +88,7 @@ const props = withDefaults(defineProps<Props>(), {
   file: null,
   title: '裁剪头像',
   busy: false,
+  autoClose: true,
   outputSize: 512
 })
 
@@ -98,6 +105,7 @@ const naturalHeight = ref(0)
 const boxSize = ref(320)
 const baseScale = ref(1)
 const zoom = ref(1)
+const exporting = ref(false)
 const errorMessage = ref('')
 const offset = reactive({ x: 0, y: 0 })
 const dragState = reactive({
@@ -106,6 +114,8 @@ const dragState = reactive({
   lastX: 0,
   lastY: 0
 })
+
+const isSubmitting = computed(() => props.busy || exporting.value)
 
 const canConfirm = computed(() =>
   Boolean(props.file && imageRef.value && naturalWidth.value && naturalHeight.value)
@@ -132,17 +142,28 @@ watch(
   { immediate: true }
 )
 
+function handleWindowKeyDown(event: KeyboardEvent): void {
+  if (!props.modelValue) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    close()
+  }
+}
+
 watch(
   () => props.modelValue,
   async (visible) => {
     if (!visible) {
+      window.removeEventListener('keydown', handleWindowKeyDown)
       stopDragging()
       return
     }
+    window.addEventListener('keydown', handleWindowKeyDown)
     await nextTick()
     updateBoxSize()
     resetCrop()
-  }
+  },
+  { immediate: true }
 )
 
 watch(zoom, () => {
@@ -150,11 +171,12 @@ watch(zoom, () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleWindowKeyDown)
   releasePreviewUrl()
 })
 
 function close(): void {
-  if (props.busy) return
+  if (isSubmitting.value) return
   emit('update:modelValue', false)
 }
 
@@ -162,7 +184,14 @@ function handleImageLoad(event: Event): void {
   const image = event.target as HTMLImageElement
   naturalWidth.value = image.naturalWidth
   naturalHeight.value = image.naturalHeight
+  errorMessage.value = ''
   resetCrop()
+}
+
+function handleImageError(): void {
+  naturalWidth.value = 0
+  naturalHeight.value = 0
+  errorMessage.value = '无法加载该图片，请选择有效的 PNG、JPG 或 WebP 图片'
 }
 
 function updateBoxSize(): void {
@@ -249,8 +278,9 @@ function handleWheel(event: WheelEvent): void {
 
 async function confirmCrop(): Promise<void> {
   const image = imageRef.value
-  if (!image || !props.file || !canConfirm.value) return
+  if (!image || !props.file || !canConfirm.value || isSubmitting.value) return
 
+  exporting.value = true
   errorMessage.value = ''
   try {
     const scale = baseScale.value * zoom.value
@@ -283,19 +313,35 @@ async function confirmCrop(): Promise<void> {
       props.outputSize,
       props.outputSize
     )
-    const mimeType = outputMimeType(props.file.type)
-    const blob = await canvasToBlob(canvas, mimeType)
+    let mimeType = outputMimeType(props.file.type)
+    let blob = await canvasToBlob(canvas, mimeType)
+    if (blob.size > MAX_AVATAR_BYTES && mimeType !== 'image/jpeg') {
+      mimeType = 'image/jpeg'
+      blob = await canvasToBlob(canvas, mimeType, 0.85)
+    }
+    if (blob.size > MAX_AVATAR_BYTES) {
+      errorMessage.value = '裁剪后的图片超过 2MB 上限，请更换较小图片'
+      return
+    }
     emit(
       'confirm',
       new File([blob], croppedFileName(props.file.name, mimeType), { type: mimeType })
     )
-    emit('update:modelValue', false)
+    if (props.autoClose) {
+      emit('update:modelValue', false)
+    }
   } catch {
     errorMessage.value = '裁剪失败，请重新选择图片'
+  } finally {
+    exporting.value = false
   }
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string): Promise<Blob> {
+function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality?: number
+): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => {
@@ -306,7 +352,7 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string): Promise<Blob
         }
       },
       mimeType,
-      mimeType === 'image/jpeg' ? 0.92 : undefined
+      quality ?? (mimeType === 'image/jpeg' ? 0.92 : undefined)
     )
   })
 }

@@ -9,19 +9,29 @@
 
       <label class="field">
         <span>当前密码</span>
-        <input
-          :value="passwordCurrentPassword"
-          type="password"
-          autocomplete="current-password"
-          @input="emitInput('update:passwordCurrentPassword', $event)"
-        />
+        <div class="input-with-toggle">
+          <input
+            :value="passwordCurrentPassword"
+            :type="showPasswordFields ? 'text' : 'password'"
+            autocomplete="current-password"
+            @input="emitInput('update:passwordCurrentPassword', $event)"
+          />
+          <button
+            type="button"
+            class="visibility-btn"
+            :aria-label="showPasswordFields ? '隐藏密码' : '显示密码'"
+            @click="showPasswordFields = !showPasswordFields"
+          >
+            <component :is="showPasswordFields ? Hide : View" class="toggle-icon" />
+          </button>
+        </div>
       </label>
 
       <label class="field">
         <span>新密码</span>
         <input
           :value="newPassword"
-          type="password"
+          :type="showPasswordFields ? 'text' : 'password'"
           autocomplete="new-password"
           @input="emitInput('update:newPassword', $event)"
         />
@@ -31,7 +41,7 @@
         <span>确认新密码</span>
         <input
           :value="confirmPassword"
-          type="password"
+          :type="showPasswordFields ? 'text' : 'password'"
           autocomplete="new-password"
           @input="emitInput('update:confirmPassword', $event)"
         />
@@ -62,12 +72,22 @@
 
       <label class="field">
         <span>当前密码</span>
-        <input
-          :value="resetCurrentPassword"
-          type="password"
-          autocomplete="current-password"
-          @input="emitInput('update:resetCurrentPassword', $event)"
-        />
+        <div class="input-with-toggle">
+          <input
+            :value="resetCurrentPassword"
+            :type="showRecoveryFields ? 'text' : 'password'"
+            autocomplete="current-password"
+            @input="emitInput('update:resetCurrentPassword', $event)"
+          />
+          <button
+            type="button"
+            class="visibility-btn"
+            :aria-label="showRecoveryFields ? '隐藏密码与答案' : '显示密码与答案'"
+            @click="showRecoveryFields = !showRecoveryFields"
+          >
+            <component :is="showRecoveryFields ? Hide : View" class="toggle-icon" />
+          </button>
+        </div>
       </label>
 
       <label class="field">
@@ -86,7 +106,7 @@
         <span>密保答案</span>
         <input
           :value="passwordResetAnswer"
-          type="password"
+          :type="showRecoveryFields ? 'text' : 'password'"
           maxlength="128"
           autocomplete="off"
           @input="emitInput('update:passwordResetAnswer', $event)"
@@ -112,7 +132,8 @@
 </template>
 
 <script setup lang="ts">
-import { Check, Lock } from '@element-plus/icons-vue'
+import { ref } from 'vue'
+import { Check, Hide, Lock, View } from '@element-plus/icons-vue'
 
 interface Props {
   passwordCurrentPassword: string
@@ -126,6 +147,9 @@ interface Props {
 }
 
 defineProps<Props>()
+
+const showPasswordFields = ref(false)
+const showRecoveryFields = ref(false)
 
 type InputEventName =
   | 'update:passwordCurrentPassword'
@@ -217,6 +241,42 @@ function emitInput(event: InputEventName, inputEvent: Event): void {
 .field input:focus {
   border-color: var(--em-accent);
   box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+}
+
+.input-with-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-with-toggle input {
+  padding-right: 40px;
+}
+
+.visibility-btn {
+  position: absolute;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--em-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.visibility-btn:hover {
+  background: var(--em-panel-soft);
+  color: var(--em-text);
+}
+
+.toggle-icon {
+  width: 16px;
+  height: 16px;
 }
 
 .form-actions {

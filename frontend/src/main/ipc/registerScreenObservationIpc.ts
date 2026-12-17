@@ -14,6 +14,8 @@ export interface ScreenObservationIpcPort {
   getCaptureSettings(): MaybePromise<ScreenObservationCaptureSettings>
   setCaptureSettings(settings: ScreenObservationCaptureSettingsInput): MaybePromise<void>
   clearSessionGrants(): MaybePromise<void>
+  getPaused(): MaybePromise<boolean>
+  setPaused(paused: boolean): MaybePromise<boolean>
 }
 
 export function registerScreenObservationIpc(
@@ -51,6 +53,21 @@ export function registerScreenObservationIpc(
     authorizer,
     IPC_CHANNELS.screenObservation.clearSessionGrants,
     () => guardRejection('clearSessionGrants', () => port.clearSessionGrants())
+  )
+  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.screenObservation.getPaused, () =>
+    guardRejection('getPaused', () => port.getPaused())
+  )
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.screenObservation.setPaused,
+    (_event, paused: unknown) =>
+      guardRejection('setPaused', () => {
+        if (typeof paused !== 'boolean') {
+          throw new Error('INVALID_SCREEN_OBSERVATION_PAUSED')
+        }
+        return port.setPaused(paused)
+      })
   )
 }
 

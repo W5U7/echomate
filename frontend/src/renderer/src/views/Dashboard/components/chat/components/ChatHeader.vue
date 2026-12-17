@@ -1,6 +1,11 @@
 <template>
   <header class="chat-header">
-    <div class="chat-identity">
+    <button
+      type="button"
+      class="chat-identity"
+      :title="`查看或编辑 ${activeCharacter.name} 的伙伴设定`"
+      @click="emit('command', 'openProfileDetail')"
+    >
       <AvatarImage
         class="chat-avatar"
         :src="activeCharacter.avatar_url"
@@ -11,19 +16,30 @@
         <h2>{{ activeCharacter.name }}</h2>
         <p>{{ activeCharacter.short_description || '开始对话' }}</p>
       </div>
-    </div>
+    </button>
     <div class="header-actions">
-      <div class="history-switch" role="tablist" aria-label="history channel">
+      <div class="history-switch" role="tablist" aria-label="会话频道切换">
         <button
           v-for="option in historyChannelOptions"
           :key="option.value"
           type="button"
+          role="tab"
           class="history-switch-btn"
           :class="{ active: activeHistoryChannel === option.value }"
           :aria-selected="activeHistoryChannel === option.value"
+          :disabled="clearingMessages"
           @click="emit('update:activeHistoryChannel', option.value)"
         >
-          {{ option.label }}
+          <span>{{ option.label }}</span>
+          <span
+            v-if="
+              option.value === 'live2d' &&
+              live2dUnreadCount > 0 &&
+              activeHistoryChannel !== 'live2d'
+            "
+            class="channel-unread-dot"
+            aria-label="有未读桌宠记录"
+          ></span>
         </button>
       </div>
       <div class="mood-chip" :title="`当前心情：${currentMood.label}`">
@@ -33,8 +49,13 @@
       <button
         type="button"
         class="header-action-btn"
+        :class="{ 'is-pet-active': isPetActiveForCharacter }"
         :disabled="clearingMessages"
-        :title="`打开 ${activeCharacter.name} 的桌面伙伴`"
+        :title="
+          isPetActiveForCharacter
+            ? `${activeCharacter.name} 正在桌面陪伴（点击置顶/唤起）`
+            : `打开 ${activeCharacter.name} 的桌面伙伴`
+        "
         aria-label="打开桌面伙伴"
         @click="emit('showLive2D')"
       >
@@ -56,8 +77,11 @@
         </button>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item command="clearMessages" class="danger-menu-item">
-              删除聊天记录
+            <el-dropdown-item command="openProfileDetail">伙伴设定</el-dropdown-item>
+            <el-dropdown-item command="openProfileMemory">记忆审核</el-dropdown-item>
+            <el-dropdown-item command="openProfileLorebook">世界观</el-dropdown-item>
+            <el-dropdown-item divided command="clearMessages" class="danger-menu-item">
+              {{ activeHistoryChannel === 'live2d' ? '清空桌宠记录' : '清空对话记录' }}
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -80,12 +104,20 @@ import type { CharacterItem } from '@renderer/types/characterServiceType'
 
 import type { ChatMood } from '../presentation'
 
-defineProps<{
-  activeCharacter: CharacterItem
-  activeHistoryChannel: ConversationChannel
-  currentMood: ChatMood
-  clearingMessages: boolean
-}>()
+withDefaults(
+  defineProps<{
+    activeCharacter: CharacterItem
+    activeHistoryChannel: ConversationChannel
+    currentMood: ChatMood
+    clearingMessages: boolean
+    isPetActiveForCharacter?: boolean
+    live2dUnreadCount?: number
+  }>(),
+  {
+    isPetActiveForCharacter: false,
+    live2dUnreadCount: 0
+  }
+)
 
 const emit = defineEmits<{
   'update:activeHistoryChannel': [channel: ConversationChannel]
@@ -123,6 +155,18 @@ function handleCommand(command: string | number | object): void {
   display: flex;
   align-items: center;
   gap: 12px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.chat-identity:hover {
+  background: rgba(82, 119, 255, 0.06);
 }
 
 .chat-avatar {
@@ -194,11 +238,28 @@ function handleCommand(command: string | number | object): void {
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.history-switch-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .history-switch-btn.active {
   background: var(--em-text);
   color: #ffffff;
+}
+
+.channel-unread-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--em-pink);
+  flex: 0 0 6px;
 }
 
 .mood-chip {
@@ -258,11 +319,21 @@ function handleCommand(command: string | number | object): void {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .header-action-btn:hover {
   background: var(--em-panel-soft);
   border-color: var(--em-border-strong);
+}
+
+.header-action-btn.is-pet-active {
+  border-color: rgba(82, 119, 255, 0.42);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
 }
 
 .header-action-btn:disabled {

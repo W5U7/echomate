@@ -15,8 +15,8 @@
       </template>
     </div>
   </div>
-  <div v-else class="main-window-shell">
-    <AppTitleBar />
+  <div v-else class="main-window-shell" :class="{ 'is-maximized': windowMaximized }">
+    <AppTitleBar :maximized="windowMaximized" />
     <div class="main-window-content">
       <div v-if="appBootError" class="boot-error-overlay" role="alert">
         <div class="boot-error-card">
@@ -68,11 +68,13 @@ const isLive2DPetWindow = appWindowMode === 'live2d-pet'
 const isMainWindow = appWindowMode === 'main'
 const Live2DPet = defineAsyncComponent(() => import('@renderer/views/Live2DPet/index.vue'))
 const closeDialogVisible = ref(false)
+const windowMaximized = ref(false)
 const startupFailed = ref(false)
 const startupLoading = ref(false)
 const bootRetrying = ref(false)
 const pendingCloseRequestId = ref<number | null>(null)
 let cleanupMainWindowCloseRequest: (() => void) | null = null
+let cleanupMainWindowStateChanged: (() => void) | null = null
 let cleanupAuthSessionEnded: (() => void) | null = null
 
 onMounted(() => {
@@ -84,6 +86,15 @@ onMounted(() => {
   }
 
   if (isMainWindow) {
+    void window.api.mainWindow
+      .getState()
+      .then((state) => {
+        windowMaximized.value = state.maximized
+      })
+      .catch(() => undefined)
+    cleanupMainWindowStateChanged = window.api.mainWindow.onStateChanged((state) => {
+      windowMaximized.value = state.maximized
+    })
     cleanupMainWindowCloseRequest = window.api.mainWindow.onCloseRequested((requestId) => {
       void window.api.mainWindow.ackCloseRequest(requestId)
       pendingCloseRequestId.value = requestId
@@ -98,6 +109,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   cleanupMainWindowCloseRequest?.()
+  cleanupMainWindowStateChanged?.()
   cleanupAuthSessionEnded?.()
   delete document.documentElement.dataset.window
 })
@@ -229,6 +241,11 @@ html[data-window='main'] #app {
     linear-gradient(300deg, rgba(255, 111, 174, 0.1), transparent 46%), var(--em-bg);
   box-shadow: inset 0 0 0 1px rgba(197, 208, 234, 0.72);
   overflow: hidden;
+}
+
+.main-window-shell.is-maximized {
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .main-window-content {

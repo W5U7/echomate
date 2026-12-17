@@ -30,6 +30,7 @@ export type Live2DPetStreamEvent =
   | { type: 'reply-chunk'; characterId: number; emotion?: Live2DEmotion | null }
   | { type: 'reply-done'; characterId: number; emotion?: Live2DEmotion | null }
   | { type: 'error'; characterId: number }
+  | { type: 'reset-phase'; characterId: number }
 
 export type Live2DPetEvent =
   | Live2DPetCommand
@@ -87,7 +88,11 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       return 'applied'
     }
 
-    if (event.type === 'set-gravity-enabled' || event.type === 'physics-event') {
+    if (
+      event.type === 'set-gravity-enabled' ||
+      event.type === 'physics-event' ||
+      event.type === 'system-power-state'
+    ) {
       return 'ignored'
     }
 
@@ -114,6 +119,11 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
 
     if (event.type === 'reply-done') {
       applyEmotion(event.emotion)
+      mutableState.phase = 'idle'
+      return 'applied'
+    }
+
+    if (event.type === 'reset-phase') {
       mutableState.phase = 'idle'
       return 'applied'
     }

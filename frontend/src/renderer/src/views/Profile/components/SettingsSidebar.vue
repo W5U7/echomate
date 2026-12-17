@@ -1,6 +1,6 @@
 <template>
-  <aside class="settings-side" aria-label="账号设置导航">
-    <nav class="settings-nav" aria-label="账号设置">
+  <aside class="settings-side" aria-label="应用与账号设置导航">
+    <nav class="settings-nav" aria-label="设置分类">
       <button
         type="button"
         :class="{ active: activeTab === 'profile' }"
@@ -23,6 +23,17 @@
           <small>密码与密保</small>
         </span>
       </button>
+      <button
+        type="button"
+        :class="{ active: activeTab === 'desktop' }"
+        @click="emit('update:activeTab', 'desktop')"
+      >
+        <Setting class="tab-icon" />
+        <span>
+          <strong>桌面与应用</strong>
+          <small>窗口、桌宠与隐私</small>
+        </span>
+      </button>
     </nav>
 
     <dl class="account-facts">
@@ -43,11 +54,11 @@
 </template>
 
 <script setup lang="ts">
-import { Lock, UserFilled } from '@element-plus/icons-vue'
+import { Lock, Setting, UserFilled } from '@element-plus/icons-vue'
 
 import type { UserMeResponse } from '@renderer/types/authServiceType'
 
-type SettingsTab = 'profile' | 'security'
+export type SettingsTab = 'profile' | 'security' | 'desktop'
 
 interface Props {
   activeTab: SettingsTab

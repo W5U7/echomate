@@ -35,6 +35,7 @@ interface ProactiveSchedulerDependencies {
     character: CharacterItem
   ) => Live2DProactiveScreenObservationConfig
   notifyScreenObservation?: () => void
+  onScreenObservationConfigChange?: (enabled: boolean) => void
   createCandidateId: () => string
 }
 
@@ -43,6 +44,7 @@ export interface Live2DProactiveScheduler {
   stop: () => void
   setCharacter: (characterId: number | null) => Promise<void>
   handleCharacterConfigChanged: (characterId: number) => void
+  setSystemPowerPaused: (paused: boolean) => void
 }
 
 function isTerminalSchedulerError(error: unknown): boolean {
@@ -71,11 +73,21 @@ export function createLive2DProactiveScheduler(
     ...dependencyOverrides
   }
   let disposed = true
+  let systemPowerPaused = false
   let generation = 0
   let currentCharacterId: number | null = null
   let activeCharacter: CharacterItem | null = null
   let proactiveTimer: ReturnType<typeof setTimeout> | null = null
   let inFlightGeneration: number | null = null
+
+  function emitScreenObservationArmed(character: CharacterItem | null): void {
+    const armed = Boolean(
+      character &&
+      resolveInterval(character) !== null &&
+      dependencies.resolveScreenObservationConfig(character).enabled
+    )
+    dependencies.onScreenObservationConfigChange?.(armed)
+  }
 
   function start(): void {
     disposed = false
@@ -86,6 +98,19 @@ export function createLive2DProactiveScheduler(
     generation += 1
     inFlightGeneration = null
     clearProactiveTimer()
+    dependencies.onScreenObservationConfigChange?.(false)
+  }
+
+  function setSystemPowerPaused(paused: boolean): void {
+    if (systemPowerPaused === paused) return
+    systemPowerPaused = paused
+    if (paused) {
+      clearProactiveTimer()
+      return
+    }
+    if (!disposed && activeCharacter) {
+      scheduleProactiveAttempt(PET_PERIODIC_RECHECK_MS)
+    }
   }
 
   async function setCharacter(characterId: number | null): Promise<void> {
@@ -94,6 +119,7 @@ export function createLive2DProactiveScheduler(
     currentCharacterId = characterId
     activeCharacter = null
     clearProactiveTimer()
+    emitScreenObservationArmed(null)
 
     if (disposed || !characterId) return
 
@@ -102,11 +128,13 @@ export function createLive2DProactiveScheduler(
       if (!isCurrent(loadGeneration, characterId)) return
 
       activeCharacter = detail
+      emitScreenObservationArmed(detail)
       scheduleProactiveAttempt()
     } catch (error) {
       if (isTerminalSchedulerError(error)) {
         if (isCurrent(loadGeneration, characterId)) {
           activeCharacter = null
+          emitScreenObservationArmed(null)
           clearProactiveTimer()
         }
         return
@@ -125,7 +153,7 @@ export function createLive2DProactiveScheduler(
 
   function scheduleProactiveAttempt(delayMs?: number): void {
     clearProactiveTimer()
-    if (disposed) return
+    if (disposed || systemPowerPaused) return
 
     const character = activeCharacter
     if (!character) {
@@ -259,6 +287,7 @@ export function createLive2DProactiveScheduler(
     const latestCharacter = await dependencies.getCharacterDetail(character.id)
     assertCurrent(signalGeneration, character.id)
     activeCharacter = latestCharacter
+    emitScreenObservationArmed(latestCharacter)
 
     if (resolveInterval(latestCharacter) === null) {
       return {
@@ -299,6 +328,7 @@ export function createLive2DProactiveScheduler(
     start,
     stop,
     setCharacter,
-    handleCharacterConfigChanged
+    handleCharacterConfigChanged,
+    setSystemPowerPaused
   }
 }

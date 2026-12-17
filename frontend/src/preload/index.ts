@@ -5,7 +5,10 @@ import {
   isChatStreamStatus,
   isLive2DPetCharacterContext,
   isLive2DPetCommand,
+  isLive2DPetSyncSnapshot,
+  isMainWindowCloseBehavior,
   isMainWindowCloseDecision,
+  isMainWindowNavigatePayload,
   isMainWindowState,
   isPositiveInteger,
   type AuthRefreshFinishPayload,
@@ -16,12 +19,19 @@ import {
   type Live2DPetCharacterContext,
   type Live2DPetCommand,
   type Live2DPetDragPoint,
+  type Live2DPetSyncSnapshot,
   type MainToRendererEventContract,
+  type MainWindowCloseBehavior,
   type MainWindowCloseResponse,
+  type MainWindowNavigatePayload,
   type MainWindowState,
   type RendererToMainEventContract,
   type ScreenObservationCaptureSettingsInput
 } from '../shared/electronIpcContract'
+import {
+  isLive2DPetScaleMultiplier,
+  type Live2DPetScaleMultiplier
+} from '../shared/live2dModelContract'
 import {
   isPetRendererPreferencesPatch,
   type PetRendererPreferencesPatch
@@ -118,6 +128,13 @@ const api = {
     toggleMaximize: () => invokeMain(IPC_CHANNELS.mainWindow.toggleMaximize),
     close: () => invokeMain(IPC_CHANNELS.mainWindow.close),
     getState: () => invokeMain(IPC_CHANNELS.mainWindow.getState),
+    getCloseBehavior: () => invokeMain(IPC_CHANNELS.mainWindow.getCloseBehavior),
+    setCloseBehavior: (behavior: MainWindowCloseBehavior) => {
+      if (!isMainWindowCloseBehavior(behavior)) {
+        throw new Error('INVALID_MAIN_WINDOW_CLOSE_BEHAVIOR')
+      }
+      return invokeMain(IPC_CHANNELS.mainWindow.setCloseBehavior, behavior)
+    },
     ackCloseRequest: (requestId: number) => {
       if (!isPositiveInteger(requestId)) {
         throw new Error('INVALID_MAIN_WINDOW_CLOSE_REQUEST_ID')
@@ -151,6 +168,15 @@ const api = {
         }
         listener(payload)
       })
+    },
+    onNavigate: (listener: (payload: MainWindowNavigatePayload) => void) => {
+      return subscribeToMain(IPC_CHANNELS.mainWindow.navigate, (payload) => {
+        if (!isMainWindowNavigatePayload(payload)) {
+          console.error('[Main window preload] invalid navigate payload', payload)
+          return
+        }
+        listener(payload)
+      })
     }
   },
   live2dPet: {
@@ -170,6 +196,20 @@ const api = {
       }
       return invokeMain(IPC_CHANNELS.live2dPet.setGravityEnabled, enabled)
     },
+    setScale: (scaleMultiplier: Live2DPetScaleMultiplier) => {
+      if (!isLive2DPetScaleMultiplier(scaleMultiplier)) {
+        throw new Error('INVALID_LIVE2D_PET_SCALE')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.setScale, scaleMultiplier)
+    },
+    setAlwaysOnTop: (alwaysOnTop: boolean) => {
+      if (typeof alwaysOnTop !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_ALWAYS_ON_TOP')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.setAlwaysOnTop, alwaysOnTop)
+    },
+    resetPosition: () => invokeMain(IPC_CHANNELS.live2dPet.resetPosition),
+    getSyncSnapshot: () => invokeMain(IPC_CHANNELS.live2dPet.getSyncSnapshot),
     getContext: () => invokeMain(IPC_CHANNELS.live2dPet.getContext),
     getRendererPreferences: () => invokeMain(IPC_CHANNELS.live2dPet.getRendererPreferences),
     setRendererPreferences: (patch: PetRendererPreferencesPatch) => {
@@ -179,6 +219,7 @@ const api = {
       return invokeMain(IPC_CHANNELS.live2dPet.setRendererPreferences, patch)
     },
     showContextMenu: () => sendToMain(IPC_CHANNELS.live2dPet.showContextMenu),
+    openChat: () => sendToMain(IPC_CHANNELS.live2dPet.openChat),
     startDrag: (point: Live2DPetDragPoint) => sendToMain(IPC_CHANNELS.live2dPet.dragStart, point),
     moveDrag: (point: Live2DPetDragPoint) => sendToMain(IPC_CHANNELS.live2dPet.dragMove, point),
     endDrag: () => sendToMain(IPC_CHANNELS.live2dPet.dragEnd),
@@ -196,6 +237,15 @@ const api = {
         }
         console.error('[Live2D pet preload] invalid command payload', command)
       })
+    },
+    onStateSync: (listener: (snapshot: Live2DPetSyncSnapshot) => void) => {
+      return subscribeToMain(IPC_CHANNELS.live2dPet.stateSync, (snapshot) => {
+        if (isLive2DPetSyncSnapshot(snapshot)) {
+          listener(snapshot)
+          return
+        }
+        console.error('[Live2D pet preload] invalid state sync payload', snapshot)
+      })
     }
   },
   screenObservation: {
@@ -204,7 +254,14 @@ const api = {
     getCaptureSettings: () => invokeMain(IPC_CHANNELS.screenObservation.getCaptureSettings),
     setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) =>
       invokeMain(IPC_CHANNELS.screenObservation.setCaptureSettings, settings),
-    clearSessionGrants: () => invokeMain(IPC_CHANNELS.screenObservation.clearSessionGrants)
+    clearSessionGrants: () => invokeMain(IPC_CHANNELS.screenObservation.clearSessionGrants),
+    getPaused: () => invokeMain(IPC_CHANNELS.screenObservation.getPaused),
+    setPaused: (paused: boolean) => {
+      if (typeof paused !== 'boolean') {
+        throw new Error('INVALID_SCREEN_OBSERVATION_PAUSED')
+      }
+      return invokeMain(IPC_CHANNELS.screenObservation.setPaused, paused)
+    }
   }
 } satisfies EchoMatePreloadApi
 

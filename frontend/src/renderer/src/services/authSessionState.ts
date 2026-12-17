@@ -35,9 +35,11 @@ export async function resolveSessionState(): Promise<AuthSessionState> {
   return sessionStateRequest
 }
 
-export async function ensureCurrentUser(): Promise<UserMeResponse> {
-  const cached = getCachedCurrentUser()
-  if (cached) return cached
+export async function ensureCurrentUser(options?: { force?: boolean }): Promise<UserMeResponse> {
+  if (!options?.force) {
+    const cached = getCachedCurrentUser()
+    if (cached) return cached
+  }
 
   if (!currentUserRequest) {
     const startEpoch = getSessionEpoch()

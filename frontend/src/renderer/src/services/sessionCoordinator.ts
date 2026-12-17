@@ -4,6 +4,7 @@ import {
   markSessionExpired
 } from '@renderer/services/authSessionStateStore'
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
+import { resetChatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import type { UserMeResponse } from '@renderer/types/authServiceType'
 
 export type SessionEndReason = 'expired' | 'logout'
@@ -43,6 +44,7 @@ export function expireSession(options: ExpireSessionOptions = {}): Promise<void>
   const targetEpoch = sessionEpoch
 
   markSessionExpired()
+  resetChatWorkspaceStore()
   chatStreamManager.disconnect()
 
   expirationPromise = Promise.resolve()

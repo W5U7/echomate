@@ -130,7 +130,7 @@
 
 <script setup lang="ts">
 import { useRoute, useRouter } from 'vue-router'
-import { ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
@@ -142,19 +142,49 @@ import LorebookCard from '@renderer/views/Contacts/components/LorebookCard.vue'
 import MemoryReviewCard from '@renderer/views/Contacts/components/MemoryReviewCard.vue'
 import StateBlock from '@renderer/components/StateBlock.vue'
 import { ensureBackendReady } from '@renderer/services/startupService'
-import { parseCharacterIdParam } from '@renderer/views/Contacts/features/character-profile/rules'
+import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
+import {
+  parseCharacterIdParam,
+  type CharacterConfigTab
+} from '@renderer/views/Contacts/features/character-profile/rules'
 import { useCharacterProfileEditor } from '@renderer/views/Contacts/features/character-profile/useCharacterProfileEditor'
+
+const ALLOWED_TABS: readonly CharacterConfigTab[] = [
+  'detail',
+  'basic',
+  'memory',
+  'lorebook',
+  'debug'
+]
 
 const route = useRoute()
 const router = useRouter()
 const characterId = parseCharacterIdParam(route.params.characterId)
-const debugEnabled = ref(false)
+const backendDebugEnabled = ref(false)
+const debugEnabled = computed(
+  () => backendDebugEnabled.value && chatWorkspaceStore.state.developerModeEnabled
+)
 
-void ensureBackendReady().then((ready) => {
-  debugEnabled.value = ready.debug_enabled
-})
+void ensureBackendReady()
+  .then((ready) => {
+    backendDebugEnabled.value = ready.debug_enabled
+  })
+  .catch(() => {
+    backendDebugEnabled.value = false
+  })
+
+function resolveInitialTab(value: unknown): CharacterConfigTab {
+  if (typeof value === 'string' && ALLOWED_TABS.includes(value as CharacterConfigTab)) {
+    return value as CharacterConfigTab
+  }
+  return 'detail'
+}
 
 function goBack(): void {
+  if (route.query.from === 'dashboard') {
+    void router.push({ name: 'dashboard' })
+    return
+  }
   void router.push({ name: 'contacts' })
 }
 
@@ -189,6 +219,10 @@ const {
 } = useCharacterProfileEditor(characterId, {
   confirmDelete,
   navigateBack: async () => {
+    if (route.query.from === 'dashboard') {
+      await router.push({ name: 'dashboard' })
+      return
+    }
     await router.push({ name: 'contacts' })
   },
   notifyConfigChanged: (id, live2DModelId) => {
@@ -199,6 +233,7 @@ const {
     })
   },
   notifyDeleted: (id) => {
+    chatWorkspaceStore.removeCharacterState(id)
     window.api.live2dPet.sendCommand({
       type: 'character-deleted',
       characterId: id
@@ -206,6 +241,26 @@ const {
   },
   notifyError: (message) => ElMessage.error(message),
   notifySuccess: (message) => ElMessage.success(message)
+})
+
+activeTab.value = resolveInitialTab(route.query.tab)
+
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (typeof tab === 'string') {
+      const resolved = resolveInitialTab(tab)
+      if (resolved !== 'debug' || debugEnabled.value) {
+        activeTab.value = resolved
+      }
+    }
+  }
+)
+
+watch(debugEnabled, (enabled) => {
+  if (!enabled && activeTab.value === 'debug') {
+    activeTab.value = 'detail'
+  }
 })
 </script>
 

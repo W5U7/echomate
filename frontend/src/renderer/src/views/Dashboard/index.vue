@@ -1,8 +1,13 @@
 <template>
   <main class="dashboard-shell">
-    <FriendListPanel ref="friendListRef" @select="activeCharacter = $event" />
+    <FriendListPanel
+      ref="friendListRef"
+      @select="activeCharacter = $event"
+      @characters-loaded="hasCharacters = $event"
+    />
     <ChatPanel
       :active-character="activeCharacter"
+      :has-characters="hasCharacters"
       @conversation-updated="syncConversationPreview"
     />
   </main>
@@ -16,11 +21,16 @@ import type { CharacterItem } from '@renderer/types/characterServiceType'
 import ChatPanel from '@renderer/views/Dashboard/components/ChatPanel.vue'
 import FriendListPanel from '@renderer/views/Dashboard/components/FriendListPanel.vue'
 
+defineOptions({
+  name: 'DashboardView'
+})
+
 type FriendListPanelExpose = {
   patchConversation: (conversation: ConversationSummary) => void
 }
 
 const activeCharacter = ref<CharacterItem | null>(null)
+const hasCharacters = ref<boolean | null>(null)
 const friendListRef = ref<FriendListPanelExpose | null>(null)
 
 function syncConversationPreview(conversation: ConversationSummary): void {

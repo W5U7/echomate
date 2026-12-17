@@ -1,3 +1,4 @@
+import type { MainWindowCloseBehavior } from '../../shared/electronIpcContract'
 import {
   assertLive2DPetScaleMultiplier,
   type Live2DPetScaleMultiplier
@@ -10,7 +11,7 @@ import {
 export const MAIN_WINDOW_SETTINGS_FILE_NAME = 'main-window-settings.json'
 export const LIVE2D_PET_WINDOW_STATE_FILE_NAME = 'live2d-pet-window.json'
 
-export type MainWindowCloseBehavior = 'ask' | 'minimize-to-tray' | 'quit'
+export type { MainWindowCloseBehavior }
 
 export type MainWindowSettings = {
   closeBehavior?: MainWindowCloseBehavior
