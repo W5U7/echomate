@@ -198,14 +198,16 @@ onMounted(() => {
   box-sizing: border-box;
   display: grid;
   grid-template-rows: auto 1fr;
-  gap: 16px;
+  gap: 10px;
   overflow: hidden;
 }
 
 .page-header {
   width: 100%;
-  max-width: 1120px;
+  max-width: 1136px;
   margin: 0 auto;
+  padding: 0 8px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -284,7 +286,7 @@ onMounted(() => {
 
 .cards-panel {
   width: 100%;
-  max-width: 1120px;
+  max-width: 1136px;
   margin: 0 auto;
   height: 100%;
   min-height: 0;
@@ -292,7 +294,7 @@ onMounted(() => {
   border: 0;
   background: transparent;
   box-shadow: none;
-  padding: 0 0 16px;
+  padding: 6px 8px 20px;
   box-sizing: border-box;
   overflow: auto;
 }
@@ -307,7 +309,7 @@ onMounted(() => {
   min-height: 154px;
   border-radius: 10px;
   border: 1px dashed var(--em-border-strong);
-  background: rgba(255, 255, 255, 0.58);
+  background: var(--em-panel-soft);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -353,7 +355,7 @@ onMounted(() => {
 .character-card:hover {
   border-color: rgba(82, 119, 255, 0.36);
   box-shadow: 0 10px 24px rgba(31, 38, 54, 0.08);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
 }
 
 .character-main {
@@ -513,7 +515,7 @@ onMounted(() => {
   padding: 0 12px;
   border: 1px solid var(--em-danger-border);
   border-radius: 7px;
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-danger);
   font: inherit;
   font-size: 12px;
