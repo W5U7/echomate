@@ -40,10 +40,27 @@
           :fallback="message.sender_type === 1 ? 'U' : 'AI'"
         />
         <div class="bubble" :class="{ 'is-failed': message.deliveryStatus === 'failed' }">
-          <p>{{ message.content }}</p>
+          <p v-if="message.sender_type === 1" class="bubble-plain">{{ message.content }}</p>
+          <ChatMarkdownContent v-else :content="message.content" />
           <div class="bubble-meta">
             <span>{{ formatTime(message.created_at) }}</span>
             <span v-if="message.deliveryStatus === 'sending'" class="status-tag">发送中...</span>
+            <div
+              v-if="message.deliveryStatus !== 'sending' && message.deliveryStatus !== 'failed'"
+              class="bubble-actions"
+            >
+              <button type="button" class="bubble-action-btn" @click="copyMessage(message)">
+                {{ copiedMessageKey === messageRenderKey(message) ? '已复制' : '复制' }}
+              </button>
+              <button
+                v-if="!isLive2DHistory"
+                type="button"
+                class="bubble-action-btn"
+                @click="emit('quoteMessage', message.content)"
+              >
+                引用
+              </button>
+            </div>
           </div>
           <div v-if="message.deliveryStatus === 'failed'" class="failed-bar" role="alert">
             <span class="failed-reason">{{ message.deliveryError || '发送失败' }}</span>
@@ -106,13 +123,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import 'element-plus/es/components/message/style/css'
 
 import AvatarImage from '@renderer/components/AvatarImage.vue'
 import StateBlock from '@renderer/components/StateBlock.vue'
 import type { UserMeResponse } from '@renderer/types/authServiceType'
 import type { CharacterItem } from '@renderer/types/characterServiceType'
 
+import ChatMarkdownContent from './ChatMarkdownContent.vue'
 import { formatTime, messageRenderKey, type ChatMessageItem } from '../presentation'
 
 const props = withDefaults(
@@ -140,13 +160,39 @@ const emit = defineEmits<{
   retryMessage: [tempId: number]
   restoreMessage: [tempId: number]
   dismissMessage: [tempId: number]
+  quoteMessage: [content: string]
 }>()
 
 const bodyRef = ref<HTMLElement | null>(null)
+const copiedMessageKey = ref<string | null>(null)
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null
 
 function getScrollElement(): HTMLElement | null {
   return bodyRef.value
 }
+
+async function copyMessage(message: ChatMessageItem): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(message.content)
+    copiedMessageKey.value = messageRenderKey(message)
+    if (copyResetTimer !== null) {
+      clearTimeout(copyResetTimer)
+    }
+    copyResetTimer = setTimeout(() => {
+      copiedMessageKey.value = null
+      copyResetTimer = null
+    }, 1600)
+  } catch {
+    ElMessage.error('复制失败，请手动选中复制')
+  }
+}
+
+onBeforeUnmount(() => {
+  if (copyResetTimer !== null) {
+    clearTimeout(copyResetTimer)
+    copyResetTimer = null
+  }
+})
 
 function messageAvatarUrl(message: ChatMessageItem): string {
   const value =
@@ -174,7 +220,7 @@ defineExpose({ getScrollElement })
   display: grid;
   gap: 12px;
   align-content: start;
-  background: #fbfcff;
+  background: var(--em-panel-soft);
 }
 
 .chat-body::-webkit-scrollbar {
@@ -201,7 +247,7 @@ defineExpose({ getScrollElement })
   padding: 0 12px;
   border: 1px solid var(--em-border);
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-accent-strong);
   font: inherit;
   font-size: 12px;
@@ -260,11 +306,11 @@ defineExpose({ getScrollElement })
 
 .msg-row.user .bubble {
   background: linear-gradient(135deg, var(--em-accent-soft), var(--em-pink-soft));
-  color: #25325f;
+  color: var(--em-text);
 }
 
 .msg-row.assistant .bubble {
-  background: #ffffff;
+  background: var(--em-panel);
   border: 1px solid var(--em-border);
   color: var(--em-text-soft);
 }
@@ -317,7 +363,7 @@ defineExpose({ getScrollElement })
   }
 }
 
-.bubble p {
+.bubble-plain {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
@@ -327,8 +373,40 @@ defineExpose({ getScrollElement })
 .bubble-meta {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   margin-top: 6px;
+}
+
+.bubble-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.msg-row:hover .bubble-actions,
+.msg-row:focus-within .bubble-actions {
+  opacity: 1;
+}
+
+.bubble-action-btn {
+  border: 1px solid var(--em-border);
+  border-radius: 5px;
+  background: var(--em-panel);
+  color: var(--em-muted);
+  padding: 1px 6px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bubble-action-btn:hover {
+  border-color: rgba(82, 119, 255, 0.34);
+  color: var(--em-accent-strong);
+  background: var(--em-accent-soft);
 }
 
 .bubble-meta span {
@@ -371,7 +449,7 @@ defineExpose({ getScrollElement })
 .failed-action-btn {
   border: 1px solid var(--em-border);
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
   padding: 2px 8px;
   font: inherit;

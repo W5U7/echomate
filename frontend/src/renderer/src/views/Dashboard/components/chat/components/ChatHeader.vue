@@ -250,7 +250,7 @@ function handleCommand(command: string | number | object): void {
 }
 
 .history-switch-btn.active {
-  background: var(--em-text);
+  background: var(--em-accent);
   color: #ffffff;
 }
 
@@ -313,7 +313,7 @@ function handleCommand(command: string | number | object): void {
   flex: 0 0 auto;
   border: 1px solid var(--em-border);
   border-radius: 7px;
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
   display: inline-flex;
   align-items: center;

@@ -1,0 +1,96 @@
+:root {
+  --app-titlebar-height: 40px;
+  --app-window-radius: 12px;
+  --em-control-height-sm: 34px;
+  --em-control-height-md: 40px;
+
+  --em-bg: #f6f8ff;
+  --em-panel: #ffffff;
+  --em-panel-soft: #f7f7ff;
+  --em-border: #dfe5f4;
+  --em-border-strong: #c5d0ea;
+  --em-text: #171a21;
+  --em-text-soft: #343b48;
+  --em-muted: #727b88;
+  --em-muted-2: #98a1aa;
+  --em-accent: #5277ff;
+  --em-accent-strong: #3156d8;
+  --em-accent-soft: #eaf0ff;
+  --em-pink: #ff6fae;
+  --em-pink-strong: #d94f92;
+  --em-pink-soft: #fff0f7;
+  --em-violet: #9477ff;
+  --em-cyan: #54c8ff;
+  --em-blue: #5277ff;
+  --em-danger: #c64242;
+  --em-danger-soft: #fff4f2;
+  --em-danger-border: #f1c9c4;
+  --em-shadow: 0 18px 44px rgba(31, 38, 54, 0.1);
+
+  /* Element Plus light surface alignment */
+  --el-color-primary: var(--em-accent);
+  --el-color-danger: var(--em-danger);
+  --el-bg-color: var(--em-panel);
+  --el-bg-color-overlay: var(--em-panel);
+  --el-fill-color-blank: var(--em-panel);
+  --el-fill-color-light: var(--em-panel-soft);
+  --el-text-color-primary: var(--em-text);
+  --el-text-color-regular: var(--em-text-soft);
+  --el-text-color-secondary: var(--em-muted);
+  --el-border-color: var(--em-border);
+  --el-border-color-light: var(--em-border);
+}
+
+html[data-theme='dark'] {
+  --em-bg: #0f131f;
+  --em-panel: #161c2c;
+  --em-panel-soft: #1d253a;
+  --em-border: #2a3450;
+  --em-border-strong: #3a476b;
+  --em-text: #edf2ff;
+  --em-text-soft: #cbd5f0;
+  --em-muted: #92a0c0;
+  --em-muted-2: #6f7d9d;
+  --em-accent: #6c8eff;
+  --em-accent-strong: #92adff;
+  --em-accent-soft: rgba(108, 142, 255, 0.18);
+  --em-pink: #ff7eb8;
+  --em-pink-strong: #ff9dc8;
+  --em-pink-soft: rgba(255, 126, 184, 0.16);
+  --em-violet: #a78bfa;
+  --em-cyan: #67d4ff;
+  --em-blue: #6c8eff;
+  --em-danger: #f06d6d;
+  --em-danger-soft: rgba(240, 109, 109, 0.15);
+  --em-danger-border: rgba(240, 109, 109, 0.38);
+  --em-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+
+  --el-bg-color: var(--em-panel);
+  --el-bg-color-overlay: #1a2134;
+  --el-fill-color-blank: var(--em-panel);
+  --el-fill-color-light: var(--em-panel-soft);
+  --el-text-color-primary: var(--em-text);
+  --el-text-color-regular: var(--em-text-soft);
+  --el-text-color-secondary: var(--em-muted);
+  --el-border-color: var(--em-border);
+  --el-border-color-light: var(--em-border);
+  --el-box-shadow-light: 0 12px 32px rgba(0, 0, 0, 0.48);
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+}

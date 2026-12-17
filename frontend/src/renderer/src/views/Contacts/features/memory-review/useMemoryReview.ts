@@ -16,21 +16,35 @@ import {
   updateRelationshipEvent as updateRelationshipEventRequest
 } from '@renderer/services/memoryService'
 import type {
+  ExplicitNoteMemoryRecord,
+  MemoryRecordGroups,
   MemoryRecordStatus,
   MemorySnapshot,
-  RelationshipEventEditRequest
+  MemoryType,
+  RelationshipEventEditRequest,
+  RelationshipEventMemoryRecord,
+  UserProfileFactMemoryRecord
 } from '@renderer/types/memoryServiceType'
 import { getErrorMessage } from '@renderer/utils'
 import {
   countMemoryRecords,
+  extractOpenThreadTexts,
   memoryStatusEmptyText,
   selectMemoryReviewRecords,
   type MemoryReviewRecord
 } from './presentation'
 
+export interface MemoryReviewGateway {
+  getSnapshot: typeof getMemorySnapshot
+  updateStatus: typeof updateMemoryStatus
+  updateRelationshipEvent: typeof updateRelationshipEventRequest
+  deleteRelationshipEvent: typeof deleteRelationshipEventRequest
+}
+
 interface MemoryReviewOptions {
   notifyError: (message: string) => void
   notifySuccess: (message: string) => void
+  gateway?: MemoryReviewGateway
 }
 
 interface MemoryReview {
@@ -44,7 +58,10 @@ interface MemoryReview {
   loading: Ref<boolean>
   loadSnapshot: () => Promise<void>
   mutationPending: ComputedRef<boolean>
+  openThreads: ComputedRef<string[]>
+  searchQuery: Ref<string>
   selectedStatus: Ref<MemoryRecordStatus>
+  selectedType: Ref<MemoryType | 'all'>
   saveRelationshipEvent: (
     record: MemoryReviewRecord,
     updates: RelationshipEventEditRequest
@@ -54,21 +71,88 @@ interface MemoryReview {
 
 type MutationAction = 'status' | 'edit' | 'delete'
 
+const ALL_STATUSES: readonly MemoryRecordStatus[] = [
+  'candidate',
+  'active',
+  'archived',
+  'contradicted'
+]
+
+const defaultGateway: MemoryReviewGateway = {
+  getSnapshot: getMemorySnapshot,
+  updateStatus: updateMemoryStatus,
+  updateRelationshipEvent: updateRelationshipEventRequest,
+  deleteRelationshipEvent: deleteRelationshipEventRequest
+}
+
+function upsertGroupRecord<T extends { id: number; status: MemoryRecordStatus }>(
+  groups: MemoryRecordGroups<T>,
+  updated: T
+): MemoryRecordGroups<T> {
+  const next = {
+    candidate: groups.candidate.filter((item) => item.id !== updated.id),
+    active: groups.active.filter((item) => item.id !== updated.id),
+    archived: groups.archived.filter((item) => item.id !== updated.id),
+    contradicted: groups.contradicted.filter((item) => item.id !== updated.id)
+  }
+  next[updated.status] = [updated, ...next[updated.status]]
+  return next
+}
+
+function removeGroupRecord<T extends { id: number }>(
+  groups: MemoryRecordGroups<T>,
+  recordId: number
+): MemoryRecordGroups<T> {
+  const next = { ...groups }
+  for (const status of ALL_STATUSES) {
+    next[status] = groups[status].filter((item) => item.id !== recordId)
+  }
+  return next
+}
+
 export function useMemoryReview(
   characterId: MaybeRefOrGetter<number>,
   options: MemoryReviewOptions
 ): MemoryReview {
+  const gateway = options.gateway ?? defaultGateway
   const selectedStatus = ref<MemoryRecordStatus>('candidate')
+  const selectedType = ref<MemoryType | 'all'>('all')
+  const searchQuery = ref('')
   const snapshot = ref<MemorySnapshot | null>(null)
   const loading = ref(false)
   const errorMessage = ref('')
   const mutation = ref<{ key: string; action: MutationAction } | null>(null)
   const mutationPending = computed(() => mutation.value !== null)
+  let loadEpoch = 0
 
-  const displayedRecords = computed(() =>
-    selectMemoryReviewRecords(snapshot.value, selectedStatus.value)
+  const displayedRecords = computed(() => {
+    const base = selectMemoryReviewRecords(snapshot.value, selectedStatus.value)
+    const typeFiltered =
+      selectedType.value === 'all'
+        ? base
+        : base.filter((record) => record.memory_type === selectedType.value)
+    const keyword = searchQuery.value.trim().toLowerCase()
+    if (!keyword) return typeFiltered
+    return typeFiltered.filter((record) => {
+      return (
+        record.content.toLowerCase().includes(keyword) ||
+        (record.title || '').toLowerCase().includes(keyword) ||
+        record.detail.toLowerCase().includes(keyword) ||
+        (record.topicTags || []).some((tag) => tag.toLowerCase().includes(keyword))
+      )
+    })
+  })
+
+  const openThreads = computed(() =>
+    extractOpenThreadTexts(snapshot.value?.conversation_summary?.open_threads)
   )
-  const emptyText = computed(() => memoryStatusEmptyText(selectedStatus.value))
+
+  const emptyText = computed(() => {
+    if (searchQuery.value.trim() || selectedType.value !== 'all') {
+      return '当前筛选条件下没有匹配的记忆'
+    }
+    return memoryStatusEmptyText(selectedStatus.value)
+  })
 
   function getStatusCount(status: MemoryRecordStatus): number {
     return countMemoryRecords(snapshot.value, status)
@@ -81,14 +165,20 @@ export function useMemoryReview(
       return
     }
 
+    const requestEpoch = ++loadEpoch
     loading.value = true
     errorMessage.value = ''
     try {
-      snapshot.value = await getMemorySnapshot(currentCharacterId)
+      const next = await gateway.getSnapshot(currentCharacterId)
+      if (requestEpoch !== loadEpoch) return
+      snapshot.value = next
     } catch (error) {
+      if (requestEpoch !== loadEpoch) return
       errorMessage.value = getErrorMessage(error, '加载记忆失败')
     } finally {
-      loading.value = false
+      if (requestEpoch === loadEpoch) {
+        loading.value = false
+      }
     }
   }
 
@@ -96,50 +186,84 @@ export function useMemoryReview(
     record: MemoryReviewRecord,
     status: MemoryRecordStatus
   ): Promise<void> {
-    if (record.status === status) return
-    await runMutation(
-      record,
-      'status',
-      () => updateMemoryStatus(record.memory_type, record.id, status),
-      {
-        success: '记忆状态已更新',
-        failure: '更新记忆状态失败'
+    if (record.status === status || mutation.value) return
+    mutation.value = { key: record.key, action: 'status' }
+    try {
+      const response = await gateway.updateStatus(record.memory_type, record.id, status)
+      if (snapshot.value) {
+        if (response.memory_type === 'user_profile_fact') {
+          snapshot.value = {
+            ...snapshot.value,
+            user_profile_facts: upsertGroupRecord(
+              snapshot.value.user_profile_facts,
+              response.record as UserProfileFactMemoryRecord
+            )
+          }
+        } else if (response.memory_type === 'relationship_event') {
+          snapshot.value = {
+            ...snapshot.value,
+            relationship_events: upsertGroupRecord(
+              snapshot.value.relationship_events,
+              response.record as RelationshipEventMemoryRecord
+            )
+          }
+        } else {
+          snapshot.value = {
+            ...snapshot.value,
+            explicit_notes: upsertGroupRecord(
+              snapshot.value.explicit_notes,
+              response.record as ExplicitNoteMemoryRecord
+            )
+          }
+        }
       }
-    )
+      options.notifySuccess('记忆状态已更新')
+    } catch (error) {
+      options.notifyError(getErrorMessage(error, '更新记忆状态失败'))
+    } finally {
+      mutation.value = null
+    }
   }
 
   async function saveRelationshipEvent(
     record: MemoryReviewRecord,
     updates: RelationshipEventEditRequest
   ): Promise<boolean> {
-    return runMutation(record, 'edit', () => updateRelationshipEventRequest(record.id, updates), {
-      success: '经历已更新',
-      failure: '更新经历失败'
-    })
+    if (mutation.value) return false
+    mutation.value = { key: record.key, action: 'edit' }
+    try {
+      const response = await gateway.updateRelationshipEvent(record.id, updates)
+      if (snapshot.value) {
+        snapshot.value = {
+          ...snapshot.value,
+          relationship_events: upsertGroupRecord(snapshot.value.relationship_events, response.event)
+        }
+      }
+      options.notifySuccess('经历已更新')
+      return true
+    } catch (error) {
+      options.notifyError(getErrorMessage(error, '更新经历失败'))
+      return false
+    } finally {
+      mutation.value = null
+    }
   }
 
   async function deleteRelationshipEvent(record: MemoryReviewRecord): Promise<boolean> {
-    return runMutation(record, 'delete', () => deleteRelationshipEventRequest(record.id), {
-      success: '经历已删除',
-      failure: '删除经历失败'
-    })
-  }
-
-  async function runMutation(
-    record: MemoryReviewRecord,
-    action: MutationAction,
-    request: () => Promise<unknown>,
-    message: { success: string; failure: string }
-  ): Promise<boolean> {
     if (mutation.value) return false
-    mutation.value = { key: record.key, action }
+    mutation.value = { key: record.key, action: 'delete' }
     try {
-      await request()
-      await loadSnapshot()
-      options.notifySuccess(message.success)
+      await gateway.deleteRelationshipEvent(record.id)
+      if (snapshot.value) {
+        snapshot.value = {
+          ...snapshot.value,
+          relationship_events: removeGroupRecord(snapshot.value.relationship_events, record.id)
+        }
+      }
+      options.notifySuccess('经历已删除')
       return true
     } catch (error) {
-      options.notifyError(getErrorMessage(error, message.failure))
+      options.notifyError(getErrorMessage(error, '删除经历失败'))
       return false
     } finally {
       mutation.value = null
@@ -153,6 +277,8 @@ export function useMemoryReview(
   watch(
     () => toValue(characterId),
     () => {
+      searchQuery.value = ''
+      selectedType.value = 'all'
       void loadSnapshot()
     }
   )
@@ -172,7 +298,10 @@ export function useMemoryReview(
     loading,
     loadSnapshot,
     mutationPending,
+    openThreads,
+    searchQuery,
     selectedStatus,
+    selectedType,
     saveRelationshipEvent,
     snapshot
   }

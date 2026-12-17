@@ -190,7 +190,11 @@ export function useLive2DStage(
       await nextAnimationFrame()
       if (currentRunId !== loadRunId) return
       fitModelToStage()
-      committedApp.start()
+      if (document.hidden) {
+        committedApp.stop()
+      } else {
+        committedApp.start()
+      }
       modelReady.value = true
       loadFailed.value = false
       statusMessage.value = ''
@@ -350,8 +354,21 @@ export function useLive2DStage(
     () => fitModelToStage()
   )
 
-  onMounted(() => void loadModel())
+  function handleVisibilityChange(): void {
+    if (!pixiApp) return
+    if (document.hidden) {
+      pixiApp.stop()
+    } else {
+      pixiApp.start()
+    }
+  }
+
+  onMounted(() => {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    void loadModel()
+  })
   onBeforeUnmount(() => {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
     loadRunId += 1
     cleanupModel()
   })

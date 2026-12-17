@@ -203,7 +203,7 @@ onBeforeUnmount(() => {
   width: 72px;
   min-width: 72px;
   padding: calc(var(--app-titlebar-height) + 14px) 0 14px;
-  background: rgba(247, 247, 255, 0.92);
+  background: var(--em-panel-soft);
   border-right: 1px solid var(--em-border);
   box-sizing: border-box;
   user-select: none;
@@ -228,7 +228,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #5d6470;
+  color: var(--em-muted);
   background: transparent;
   text-decoration: none;
   cursor: pointer;
@@ -241,7 +241,7 @@ onBeforeUnmount(() => {
 }
 
 .icon-btn:hover {
-  background-color: rgba(255, 255, 255, 0.82);
+  background-color: var(--em-panel);
   color: var(--em-text);
   transform: translateY(-1px);
 }
@@ -270,7 +270,7 @@ onBeforeUnmount(() => {
   height: 7px;
   border-radius: 999px;
   background: #2f9e44;
-  border: 1.5px solid #f7f7ff;
+  border: 1.5px solid var(--em-panel-soft);
 }
 
 .privacy-dot.paused {
@@ -309,7 +309,7 @@ onBeforeUnmount(() => {
   left: calc(100% + 10px);
   bottom: calc(100% - 4px);
   min-width: 138px;
-  background: #ffffff;
+  background: var(--em-panel);
   border: 1px solid var(--em-border);
   border-radius: 8px;
   box-shadow: var(--em-shadow);
@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
 }
 
 .dropdown-item.danger:hover:not(:disabled) {
-  background: #fff1f1;
+  background: var(--em-danger-soft);
 }
 
 .dropdown-item:disabled {

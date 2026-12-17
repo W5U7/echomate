@@ -149,7 +149,7 @@ function closeWindow(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #182033;
+  color: var(--em-text);
   background: transparent;
   padding: 0;
   cursor: default;
@@ -170,11 +170,11 @@ function closeWindow(): void {
 }
 
 .window-control:hover {
-  background: rgba(20, 27, 45, 0.08);
+  background: var(--em-accent-soft);
 }
 
 .window-control:active {
-  background: rgba(20, 27, 45, 0.14);
+  background: var(--em-border);
 }
 
 .close-control {

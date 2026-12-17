@@ -1,4 +1,4 @@
-import { onMounted, reactive, ref, type Ref } from 'vue'
+import { computed, onMounted, reactive, ref, type ComputedRef, type Ref } from 'vue'
 
 import {
   deleteCharacter,
@@ -40,6 +40,7 @@ interface CharacterProfileEditor {
   handleAvatarUpload: (file: File) => Promise<void>
   handleDelete: () => Promise<void>
   handleSave: () => Promise<void>
+  isDirty: ComputedRef<boolean>
   profileForm: CharacterProfileEditorForm
   saving: Ref<boolean>
 }
@@ -55,6 +56,25 @@ export function useCharacterProfileEditor(
   const errorMessage = ref('')
   const characterForm = reactive<CharacterEditorForm>(createCharacterEditorForm())
   const profileForm = reactive<CharacterProfileEditorForm>(createCharacterProfileEditorForm())
+  const savedSnapshot = ref('')
+
+  function serializeEditableFields(): string {
+    return JSON.stringify({
+      character: {
+        name: characterForm.name,
+        short_description: characterForm.short_description
+      },
+      profile: { ...profileForm }
+    })
+  }
+
+  function markClean(): void {
+    savedSnapshot.value = serializeEditableFields()
+  }
+
+  const isDirty = computed(
+    () => savedSnapshot.value !== '' && serializeEditableFields() !== savedSnapshot.value
+  )
 
   function ensureCharacterId(): boolean {
     if (characterId && !Number.isNaN(characterId)) return true
@@ -71,6 +91,7 @@ export function useCharacterProfileEditor(
     try {
       const payload = buildCharacterUpdatePayload(characterForm, profileForm)
       await updateCharacter(characterId, payload)
+      markClean()
       options.notifyConfigChanged(characterId, profileForm.live2d_model_id)
       options.notifySuccess('保存成功')
     } catch (error) {
@@ -134,6 +155,7 @@ export function useCharacterProfileEditor(
     errorMessage.value = ''
     try {
       await deleteCharacter(characterId)
+      savedSnapshot.value = ''
       options.notifyDeleted?.(characterId)
       options.notifySuccess('删除成功')
       await options.navigateBack()
@@ -154,6 +176,7 @@ export function useCharacterProfileEditor(
       const forms = characterEditorFormsFromDetail(detail)
       Object.assign(characterForm, forms.character)
       Object.assign(profileForm, forms.profile)
+      markClean()
     } catch (error) {
       errorMessage.value = getErrorMessage(error, '加载伙伴信息失败')
     }
@@ -173,6 +196,7 @@ export function useCharacterProfileEditor(
     handleAvatarUpload,
     handleDelete,
     handleSave,
+    isDirty,
     profileForm,
     saving
   }

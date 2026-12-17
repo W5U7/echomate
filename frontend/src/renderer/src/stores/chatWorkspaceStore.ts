@@ -14,7 +14,10 @@ import {
 
 const STORAGE_KEY_FOLLOW_CHAT = 'echomate.pref.followChatWithPet'
 const STORAGE_KEY_DEV_MODE = 'echomate.pref.developerModeEnabled'
+const STORAGE_KEY_THEME_MODE = 'echomate.pref.themeMode'
 export const DEFAULT_THINKING_WATCHDOG_MS = 45_000
+
+export type AppThemeMode = 'light' | 'dark' | 'system'
 
 export interface ChatWorkspaceState {
   activeCharacterId: number | null
@@ -26,6 +29,7 @@ export interface ChatWorkspaceState {
   thinkingByCharacter: Record<number, boolean>
   followChatWithPet: boolean
   developerModeEnabled: boolean
+  themeMode: AppThemeMode
   petState: Live2DPetSyncSnapshot
 }
 
@@ -46,6 +50,43 @@ function writeStoredBoolean(key: string, value: boolean): void {
   } catch {
     // Ignore storage quota or sandbox errors
   }
+}
+
+function readStoredThemeMode(fallback: AppThemeMode): AppThemeMode {
+  try {
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY_THEME_MODE)
+    if (raw === 'light' || raw === 'dark' || raw === 'system') return raw
+    return fallback
+  } catch {
+    return fallback
+  }
+}
+
+function writeStoredThemeMode(mode: AppThemeMode): void {
+  try {
+    globalThis.localStorage?.setItem(STORAGE_KEY_THEME_MODE, mode)
+  } catch {
+    // Ignore storage quota or sandbox errors
+  }
+}
+
+export function resolveEffectiveTheme(mode: AppThemeMode): 'light' | 'dark' {
+  if (mode === 'dark') return 'dark'
+  if (mode === 'light') return 'light'
+  try {
+    return globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  } catch {
+    return 'light'
+  }
+}
+
+export function applyThemeToDocument(mode: AppThemeMode): 'light' | 'dark' {
+  const effective = resolveEffectiveTheme(mode)
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.dataset.theme = effective
+    document.documentElement.style.colorScheme = effective
+  }
+  return effective
 }
 
 function createDefaultPetSnapshot(): Live2DPetSyncSnapshot {
@@ -80,6 +121,8 @@ export interface ChatWorkspaceStore {
   handleStreamEvent: (event: ChatStreamEvent) => void
   setFollowChatWithPet: (enabled: boolean) => void
   setDeveloperModeEnabled: (enabled: boolean) => void
+  setThemeMode: (mode: AppThemeMode) => void
+  toggleLightDarkTheme: () => 'light' | 'dark'
   syncPetState: (snapshot: Live2DPetSyncSnapshot) => void
   setScreenObservationPausedLocal: (paused: boolean) => void
   removeCharacterState: (characterId: number) => void
@@ -103,6 +146,7 @@ export function createChatWorkspaceStore(options?: {
     thinkingByCharacter: {},
     followChatWithPet: readStoredBoolean(STORAGE_KEY_FOLLOW_CHAT, defaultFollowChat),
     developerModeEnabled: readStoredBoolean(STORAGE_KEY_DEV_MODE, defaultDevMode),
+    themeMode: readStoredThemeMode('light'),
     petState: createDefaultPetSnapshot()
   })
 
@@ -270,6 +314,19 @@ export function createChatWorkspaceStore(options?: {
     writeStoredBoolean(STORAGE_KEY_DEV_MODE, enabled)
   }
 
+  function setThemeMode(mode: AppThemeMode): void {
+    mutableState.themeMode = mode
+    writeStoredThemeMode(mode)
+    applyThemeToDocument(mode)
+  }
+
+  function toggleLightDarkTheme(): 'light' | 'dark' {
+    const next: 'light' | 'dark' =
+      resolveEffectiveTheme(mutableState.themeMode) === 'dark' ? 'light' : 'dark'
+    setThemeMode(next)
+    return next
+  }
+
   function syncPetState(snapshot: Live2DPetSyncSnapshot): void {
     mutableState.petState = {
       visible: snapshot.visible,
@@ -327,6 +384,8 @@ export function createChatWorkspaceStore(options?: {
     handleStreamEvent,
     setFollowChatWithPet,
     setDeveloperModeEnabled,
+    setThemeMode,
+    toggleLightDarkTheme,
     syncPetState,
     setScreenObservationPausedLocal,
     removeCharacterState,

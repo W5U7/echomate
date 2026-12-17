@@ -8,6 +8,27 @@
       </div>
 
       <form class="form" @submit.prevent="handleSubmit">
+        <div class="template-section">
+          <div class="template-head">
+            <span>性格起点模板（可选）</span>
+            <small>选择后会预填简介与初始人设提示词，创建后可随时微调</small>
+          </div>
+          <div class="template-grid">
+            <button
+              v-for="tpl in personaTemplates"
+              :key="tpl.id"
+              type="button"
+              class="template-card"
+              :class="{ active: selectedTemplateId === tpl.id }"
+              :disabled="submitting"
+              @click="toggleTemplate(tpl.id)"
+            >
+              <strong>{{ tpl.name }}</strong>
+              <small>{{ tpl.tagline }}</small>
+            </button>
+          </div>
+        </div>
+
         <label>
           <span>名称</span>
           <input v-model="form.name" type="text" maxlength="64" required />
@@ -94,10 +115,20 @@ import { useRouter } from 'vue-router'
 import AvatarCropDialog from '@renderer/components/AvatarCropDialog.vue'
 import AvatarImage from '@renderer/components/AvatarImage.vue'
 import StateBlock from '@renderer/components/StateBlock.vue'
-import { createCharacter, uploadCharacterAvatar } from '@renderer/services/characterService'
+import {
+  createCharacter,
+  updateCharacter,
+  uploadCharacterAvatar
+} from '@renderer/services/characterService'
 import { getErrorMessage } from '@renderer/utils'
+import {
+  CHARACTER_PERSONA_TEMPLATES,
+  type CharacterPersonaTemplate
+} from '@renderer/views/Contacts/features/character-profile/personaTemplates'
 
 const router = useRouter()
+const personaTemplates = CHARACTER_PERSONA_TEMPLATES
+const selectedTemplateId = ref<string | null>(null)
 const submitting = ref(false)
 const errorMessage = ref('')
 const avatarFileInputRef = ref<HTMLInputElement | null>(null)
@@ -115,6 +146,27 @@ const form = reactive({
 
 function goBack(): void {
   void router.push({ name: 'contacts' })
+}
+
+function getSelectedTemplate(): CharacterPersonaTemplate | null {
+  if (!selectedTemplateId.value) return null
+  return personaTemplates.find((item) => item.id === selectedTemplateId.value) ?? null
+}
+
+function toggleTemplate(templateId: string): void {
+  if (selectedTemplateId.value === templateId) {
+    selectedTemplateId.value = null
+    return
+  }
+  const previous = getSelectedTemplate()
+  selectedTemplateId.value = templateId
+  const next = getSelectedTemplate()
+  if (
+    next &&
+    (!form.short_description.trim() || form.short_description === previous?.shortDescription)
+  ) {
+    form.short_description = next.shortDescription
+  }
 }
 
 function chooseAvatarFile(): void {
@@ -183,6 +235,20 @@ async function handleSubmit(): Promise<void> {
       short_description: form.short_description.trim() || null
     })
     createdCharacterId.value = created.id
+    const selectedTemplate = getSelectedTemplate()
+    if (selectedTemplate) {
+      try {
+        await updateCharacter(created.id, {
+          profile: {
+            system_prompt: selectedTemplate.systemPrompt,
+            speaking_style: selectedTemplate.speakingStyle,
+            personality_traits: selectedTemplate.personalityTraits.join('、')
+          }
+        })
+      } catch (error) {
+        console.warn('Failed to apply persona template after creation', error)
+      }
+    }
     if (selectedAvatarFile.value) {
       try {
         await uploadCharacterAvatar(created.id, selectedAvatarFile.value)
@@ -269,6 +335,72 @@ onBeforeUnmount(() => {
   background: rgba(255, 255, 255, 0.92);
   padding: 22px;
   box-shadow: 0 12px 30px rgba(31, 38, 54, 0.07);
+}
+
+.template-section {
+  display: grid;
+  gap: 8px;
+}
+
+.template-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.template-head span {
+  color: var(--em-text-soft);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.template-head small {
+  color: var(--em-muted);
+  font-size: 12px;
+}
+
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.template-card {
+  border: 1px solid var(--em-border);
+  border-radius: 8px;
+  background: var(--em-panel);
+  padding: 10px 11px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  display: grid;
+  gap: 4px;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.template-card:hover:not(:disabled) {
+  border-color: rgba(82, 119, 255, 0.36);
+  background: var(--em-panel-soft);
+}
+
+.template-card.active {
+  border-color: var(--em-accent);
+  background: var(--em-accent-soft);
+}
+
+.template-card strong {
+  color: var(--em-text);
+  font-size: 13px;
+}
+
+.template-card small {
+  color: var(--em-muted);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 label {

@@ -57,6 +57,7 @@ import { appBootError, clearAppBootError } from '@renderer/services/bootErrorSta
 import { resolveRendererPublicAssetUrl } from '@renderer/services/rendererPublicAssetUrl'
 import { expireSession } from '@renderer/services/sessionCoordinator'
 import { ensureBackendReady } from '@renderer/services/startupService'
+import { applyThemeToDocument, chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import type { MainWindowCloseDecision } from '@shared/electronIpcContract'
 
 type AppWindowMode = 'main' | 'startup' | 'live2d-pet'
@@ -76,6 +77,7 @@ const pendingCloseRequestId = ref<number | null>(null)
 let cleanupMainWindowCloseRequest: (() => void) | null = null
 let cleanupMainWindowStateChanged: (() => void) | null = null
 let cleanupAuthSessionEnded: (() => void) | null = null
+let cleanupThemeMediaListener: (() => void) | null = null
 
 onMounted(() => {
   document.documentElement.dataset.window = appWindowMode
@@ -86,6 +88,19 @@ onMounted(() => {
   }
 
   if (isMainWindow) {
+    applyThemeToDocument(chatWorkspaceStore.state.themeMode)
+    const mediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)')
+    if (mediaQuery) {
+      const handleSystemThemeChange = (): void => {
+        if (chatWorkspaceStore.state.themeMode === 'system') {
+          applyThemeToDocument('system')
+        }
+      }
+      mediaQuery.addEventListener('change', handleSystemThemeChange)
+      cleanupThemeMediaListener = () =>
+        mediaQuery.removeEventListener('change', handleSystemThemeChange)
+    }
+
     void window.api.mainWindow
       .getState()
       .then((state) => {
@@ -111,6 +126,7 @@ onBeforeUnmount(() => {
   cleanupMainWindowCloseRequest?.()
   cleanupMainWindowStateChanged?.()
   cleanupAuthSessionEnded?.()
+  cleanupThemeMediaListener?.()
   delete document.documentElement.dataset.window
 })
 
@@ -172,33 +188,6 @@ async function handleMainWindowCloseConfirm(payload: {
 </script>
 
 <style>
-:root {
-  --app-titlebar-height: 40px;
-  --app-window-radius: 12px;
-  --em-bg: #f6f8ff;
-  --em-panel: #ffffff;
-  --em-panel-soft: #f7f7ff;
-  --em-border: #dfe5f4;
-  --em-border-strong: #c5d0ea;
-  --em-text: #171a21;
-  --em-text-soft: #343b48;
-  --em-muted: #727b88;
-  --em-muted-2: #98a1aa;
-  --em-accent: #5277ff;
-  --em-accent-strong: #3156d8;
-  --em-accent-soft: #eaf0ff;
-  --em-pink: #ff6fae;
-  --em-pink-strong: #d94f92;
-  --em-pink-soft: #fff0f7;
-  --em-violet: #9477ff;
-  --em-cyan: #54c8ff;
-  --em-blue: #5277ff;
-  --em-danger: #c64242;
-  --em-danger-soft: #fff4f2;
-  --em-danger-border: #f1c9c4;
-  --em-shadow: 0 18px 44px rgba(31, 38, 54, 0.1);
-}
-
 html,
 body,
 #app {
@@ -239,7 +228,7 @@ html[data-window='main'] #app {
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.08), transparent 36%),
     linear-gradient(300deg, rgba(255, 111, 174, 0.1), transparent 46%), var(--em-bg);
-  box-shadow: inset 0 0 0 1px rgba(197, 208, 234, 0.72);
+  box-shadow: inset 0 0 0 1px var(--em-border);
   overflow: hidden;
 }
 

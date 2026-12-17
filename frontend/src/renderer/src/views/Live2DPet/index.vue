@@ -15,7 +15,7 @@
     />
 
     <button
-      v-if="screenObservationArmed"
+      v-if="screenObservationArmed && !quickReplyVisible"
       ref="privacyPillRef"
       type="button"
       class="pet-privacy-pill"
@@ -32,6 +32,14 @@
       <span>{{ screenObservationPaused ? '观察已暂停' : '观察中' }}</span>
     </button>
 
+    <Live2DPetQuickReply
+      ref="quickReplyComponentRef"
+      :visible="quickReplyVisible"
+      :sending="quickReplySending"
+      @submit="handleQuickReplySubmit"
+      @close="closeQuickReply"
+    />
+
     <div
       class="pet-hit-layer"
       @contextmenu.prevent.stop="openContextMenu($event)"
@@ -44,7 +52,10 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { parseChatStreamEvent } from '@renderer/services/chatStreamManager'
+import { sendConversationMessageByCharacter } from '@renderer/services/conversationService'
+import { triggerLive2DProactiveMessageByCharacter } from '@renderer/services/live2dProactiveService'
 import type { ChatStreamEvent } from '@renderer/types/chatStreamContract'
+import { getErrorMessage } from '@renderer/utils'
 import type { Live2DPetCharacterContext, Live2DPetCommand } from '@shared/electronIpcContract'
 import { isLive2DEmotion } from '@shared/live2dModelContract'
 
@@ -53,6 +64,7 @@ import Live2DPetBubble from './components/Live2DPetBubble.vue'
 import Live2DPetCharacter, {
   type Live2DPetCharacterExposed
 } from './components/Live2DPetCharacter.vue'
+import Live2DPetQuickReply from './components/Live2DPetQuickReply.vue'
 import { useLive2DPetBubble } from './composables/useLive2DPetBubble'
 import { useLive2DPetPointer } from './composables/useLive2DPetPointer'
 import { useLive2DPetStreamDelivery } from './composables/useLive2DPetStreamDelivery'
@@ -63,15 +75,27 @@ interface Live2DPetBubbleExposed {
   getElement: () => HTMLElement | null
 }
 
+interface Live2DPetQuickReplyExposed {
+  getElement: () => HTMLElement | null
+  focus: () => void
+  clear: () => void
+}
+
 const petState = live2DPetState
 const characterComponentRef = ref<Live2DPetCharacterExposed | null>(null)
 const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
+const quickReplyComponentRef = ref<Live2DPetQuickReplyExposed | null>(null)
 const privacyPillRef = ref<HTMLElement | null>(null)
 const scaleMultiplier = ref(1)
 const gravityEnabled = ref(false)
 const screenObservationArmed = ref(false)
 const screenObservationPaused = ref(false)
 const bubbleMaxBottomPx = ref<number | null>(null)
+const quickReplyVisible = ref(false)
+const quickReplySending = ref(false)
+let manualProactiveBusy = false
+let pendingQuickReplyCharacterId: number | null = null
+let pendingQuickReplyTimer: ReturnType<typeof setTimeout> | null = null
 
 const bubble = useLive2DPetBubble()
 const { text: bubbleText, visible: bubbleVisible, tone: bubbleTone } = bubble
@@ -83,7 +107,10 @@ const proactiveScheduler = createLive2DProactiveScheduler({
 })
 const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
-  getExtraInteractiveElements: () => [privacyPillRef.value],
+  getExtraInteractiveElements: () => [
+    privacyPillRef.value,
+    quickReplyComponentRef.value?.getElement() ?? null
+  ],
   hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false,
   getInteractiveBounds: () => characterComponentRef.value?.getInteractiveBounds() ?? null,
   isGravityEnabled: () => gravityEnabled.value,
@@ -119,6 +146,80 @@ async function toggleScreenObservationPaused(): Promise<void> {
   }
 }
 
+function clearPendingQuickReply(): void {
+  pendingQuickReplyCharacterId = null
+  if (pendingQuickReplyTimer !== null) {
+    clearTimeout(pendingQuickReplyTimer)
+    pendingQuickReplyTimer = null
+  }
+}
+
+function closeQuickReply(): void {
+  quickReplyVisible.value = false
+  pointer.setForceInteractive(false)
+}
+
+function toggleQuickReply(): void {
+  if (petState.characterId === null) {
+    bubble.show('请先在主窗口选择一位伙伴再发消息～', 'normal', 2800)
+    return
+  }
+  quickReplyVisible.value = !quickReplyVisible.value
+  pointer.setForceInteractive(quickReplyVisible.value)
+  if (quickReplyVisible.value) {
+    void nextTick(() => quickReplyComponentRef.value?.focus())
+  }
+}
+
+async function handleQuickReplySubmit(message: string): Promise<void> {
+  const characterId = petState.characterId
+  if (characterId === null || quickReplySending.value) return
+
+  quickReplySending.value = true
+  try {
+    await sendConversationMessageByCharacter(characterId, { message })
+    quickReplyComponentRef.value?.clear()
+    closeQuickReply()
+    clearPendingQuickReply()
+    pendingQuickReplyCharacterId = characterId
+    pendingQuickReplyTimer = setTimeout(() => {
+      pendingQuickReplyCharacterId = null
+      pendingQuickReplyTimer = null
+    }, 60_000)
+    bubble.show('已发送，正在等待回复…', 'normal', 4000)
+  } catch (error) {
+    bubble.show(getErrorMessage(error, '快捷发送失败，请稍后重试'), 'error', 3600)
+  } finally {
+    quickReplySending.value = false
+  }
+}
+
+async function triggerManualProactive(): Promise<void> {
+  const characterId = petState.characterId
+  if (characterId === null) {
+    bubble.show('请先在主窗口选择一位伙伴～', 'normal', 2800)
+    return
+  }
+  if (manualProactiveBusy) return
+
+  manualProactiveBusy = true
+  try {
+    const result = await triggerLive2DProactiveMessageByCharacter(characterId, {
+      trigger_type: 'manual',
+      source: 'system_nudge'
+    })
+    if (result.status === 'queued') {
+      bubble.show('正在想跟你说什么…', 'normal', 3600)
+    } else {
+      bubble.show('刚刚聊过啦，稍后再戳我一下吧～', 'normal', 2800)
+    }
+  } catch (error) {
+    bubble.show(getErrorMessage(error, '暂时没能回应，稍后再试试～'), 'error', 3600)
+  } finally {
+    manualProactiveBusy = false
+  }
+}
+
 function handleCommand(command: Live2DPetCommand): void {
   if (command.type === 'select-character') {
     receivedSelectionCommand = true
@@ -141,6 +242,16 @@ function handleCommand(command: Live2DPetCommand): void {
     return
   }
 
+  if (command.type === 'trigger-manual-proactive') {
+    void triggerManualProactive()
+    return
+  }
+
+  if (command.type === 'toggle-quick-reply') {
+    toggleQuickReply()
+    return
+  }
+
   if (command.type === 'physics-event') {
     characterComponentRef.value?.handleInteraction({
       type: 'physics-event',
@@ -156,6 +267,8 @@ function handleCommand(command: Live2DPetCommand): void {
     const result = dispatchLive2DPetEvent(command)
     if (result === 'applied') {
       hydrationVersion += 1
+      clearPendingQuickReply()
+      closeQuickReply()
       bubble.reset()
     }
     return
@@ -170,6 +283,22 @@ function handleCommand(command: Live2DPetCommand): void {
 function handleStreamEvent(event: ChatStreamEvent): void {
   const result = streamDelivery.handleEvent(event)
   if (result === 'applied' && streamCarriesEmotion(event)) hydrationVersion += 1
+
+  if (
+    event.event === 'reply_done' &&
+    event.data.display_target !== 'live2d' &&
+    pendingQuickReplyCharacterId !== null &&
+    event.data.character_id === pendingQuickReplyCharacterId
+  ) {
+    clearPendingQuickReply()
+    const replyText = event.data.assistant_messages
+      .map((item) => item.content.trim())
+      .filter((text) => text.length > 0)
+      .join('\n')
+    if (replyText) {
+      bubble.show(replyText, 'normal')
+    }
+  }
 }
 
 function applySelection(context: Live2DPetCharacterContext): void {
@@ -287,6 +416,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   mounted = false
+  clearPendingQuickReply()
+  closeQuickReply()
   window.removeEventListener('resize', handleWindowResize)
   hydrationVersion += 1
   removeCommandListener?.()

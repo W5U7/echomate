@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   desktopCapturer,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   powerMonitor,
@@ -354,6 +355,20 @@ function bootstrapMainProcess(): void {
     live2DPetWindowController.setSystemPowerPaused(false)
   })
 
+  try {
+    globalShortcut.register('Alt+Space', () => {
+      if (!startupWindowController.isCompleted()) {
+        showPrimaryWindow?.()
+        return
+      }
+      if (!live2DPetWindowController.toggleQuickReply()) {
+        mainWindowController.show()
+      }
+    })
+  } catch (error) {
+    console.warn('[Global shortcut] failed to register Alt+Space', error)
+  }
+
   app.on('activate', () => {
     if (startupWindowController.isCompleted()) {
       mainWindowController.show()
@@ -405,6 +420,14 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => showPrimaryWindow?.())
   app.whenReady().then(bootstrapMainProcess)
 }
+
+app.on('will-quit', () => {
+  try {
+    globalShortcut.unregisterAll()
+  } catch {
+    // Ignore global shortcut cleanup errors during shutdown
+  }
+})
 
 app.on('before-quit', () => {
   isQuitting = true

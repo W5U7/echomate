@@ -284,6 +284,28 @@ export class Live2DPetWindowController {
     })
   }
 
+  triggerManualProactive(): void {
+    if (!this.window || this.window.isDestroyed() || this.window.webContents.isDestroyed()) return
+    sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, {
+      type: 'trigger-manual-proactive'
+    })
+  }
+
+  toggleQuickReply(): boolean {
+    if (this.context.characterId === null) return false
+    const window = this.create()
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+      this.setIgnoreMouseEvents(false)
+      window.show()
+      window.focus()
+      this.raise()
+      sendToRenderer(window.webContents, IPC_CHANNELS.live2dPet.command, {
+        type: 'toggle-quick-reply'
+      })
+    }
+    return true
+  }
+
   setAlwaysOnTop(alwaysOnTop: boolean): Live2DPetWindowResult {
     this.alwaysOnTop = alwaysOnTop
     if (this.window && !this.window.isDestroyed()) {
@@ -509,6 +531,19 @@ export class Live2DPetWindowController {
         ]
       : []
 
+    const proactiveAndQuickReplyItems: MenuItemConstructorOptions[] =
+      this.context.characterId !== null
+        ? [
+            { label: '让 TA 说句话', click: () => this.triggerManualProactive() },
+            {
+              label: '快捷回复 (Alt+Space)',
+              click: () => {
+                this.toggleQuickReply()
+              }
+            }
+          ]
+        : []
+
     const template: MenuItemConstructorOptions[] = [
       {
         label: '桌宠风格',
@@ -516,6 +551,7 @@ export class Live2DPetWindowController {
       },
       ...rendererModeMenuItems,
       { type: 'separator' },
+      ...proactiveAndQuickReplyItems,
       { label: '打开聊天', click: () => this.openChat() },
       {
         label: this.alwaysOnTop ? '取消置顶' : '保持置顶',
@@ -755,7 +791,12 @@ export class Live2DPetWindowController {
       this.saveState()
     }
 
-    if (command.type !== 'physics-event' && command.type !== 'system-power-state') {
+    if (
+      command.type !== 'physics-event' &&
+      command.type !== 'system-power-state' &&
+      command.type !== 'trigger-manual-proactive' &&
+      command.type !== 'toggle-quick-reply'
+    ) {
       this.notifyStateChanged()
     }
   }

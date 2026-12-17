@@ -8,6 +8,7 @@ export type ScreenCaptureSource = {
     isEmpty(): boolean
     getSize(): ThumbnailSize
     toDataURL(): string
+    toJPEG?(quality: number): Buffer
   }
 }
 

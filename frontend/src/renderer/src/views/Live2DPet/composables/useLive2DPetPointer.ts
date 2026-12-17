@@ -41,6 +41,7 @@ export interface Live2DPetPointerController {
   isDragging: Ref<boolean>
   openContextMenu: (event: MouseEvent) => void
   handlePointerDown: (event: PointerEvent) => void
+  setForceInteractive: (forced: boolean) => void
   start: () => void
   stop: () => void
 }
@@ -52,7 +53,13 @@ export function useLive2DPetPointer(
   const gestureTracker = new PetGestureTracker()
   let pendingPress: PendingPointerPress | null = null
   let mouseEventsIgnored: boolean | null = null
+  let forceInteractive = false
   let lastPetTap: { timeMs: number; clientX: number; clientY: number } | null = null
+
+  function setForceInteractive(forced: boolean): void {
+    forceInteractive = forced
+    setMouseEventsIgnored(!forced)
+  }
 
   function openContextMenu(event: MouseEvent): void {
     if (isDragging.value) return
@@ -136,14 +143,17 @@ export function useLive2DPetPointer(
       cancelPendingPress()
     }
     gestureTracker.resetHeadStroke()
-    setMouseEventsIgnored(true)
+    if (!forceInteractive) {
+      setMouseEventsIgnored(true)
+    }
     options.onInteraction?.({ type: 'pointer-clear' })
   }
 
   function setMouseEventsIgnored(ignored: boolean): void {
-    if (mouseEventsIgnored === ignored) return
-    mouseEventsIgnored = ignored
-    window.api.live2dPet.setIgnoreMouseEvents(ignored)
+    const effective = forceInteractive ? false : ignored
+    if (mouseEventsIgnored === effective) return
+    mouseEventsIgnored = effective
+    window.api.live2dPet.setIgnoreMouseEvents(effective)
   }
 
   function handleWindowMouseMove(event: MouseEvent): void {
@@ -304,5 +314,5 @@ export function useLive2DPetPointer(
     setMouseEventsIgnored(!isInteractivePoint(event.clientX, event.clientY))
   }
 
-  return { isDragging, openContextMenu, handlePointerDown, start, stop }
+  return { isDragging, openContextMenu, handlePointerDown, setForceInteractive, start, stop }
 }

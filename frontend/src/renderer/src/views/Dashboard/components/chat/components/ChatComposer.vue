@@ -87,6 +87,12 @@ watch(
 onMounted(() => {
   syncTextareaHeight()
 })
+
+function focus(): void {
+  textareaRef.value?.focus()
+}
+
+defineExpose({ focus })
 </script>
 
 <style scoped>
@@ -98,7 +104,7 @@ onMounted(() => {
   grid-template-columns: 1fr auto;
   align-items: end;
   gap: 8px;
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 .input-box {
@@ -121,7 +127,7 @@ onMounted(() => {
   line-height: 1.45;
   font-family: inherit;
   color: var(--em-text);
-  background: #ffffff;
+  background: var(--em-panel);
   box-sizing: border-box;
 }
 
@@ -136,7 +142,7 @@ onMounted(() => {
   bottom: 6px;
   font-size: 11px;
   color: var(--em-muted);
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--em-panel);
   padding: 0 4px;
   border-radius: 4px;
   pointer-events: none;

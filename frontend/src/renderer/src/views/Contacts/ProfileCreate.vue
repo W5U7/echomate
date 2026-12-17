@@ -114,6 +114,7 @@
         >
           {{ deleting ? '删除中...' : '删除伙伴' }}
         </button>
+        <span v-if="isDirty" class="unsaved-hint">有未保存的修改</span>
         <button class="btn ghost" type="button" @click="goBack">取消</button>
         <button
           class="btn primary"
@@ -129,7 +130,7 @@
 </template>
 
 <script setup lang="ts">
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
@@ -214,6 +215,7 @@ const {
   handleAvatarUpload,
   handleDelete,
   handleSave,
+  isDirty,
   profileForm,
   saving
 } = useCharacterProfileEditor(characterId, {
@@ -262,6 +264,20 @@ watch(debugEnabled, (enabled) => {
     activeTab.value = 'detail'
   }
 })
+
+onBeforeRouteLeave(async () => {
+  if (!isDirty.value || deleting.value) return true
+  try {
+    await ElMessageBox.confirm('当前伙伴配置有尚未保存的修改，确定离开吗？', '未保存的修改', {
+      confirmButtonText: '放弃修改并离开',
+      cancelButtonText: '留在本页',
+      type: 'warning'
+    })
+    return true
+  } catch {
+    return false
+  }
+})
 </script>
 
 <style scoped>
@@ -292,12 +308,12 @@ watch(debugEnabled, (enabled) => {
 .config-header {
   min-height: 86px;
   padding: 18px 22px;
-  border: 1px solid rgba(197, 208, 234, 0.84);
+  border: 1px solid var(--em-border);
   border-radius: 8px;
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.14), transparent 42%),
-    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), rgba(255, 255, 255, 0.9);
-  box-shadow: 0 16px 36px rgba(31, 38, 54, 0.08);
+    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), var(--em-panel);
+  box-shadow: var(--em-shadow);
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: center;
@@ -309,7 +325,7 @@ watch(debugEnabled, (enabled) => {
   height: 34px;
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
   cursor: pointer;
   font-size: 13px;
@@ -361,7 +377,7 @@ watch(debugEnabled, (enabled) => {
 .tab {
   flex: 0 0 auto;
   border: 1px solid var(--em-border);
-  background: rgba(255, 255, 255, 0.72);
+  background: var(--em-panel-soft);
   height: 36px;
   padding: 0 13px;
   border-radius: 8px;
@@ -377,7 +393,7 @@ watch(debugEnabled, (enabled) => {
 
 .tab:hover {
   color: var(--em-text);
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 .tab.active {
@@ -396,12 +412,21 @@ watch(debugEnabled, (enabled) => {
 .actions {
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--em-panel);
   padding: 10px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.unsaved-hint {
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.14);
 }
 
 .btn {
@@ -422,7 +447,7 @@ watch(debugEnabled, (enabled) => {
 
 .btn.ghost {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
 }
 
@@ -433,9 +458,9 @@ watch(debugEnabled, (enabled) => {
 
 .btn.danger {
   margin-right: auto;
-  background: #fff4f2;
+  background: var(--em-danger-soft);
   color: var(--em-danger);
-  border: 1px solid #f1c9c4;
+  border: 1px solid var(--em-danger-border);
 }
 
 .btn:disabled {
@@ -471,7 +496,7 @@ watch(debugEnabled, (enabled) => {
   border-color: var(--em-border);
   border-radius: 8px;
   color: var(--em-text);
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 :deep(input:focus),
@@ -493,7 +518,7 @@ watch(debugEnabled, (enabled) => {
   border-color: var(--em-border);
   border-radius: 7px;
   color: var(--em-text-soft);
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 :deep(.primary-btn),

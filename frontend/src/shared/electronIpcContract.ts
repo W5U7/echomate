@@ -289,6 +289,12 @@ export type Live2DPetCommand =
       vx: number
       vy: number
     }
+  | {
+      type: 'trigger-manual-proactive'
+    }
+  | {
+      type: 'toggle-quick-reply'
+    }
 
 export type IpcInvokeContract = {
   [IPC_CHANNELS.auth.beginRefresh]: {
@@ -547,6 +553,9 @@ export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
       typeof value.vy === 'number' &&
       Number.isFinite(value.vy)
     )
+  }
+  if (value.type === 'trigger-manual-proactive' || value.type === 'toggle-quick-reply') {
+    return true
   }
   if (value.type === 'character-deleted') {
     return isPositiveInteger(value.characterId)

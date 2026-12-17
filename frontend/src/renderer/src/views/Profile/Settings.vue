@@ -433,12 +433,12 @@ onMounted(() => {
   justify-content: space-between;
   gap: 18px;
   padding: 26px 28px;
-  border: 1px solid rgba(197, 208, 234, 0.84);
+  border: 1px solid var(--em-border);
   border-radius: 8px;
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.14), transparent 42%),
-    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), rgba(255, 255, 255, 0.9);
-  box-shadow: 0 16px 36px rgba(31, 38, 54, 0.08);
+    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), var(--em-panel);
+  box-shadow: var(--em-shadow);
   box-sizing: border-box;
 }
 
@@ -457,8 +457,8 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid rgba(197, 208, 234, 0.9);
+  background: var(--em-panel);
+  border: 1px solid var(--em-border);
   box-shadow: 0 16px 30px rgba(82, 119, 255, 0.14);
 }
 
@@ -525,8 +525,8 @@ h2 {
 .error-text {
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 12px 30px rgba(31, 38, 54, 0.07);
+  background: var(--em-panel);
+  box-shadow: var(--em-shadow);
 }
 
 .settings-panel {
@@ -557,7 +557,7 @@ h2 {
 
 .secondary-button {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
 }
 
@@ -584,7 +584,7 @@ h2 {
 
 .error-text {
   color: var(--em-danger);
-  background: #fff4f2;
+  background: var(--em-danger-soft);
 }
 
 .error-row {

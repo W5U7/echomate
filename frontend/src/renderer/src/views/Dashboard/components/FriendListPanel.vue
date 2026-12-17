@@ -374,7 +374,7 @@ onBeforeUnmount(() => {
   padding: 0 10px;
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--em-panel);
   gap: 7px;
   box-sizing: border-box;
 }
@@ -455,7 +455,7 @@ onBeforeUnmount(() => {
 
 .friend-item:hover {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 .friend-item.active {
@@ -561,7 +561,7 @@ onBeforeUnmount(() => {
   padding: 0 12px;
   border: 1px solid var(--em-border-strong);
   border-radius: 7px;
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
   font: inherit;
   font-size: 12px;
@@ -584,7 +584,7 @@ onBeforeUnmount(() => {
 }
 
 .friends-list::-webkit-scrollbar-thumb {
-  background: #c5d0ea;
+  background: var(--em-border-strong);
   border-radius: 999px;
 }
 
@@ -596,7 +596,7 @@ onBeforeUnmount(() => {
   .friends-pane {
     max-height: 280px;
     border-right: 0;
-    border-bottom: 1px solid #e2e7f0;
+    border-bottom: 1px solid var(--em-border);
   }
 }
 </style>

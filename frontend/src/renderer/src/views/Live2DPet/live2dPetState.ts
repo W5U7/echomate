@@ -91,7 +91,9 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     if (
       event.type === 'set-gravity-enabled' ||
       event.type === 'physics-event' ||
-      event.type === 'system-power-state'
+      event.type === 'system-power-state' ||
+      event.type === 'trigger-manual-proactive' ||
+      event.type === 'toggle-quick-reply'
     ) {
       return 'ignored'
     }

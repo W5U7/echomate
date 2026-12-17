@@ -5,13 +5,16 @@
     <div class="content-container">
       <AppMain />
     </div>
+
+    <CommandPalette :open="commandPaletteOpen" @close="commandPaletteOpen = false" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import CommandPalette from '@renderer/components/CommandPalette.vue'
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
 import { expireSession } from '@renderer/services/sessionCoordinator'
 import { refreshAccessToken } from '@renderer/services/util/api'
@@ -22,6 +25,14 @@ import AppMain from './mainapp/index.vue'
 
 const route = useRoute()
 const router = useRouter()
+const commandPaletteOpen = ref(false)
+
+function handleGlobalKeydown(event: KeyboardEvent): void {
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    commandPaletteOpen.value = !commandPaletteOpen.value
+  }
+}
 
 let unsubscribeChatStream: (() => void) | null = null
 let unsubscribeChatStreamState: (() => void) | null = null
@@ -79,9 +90,12 @@ onMounted(() => {
       void router.push(payload.path)
     }
   })
+
+  window.addEventListener('keydown', handleGlobalKeydown)
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown)
   chatWorkspaceStore.setDashboardRouteActive(false)
   chatStreamManager.setAuthRecoveryHandler(null)
   unsubscribeChatStream?.()
@@ -103,8 +117,7 @@ onBeforeUnmount(() => {
   height: 100%;
   min-height: 0;
   width: 100%;
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.62), rgba(246, 248, 255, 0)), var(--em-bg);
+  background: var(--em-bg);
   overflow: hidden;
 }
 

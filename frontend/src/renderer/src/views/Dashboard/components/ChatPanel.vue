@@ -42,6 +42,7 @@
           @retry-message="composer.retryFailedMessage"
           @restore-message="composer.restoreFailedMessage"
           @dismiss-message="composer.dismissFailedMessage"
+          @quote-message="handleQuoteMessage"
         />
 
         <Transition name="scroll-fab-fade">
@@ -58,6 +59,7 @@
 
       <ChatComposer
         v-if="!isLive2DHistory"
+        ref="composerRef"
         v-model="chatInput"
         :disabled="loadingMessages || clearingMessages"
         :pending="pendingRequests > 0"
@@ -145,6 +147,10 @@ interface ChatMessageListExpose {
   getScrollElement: () => HTMLElement | null
 }
 
+interface ChatComposerExpose {
+  focus: () => void
+}
+
 const props = withDefaults(defineProps<Props>(), {
   hasCharacters: null
 })
@@ -156,6 +162,7 @@ const emit = defineEmits<{
 const router = useRouter()
 const errorMessage = ref('')
 const messageListRef = ref<ChatMessageListExpose | null>(null)
+const composerRef = ref<ChatComposerExpose | null>(null)
 const chatBodyRef = computed(() => messageListRef.value?.getScrollElement() ?? null)
 const activeHistoryChannel = ref<ConversationChannel>(chatWorkspaceStore.state.activeHistoryChannel)
 const currentUser = ref<UserMeResponse | null>(getCachedCurrentUser())
@@ -344,6 +351,15 @@ function retryHistoryLoad(): void {
 function jumpToLatest(): void {
   newMessagesBelowCount.value = 0
   void scrollToBottom()
+}
+
+function handleQuoteMessage(content: string): void {
+  const collapsed = content.replace(/\s+/g, ' ').trim()
+  if (!collapsed) return
+  const snippet = collapsed.length > 100 ? `${collapsed.slice(0, 100)}…` : collapsed
+  const quoteLine = `> ${snippet}\n`
+  chatInput.value = chatInput.value ? `${quoteLine}${chatInput.value}` : quoteLine
+  composerRef.value?.focus()
 }
 
 function goCreateCharacter(): void {
@@ -592,7 +608,7 @@ onBeforeUnmount(() => {
   padding: 0 13px;
   border: 1px solid rgba(82, 119, 255, 0.34);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--em-panel);
   color: var(--em-accent-strong);
   font: inherit;
   font-size: 12px;
@@ -630,7 +646,7 @@ onBeforeUnmount(() => {
   padding: 12px;
   color: var(--em-muted);
   font-size: 13px;
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 .chat-state-strip {
@@ -645,7 +661,7 @@ onBeforeUnmount(() => {
   padding: 0 11px;
   border: 1px solid var(--em-danger-border);
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-danger);
   font: inherit;
   font-size: 12px;

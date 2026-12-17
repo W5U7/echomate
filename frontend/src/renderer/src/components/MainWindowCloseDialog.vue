@@ -132,9 +132,9 @@ function confirm(decision: MainWindowCloseDecision): void {
   display: grid;
   gap: 18px;
   padding: 26px;
-  border: 1px solid rgba(197, 208, 234, 0.86);
+  border: 1px solid var(--em-border);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--em-panel);
   box-shadow: 0 24px 70px rgba(24, 31, 49, 0.26);
   box-sizing: border-box;
   outline: none;
@@ -181,7 +181,8 @@ function confirm(decision: MainWindowCloseDecision): void {
   justify-content: center;
   border-radius: 8px;
   color: var(--em-accent-strong);
-  background: linear-gradient(135deg, rgba(82, 119, 255, 0.14), rgba(255, 111, 174, 0.12)), #ffffff;
+  background:
+    linear-gradient(135deg, rgba(82, 119, 255, 0.14), rgba(255, 111, 174, 0.12)), var(--em-panel);
   border: 1px solid rgba(82, 119, 255, 0.2);
 }
 
@@ -271,7 +272,7 @@ function confirm(decision: MainWindowCloseDecision): void {
 .cancel-button {
   color: var(--em-text-soft);
   border-color: var(--em-border-strong);
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 .cancel-button:hover {

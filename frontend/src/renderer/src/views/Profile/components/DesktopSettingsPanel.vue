@@ -2,6 +2,28 @@
   <div class="desktop-settings-stack">
     <section class="settings-section">
       <div class="section-head">
+        <p class="eyebrow">Appearance</p>
+        <h2>外观主题</h2>
+        <p>选择界面配色模式，或按 Ctrl+K 在命令面板中快速切换明暗主题。</p>
+      </div>
+
+      <div class="behavior-options" role="radiogroup" aria-label="外观主题">
+        <button
+          v-for="option in themeOptions"
+          :key="option.value"
+          type="button"
+          class="behavior-card"
+          :class="{ active: themeMode === option.value }"
+          @click="updateThemeMode(option.value)"
+        >
+          <strong>{{ option.label }}</strong>
+          <small>{{ option.desc }}</small>
+        </button>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <div class="section-head">
         <p class="eyebrow">Window</p>
         <h2>窗口关闭行为</h2>
         <p>设置点击主窗口右上角关闭按钮时的默认行为，也可在系统托盘菜单中随时修改。</p>
@@ -170,10 +192,20 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
 
-import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
+import { chatWorkspaceStore, type AppThemeMode } from '@renderer/stores/chatWorkspaceStore'
 import { getErrorMessage } from '@renderer/utils'
 import ScreenObservationWindowPicker from '@renderer/views/Contacts/components/ScreenObservationWindowPicker.vue'
 import type { MainWindowCloseBehavior } from '@shared/electronIpcContract'
+
+const themeOptions: ReadonlyArray<{
+  value: AppThemeMode
+  label: string
+  desc: string
+}> = [
+  { value: 'light', label: '浅色模式', desc: '明亮清透的日间视觉风格' },
+  { value: 'dark', label: '深色模式', desc: '低眩光暗色表面，适合夜间专注陪伴' },
+  { value: 'system', label: '跟随系统', desc: '自动与操作系统浅色 / 深色外观同步' }
+]
 
 const closeBehaviorOptions: ReadonlyArray<{
   value: MainWindowCloseBehavior
@@ -190,6 +222,7 @@ const savingCloseBehavior = ref(false)
 const savingPetOption = ref(false)
 const savingPause = ref(false)
 
+const themeMode = computed(() => chatWorkspaceStore.state.themeMode)
 const followChatWithPet = computed(() => chatWorkspaceStore.state.followChatWithPet)
 const developerModeEnabled = computed(() => chatWorkspaceStore.state.developerModeEnabled)
 const petAlwaysOnTop = computed(() => chatWorkspaceStore.state.petState.alwaysOnTop)
@@ -223,6 +256,10 @@ async function updateCloseBehavior(nextBehavior: MainWindowCloseBehavior): Promi
   } finally {
     savingCloseBehavior.value = false
   }
+}
+
+function updateThemeMode(mode: AppThemeMode): void {
+  chatWorkspaceStore.setThemeMode(mode)
 }
 
 function toggleFollowChatWithPet(): void {
@@ -343,7 +380,7 @@ onMounted(() => {
 .behavior-card {
   border: 1px solid var(--em-border);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--em-panel);
   padding: 12px 13px;
   display: grid;
   gap: 5px;
@@ -390,7 +427,7 @@ onMounted(() => {
   padding: 12px 14px;
   border: 1px solid var(--em-border);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--em-panel);
   text-align: left;
   font: inherit;
   cursor: pointer;
@@ -406,12 +443,12 @@ onMounted(() => {
 
 .toggle-row.active {
   border-color: rgba(82, 119, 255, 0.42);
-  background: rgba(82, 119, 255, 0.06);
+  background: var(--em-accent-soft);
 }
 
 .toggle-row.warning {
   border-color: rgba(217, 130, 43, 0.48);
-  background: rgba(255, 247, 235, 0.9);
+  background: rgba(217, 130, 43, 0.14);
 }
 
 .toggle-row:disabled {
@@ -481,7 +518,7 @@ onMounted(() => {
   height: 36px;
   border-radius: 8px;
   border: 1px solid var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
   padding: 0 14px;
   font: inherit;
