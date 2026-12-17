@@ -7,7 +7,6 @@
     :emotion="petState.emotion"
     :micro-action="petState.microAction"
     :model-id="petState.modelId"
-    :observing="petState.observing"
     :reaction-sequence="petState.reactionSequence"
     :renderer-preferences="petState.rendererPreferences"
     :scale-multiplier="props.scaleMultiplier"

@@ -159,12 +159,6 @@ export class ChatStreamManager {
     }
   }
 
-  subscribeState(handler: StateChangeHandler): () => void {
-    const unsubscribe = this.onStateChange(handler)
-    handler(this.state)
-    return unsubscribe
-  }
-
   getState(): ChatStreamConnectionState {
     return this.state
   }

@@ -46,6 +46,8 @@ type Live2DWindow = Window & {
   Live2DCubismCore?: Live2DCoreNamespace
 }
 
+export type PetStageBackdropMode = 'studio' | 'dark' | 'checker'
+
 export interface Live2DStageProps {
   modelId: Live2DModelId
   modelUrl: string
@@ -54,6 +56,7 @@ export interface Live2DStageProps {
   motionRequest: Live2DMotionRequest | null
   activity: Live2DActivity
   variant: 'preview' | 'pet'
+  backdropMode?: PetStageBackdropMode
   showOverlay: boolean
   showStatusMessage: boolean
   modelScale: number

@@ -29,12 +29,12 @@ describe('createLive2DProactiveScheduler', () => {
 
   it('skips remote observation when main window shared SSE stream is not ready', async () => {
     const reportWithScreenObservation = vi.fn().mockResolvedValue({ status: 'queued' })
-    const getMainStreamReady = vi.fn().mockResolvedValue({ ready: false })
+    const isStreamReady = vi.fn().mockResolvedValue(false)
 
     const scheduler = createLive2DProactiveScheduler({
       getCharacterDetail: vi.fn().mockResolvedValue(createCharacter(1)),
       getPetSettings: vi.fn().mockResolvedValue({ visible: true }),
-      getMainStreamReady,
+      isStreamReady,
       reportWithScreenObservation,
       reportSignal: vi.fn().mockResolvedValue({ status: 'queued' }),
       resolveFrequencyConfig: () => ({
@@ -49,7 +49,7 @@ describe('createLive2DProactiveScheduler', () => {
     await scheduler.setCharacter(1)
     await vi.advanceTimersByTimeAsync(60_000)
 
-    expect(getMainStreamReady).toHaveBeenCalledTimes(1)
+    expect(isStreamReady).toHaveBeenCalledTimes(1)
     expect(reportWithScreenObservation).not.toHaveBeenCalled()
     scheduler.stop()
   })
@@ -61,7 +61,7 @@ describe('createLive2DProactiveScheduler', () => {
     const scheduler = createLive2DProactiveScheduler({
       getCharacterDetail: vi.fn().mockResolvedValue(createCharacter(2)),
       getPetSettings: vi.fn().mockResolvedValue({ visible: true }),
-      getMainStreamReady: vi.fn().mockResolvedValue({ ready: true }),
+      isStreamReady: vi.fn().mockResolvedValue(true),
       isChatRecentlyActive: () => chatActive,
       reportWithScreenObservation,
       reportSignal: vi.fn().mockResolvedValue({ status: 'queued' }),
@@ -117,7 +117,7 @@ describe('createLive2DProactiveScheduler', () => {
         .fn()
         .mockImplementation((id: number) => Promise.resolve(createCharacter(id))),
       getPetSettings: vi.fn().mockResolvedValue({ visible: true }),
-      getMainStreamReady: vi.fn().mockResolvedValue({ ready: true }),
+      isStreamReady: vi.fn().mockResolvedValue(true),
       reportWithScreenObservation,
       reportSignal: vi.fn().mockResolvedValue({ status: 'queued' }),
       resolveFrequencyConfig: () => ({

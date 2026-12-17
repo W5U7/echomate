@@ -372,7 +372,6 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     } else if (
       prev.activity !== nextState.activity ||
       prev.emotion !== nextState.emotion ||
-      Boolean(prev.observing) !== Boolean(nextState.observing) ||
       (nextState.reactionSequence ?? 0) !== (prev.reactionSequence ?? 0)
     ) {
       this.idleDirector.notifyInteraction()
@@ -588,7 +587,6 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       activity: this.state.activity,
       elapsedMs: this.elapsedMs,
       lipSyncRemainingMs: this.lipSyncRemainingMs,
-      observing: this.state.observing,
       microAction: this.state.microAction
     })
 

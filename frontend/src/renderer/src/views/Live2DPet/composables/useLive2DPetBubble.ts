@@ -37,8 +37,6 @@ export interface Live2DPetBubbleController {
   appendChunk: (value: string, compactValue?: string | null) => void
   hasReplyText: () => boolean
   finishReply: () => void
-  pauseHide: () => void
-  resumeHide: (delayMs?: number) => void
   pauseAutoHide: () => void
   resumeAutoHide: () => void
   reset: () => void
@@ -140,16 +138,11 @@ export function useLive2DPetBubble(
     }
   }
 
-  function resumeHide(delayMs?: number): void {
-    if (!autoHidePaused && delayMs === undefined) return
+  function resumeAutoHide(): void {
+    if (!autoHidePaused) return
     autoHidePaused = false
     if (!visible.value) {
       remainingHideMs = null
-      return
-    }
-    if (delayMs !== undefined) {
-      remainingHideMs = null
-      if (delayMs > 0) scheduleHide(delayMs)
       return
     }
     if (remainingHideMs !== null) {
@@ -157,10 +150,6 @@ export function useLive2DPetBubble(
       remainingHideMs = null
       scheduleHide(nextDelay)
     }
-  }
-
-  function resumeAutoHide(): void {
-    resumeHide()
   }
 
   function clearHideTimer(): void {
@@ -195,8 +184,6 @@ export function useLive2DPetBubble(
     appendChunk,
     hasReplyText,
     finishReply,
-    pauseHide: pauseAutoHide,
-    resumeHide,
     pauseAutoHide,
     resumeAutoHide,
     reset,

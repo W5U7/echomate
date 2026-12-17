@@ -1,5 +1,12 @@
 <template>
-  <section class="live2d-stage" :class="[`variant-${props.variant}`, { loading: !modelReady }]">
+  <section
+    class="live2d-stage"
+    :class="[
+      `variant-${props.variant}`,
+      props.variant === 'preview' ? `backdrop-${props.backdropMode ?? 'studio'}` : '',
+      { loading: !modelReady }
+    ]"
+  >
     <div ref="stageRef" class="live2d-canvas-host"></div>
     <div v-if="props.showOverlay" class="stage-overlay">
       <span class="status-dot" :class="activity"></span>
@@ -37,10 +44,44 @@ watch(loadFailed, (failed) => {
   min-width: 0;
   min-height: 260px;
   overflow: hidden;
+  background: var(--em-panel-soft);
+}
+
+.live2d-stage.variant-preview.backdrop-studio {
   background:
-    radial-gradient(circle at 32% 22%, rgba(82, 119, 255, 0.16), transparent 28%),
-    radial-gradient(circle at 72% 64%, rgba(255, 111, 174, 0.14), transparent 32%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(246, 248, 255, 0.96)), var(--em-bg);
+    radial-gradient(circle at 50% 42%, rgba(82, 119, 255, 0.14), transparent 48%),
+    radial-gradient(circle at 68% 68%, rgba(255, 111, 174, 0.1), transparent 44%),
+    radial-gradient(circle at 1px 1px, rgba(114, 128, 166, 0.18) 1px, transparent 0), var(--em-bg);
+  background-size:
+    100% 100%,
+    100% 100%,
+    22px 22px,
+    100% 100%;
+}
+
+.live2d-stage.variant-preview.backdrop-dark {
+  background:
+    radial-gradient(circle at 50% 44%, rgba(108, 142, 255, 0.18), transparent 52%),
+    radial-gradient(circle at 1px 1px, rgba(168, 186, 232, 0.14) 1px, transparent 0), #0e1320;
+  background-size:
+    100% 100%,
+    22px 22px,
+    100% 100%;
+}
+
+.live2d-stage.variant-preview.backdrop-checker {
+  background-color: var(--em-panel-soft);
+  background-image:
+    linear-gradient(45deg, rgba(130, 144, 178, 0.14) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(130, 144, 178, 0.14) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(130, 144, 178, 0.14) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(130, 144, 178, 0.14) 75%);
+  background-size: 20px 20px;
+  background-position:
+    0 0,
+    0 10px,
+    10px -10px,
+    -10px 0;
 }
 
 .live2d-stage.variant-pet {
@@ -64,19 +105,19 @@ watch(loadFailed, (failed) => {
 
 .stage-overlay {
   position: absolute;
-  top: 10px;
-  left: 10px;
+  top: 12px;
+  left: 12px;
   z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid rgba(197, 208, 234, 0.86);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid var(--em-border);
+  border-radius: 999px;
+  background: var(--em-panel);
   color: var(--em-text-soft);
-  padding: 5px 9px;
+  padding: 5px 11px;
   font-size: 12px;
-  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(15, 22, 39, 0.08);
 }
 
 .status-dot {
@@ -109,9 +150,9 @@ watch(loadFailed, (failed) => {
   bottom: 12px;
   z-index: 3;
   margin: 0;
-  border: 1px solid rgba(197, 208, 234, 0.86);
+  border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--em-panel);
   color: var(--em-text-soft);
   padding: 8px 10px;
   font-size: 12px;

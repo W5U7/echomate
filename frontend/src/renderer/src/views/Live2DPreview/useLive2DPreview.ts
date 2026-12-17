@@ -71,6 +71,7 @@ interface Live2DPreview {
   live2dUiEnabled: boolean
   petVisible: Ref<boolean>
   pixelStyleOptions: readonly PixelPetStyleManifest[]
+  pixelStyleOverride: Ref<PixelPetStyle | null>
   previewModelId: ComputedRef<Live2DModelId>
   previewRendererPreferences: ComputedRef<Partial<PetRendererPreferences>>
   previewState: Live2DPreviewState
@@ -97,6 +98,7 @@ interface Live2DPreview {
 
 export function useLive2DPreview(): Live2DPreview {
   const defaultPixelStyle = ref<PixelPetStyle>(DEFAULT_PIXEL_PET_STYLE)
+  const pixelStyleOverride = ref<PixelPetStyle | null>(null)
   const savingDefaultStyle = ref(false)
   const petVisible = ref(false)
   const alwaysOnTop = ref(true)
@@ -196,6 +198,7 @@ export function useLive2DPreview(): Live2DPreview {
     scaleMultiplier.value = snapshot.scaleMultiplier
     boundCharacterId.value = snapshot.context.characterId
     defaultPixelStyle.value = snapshot.rendererPreferences.defaultPixelStyle
+    pixelStyleOverride.value = snapshot.rendererPreferences.pixelStyleOverride
     if (hydratePreviewStyle) {
       previewState.pixelStyle =
         snapshot.rendererPreferences.pixelStyleOverride ??
@@ -234,10 +237,12 @@ export function useLive2DPreview(): Live2DPreview {
     savingDefaultStyle.value = true
     try {
       const updated = await window.api.live2dPet.setRendererPreferences({
+        rendererMode: 'auto',
         defaultPixelStyle: previewState.pixelStyle,
         pixelStyleOverride: null
       })
       defaultPixelStyle.value = updated.defaultPixelStyle
+      pixelStyleOverride.value = updated.pixelStyleOverride
       const styleName = getPixelPetManifest(updated.defaultPixelStyle).name
       ElMessage.success(`已将「${styleName}」设为默认桌宠风格并同步到桌面`)
     } catch (error) {
@@ -271,8 +276,9 @@ export function useLive2DPreview(): Live2DPreview {
         })
       } else {
         await window.api.live2dPet.setRendererPreferences({
-          rendererMode: 'pixel',
-          pixelStyleOverride: previewState.pixelStyle
+          rendererMode: 'auto',
+          defaultPixelStyle: previewState.pixelStyle,
+          pixelStyleOverride: null
         })
       }
 
@@ -406,6 +412,7 @@ export function useLive2DPreview(): Live2DPreview {
     live2dUiEnabled: LIVE2D_UI_ENABLED,
     petVisible,
     pixelStyleOptions,
+    pixelStyleOverride,
     previewModelId,
     previewRendererPreferences,
     previewState,

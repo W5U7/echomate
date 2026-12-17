@@ -27,7 +27,6 @@ export function registerChatStreamIpc(
   isMainWindowAvailable: () => boolean = () => true
 ): void {
   let fallbackStatus: ChatStreamStatus = 'idle'
-  let mainStreamReady = false
   const statusStore: ChatStreamStatusPort = statusPort ?? {
     getStatus: () => fallbackStatus,
     setStatus: (status) => {
@@ -42,7 +41,6 @@ export function registerChatStreamIpc(
     (_event, event: ChatStreamEventName, rawData: string) => {
       if (!isChatStreamEventName(event) || typeof rawData !== 'string') return
       if (event === 'connected' || event === 'heartbeat') {
-        mainStreamReady = true
         if (statusStore.getStatus() !== 'open') {
           statusStore.setStatus('open')
         }
@@ -58,29 +56,10 @@ export function registerChatStreamIpc(
     (_event, status: unknown) => {
       if (!isChatStreamStatus(status)) return
       statusStore.setStatus(status)
-      mainStreamReady = status === 'open'
     }
   )
 
   registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.chatStream.getStatus, () =>
-    statusStore.getStatus()
+    isMainWindowAvailable() ? statusStore.getStatus() : 'closed'
   )
-
-  registerRendererEvent(
-    ipcMain,
-    authorizer,
-    IPC_CHANNELS.chatStream.reportReadyState,
-    (_event, ready: boolean) => {
-      mainStreamReady = Boolean(ready)
-      if (mainStreamReady) {
-        statusStore.setStatus('open')
-      } else if (statusStore.getStatus() === 'open') {
-        statusStore.setStatus('idle')
-      }
-    }
-  )
-
-  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.chatStream.getReadyState, () => ({
-    ready: (mainStreamReady || statusStore.getStatus() === 'open') && isMainWindowAvailable()
-  }))
 }

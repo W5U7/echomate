@@ -756,11 +756,17 @@ export class Live2DPetWindowController {
 
   handleCommand(command: Live2DPetCommand): void {
     let shouldHideForDeletedCharacter = false
+    let shouldClearStyleOverride = false
     if (command.type === 'select-character') {
+      const characterChanged =
+        command.characterId !== null && this.context.characterId !== command.characterId
       this.context = {
         characterId: command.characterId,
         modelId: command.modelId,
         emotion: command.emotion
+      }
+      if (characterChanged && this.rendererPreferences.pixelStyleOverride !== null) {
+        shouldClearStyleOverride = true
       }
     } else if (command.type === 'set-renderer-preference') {
       this.rendererPreferences = normalizePetRendererPreferences(command.preferences)
@@ -769,6 +775,9 @@ export class Live2DPetWindowController {
     } else if (command.type === 'character-config-changed') {
       if (this.context.characterId === command.characterId) {
         this.context = { ...this.context, modelId: command.modelId }
+        if (this.rendererPreferences.pixelStyleOverride !== null) {
+          shouldClearStyleOverride = true
+        }
       }
     } else if (command.type === 'character-deleted') {
       if (this.context.characterId === command.characterId) {
@@ -783,6 +792,13 @@ export class Live2DPetWindowController {
 
     if (this.window && !this.window.isDestroyed() && !this.window.webContents.isDestroyed()) {
       sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, command)
+    }
+
+    if (shouldClearStyleOverride) {
+      this.setRendererPreferences({
+        rendererMode: 'auto',
+        pixelStyleOverride: null
+      })
     }
 
     if (shouldHideForDeletedCharacter && this.window && !this.window.isDestroyed()) {

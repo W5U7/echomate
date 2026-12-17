@@ -13,7 +13,6 @@ interface ScreenObservationWorkflowDependencies {
   encodeFrame: typeof encodeCapturedRawFrame
   observe: typeof observeScreenProactiveByCharacter
   trigger: typeof triggerLive2DProactiveMessageByCharacter
-  notifyCapture: () => void
 }
 
 export interface ScreenObservationWorkflowRequest {
@@ -26,8 +25,7 @@ const defaultDependencies: ScreenObservationWorkflowDependencies = {
   captureAndDiff: () => window.api.screenObservation.captureAndDiff(),
   encodeFrame: encodeCapturedRawFrame,
   observe: observeScreenProactiveByCharacter,
-  trigger: triggerLive2DProactiveMessageByCharacter,
-  notifyCapture: () => undefined
+  trigger: triggerLive2DProactiveMessageByCharacter
 }
 
 export class Live2DProactiveWorkflowCancelledError extends Error {
@@ -91,7 +89,6 @@ export function createScreenObservationWorkflow(
     }
     assertCurrent(isCurrent)
 
-    dependencies.notifyCapture()
     const accepted = await dependencies.observe(request.characterId, {
       currentImage: encodedCurrent.file,
       anchorImage: anchorFile,

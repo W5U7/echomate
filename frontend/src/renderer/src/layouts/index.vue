@@ -65,7 +65,6 @@ onMounted(() => {
 
   unsubscribeChatStreamState = chatStreamManager.onStateChange((state) => {
     window.api.chatStream.reportStatus(state)
-    window.api.chatStream.reportReadyState(state === 'open')
   })
   unsubscribeChatStream = chatStreamManager.subscribe((event) => {
     chatWorkspaceStore.handleStreamEvent(event)
@@ -73,7 +72,6 @@ onMounted(() => {
   })
   const initialStreamState = chatStreamManager.getState()
   window.api.chatStream.reportStatus(initialStreamState)
-  window.api.chatStream.reportReadyState(initialStreamState === 'open')
 
   void window.api.live2dPet
     .getSyncSnapshot()
@@ -123,7 +121,6 @@ onBeforeUnmount(() => {
   unsubscribeMainWindowNavigate?.()
   unsubscribeMainWindowNavigate = null
   chatStreamManager.disconnect()
-  window.api.chatStream.reportReadyState(false)
   window.api.chatStream.reportStatus('closed')
 })
 </script>

@@ -47,7 +47,6 @@ export interface PixelPetAnimationInput {
   activity: PetActivity
   elapsedMs: number
   lipSyncRemainingMs: number
-  observing?: boolean
   microAction?: string | null
 }
 
@@ -97,7 +96,7 @@ export function advanceLipSyncWindow(
 }
 
 export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPetFramePlan {
-  const { style, emotion, activity, elapsedMs, lipSyncRemainingMs, observing, microAction } = input
+  const { style, emotion, activity, elapsedMs, lipSyncRemainingMs, microAction } = input
   const safeElapsed = Math.max(0, elapsedMs)
 
   const bodyFrame = resolveBodyFrame(style, emotion, activity, safeElapsed)
@@ -210,7 +209,7 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
     })
   }
 
-  // Idle activity (with lightweight observing / pet_reaction micro-action overlays)
+  // Idle activity (with lightweight pet_reaction micro-action overlays)
   const idleTick = Math.floor(safeElapsed / 300)
   const blinkPhase = safeElapsed % PIXEL_PET_BLINK_CYCLE_MS
   const isBlinking =
@@ -230,12 +229,7 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
           : 0
   let primaryVfx = resolveEmotionAmbientVfx(emotion)
 
-  if (observing) {
-    primaryVfx = 'thought_1'
-    if (emotion === 'calm' && !isBlinking) {
-      eyeStyle = 'glance-up'
-    }
-  } else if (microAction && microAction !== 'none') {
+  if (microAction && microAction !== 'none') {
     if (microAction === 'cheer') {
       bodyOffsetY = idleTick % 2 === 0 ? -3 : 0
       primaryVfx = 'happy_sparkle'

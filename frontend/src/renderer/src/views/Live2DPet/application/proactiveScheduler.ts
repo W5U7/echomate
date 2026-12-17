@@ -27,7 +27,6 @@ const CHAT_ACTIVE_SUPPRESS_DELAY_MS = 180_000
 export interface ProactiveSchedulerDependencies {
   getCharacterDetail: typeof getCharacterDetail
   getPetSettings: () => Promise<{ visible: boolean }>
-  getMainStreamReady?: () => Promise<{ ready: boolean }>
   isStreamReady: () => Promise<boolean>
   isChatRecentlyActive?: () => boolean
   reportSignal: typeof reportLive2DProactiveSignalByCharacter
@@ -38,8 +37,6 @@ export interface ProactiveSchedulerDependencies {
   resolveScreenObservationConfig: (
     character: CharacterItem
   ) => Live2DProactiveScreenObservationConfig
-  notifyScreenObservation?: () => void
-  onScreenObservationConfigChange?: (enabled: boolean) => void
   createCandidateId: () => string
 }
 
@@ -60,20 +57,11 @@ function isTerminalSchedulerError(error: unknown): boolean {
 export function createLive2DProactiveScheduler(
   dependencyOverrides: Partial<ProactiveSchedulerDependencies> = {}
 ): Live2DProactiveScheduler {
-  const screenWorkflow = createScreenObservationWorkflow({
-    ...(dependencyOverrides.notifyScreenObservation
-      ? { notifyCapture: dependencyOverrides.notifyScreenObservation }
-      : {})
-  })
+  const screenWorkflow = createScreenObservationWorkflow()
   const dependencies: ProactiveSchedulerDependencies = {
     getCharacterDetail,
     getPetSettings: () => window.api.live2dPet.getSettings(),
-    isStreamReady: async () => {
-      if (typeof window.api.chatStream.getStatus === 'function') {
-        return (await window.api.chatStream.getStatus()) === 'open'
-      }
-      return (await window.api.chatStream.getReadyState()).ready
-    },
+    isStreamReady: async () => (await window.api.chatStream.getStatus()) === 'open',
     reportSignal: reportLive2DProactiveSignalByCharacter,
     reportWithScreenObservation: screenWorkflow.observeAndTrigger,
     resolveFrequencyConfig: resolveCharacterLive2DProactiveFrequencyConfig,
@@ -89,15 +77,6 @@ export function createLive2DProactiveScheduler(
   let proactiveTimer: ReturnType<typeof setTimeout> | null = null
   let inFlightGeneration: number | null = null
 
-  function emitScreenObservationArmed(character: CharacterItem | null): void {
-    const armed = Boolean(
-      character &&
-      resolveInterval(character) !== null &&
-      dependencies.resolveScreenObservationConfig(character).enabled
-    )
-    dependencies.onScreenObservationConfigChange?.(armed)
-  }
-
   function start(): void {
     disposed = false
   }
@@ -107,7 +86,6 @@ export function createLive2DProactiveScheduler(
     generation += 1
     inFlightGeneration = null
     clearProactiveTimer()
-    dependencies.onScreenObservationConfigChange?.(false)
   }
 
   function setSystemPowerPaused(paused: boolean): void {
@@ -128,7 +106,6 @@ export function createLive2DProactiveScheduler(
     currentCharacterId = characterId
     activeCharacter = null
     clearProactiveTimer()
-    emitScreenObservationArmed(null)
 
     if (disposed || !characterId) return
 
@@ -137,13 +114,11 @@ export function createLive2DProactiveScheduler(
       if (!isCurrent(loadGeneration, characterId)) return
 
       activeCharacter = detail
-      emitScreenObservationArmed(detail)
       scheduleProactiveAttempt()
     } catch (error) {
       if (isTerminalSchedulerError(error)) {
         if (isCurrent(loadGeneration, characterId)) {
           activeCharacter = null
-          emitScreenObservationArmed(null)
           clearProactiveTimer()
         }
         return
@@ -248,9 +223,7 @@ export function createLive2DProactiveScheduler(
       }
 
       // 仅复用主窗口共享 SSE，未就绪时延迟复检，不建立冗余 EventSource 也不浪费远程推理
-      const streamReady = dependencies.getMainStreamReady
-        ? (await dependencies.getMainStreamReady()).ready
-        : await dependencies.isStreamReady()
+      const streamReady = await dependencies.isStreamReady()
       if (!isCurrent(signalGeneration, character.id)) return
       if (!streamReady) {
         nextDelayMs = PET_PERIODIC_RECHECK_MS
@@ -304,7 +277,6 @@ export function createLive2DProactiveScheduler(
     const latestCharacter = await dependencies.getCharacterDetail(character.id)
     assertCurrent(signalGeneration, character.id)
     activeCharacter = latestCharacter
-    emitScreenObservationArmed(latestCharacter)
 
     if (resolveInterval(latestCharacter) === null) {
       return {

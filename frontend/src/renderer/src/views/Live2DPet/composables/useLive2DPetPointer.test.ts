@@ -111,4 +111,42 @@ describe('useLive2DPetPointer multi-pointer and blur safety', () => {
 
     controller.stop()
   })
+
+  it('treats rapid taps as poke combos when onPetDoubleClick is disabled', () => {
+    const onInteraction = vi.fn()
+    const controller = useLive2DPetPointer({
+      getBubbleElement: () => null,
+      hitTestPet: () => true,
+      onInteraction
+    })
+    controller.start()
+
+    for (let tap = 1; tap <= 2; tap += 1) {
+      const downEvent = new MouseEvent('pointerdown', {
+        button: 0,
+        clientX: 100,
+        clientY: 100,
+        screenX: 100,
+        screenY: 100
+      }) as PointerEvent
+      Object.defineProperty(downEvent, 'pointerId', { value: tap })
+      controller.handlePointerDown(downEvent)
+
+      const upEvent = new MouseEvent('pointerup', {
+        button: 0,
+        clientX: 100,
+        clientY: 100,
+        screenX: 100,
+        screenY: 100
+      }) as PointerEvent
+      Object.defineProperty(upEvent, 'pointerId', { value: tap })
+      window.dispatchEvent(upEvent)
+    }
+
+    expect(onInteraction).toHaveBeenCalledTimes(2)
+    expect(onInteraction).toHaveBeenNthCalledWith(1, { type: 'poke', comboCount: 1 })
+    expect(onInteraction).toHaveBeenNthCalledWith(2, { type: 'poke', comboCount: 2 })
+
+    controller.stop()
+  })
 })

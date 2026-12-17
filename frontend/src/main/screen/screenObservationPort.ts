@@ -1,6 +1,5 @@
 import type { ScreenObservationSettingsRepository } from '../persistence/screenObservationSettingsRepository'
 import type { ScreenObservationIpcPort } from '../ipc/registerScreenObservationIpc'
-import { captureAllowedWindow } from './captureAllowedWindow'
 import { captureAndDiff } from './captureAndDiff'
 import {
   createCaptureAvailabilityMonitor,
@@ -8,11 +7,7 @@ import {
   type ScreenPowerMonitorPort,
   type ScreenSystemPreferencesPort
 } from './captureAvailability'
-import {
-  getForegroundWindowHandle,
-  getForegroundWindowMetadata,
-  type DisplayScaleLookup
-} from './foregroundWindow'
+import { getForegroundWindowMetadata, type DisplayScaleLookup } from './foregroundWindow'
 import { listCaptureWindows } from './listCaptureWindows'
 import { MemoryAnchorRingCache, WindowDwellTracker } from './localScreenDiff'
 import type { ScreenCaptureDesktopCapturerPort } from './screenCapturePorts'
@@ -50,14 +45,6 @@ export function createScreenObservationPort(
   let paused = false
 
   return {
-    captureAllowedWindow: () =>
-      captureAllowedWindow({
-        desktopCapturer: dependencies.desktopCapturer,
-        getCaptureContext: () => dependencies.settingsRepository.readContext(),
-        getSelfSourceIds: dependencies.getSelfSourceIds,
-        getForegroundWindowHandle,
-        isPaused: () => paused
-      }),
     captureAndDiff: (options) => {
       if (paused) {
         return {

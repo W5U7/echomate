@@ -301,9 +301,9 @@ export function useLive2DPetPointer(
         Math.hypot(event.clientX - lastPetTap.clientX, event.clientY - lastPetTap.clientY) <=
           DOUBLE_CLICK_MAX_DISTANCE_PX
 
-      if (isDoubleClick) {
+      if (options.onPetDoubleClick && isDoubleClick) {
         lastPetTap = null
-        options.onPetDoubleClick?.()
+        options.onPetDoubleClick()
       } else {
         lastPetTap = { timeMs: now, clientX: event.clientX, clientY: event.clientY }
         const comboCount = gestureTracker.recordPoke(now)

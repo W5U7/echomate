@@ -1,5 +1,5 @@
 <template>
-  <main class="main-wrapper" :class="{ 'dashboard-workspace': isDashboardRoute }">
+  <main class="main-wrapper" :class="{ 'full-bleed-workspace': isFullBleedWorkspace }">
     <router-view v-slot="{ Component, route: matchedRoute }">
       <Transition name="content-page" mode="out-in">
         <KeepAlive include="DashboardView">
@@ -18,7 +18,9 @@ import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 
 const route = useRoute()
-const isDashboardRoute = computed(() => route.name === 'dashboard')
+const isFullBleedWorkspace = computed(
+  () => route.name === 'dashboard' || route.name === 'live2d-preview'
+)
 </script>
 
 <style scoped>
@@ -35,7 +37,7 @@ const isDashboardRoute = computed(() => route.name === 'dashboard')
   background: transparent;
 }
 
-.main-wrapper.dashboard-workspace {
+.main-wrapper.full-bleed-workspace {
   padding: 0;
   overflow: hidden;
 }

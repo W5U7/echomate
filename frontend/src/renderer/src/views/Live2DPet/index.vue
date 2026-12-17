@@ -111,8 +111,7 @@ const pointer = useLive2DPetPointer({
   getInteractiveBounds: () => characterComponentRef.value?.getInteractiveBounds() ?? null,
   isGravityEnabled: () => gravityEnabled.value,
   onInteraction: (event) => characterComponentRef.value?.handleInteraction(event),
-  onBubbleClick: () => handleBubbleActivate(),
-  onPetDoubleClick: () => window.api.live2dPet.openChat()
+  onBubbleClick: () => handleBubbleActivate()
 })
 const { isDragging, openContextMenu, handlePointerDown } = pointer
 const streamDelivery = useLive2DPetStreamDelivery({ bubble })

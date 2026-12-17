@@ -4,9 +4,9 @@
     ref="pixelStageRef"
     class="viewport-stage"
     :activity="props.activity"
+    :backdrop-mode="props.backdropMode"
     :emotion="props.emotion"
     :micro-action="props.microAction"
-    :observing="props.observing"
     :pixel-style="resolvedTarget.pixelStyle"
     :reaction-sequence="props.reactionSequence"
     :scale-multiplier="props.scaleMultiplier"
@@ -18,6 +18,7 @@
     v-else-if="shouldRenderLive2D && live2dModel"
     class="viewport-stage"
     :activity="props.activity"
+    :backdrop-mode="props.backdropMode"
     :emotion="props.emotion"
     :expression="props.expression"
     :model-id="live2dModel.id"
@@ -77,9 +78,9 @@ export interface PetViewportProps {
   emotion: PetEmotion
   activity: PetActivity
   variant: 'preview' | 'pet'
+  backdropMode?: 'studio' | 'dark' | 'checker'
   rendererPreferences?: Partial<PetRendererPreferences>
   talkingSignal?: { sequence: number; energy: number }
-  observing?: boolean
   microAction?: string | null
   reactionSequence?: number
   scaleMultiplier?: number
@@ -99,8 +100,8 @@ export interface PetViewportExposed {
 }
 
 const props = withDefaults(defineProps<PetViewportProps>(), {
+  backdropMode: 'studio',
   talkingSignal: () => ({ sequence: 0, energy: 0 }),
-  observing: false,
   microAction: null,
   reactionSequence: 0,
   scaleMultiplier: 1,
@@ -249,7 +250,7 @@ defineExpose<PetViewportExposed>({
   padding: 32px;
   text-align: center;
   color: var(--em-muted);
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--em-panel);
   box-sizing: border-box;
 }
 

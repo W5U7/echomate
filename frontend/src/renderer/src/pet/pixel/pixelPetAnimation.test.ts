@@ -130,18 +130,7 @@ describe('pixelPetAnimation', () => {
     expect(slime1.bodyFrame).toBe('normal_1')
   })
 
-  it('renders lightweight observing thought_1 VFX and pet_reaction micro-actions during idle', () => {
-    const observingPlan = resolvePixelPetFramePlan({
-      style: 'cat',
-      emotion: 'calm',
-      activity: 'idle',
-      elapsedMs: 120,
-      lipSyncRemainingMs: 0,
-      observing: true
-    })
-    expect(observingPlan.primaryVfx).toBe('thought_1')
-    expect(observingPlan.eyeStyle).toBe('glance-up')
-
+  it('renders lightweight pet_reaction micro-actions during idle', () => {
     const cheerPlan = resolvePixelPetFramePlan({
       style: 'cat',
       emotion: 'happy',

@@ -121,11 +121,7 @@ const api = {
         if (!isChatStreamEventName(event) || typeof rawData !== 'string') return
         listener(event, rawData)
       })
-    },
-    reportReadyState: (ready: boolean) => {
-      sendToMain(IPC_CHANNELS.chatStream.reportReadyState, Boolean(ready))
-    },
-    getReadyState: () => invokeMain(IPC_CHANNELS.chatStream.getReadyState)
+    }
   },
   mainWindow: {
     completeStartup: async () => {
@@ -271,7 +267,6 @@ const api = {
     }
   },
   screenObservation: {
-    captureAllowedWindow: () => invokeMain(IPC_CHANNELS.screenObservation.captureAllowedWindow),
     captureAndDiff: (options?: CaptureAndDiffOptions) =>
       invokeMain(IPC_CHANNELS.screenObservation.captureAndDiff, options),
     getCapturePermissionStatus: () =>

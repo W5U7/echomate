@@ -22,9 +22,7 @@ export const IPC_CHANNELS = {
   chatStream: {
     event: 'chat-stream:event',
     status: 'chat-stream:status',
-    getStatus: 'chat-stream:get-status',
-    reportReadyState: 'chat-stream:report-ready-state',
-    getReadyState: 'chat-stream:get-ready-state'
+    getStatus: 'chat-stream:get-status'
   },
   mainWindow: {
     completeStartup: 'main-window:complete-startup',
@@ -63,7 +61,6 @@ export const IPC_CHANNELS = {
     stateSync: 'live2d-pet:state-sync'
   },
   screenObservation: {
-    captureAllowedWindow: 'screen-observation:capture-allowed-window',
     captureAndDiff: 'screen-observation:capture-and-diff',
     getCapturePermissionStatus: 'screen-observation:get-capture-permission-status',
     listCaptureWindows: 'screen-observation:list-capture-windows',
@@ -82,7 +79,6 @@ export const IPC_CHANNEL_GROUPS = {
     IPC_CHANNELS.auth.finishRefresh,
     IPC_CHANNELS.auth.notifySessionEnded,
     IPC_CHANNELS.chatStream.getStatus,
-    IPC_CHANNELS.chatStream.getReadyState,
     IPC_CHANNELS.mainWindow.completeStartup,
     IPC_CHANNELS.mainWindow.minimize,
     IPC_CHANNELS.mainWindow.toggleMaximize,
@@ -103,7 +99,6 @@ export const IPC_CHANNEL_GROUPS = {
     IPC_CHANNELS.live2dPet.getContext,
     IPC_CHANNELS.live2dPet.getRendererPreferences,
     IPC_CHANNELS.live2dPet.setRendererPreferences,
-    IPC_CHANNELS.screenObservation.captureAllowedWindow,
     IPC_CHANNELS.screenObservation.captureAndDiff,
     IPC_CHANNELS.screenObservation.getCapturePermissionStatus,
     IPC_CHANNELS.screenObservation.listCaptureWindows,
@@ -116,7 +111,6 @@ export const IPC_CHANNEL_GROUPS = {
   rendererToMain: [
     IPC_CHANNELS.chatStream.event,
     IPC_CHANNELS.chatStream.status,
-    IPC_CHANNELS.chatStream.reportReadyState,
     IPC_CHANNELS.live2dPet.setIgnoreMouseEvents,
     IPC_CHANNELS.live2dPet.showContextMenu,
     IPC_CHANNELS.live2dPet.openChat,
@@ -207,14 +201,6 @@ export type Live2DPetDragPoint = {
   screenY: number
 }
 
-export type WindowCaptureResult = {
-  dataUrl: string
-  width: number
-  height: number
-  sourceName: string
-  capturedAt: string
-}
-
 export type ScreenObservationCaptureMode = 'follow_foreground' | 'pinned_window'
 
 export type ScreenObservationCanonicalCaptureMode = ScreenObservationCaptureMode
@@ -235,14 +221,6 @@ export type ScreenCaptureSkipReason =
   | 'chat_active_suppressed'
   | 'no_active_window'
   | 'active_window_not_allowed'
-  | 'capture_settings_changed'
-  | 'observation_paused'
-
-export type ScreenObservationCaptureSkipReason =
-  | 'no_active_window'
-  | 'active_window_not_allowed'
-  | 'pinned_window_not_selected'
-  | 'pinned_window_unavailable'
   | 'capture_settings_changed'
   | 'observation_paused'
 
@@ -341,10 +319,6 @@ export type CaptureAndDiffResult =
       diffMetrics: LocalDiffMetrics
     }
 
-export type CaptureAllowedWindowResult =
-  | ({ kind: 'captured'; captureSessionId: string } & WindowCaptureResult)
-  | { kind: 'skipped'; reason: ScreenObservationCaptureSkipReason }
-
 export type Live2DPetCharacterContext = {
   characterId: number | null
   modelId: Live2DModelId
@@ -398,10 +372,6 @@ export type Live2DPetCommand =
       type: 'toggle-quick-reply'
     }
 
-export type ChatStreamReadyState = {
-  ready: boolean
-}
-
 export type ProactiveContextAnchor = {
   characterId: number
   proactiveMessageId: number | null
@@ -423,7 +393,6 @@ export type IpcInvokeContract = {
   }
   [IPC_CHANNELS.auth.notifySessionEnded]: { args: []; result: void }
   [IPC_CHANNELS.chatStream.getStatus]: { args: []; result: ChatStreamStatus }
-  [IPC_CHANNELS.chatStream.getReadyState]: { args: []; result: ChatStreamReadyState }
   [IPC_CHANNELS.mainWindow.completeStartup]: { args: []; result: void }
   [IPC_CHANNELS.mainWindow.minimize]: { args: []; result: MainWindowState }
   [IPC_CHANNELS.mainWindow.toggleMaximize]: { args: []; result: MainWindowState }
@@ -474,10 +443,6 @@ export type IpcInvokeContract = {
     args: [patch: PetRendererPreferencesPatch]
     result: PetRendererPreferences
   }
-  [IPC_CHANNELS.screenObservation.captureAllowedWindow]: {
-    args: []
-    result: CaptureAllowedWindowResult
-  }
   [IPC_CHANNELS.screenObservation.captureAndDiff]: {
     args: [options?: CaptureAndDiffOptions]
     result: CaptureAndDiffResult
@@ -515,7 +480,6 @@ export type IpcInvokeContract = {
 export type RendererToMainEventContract = {
   [IPC_CHANNELS.chatStream.event]: { args: [event: ChatStreamEventName, rawData: string] }
   [IPC_CHANNELS.chatStream.status]: { args: [status: ChatStreamStatus] }
-  [IPC_CHANNELS.chatStream.reportReadyState]: { args: [ready: boolean] }
   [IPC_CHANNELS.live2dPet.setIgnoreMouseEvents]: { args: [ignored: boolean] }
   [IPC_CHANNELS.live2dPet.showContextMenu]: { args: [] }
   [IPC_CHANNELS.live2dPet.openChat]: { args: [] }
@@ -551,8 +515,6 @@ export type EchoMatePreloadApi = {
     reportStatus: (status: ChatStreamStatus) => void
     getStatus: () => Promise<ChatStreamStatus>
     onEvent: (listener: (event: ChatStreamEventName, rawData: string) => void) => () => void
-    reportReadyState: (ready: boolean) => void
-    getReadyState: () => Promise<ChatStreamReadyState>
   }
   mainWindow: {
     completeStartup: () => Promise<void>
@@ -593,7 +555,6 @@ export type EchoMatePreloadApi = {
     onStateSync: (listener: (snapshot: Live2DPetSyncSnapshot) => void) => () => void
   }
   screenObservation: {
-    captureAllowedWindow: () => Promise<CaptureAllowedWindowResult>
     captureAndDiff: (options?: CaptureAndDiffOptions) => Promise<CaptureAndDiffResult>
     getCapturePermissionStatus: () => Promise<ScreenObservationPermissionStatus>
     listCaptureWindows: () => Promise<CaptureWindowInfo[]>

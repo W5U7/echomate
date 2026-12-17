@@ -22,8 +22,6 @@ describe('useLive2DPetStreamDelivery and dual-layer bubble closed loop', () => {
       modelId: 'default',
       emotion: 'calm'
     })
-    machine.dispatch({ type: 'observing', characterId: 7 })
-    expect(machine.state.observing).toBe(true)
 
     const bubble = useLive2DPetBubble()
     const delivery = useLive2DPetStreamDelivery({
@@ -47,7 +45,6 @@ describe('useLive2DPetStreamDelivery and dual-layer bubble closed loop', () => {
     })
 
     expect(result).toBe('applied')
-    expect(machine.state.observing).toBe(false)
     expect(machine.state.emotion).toBe('happy')
     expect(machine.state.microAction).toBe('nod')
     expect(machine.state.phase).toBe('idle')
@@ -143,13 +140,13 @@ describe('useLive2DPetStreamDelivery and dual-layer bubble closed loop', () => {
     })
 
     // Hover 暂停自动隐藏
-    bubble.pauseHide()
+    bubble.pauseAutoHide()
     vi.advanceTimersByTime(BUBBLE_AUTO_HIDE_MS * 2)
     expect(bubble.visible.value).toBe(true)
     expect(onAutoHide).not.toHaveBeenCalled()
 
     // 移开鼠标恢复计时 -> 超时自动隐藏并触发 bubble_ignored 回调
-    bubble.resumeHide()
+    bubble.resumeAutoHide()
     vi.advanceTimersByTime(BUBBLE_AUTO_HIDE_MS)
     expect(bubble.visible.value).toBe(false)
     expect(onAutoHide).toHaveBeenCalledTimes(1)

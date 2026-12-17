@@ -15,9 +15,7 @@ const REQUIRE_LIVE2D = process.argv.includes('--require-live2d')
 const TIMEOUT_MS = 60000
 
 const CHANNELS = {
-  chatStreamReportReadyState: 'chat-stream:report-ready-state',
-  chatStreamGetReadyState: 'chat-stream:get-ready-state',
-  chatStreamReportStatus: 'chat-stream:report-status',
+  chatStreamReportStatus: 'chat-stream:status',
   chatStreamGetStatus: 'chat-stream:get-status',
   completeStartup: 'main-window:complete-startup',
   getMainWindowState: 'main-window:get-state',
@@ -26,7 +24,6 @@ const CHANNELS = {
   getPetContext: 'live2d-pet:get-context',
   getPetRendererPreferences: 'live2d-pet:get-renderer-preferences',
   setPetRendererPreferences: 'live2d-pet:set-renderer-preferences',
-  captureAllowedWindow: 'screen-observation:capture-allowed-window',
   captureAndDiff: 'screen-observation:capture-and-diff',
   getCapturePermissionStatus: 'screen-observation:get-capture-permission-status',
   clearScreenObservationGrants: 'screen-observation:clear-session-grants',
@@ -68,7 +65,6 @@ const skipped = []
 let dragState = null
 let live2dContext = { ...LIVE2D_CONTEXT }
 let rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
-let mainChatStreamReady = false
 let mainChatStreamStatus = 'closed'
 let screenObservationPaused = false
 let gravityEnabled = false
@@ -152,15 +148,9 @@ function assertSandboxCompatiblePreloadBundle() {
 }
 
 function registerIpc() {
-  ipcMain.handle(CHANNELS.chatStreamGetReadyState, () => ({ ready: mainChatStreamReady }))
-  ipcMain.on(CHANNELS.chatStreamReportReadyState, (_event, ready) => {
-    mainChatStreamReady = Boolean(ready)
-    mainChatStreamStatus = mainChatStreamReady ? 'open' : 'closed'
-  })
   ipcMain.handle(CHANNELS.chatStreamGetStatus, () => mainChatStreamStatus)
   ipcMain.on(CHANNELS.chatStreamReportStatus, (_event, status) => {
     mainChatStreamStatus = typeof status === 'string' ? status : 'closed'
-    mainChatStreamReady = mainChatStreamStatus === 'open'
   })
   ipcMain.handle(CHANNELS.completeStartup, (event) => {
     senderIds.set('startup', event.sender.id)
@@ -199,10 +189,6 @@ function registerIpc() {
       })
     }
     return { ...rendererPreferences }
-  })
-  ipcMain.handle(CHANNELS.captureAllowedWindow, async (event) => {
-    senderIds.set('capture', event.sender.id)
-    return captureSmokeImage()
   })
   ipcMain.handle(CHANNELS.captureAndDiff, async (event) => {
     senderIds.set('capture-and-diff', event.sender.id)
@@ -389,13 +375,11 @@ async function verifyCrossWindowIpc() {
     emotion: LIVE2D_COMMAND.emotion
   })
 
-  await mainWindow.webContents.executeJavaScript(
-    'window.api.chatStream.reportReadyState(true); true'
+  await mainWindow.webContents.executeJavaScript('window.api.chatStream.reportStatus("open"); true')
+  const streamStatus = await petWindow.webContents.executeJavaScript(
+    'window.api.chatStream.getStatus()'
   )
-  const streamReady = await petWindow.webContents.executeJavaScript(
-    'window.api.chatStream.getReadyState()'
-  )
-  assert.deepEqual(streamReady, { ready: true })
+  assert.equal(streamStatus, 'open')
 
   const sampleAnchor = {
     characterId: 1,
@@ -421,26 +405,6 @@ async function verifyCrossWindowIpc() {
 
 async function verifyScreenCapture() {
   const mainWindow = windows.get('main')
-  const result = await mainWindow.webContents.executeJavaScript(
-    'window.api.screenObservation.captureAllowedWindow().then(function (value) {' +
-      ' return {' +
-      ' kind: value.kind,' +
-      ' dataUrlPrefix: value.dataUrl.slice(0, 22),' +
-      ' width: value.width,' +
-      ' height: value.height,' +
-      ' sourceName: value.sourceName,' +
-      ' capturedAt: value.capturedAt' +
-      ' }' +
-      '})'
-  )
-
-  assert.equal(result.kind, 'captured')
-  assert.equal(result.dataUrlPrefix, 'data:image/png;base64,')
-  assert.ok(result.width > 0)
-  assert.ok(result.height > 0)
-  assert.equal(typeof result.sourceName, 'string')
-  assert.ok(Number.isFinite(Date.parse(result.capturedAt)))
-  assert.equal(senderIds.get('capture'), mainWindow.webContents.id)
   const diffResult = await mainWindow.webContents.executeJavaScript(
     'window.api.screenObservation.captureAndDiff().then(async function (value) {' +
       ' if (value.kind !== "ready") return { kind: value.kind };' +
@@ -627,35 +591,6 @@ async function captureSmokeDiffFrame() {
       contextSwitched: false,
       dwellMs: 8000
     }
-  }
-}
-
-async function captureSmokeImage() {
-  const display = screen.getPrimaryDisplay()
-  const width = Math.max(1, Math.round(display.size.width * display.scaleFactor))
-  const height = Math.max(1, Math.round(display.size.height * display.scaleFactor))
-  const scale = Math.min(1, 1920 / width, 1080 / height)
-  const thumbnailSize = {
-    width: Math.max(1, Math.round(width * scale)),
-    height: Math.max(1, Math.round(height * scale))
-  }
-  const sources = await desktopCapturer.getSources({
-    types: ['screen'],
-    thumbnailSize,
-    fetchWindowIcons: false
-  })
-  const source = sources.find((item) => item.display_id === String(display.id))
-
-  assert.ok(source, 'primary display capture source')
-  assert.equal(source.thumbnail.isEmpty(), false)
-  const size = source.thumbnail.getSize()
-  return {
-    kind: 'captured',
-    dataUrl: source.thumbnail.toDataURL(),
-    width: size.width,
-    height: size.height,
-    sourceName: source.name,
-    capturedAt: new Date().toISOString()
   }
 }
 
