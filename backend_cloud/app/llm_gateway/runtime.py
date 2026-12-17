@@ -32,6 +32,8 @@ type RuntimeFactory = Callable[[], Awaitable[tuple[LLMClient, Callable[[], Await
 DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 DEEPSEEK_CHAT_MODEL = "deepseek-v4-flash"
 DEEPSEEK_THINKING_MODE: DeepSeekThinkingMode = "enabled"
+DEFAULT_CHARACTER_RUNTIME_MAX_OUTPUT_TOKENS = 8192
+DEFAULT_BACKGROUND_MAX_OUTPUT_TOKENS = 4096
 
 
 class LLMRuntime:
@@ -181,6 +183,8 @@ def build_llm_runtime(
         model=effective_model,
         timeout_seconds=30.0,
         max_retries=3,
+        default_max_output_tokens=DEFAULT_CHARACTER_RUNTIME_MAX_OUTPUT_TOKENS,
+        structured_repair_retries=1,
     )
     policies = {
         "character_runtime": default_policy,
@@ -188,11 +192,15 @@ def build_llm_runtime(
             model=effective_model,
             timeout_seconds=20.0,
             max_retries=0,
+            default_max_output_tokens=DEFAULT_BACKGROUND_MAX_OUTPUT_TOKENS,
+            structured_repair_retries=1,
         ),
         "history_conversation_summary": LLMPurposePolicy(
             model=effective_model,
             timeout_seconds=60.0,
             max_retries=1,
+            default_max_output_tokens=DEFAULT_BACKGROUND_MAX_OUTPUT_TOKENS,
+            structured_repair_retries=1,
         ),
         **dict(purpose_policies or {}),
     }

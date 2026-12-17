@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi.routing import APIRoute
 
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, get_current_user_without_session_hold
 from app.api.v1 import (
     avatars,
     chat_messages,
@@ -83,7 +83,7 @@ def test_split_routes_preserve_database_and_auth_dependency_order() -> None:
             if not isinstance(route, APIRoute):
                 continue
             expected = (
-                (get_current_user,)
+                (get_current_user_without_session_hold,)
                 if route.endpoint is chat_messages.stream_message_events
                 else (get_async_db, get_current_user)
             )

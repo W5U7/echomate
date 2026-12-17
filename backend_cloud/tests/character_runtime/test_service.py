@@ -330,8 +330,11 @@ async def test_character_runtime_retrieves_memory_when_db_is_provided() -> None:
     assert [(item.memory_type, item.memory_id) for item in result.prompt_report.included_memory_refs] == [
         ("user_profile_fact", 8)
     ]
-    assert "user likes black coffee" in llm.structured_calls[0]["messages"][0].content
-    assert "Icy is a mobile nail artist" in llm.structured_calls[0]["messages"][0].content
+    assert "user likes black coffee" not in llm.structured_calls[0]["messages"][0].content
+    assert "Icy is a mobile nail artist" not in llm.structured_calls[0]["messages"][0].content
+    post_history_system = llm.structured_calls[0]["messages"][-2].content
+    assert "user likes black coffee" in post_history_system
+    assert "Icy is a mobile nail artist" in post_history_system
 
 
 @pytest.mark.asyncio
@@ -365,4 +368,5 @@ async def test_character_runtime_matches_lorebook_without_retrieving_memory_for_
     assert lorebook_matcher.calls[0]["db"] is db
     assert result.prompt_report is not None
     assert result.prompt_report.included_memory_refs == []
-    assert "Icy is a mobile nail artist" in llm.structured_calls[0]["messages"][0].content
+    assert "Icy is a mobile nail artist" not in llm.structured_calls[0]["messages"][0].content
+    assert "Icy is a mobile nail artist" in llm.structured_calls[0]["messages"][-1].content

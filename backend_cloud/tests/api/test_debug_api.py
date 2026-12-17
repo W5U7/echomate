@@ -185,3 +185,42 @@ def test_serialize_llm_output() -> None:
     assert payload["token_usage"]["reasoning_tokens"] == 3
     assert payload["reasoning_content"] == "先判断用户在打招呼。"
     assert payload["created_at"] == created_at.isoformat()
+
+
+def test_serialize_llm_output_reads_deepseek_usage_metadata_when_token_usage_absent() -> None:
+    created_at = datetime(2026, 5, 24, 12, 0, tzinfo=timezone.utc)
+    output = SimpleNamespace(
+        id=2,
+        trace_id="trace-deepseek",
+        user_id=2,
+        character_id=3,
+        conversation_id=4,
+        raw_text='{"visible_text": "你好", "emotion": "calm"}',
+        parsed_json={"visible_text": "你好", "emotion": "calm"},
+        visible_text="你好",
+        response_type="chat.completion",
+        response_metadata={
+            "model_name": "deepseek-v4-flash",
+            "finish_reason": "stop",
+            "usage_metadata": {
+                "input_tokens": 200,
+                "output_tokens": 60,
+                "total_tokens": 260,
+                "reasoning_tokens": 40,
+                "prompt_cache_hit_tokens": 160,
+                "prompt_cache_miss_tokens": 40,
+            },
+        },
+        additional_kwargs={"reasoning_content": "思考过程"},
+        created_at=created_at,
+    )
+
+    payload = runtime_debug._serialize_llm_output(output).model_dump(mode="json")  # type: ignore[arg-type]
+
+    assert payload["token_usage"] is not None
+    assert payload["token_usage"]["input_tokens"] == 200
+    assert payload["token_usage"]["output_tokens"] == 60
+    assert payload["token_usage"]["total_tokens"] == 260
+    assert payload["token_usage"]["reasoning_tokens"] == 40
+    assert payload["token_usage"]["raw"]["prompt_cache_hit_tokens"] == 160
+    assert payload["token_usage"]["raw"]["prompt_cache_miss_tokens"] == 40

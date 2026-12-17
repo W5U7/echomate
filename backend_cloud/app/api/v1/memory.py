@@ -12,11 +12,17 @@ from app.models.auth import User
 from app.schemas.common import ApiSuccessResponse
 from app.schemas.memory_model import (
     CharacterMemorySnapshotResponse,
+    ExplicitNoteDeleteResponse,
+    ExplicitNoteEditRequest,
+    ExplicitNoteResponse,
     MemoryStatusUpdateRequest,
     MemoryStatusUpdateResponse,
     RelationshipEventDeleteResponse,
     RelationshipEventEditRequest,
     RelationshipEventResponse,
+    UserProfileFactDeleteResponse,
+    UserProfileFactEditRequest,
+    UserProfileFactResponse,
 )
 from app.services import memory_service
 
@@ -104,5 +110,85 @@ async def delete_relationship_event(
         db=db,
         user_id=int(current_user.id),
         event_id=event_id,
+    )
+    return success_response(result.model_dump(mode="json"))
+
+
+@router.patch(
+    "/user_profile_facts/{fact_id}",
+    response_model=ApiSuccessResponse[UserProfileFactResponse],
+    summary="编辑用户画像事实",
+)
+async def edit_user_profile_fact(
+    fact_id: int,
+    payload: UserProfileFactEditRequest,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    """编辑当前用户拥有的用户画像事实可编辑字段。"""
+    result = await memory_service.update_user_profile_fact(
+        db=db,
+        user_id=int(current_user.id),
+        fact_id=fact_id,
+        updates=payload.model_dump(exclude_unset=True),
+    )
+    return success_response(result.model_dump(mode="json"))
+
+
+@router.delete(
+    "/user_profile_facts/{fact_id}",
+    response_model=ApiSuccessResponse[UserProfileFactDeleteResponse],
+    summary="永久删除用户画像事实",
+)
+async def delete_user_profile_fact(
+    fact_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    """永久删除当前用户拥有的用户画像事实。"""
+    result = await memory_service.delete_user_profile_fact(
+        db=db,
+        user_id=int(current_user.id),
+        fact_id=fact_id,
+    )
+    return success_response(result.model_dump(mode="json"))
+
+
+@router.patch(
+    "/explicit_notes/{note_id}",
+    response_model=ApiSuccessResponse[ExplicitNoteResponse],
+    summary="编辑显式笔记",
+)
+async def edit_explicit_note(
+    note_id: int,
+    payload: ExplicitNoteEditRequest,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    """编辑当前用户拥有的显式笔记可编辑字段。"""
+    result = await memory_service.update_explicit_note(
+        db=db,
+        user_id=int(current_user.id),
+        note_id=note_id,
+        updates=payload.model_dump(exclude_unset=True),
+    )
+    return success_response(result.model_dump(mode="json"))
+
+
+@router.delete(
+    "/explicit_notes/{note_id}",
+    response_model=ApiSuccessResponse[ExplicitNoteDeleteResponse],
+    summary="永久删除显式笔记",
+)
+async def delete_explicit_note(
+    note_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    """永久删除当前用户拥有的显式笔记。"""
+    result = await memory_service.delete_explicit_note(
+        db=db,
+        user_id=int(current_user.id),
+        note_id=note_id,
     )
     return success_response(result.model_dump(mode="json"))

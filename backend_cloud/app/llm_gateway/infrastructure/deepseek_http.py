@@ -243,12 +243,60 @@ def _normalize_usage(value: object) -> LLMUsage | None:
         field="usage.completion_tokens",
     )
     total_tokens = _optional_token_count(usage.get("total_tokens"), field="usage.total_tokens")
-    if input_tokens is None and output_tokens is None and total_tokens is None:
+
+    completion_details_raw = usage.get("completion_tokens_details")
+    reasoning_tokens: int | None = None
+    if completion_details_raw is not None:
+        completion_details = _mapping_field(
+            completion_details_raw,
+            field="usage.completion_tokens_details",
+        )
+        reasoning_tokens = _optional_token_count(
+            completion_details.get("reasoning_tokens"),
+            field="usage.completion_tokens_details.reasoning_tokens",
+        )
+    if reasoning_tokens is None:
+        reasoning_tokens = _optional_token_count(
+            usage.get("reasoning_tokens"),
+            field="usage.reasoning_tokens",
+        )
+
+    prompt_cache_hit_tokens = _optional_token_count(
+        usage.get("prompt_cache_hit_tokens"),
+        field="usage.prompt_cache_hit_tokens",
+    )
+    if prompt_cache_hit_tokens is None:
+        prompt_details_raw = usage.get("prompt_tokens_details")
+        if prompt_details_raw is not None:
+            prompt_details = _mapping_field(
+                prompt_details_raw,
+                field="usage.prompt_tokens_details",
+            )
+            prompt_cache_hit_tokens = _optional_token_count(
+                prompt_details.get("cached_tokens"),
+                field="usage.prompt_tokens_details.cached_tokens",
+            )
+    prompt_cache_miss_tokens = _optional_token_count(
+        usage.get("prompt_cache_miss_tokens"),
+        field="usage.prompt_cache_miss_tokens",
+    )
+
+    if (
+        input_tokens is None
+        and output_tokens is None
+        and total_tokens is None
+        and reasoning_tokens is None
+        and prompt_cache_hit_tokens is None
+        and prompt_cache_miss_tokens is None
+    ):
         return None
     return LLMUsage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=total_tokens,
+        reasoning_tokens=reasoning_tokens,
+        prompt_cache_hit_tokens=prompt_cache_hit_tokens,
+        prompt_cache_miss_tokens=prompt_cache_miss_tokens,
     )
 
 
@@ -261,6 +309,9 @@ def _usage_metadata(usage: LLMUsage | None) -> dict[str, JSONValue]:
             ("input_tokens", usage.input_tokens),
             ("output_tokens", usage.output_tokens),
             ("total_tokens", usage.total_tokens),
+            ("reasoning_tokens", usage.reasoning_tokens),
+            ("prompt_cache_hit_tokens", usage.prompt_cache_hit_tokens),
+            ("prompt_cache_miss_tokens", usage.prompt_cache_miss_tokens),
         )
         if value is not None
     }

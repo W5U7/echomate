@@ -8,6 +8,7 @@ from pydantic import ValidationError as PydanticValidationError
 from app.contracts.live2d import (
     DEFAULT_LIVE2D_MODEL_ID,
     default_live2d_proactive_frequency_for_persist,
+    default_live2d_proactive_quiet_hours_for_persist,
     default_live2d_proactive_screen_observation_for_persist,
 )
 from app.core.errors import ValidationError
@@ -35,6 +36,9 @@ DEFAULT_REPLY_STRATEGY: JSONObject = {
         ),
         "proactive_screen_observation": cast(
             JSONObject, default_live2d_proactive_screen_observation_for_persist()
+        ),
+        "quiet_hours": cast(
+            JSONObject, default_live2d_proactive_quiet_hours_for_persist()
         ),
     },
 }

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+import re
 from typing import Literal
 
 from pydantic import (
@@ -8,12 +10,105 @@ from pydantic import (
     Field,
     ValidationError as PydanticValidationError,
     field_validator,
-    model_validator,
 )
 
 from app.core.errors import ValidationError
 from app.llm_gateway.contracts import LLMCallContext, LLMClient, LLMMessage
 from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
+
+
+logger = logging.getLogger(__name__)
+
+_PHATIC_FILLER_WORDS: frozenset[str] = frozenset(
+    {
+        "嗯",
+        "嗯嗯",
+        "嗯嗯嗯",
+        "嗯哪",
+        "哦",
+        "哦哦",
+        "噢",
+        "啊",
+        "呀",
+        "哈",
+        "哈哈",
+        "哈哈哈",
+        "呵呵",
+        "嘿嘿",
+        "嘻嘻",
+        "好",
+        "好的",
+        "好吧",
+        "好呀",
+        "好哒",
+        "好耶",
+        "行",
+        "行吧",
+        "可以",
+        "明白",
+        "知道",
+        "知道了",
+        "收到",
+        "早",
+        "早安",
+        "早上好",
+        "午安",
+        "中午好",
+        "晚上好",
+        "晚安",
+        "你好",
+        "您好",
+        "哈喽",
+        "嗨",
+        "在吗",
+        "在不在",
+        "拜拜",
+        "再见",
+        "回头聊",
+        "先这样",
+        "不聊了",
+        "谢谢",
+        "谢谢你",
+        "多谢",
+        "不客气",
+        "没事",
+        "没关系",
+        "ok",
+        "okay",
+        "k",
+        "kk",
+        "hi",
+        "hey",
+        "hello",
+        "bye",
+        "byebye",
+        "goodnight",
+        "gn",
+        "gm",
+        "thanks",
+        "thx",
+        "ty",
+        "lol",
+        "lmao",
+        "haha",
+        "hahaha",
+        "yes",
+        "no",
+        "yep",
+        "nope",
+        "yeah",
+        "nah",
+        "sure",
+        "nice",
+        "cool",
+        "wow",
+    }
+)
+_REPEATED_LAUGHTER_PATTERN = re.compile(r"^(?:[哈呵嘿嘻呜嗯哦啊噢h23]+)$", re.IGNORECASE)
+_SELF_DISCLOSURE_CUES: frozenset[str] = frozenset(
+    {"我", "叫", "姓", "爱", "喜", "厌", "住", "岁", "猫", "狗", "喝", "吃", "病"}
+)
+_ALNUM_OR_CJK_PATTERN = re.compile(r"[0-9A-Za-z\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]")
 
 _EXTRACTION_SYSTEM_PROMPT = """你是 EchoMate 的长期记忆抽取器。
 
@@ -104,24 +199,6 @@ class MemoryExtractionCandidatePayload(BaseModel):
             return " ".join(value.split()).strip()
         return value
 
-    @model_validator(mode="after")
-    def validate_candidate_contract(self) -> "MemoryExtractionCandidatePayload":
-        """校验候选记忆必须是明确事实，并标清归属主体。"""
-        if _is_unusable_memory_text(self.content):
-            raise ValueError("memory content must be a confirmed statement")
-        if "CONTACT_USER" not in self.content and "SELF_BOT" not in self.content:
-            raise ValueError("memory content must include CONTACT_USER or SELF_BOT")
-        if self.type == "user_profile_fact":
-            if not self.fact_type:
-                raise ValueError("fact_type is required for user_profile_fact")
-            if "CONTACT_USER" not in self.content:
-                raise ValueError("user_profile_fact content must include CONTACT_USER")
-        if self.type == "relationship_event" and not self.event_type:
-            raise ValueError("event_type is required for relationship_event")
-        if self.type == "explicit_note" and not self.note_type:
-            raise ValueError("note_type is required for explicit_note")
-        return self
-
 
 class MemoryExtractionPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -145,15 +222,6 @@ class MemoryDigestCandidatePayload(BaseModel):
         if isinstance(value, str):
             return " ".join(value.split()).strip()
         return value
-
-    @model_validator(mode="after")
-    def validate_digest_contract(self) -> "MemoryDigestCandidatePayload":
-        """每日纪要允许较长陈述，但仍拒绝疑问和明显猜测。"""
-        if _is_unusable_digest_text(self.content):
-            raise ValueError("memory digest must be a confirmed statement")
-        if "CONTACT_USER" not in self.content:
-            raise ValueError("screen observation digest must include CONTACT_USER")
-        return self
 
 
 class MemoryDigestPayload(BaseModel):
@@ -323,8 +391,36 @@ def _validate_payload(payload: object) -> MemoryExtractionPayload:
 
 
 def _parse_candidates(payload: MemoryExtractionPayload) -> list[MemoryExtractionCandidate]:
-    """把结构化 payload 中的候选列表转换为领域对象。"""
-    return [_parse_candidate(item) for item in payload.candidates]
+    """把结构化 payload 中的有效候选逐条转换为领域对象，单条语义不合格不拖垮整轮。"""
+    parsed: list[MemoryExtractionCandidate] = []
+    for item in payload.candidates:
+        reason = _candidate_rejection_reason(item)
+        if reason is not None:
+            logger.debug(
+                "Skipping unusable extracted memory candidate type=%s reason=%s",
+                item.type,
+                reason,
+            )
+            continue
+        parsed.append(_parse_candidate(item))
+    return parsed
+
+
+def _candidate_rejection_reason(item: MemoryExtractionCandidatePayload) -> str | None:
+    if _is_unusable_memory_text(item.content):
+        return "unusable_statement"
+    if "CONTACT_USER" not in item.content and "SELF_BOT" not in item.content:
+        return "missing_subject_marker"
+    if item.type == "user_profile_fact":
+        if not item.fact_type:
+            return "missing_fact_type"
+        if "CONTACT_USER" not in item.content:
+            return "profile_fact_missing_contact_user"
+    if item.type == "relationship_event" and not item.event_type:
+        return "missing_event_type"
+    if item.type == "explicit_note" and not item.note_type:
+        return "missing_note_type"
+    return None
 
 
 def _parse_candidate(item: MemoryExtractionCandidatePayload) -> MemoryExtractionCandidate:
@@ -343,24 +439,47 @@ def _parse_candidate(item: MemoryExtractionCandidatePayload) -> MemoryExtraction
 
 
 def _parse_digest_candidates(payload: MemoryDigestPayload) -> list[MemoryExtractionCandidate]:
-    """把每日纪要 payload 转成领域候选，只保留第一条。"""
-    parsed = [
-        MemoryExtractionCandidate(
-            kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-            content=item.content,
-            confidence=item.confidence,
-            salience=item.salience,
-            reason="llm_extraction",
-            event_type=item.event_type,
+    """把每日纪要 payload 转成领域候选，过滤语义不合格条目并只保留第一条。"""
+    parsed: list[MemoryExtractionCandidate] = []
+    for item in payload.candidates:
+        if _is_unusable_digest_text(item.content) or "CONTACT_USER" not in item.content:
+            logger.debug("Skipping unusable screen observation digest candidate")
+            continue
+        parsed.append(
+            MemoryExtractionCandidate(
+                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                content=item.content,
+                confidence=item.confidence,
+                salience=item.salience,
+                reason="llm_extraction",
+                event_type=item.event_type,
+            )
         )
-        for item in payload.candidates
-    ]
     return parsed[:1]
 
 
 def _should_try_llm_extraction(text: str) -> bool:
-    """判断当前文本是否值得进入 LLM 记忆抽取。"""
-    return bool(text.strip())
+    """前置确定性门控：跳过纯标点/表情、常见纯寒暄以及极短无事实线索消息。"""
+    stripped = text.strip()
+    if not stripped:
+        return False
+
+    core_chars = _ALNUM_OR_CJK_PATTERN.findall(stripped)
+    if not core_chars:
+        return False
+
+    core_text = "".join(core_chars).lower()
+    if core_text in _PHATIC_FILLER_WORDS:
+        return False
+    if len(core_text) <= 12 and _REPEATED_LAUGHTER_PATTERN.fullmatch(core_text):
+        return False
+    if len(core_chars) < 4:
+        if any(char.isdigit() for char in core_chars):
+            return True
+        if any(char in _SELF_DISCLOSURE_CUES for char in core_chars):
+            return True
+        return False
+    return True
 
 
 def _normalize_text(text: str) -> str:

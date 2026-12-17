@@ -49,7 +49,7 @@ class PromptReporter:
                     db,
                     report=report,
                     input_message_id=input_message_id,
-                    total_output_tokens=estimate_text_tokens(result.raw_output_text),
+                    total_output_tokens=_resolve_output_tokens(result),
                 )
                 # 记录“模型返回的输出”：原始文本、解析出的 JSON、最终可见文本和响应元数据。
                 await create_llm_raw_output(
@@ -67,3 +67,21 @@ class PromptReporter:
                 )
         except Exception:
             logger.exception("prompt observability write failed trace_id=%s", report.trace_id)
+
+
+def _resolve_output_tokens(result: RuntimeReplyResult) -> int:
+    """优先使用服务商返回的实际输出 token 数，缺失时回退为本地估算。"""
+    metadata = result.response_metadata
+    if isinstance(metadata, dict):
+        for container_key, token_keys in (
+            ("usage_metadata", ("output_tokens", "completion_tokens")),
+            ("token_usage", ("completion_tokens", "output_tokens")),
+        ):
+            container = metadata.get(container_key)
+            if not isinstance(container, dict):
+                continue
+            for token_key in token_keys:
+                value = container.get(token_key)
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                    return value
+    return estimate_text_tokens(result.raw_output_text)

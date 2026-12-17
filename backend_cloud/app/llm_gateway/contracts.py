@@ -54,6 +54,8 @@ class LLMPurposePolicy:
     model: str
     timeout_seconds: float
     max_retries: int
+    default_max_output_tokens: int | None = None
+    structured_repair_retries: int = 0
 
     def __post_init__(self) -> None:
         if not self.model.strip():
@@ -62,6 +64,10 @@ class LLMPurposePolicy:
             raise ValueError("LLM policy timeout_seconds must be positive")
         if not 0 <= self.max_retries <= 3:
             raise ValueError("LLM policy max_retries must be between 0 and 3")
+        if self.default_max_output_tokens is not None and self.default_max_output_tokens <= 0:
+            raise ValueError("LLM policy default_max_output_tokens must be positive")
+        if not 0 <= self.structured_repair_retries <= 2:
+            raise ValueError("LLM policy structured_repair_retries must be between 0 and 2")
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +84,9 @@ class LLMUsage:
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
+    reasoning_tokens: int | None = None
+    prompt_cache_hit_tokens: int | None = None
+    prompt_cache_miss_tokens: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -116,6 +116,40 @@ class MemoryReviewService:
             return candidate.confidence >= _EXPLICIT_NOTE_AUTO_ACTIVATION_MIN_CONFIDENCE
         return candidate.confidence >= self._activation_min_confidence
 
+    async def contradict_conflicting_profile_fact(
+        self,
+        *,
+        db: AsyncSession,
+        fact: UserProfileFact,
+    ) -> int:
+        """将与指定单值用户画像事实冲突的旧生效记录标记为已冲突（供自动与人工审批共用）。"""
+        fact_type = fact.fact_type
+        if fact_type not in _SINGLE_VALUE_PROFILE_FACT_TYPES:
+            return 0
+
+        rows = await self._repository.list_active_user_profile_facts(
+            db,
+            user_id=fact.user_id,
+            character_id=fact.character_id,
+            limit=self._duplicate_lookup_limit,
+        )
+        fact_id = getattr(fact, "id", None)
+        contradicted_count = 0
+        for row in rows:
+            if row is fact or (fact_id is not None and getattr(row, "id", None) == fact_id):
+                continue
+            if row.fact_type != fact_type:
+                continue
+            if self._same_text(row, fact):
+                continue
+            await self._repository.set_user_profile_fact_status(
+                db,
+                fact=row,
+                status=MemoryRecordStatus.CONTRADICTED,
+            )
+            contradicted_count += 1
+        return contradicted_count
+
     async def _contradict_conflicting_profile_facts(
         self,
         *,
@@ -127,32 +161,10 @@ class MemoryReviewService:
         if candidate.kind != MemoryCandidateKind.USER_PROFILE_FACT:
             return 0
 
-        fact = _as_profile_fact(record)
-        fact_type = fact.fact_type
-        if fact_type not in _SINGLE_VALUE_PROFILE_FACT_TYPES:
-            return 0
-
-        rows = await self._repository.list_active_user_profile_facts(
-            db,
-            user_id=fact.user_id,
-            character_id=fact.character_id,
-            limit=self._duplicate_lookup_limit,
+        return await self.contradict_conflicting_profile_fact(
+            db=db,
+            fact=_as_profile_fact(record),
         )
-        contradicted_count = 0
-        for row in rows:
-            if row is record:
-                continue
-            if row.fact_type != fact_type:
-                continue
-            if self._same_text(row, record):
-                continue
-            await self._repository.set_user_profile_fact_status(
-                db,
-                fact=row,
-                status=MemoryRecordStatus.CONTRADICTED,
-            )
-            contradicted_count += 1
-        return contradicted_count
 
     async def _has_active_duplicate(
         self,

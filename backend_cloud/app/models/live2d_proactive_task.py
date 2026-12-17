@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import (
     BigInteger,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -79,6 +80,9 @@ class Live2DProactiveTask(Base):
     merge_history_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None, comment="Completed merge history ID")
     last_error_type: Mapped[str | None] = mapped_column(String(128), nullable=True, default=None, comment="Last error type")
     last_error_message: Mapped[str | None] = mapped_column(Text, nullable=True, default=None, comment="Last error message")
+    skip_reason: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, comment="Skip reason when suppressed")
+    skip_similarity: Mapped[float | None] = mapped_column(Float, nullable=True, default=None, comment="Reply guard similarity score when suppressed")
+    skip_matched_merge_history_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None, comment="Matched merge history ID when suppressed")
     payload_version: Mapped[int] = mapped_column(
         Integer,
         nullable=False,

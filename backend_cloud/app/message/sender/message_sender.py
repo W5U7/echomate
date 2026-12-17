@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -97,80 +98,101 @@ class MessageSender:
                 companion_mode=plan.companion_mode,
             )
 
-        try:
-            turn_index = await get_next_turn_index(db=db, conversation_id=plan.conversation_id)
-            merge_history = await create_merge_history(
-                db=db,
-                conversation_id=plan.conversation_id,
-                character_id=plan.character_id,
-                turn_index=turn_index,
-                idempotency_key=effective_idempotency_key,
-                source_user_message_ids=source_user_message_ids,
-                source_assistant_message_ids=[],
-                merged_user_content=plan.merged_user_content,
-                assistant_content=plan.sanitized_reply_text,
-                assistant_chunks=plan.chunk_list,
-                request_ids=plan.request_ids,
-                source=plan.source,
-                turn_kind=plan.turn_kind,
-                trace_id=plan.trace_id,
-                status=MergeHistoryStatus.PROCESSING,
-            )
-
-            assistant_messages: list[Message] = []
-            for chunk in plan.chunk_list:
-                message = await create_message(
+        max_turn_race_retries = 2
+        merge_history = None
+        assistant_messages: list[Message] = []
+        active_conversation = conversation
+        for attempt in range(max_turn_race_retries + 1):
+            try:
+                await _lock_conversation_for_turn_write(
                     db=db,
                     conversation_id=plan.conversation_id,
-                    sender_type=MessageSenderType.ASSISTANT,
-                    content=chunk,
-                    emotion=plan.emotion,
-                    merge_history_id=merge_history.id,
-                    turn_sequence=turn_index,
-                    message_group_type="assistant_chunk",
                 )
-                assistant_messages.append(message)
-
-            merge_history.source_assistant_message_ids = [item.id for item in assistant_messages]
-            merge_history.assistant_content = plan.sanitized_reply_text
-            merge_history.status = MergeHistoryStatus.COMPLETED
-            update_conversation_last_message(conversation, plan.chunk_list[-1] if plan.chunk_list else "")
-            await db.commit()
-        except IntegrityError:
-            await db.rollback()
-            existing_merge_history = await get_completed_merge_history_by_idempotency_key(
-                db=db,
-                conversation_id=plan.conversation_id,
-                idempotency_key=effective_idempotency_key,
-            )
-            if existing_merge_history is None:
-                existing_merge_history = await get_completed_merge_history_by_source_user_message_ids(
+                turn_index = await get_next_turn_index(db=db, conversation_id=plan.conversation_id)
+                merge_history = await create_merge_history(
                     db=db,
                     conversation_id=plan.conversation_id,
+                    character_id=plan.character_id,
+                    turn_index=turn_index,
+                    idempotency_key=effective_idempotency_key,
                     source_user_message_ids=source_user_message_ids,
+                    source_assistant_message_ids=[],
+                    merged_user_content=plan.merged_user_content,
+                    assistant_content=plan.sanitized_reply_text,
+                    assistant_chunks=plan.chunk_list,
+                    request_ids=plan.request_ids,
+                    source=plan.source,
+                    turn_kind=plan.turn_kind,
+                    trace_id=plan.trace_id,
+                    status=MergeHistoryStatus.PROCESSING,
                 )
-            if existing_merge_history is None:
-                raise
 
-            assistant_messages = await list_assistant_messages_by_merge_history_id(
-                db=db,
-                merge_history_id=existing_merge_history.id,
-            )
-            return await self.send_existing_reply(
-                user_id=plan.user_id,
-                character_id=plan.character_id,
-                conversation_id=plan.conversation_id,
-                request_ids=plan.request_ids,
-                trace_id=plan.trace_id,
-                merge_history_id=existing_merge_history.id,
-                assistant_messages=assistant_messages,
-                timing=plan.timing,
-                source=plan.source,
-                display_target=plan.display_target,
-                trigger_type=plan.trigger_type,
-                observation_id=plan.observation_id,
-                companion_mode=plan.companion_mode,
-            )
+                assistant_messages = []
+                for chunk in plan.chunk_list:
+                    message = await create_message(
+                        db=db,
+                        conversation_id=plan.conversation_id,
+                        sender_type=MessageSenderType.ASSISTANT,
+                        content=chunk,
+                        emotion=plan.emotion,
+                        merge_history_id=merge_history.id,
+                        turn_sequence=turn_index,
+                        message_group_type="assistant_chunk",
+                    )
+                    assistant_messages.append(message)
+
+                merge_history.source_assistant_message_ids = [item.id for item in assistant_messages]
+                merge_history.assistant_content = plan.sanitized_reply_text
+                merge_history.status = MergeHistoryStatus.COMPLETED
+                update_conversation_last_message(
+                    active_conversation,
+                    plan.chunk_list[-1] if plan.chunk_list else "",
+                )
+                await db.commit()
+                break
+            except IntegrityError:
+                await db.rollback()
+                existing_merge_history = await get_completed_merge_history_by_idempotency_key(
+                    db=db,
+                    conversation_id=plan.conversation_id,
+                    idempotency_key=effective_idempotency_key,
+                )
+                if existing_merge_history is None:
+                    existing_merge_history = await get_completed_merge_history_by_source_user_message_ids(
+                        db=db,
+                        conversation_id=plan.conversation_id,
+                        source_user_message_ids=source_user_message_ids,
+                    )
+                if existing_merge_history is not None:
+                    assistant_messages = await list_assistant_messages_by_merge_history_id(
+                        db=db,
+                        merge_history_id=existing_merge_history.id,
+                    )
+                    return await self.send_existing_reply(
+                        user_id=plan.user_id,
+                        character_id=plan.character_id,
+                        conversation_id=plan.conversation_id,
+                        request_ids=plan.request_ids,
+                        trace_id=plan.trace_id,
+                        merge_history_id=existing_merge_history.id,
+                        assistant_messages=assistant_messages,
+                        timing=plan.timing,
+                        source=plan.source,
+                        display_target=plan.display_target,
+                        trigger_type=plan.trigger_type,
+                        observation_id=plan.observation_id,
+                        companion_mode=plan.companion_mode,
+                    )
+                if attempt >= max_turn_race_retries:
+                    raise
+                reloaded = await get_conversation_by_id(
+                    db=db,
+                    conversation_id=plan.conversation_id,
+                )
+                if reloaded is not None:
+                    active_conversation = reloaded
+
+        assert merge_history is not None
 
         conversation = await _reload_conversation_or_raise(db=db, conversation_id=conversation.id)
         await self._publish_reply_events(
@@ -322,6 +344,15 @@ def _first_request_id(request_ids: list[str]) -> str:
     if not request_ids:
         raise ValueError("MessageSender requires at least one request_id")
     return request_ids[0]
+
+
+async def _lock_conversation_for_turn_write(*, db: AsyncSession, conversation_id: int) -> None:
+    """在写 turn_index 前对所属会话行加行锁，避免同会话并发批次产生 turn_index 冲突。"""
+    execute = getattr(db, "execute", None)
+    if not callable(execute):
+        return
+    stmt = select(Conversation.id).where(Conversation.id == conversation_id).with_for_update()
+    await execute(stmt)
 
 
 async def _reload_conversation_or_raise(*, db: AsyncSession, conversation_id: int) -> Conversation:

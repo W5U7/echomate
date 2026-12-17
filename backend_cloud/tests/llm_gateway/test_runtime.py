@@ -266,6 +266,7 @@ async def test_builder_uses_native_provider_with_external_async_client() -> None
             "model": "native-model",
             "messages": [{"role": "user", "content": "hello"}],
             "stream": False,
+            "max_tokens": 8192,
             "thinking": {"type": "disabled"},
         }
         assert external_async_client.is_closed is False

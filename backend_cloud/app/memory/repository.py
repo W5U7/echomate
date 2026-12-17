@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.memory.idempotency import build_memory_capture_key
@@ -56,6 +57,54 @@ class MemoryRepository:
         db.add(row)
         await db.flush()
         return row
+
+    async def insert_user_profile_fact_on_conflict_do_nothing(
+        self,
+        db: AsyncSession,
+        *,
+        user_id: int,
+        character_id: int,
+        fact_type: str,
+        content: str,
+        normalized_value: str | None = None,
+        source_message_ids: list[int] | None = None,
+        capture_key: str | None = None,
+        confidence: int = 60,
+        salience: int = 50,
+        status: MemoryRecordStatus = MemoryRecordStatus.CANDIDATE,
+        expires_at: datetime | None = None,
+    ) -> UserProfileFact | None:
+        """幂等写入用户画像事实；遇到 capture_key 并发冲突时静默跳过并返回 None。"""
+        character_id = self._require_character_id(character_id)
+        source_message_ids = source_message_ids or []
+        effective_capture_key = capture_key or build_memory_capture_key(
+            memory_kind="user_profile_fact",
+            user_id=user_id,
+            character_id=character_id,
+            memory_type=fact_type,
+            content=content,
+            source_message_ids=source_message_ids,
+        )
+        stmt = (
+            pg_insert(UserProfileFact)
+            .values(
+                user_id=user_id,
+                character_id=character_id,
+                fact_type=fact_type,
+                capture_key=effective_capture_key,
+                content=content,
+                normalized_value=normalized_value,
+                source_message_ids=source_message_ids,
+                confidence=self._require_score(confidence, "confidence"),
+                salience=self._require_score(salience, "salience"),
+                status=status,
+                expires_at=expires_at,
+            )
+            .on_conflict_do_nothing(index_elements=["capture_key"])
+            .returning(UserProfileFact)
+        )
+        result = await db.execute(stmt)
+        return result.scalars().first()
 
     async def get_user_profile_fact_by_capture_key(
         self,
@@ -166,6 +215,57 @@ class MemoryRepository:
         db.add(row)
         await db.flush()
         return row
+
+    async def insert_relationship_event_on_conflict_do_nothing(
+        self,
+        db: AsyncSession,
+        *,
+        user_id: int,
+        character_id: int,
+        event_type: str,
+        content: str,
+        conversation_id: int | None = None,
+        event_date: datetime | None = None,
+        source_message_ids: list[int] | None = None,
+        capture_key: str | None = None,
+        confidence: int = 60,
+        salience: int = 50,
+        status: MemoryRecordStatus = MemoryRecordStatus.CANDIDATE,
+        title: str | None = None,
+    ) -> RelationshipEvent | None:
+        """幂等写入关系事件；遇到 capture_key 并发冲突时静默跳过并返回 None。"""
+        character_id = self._require_character_id(character_id)
+        source_message_ids = source_message_ids or []
+        effective_capture_key = capture_key or build_memory_capture_key(
+            memory_kind="relationship_event",
+            user_id=user_id,
+            character_id=character_id,
+            conversation_id=conversation_id,
+            memory_type=event_type,
+            content=content,
+            source_message_ids=source_message_ids,
+        )
+        stmt = (
+            pg_insert(RelationshipEvent)
+            .values(
+                user_id=user_id,
+                character_id=character_id,
+                conversation_id=conversation_id,
+                event_type=event_type,
+                capture_key=effective_capture_key,
+                content=content,
+                title=title,
+                event_date=event_date or datetime.now(timezone.utc),
+                source_message_ids=source_message_ids,
+                confidence=self._require_score(confidence, "confidence"),
+                salience=self._require_score(salience, "salience"),
+                status=status,
+            )
+            .on_conflict_do_nothing(index_elements=["capture_key"])
+            .returning(RelationshipEvent)
+        )
+        result = await db.execute(stmt)
+        return result.scalars().first()
 
     async def get_relationship_event_by_capture_key(
         self,
@@ -320,6 +420,49 @@ class MemoryRepository:
         await db.flush()
         return row
 
+    async def insert_explicit_note_on_conflict_do_nothing(
+        self,
+        db: AsyncSession,
+        *,
+        user_id: int,
+        character_id: int,
+        content: str,
+        note_type: str,
+        conversation_id: int | None = None,
+        source_message_id: int | None = None,
+        capture_key: str | None = None,
+        status: MemoryRecordStatus = MemoryRecordStatus.CANDIDATE,
+    ) -> ExplicitNote | None:
+        """幂等写入显式笔记；遇到 capture_key 并发冲突时静默跳过并返回 None。"""
+        character_id = self._require_character_id(character_id)
+        source_message_ids = [source_message_id] if source_message_id is not None else []
+        effective_capture_key = capture_key or build_memory_capture_key(
+            memory_kind="explicit_note",
+            user_id=user_id,
+            character_id=character_id,
+            conversation_id=conversation_id,
+            memory_type=note_type,
+            content=content,
+            source_message_ids=source_message_ids,
+        )
+        stmt = (
+            pg_insert(ExplicitNote)
+            .values(
+                user_id=user_id,
+                character_id=character_id,
+                conversation_id=conversation_id,
+                content=content,
+                note_type=note_type,
+                capture_key=effective_capture_key,
+                source_message_id=source_message_id,
+                status=status,
+            )
+            .on_conflict_do_nothing(index_elements=["capture_key"])
+            .returning(ExplicitNote)
+        )
+        result = await db.execute(stmt)
+        return result.scalars().first()
+
     async def get_explicit_note_by_capture_key(
         self,
         db: AsyncSession,
@@ -395,15 +538,45 @@ class MemoryRepository:
         await db.flush()
         return fact
 
+    async def update_user_profile_fact(
+        self,
+        db: AsyncSession,
+        *,
+        fact: UserProfileFact,
+        updates: dict[str, object],
+    ) -> UserProfileFact:
+        """编辑用户画像事实的可编辑字段。"""
+        for field in ("fact_type", "content", "normalized_value"):
+            if field in updates:
+                setattr(fact, field, updates[field])
+        await db.flush()
+        return fact
+
+    async def delete_user_profile_fact(
+        self,
+        db: AsyncSession,
+        *,
+        fact: UserProfileFact,
+    ) -> None:
+        """永久删除用户画像事实。"""
+        await db.delete(fact)
+        await db.flush()
+
     async def set_relationship_event_status(
         self,
         db: AsyncSession,
         *,
         event: RelationshipEvent,
         status: MemoryRecordStatus,
+        confirmed: bool | None = None,
+        confirmed_at: datetime | None = None,
     ) -> RelationshipEvent:
-        """更新关系事件的审核状态。"""
+        """更新关系事件的审核状态与可选确认元信息。"""
         event.status = status
+        if confirmed is not None:
+            event.confirmed = confirmed
+        if confirmed_at is not None:
+            event.confirmed_at = confirmed_at
         await db.flush()
         return event
 
@@ -460,6 +633,30 @@ class MemoryRepository:
         note.status = status
         await db.flush()
         return note
+
+    async def update_explicit_note(
+        self,
+        db: AsyncSession,
+        *,
+        note: ExplicitNote,
+        updates: dict[str, object],
+    ) -> ExplicitNote:
+        """编辑显式笔记的可编辑字段。"""
+        for field in ("note_type", "content"):
+            if field in updates:
+                setattr(note, field, updates[field])
+        await db.flush()
+        return note
+
+    async def delete_explicit_note(
+        self,
+        db: AsyncSession,
+        *,
+        note: ExplicitNote,
+    ) -> None:
+        """永久删除显式笔记。"""
+        await db.delete(note)
+        await db.flush()
 
     @staticmethod
     def _require_score(value: int, field_name: str) -> int:

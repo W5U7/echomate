@@ -258,3 +258,42 @@ async def test_invalid_due_conversation_id_is_not_silently_removed(
         await redis_window_cache.pop_due_batches()
 
     assert await redis_window_cache._redis.zscore(due_key, "invalid-conversation-id") is not None
+
+
+@pytest.mark.asyncio
+async def test_enqueue_caps_sliding_deadline_at_max_wait_seconds(
+    redis_window_cache: RedisMessageWindowCache,
+) -> None:
+    from dataclasses import replace
+    from datetime import timedelta
+
+    redis_window_cache._max_wait_seconds = 15
+    first_at = datetime.now(timezone.utc) - timedelta(seconds=10)
+    first_cmd = replace(make_command("第一条"), received_at=first_at)
+    await redis_window_cache.enqueue(first_cmd, window_seconds=10)
+
+    second_cmd = make_command("第二条")
+    await redis_window_cache.enqueue(second_cmd, window_seconds=10)
+
+    metadata = await redis_window_cache._redis.hgetall(redis_window_cache._meta_key(100))
+    due_score = await redis_window_cache._redis.zscore(redis_window_cache._due_key(), "100")
+    assert due_score is not None
+    expected_cap = (first_at + timedelta(seconds=15)).timestamp()
+    assert abs(due_score - expected_cap) < 0.001
+    assert abs(datetime.fromisoformat(metadata["deadline_at"]).timestamp() - due_score) < 0.001
+
+
+@pytest.mark.asyncio
+async def test_enqueue_flushes_immediately_when_max_batch_messages_reached(
+    redis_window_cache: RedisMessageWindowCache,
+) -> None:
+    redis_window_cache._max_batch_messages = 3
+    await redis_window_cache.enqueue(make_command("一"), window_seconds=30)
+    await redis_window_cache.enqueue(make_command("二"), window_seconds=30)
+    assert await redis_window_cache.pop_due_batches() == []
+
+    await redis_window_cache.enqueue(make_command("三"), window_seconds=30)
+    batches = await redis_window_cache.pop_due_batches()
+
+    assert len(batches) == 1
+    assert batches[0].merged_text == "一\n二\n三"

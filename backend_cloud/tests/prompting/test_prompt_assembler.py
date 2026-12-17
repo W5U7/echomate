@@ -122,7 +122,10 @@ def test_prompt_assembler_builds_messages_and_report() -> None:
     assert "【输出协议】" in result.messages[0].content
     assert "【角色边界协议】" in result.messages[0].content
     assert "Your name is Star." in result.messages[0].content
-    assert "user likes black coffee" in result.messages[0].content
+    assert "user likes black coffee" not in result.messages[0].content
+    assert "The user said they were refactoring yesterday." not in result.messages[0].content
+    assert "user likes black coffee" in result.messages[3].content
+    assert "The user said they were refactoring yesterday." in result.messages[3].content
     assert "CONTACT_USER -> SELF_BOT" in result.messages[1].content
     assert "SELF_BOT -> CONTACT_USER" in result.messages[2].content
     assert "仅供上下文参考" in result.messages[1].content
@@ -156,12 +159,16 @@ def test_prompt_assembler_builds_messages_and_report() -> None:
         "role_boundary",
         "character_identity",
         "speaking_style",
+        "recent_dialogue",
         "relevant_user_facts",
         "conversation_summary",
-        "recent_dialogue",
         "post_history_instruction",
         "current_user_message",
     ]
+    recent_block = next(block for block in result.report.included_blocks if block.name == "recent_dialogue")
+    assert recent_block.tokens == (
+        result.report.prompt_messages[1]["tokens"] + result.report.prompt_messages[2]["tokens"]
+    )
 
 
 def test_prompt_assembler_keeps_recent_dialogue_without_token_budget() -> None:
@@ -206,13 +213,15 @@ def test_prompt_assembler_includes_proactive_context_block() -> None:
     result = PromptAssembler().assemble(context_plan=context_plan)
 
     system_content = result.messages[0].content
+    post_history_content = result.messages[-1].content
     assert "proactive_context" not in system_content
-    assert "Live2D" in system_content
-    assert "TypeScript error" in system_content
-    assert "obs-1" not in system_content
-    assert "82" not in system_content
-    assert "live2d-preflight-7" not in system_content
-    assert "The TypeScript error." in system_content
+    assert "TypeScript error" not in system_content
+    assert "Live2D" in post_history_content
+    assert "TypeScript error" in post_history_content
+    assert "obs-1" not in post_history_content
+    assert "82" not in post_history_content
+    assert "live2d-preflight-7" not in post_history_content
+    assert "The TypeScript error." in post_history_content
     assert "proactive_context" in [block.name for block in result.report.included_blocks]
     assert "proactive_task" in [block.name for block in result.report.included_blocks]
     assert "current_user_message" not in [block.name for block in result.report.included_blocks]
@@ -241,3 +250,96 @@ def test_prompt_assembler_includes_user_known_profile_block() -> None:
         "speaking_style",
         "user_known_profile",
     ]
+
+
+def test_prompt_assembler_keeps_static_system_prefix_invariant_for_kv_cache() -> None:
+    context = make_context()
+    state_a = RuntimeStateResolver().resolve(batch=make_batch(), character_context=context)
+    state_a.retrieved_memories = [
+        RetrievedMemory(
+            memory_type="user_profile_fact",
+            memory_id=1,
+            content="CONTACT_USER likes matcha",
+            score=0.9,
+            salience=80,
+            source=object(),
+        )
+    ]
+    state_b = RuntimeStateResolver().resolve(batch=make_batch(), character_context=context)
+    state_b.retrieved_memories = [
+        RetrievedMemory(
+            memory_type="user_profile_fact",
+            memory_id=2,
+            content="CONTACT_USER likes espresso",
+            score=0.95,
+            salience=90,
+            source=object(),
+        )
+    ]
+    state_b.conversation_summary = RetrievedConversationSummary(
+        summary_id=3,
+        summary_text="Discussed coffee beans.",
+        token_estimate=10,
+        source=object(),
+    )
+
+    result_a = PromptAssembler().assemble(context_plan=ContextPlanner().plan(state=state_a, intent=RuntimeIntent()))
+    result_b = PromptAssembler().assemble(context_plan=ContextPlanner().plan(state=state_b, intent=RuntimeIntent()))
+
+    assert result_a.messages[0].content == result_b.messages[0].content
+    assert "matcha" in result_a.messages[-2].content
+    assert "espresso" in result_b.messages[-2].content
+    assert "Discussed coffee beans." in result_b.messages[-2].content
+
+
+def test_prompt_assembler_enforces_block_and_global_token_budgets() -> None:
+    batch = make_batch()
+    state = RuntimeStateResolver().resolve(
+        batch=batch,
+        character_context=make_context(),
+        history_messages=[
+            make_history_item(item_id=1, sender_type="user", content="旧消息一" * 40),
+            make_history_item(item_id=2, sender_type="assistant", content="旧回复一" * 40),
+            make_history_item(item_id=3, sender_type="user", content="最新一条用户消息"),
+            make_history_item(item_id=4, sender_type="assistant", content="最新一条助手回复"),
+        ],
+    )
+    state.conversation_summary = RetrievedConversationSummary(
+        summary_id=9,
+        summary_text="摘要内容" * 100,
+        token_estimate=400,
+        source=object(),
+    )
+    context_plan = ContextPlanner().plan(state=state, intent=RuntimeIntent())
+
+    # First verify block-level trimming on conversation_summary
+    block_limited = PromptAssembler(
+        max_input_tokens=16000,
+        block_token_budgets={"conversation_summary": 30},
+    ).assemble(context_plan=context_plan)
+    summary_block = next(
+        block for block in block_limited.report.included_blocks if block.name == "conversation_summary"
+    )
+    assert summary_block.tokens <= 30
+
+    # Next verify global input budget evicts oldest history first while preserving newest turns
+    base_without_history = PromptAssembler(
+        max_input_tokens=16000,
+        block_token_budgets={"conversation_summary": 30},
+    ).assemble(
+        context_plan=ContextPlanner().plan(
+            state=RuntimeStateResolver().resolve(batch=batch, character_context=make_context()),
+            intent=RuntimeIntent(),
+        )
+    )
+    tight_budget = base_without_history.report.total_input_tokens + 180
+    tight_result = PromptAssembler(
+        max_input_tokens=tight_budget,
+        safety_margin_ratio=0.05,
+        block_token_budgets={"conversation_summary": 30},
+    ).assemble(context_plan=context_plan)
+
+    assert tight_result.report.recent_history_count < 4
+    history_contents = [msg.content for msg in tight_result.messages[1:-2]]
+    assert any("最新一条助手回复" in text for text in history_contents)
+    assert all("旧消息一" not in text for text in history_contents)

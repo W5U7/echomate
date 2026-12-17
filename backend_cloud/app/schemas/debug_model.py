@@ -163,6 +163,9 @@ class Live2DProactiveTaskSummaryResponse(BaseModel):
     merge_history_id: int | None = None
     last_error_type: str | None = None
     last_error_message: str | None = None
+    skip_reason: str | None = None
+    skip_similarity: float | None = None
+    skip_matched_merge_history_id: int | None = None
     processing_started_at: str | None = None
     completed_at: str | None = None
     failed_at: str | None = None
@@ -177,6 +180,9 @@ class Live2DProactiveTaskDebugResponse(BaseModel):
     failed_at: str | None = None
     last_error_type: str | None = None
     last_error_message: str | None = None
+    skip_reason: str | None = None
+    skip_similarity: float | None = None
+    skip_matched_merge_history_id: int | None = None
     has_screen_observation: bool = False
     screen_observation: ScreenObservationDebugResponse | None = None
     prompt_report: PromptAssemblyReportResponse | None = None

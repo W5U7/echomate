@@ -60,8 +60,23 @@ def default_live2d_proactive_frequency_for_persist() -> dict[str, object]:
     }
 
 
+DEFAULT_QUIET_HOURS_ENABLED: Final[bool] = False
+DEFAULT_QUIET_HOURS_START_HOUR: Final[int] = 23
+DEFAULT_QUIET_HOURS_END_HOUR: Final[int] = 8
+DEFAULT_QUIET_HOURS_TIMEZONE_OFFSET_MINUTES: Final[int] = 480
+
+
 def default_live2d_proactive_screen_observation_for_persist() -> dict[str, object]:
     return {"enabled": False}
+
+
+def default_live2d_proactive_quiet_hours_for_persist() -> dict[str, object]:
+    return {
+        "enabled": DEFAULT_QUIET_HOURS_ENABLED,
+        "start_hour": DEFAULT_QUIET_HOURS_START_HOUR,
+        "end_hour": DEFAULT_QUIET_HOURS_END_HOUR,
+        "timezone_offset_minutes": DEFAULT_QUIET_HOURS_TIMEZONE_OFFSET_MINUTES,
+    }
 
 
 __all__ = [
@@ -69,6 +84,10 @@ __all__ = [
     "DEFAULT_CUSTOM_PROBABILITY",
     "DEFAULT_FREQUENCY_MODE",
     "DEFAULT_LIVE2D_MODEL_ID",
+    "DEFAULT_QUIET_HOURS_ENABLED",
+    "DEFAULT_QUIET_HOURS_END_HOUR",
+    "DEFAULT_QUIET_HOURS_START_HOUR",
+    "DEFAULT_QUIET_HOURS_TIMEZONE_OFFSET_MINUTES",
     "LIVE2D_MODEL_ID_PATTERN",
     "Live2DModelId",
     "Live2DProactiveFrequencyMode",
@@ -79,5 +98,6 @@ __all__ = [
     "Live2DProactiveTriggerType",
     "PRESET_LIVE2D_PROACTIVE_FREQUENCY",
     "default_live2d_proactive_frequency_for_persist",
+    "default_live2d_proactive_quiet_hours_for_persist",
     "default_live2d_proactive_screen_observation_for_persist",
 ]

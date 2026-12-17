@@ -411,3 +411,101 @@ async def test_send_existing_reply_rejects_empty_request_ids() -> None:
         )
 
     assert publisher.published == []
+
+
+@pytest.mark.asyncio
+async def test_send_reply_plan_retries_on_turn_index_integrity_race(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    class RaceDb:
+        def __init__(self) -> None:
+            self.commit_count = 0
+            self.rollback_count = 0
+            self.executed: list[object] = []
+
+        async def execute(self, stmt: object) -> None:
+            self.executed.append(stmt)
+
+        async def commit(self) -> None:
+            self.commit_count += 1
+            if self.commit_count == 1:
+                raise IntegrityError("INSERT", {}, Exception("uk_merge_history_conversation_turn"))
+
+        async def rollback(self) -> None:
+            self.rollback_count += 1
+
+    db = RaceDb()
+    publisher = FakePublisher()
+    sender = MessageSender(publisher)  # type: ignore[arg-type]
+    conversation = SimpleNamespace(id=100, user_id=1, character_id=10)
+    turns = iter([3, 4])
+
+    async def fake_get_next_turn_index(*, db: object, conversation_id: int) -> int:
+        return next(turns)
+
+    async def fake_none(**kwargs: object) -> None:
+        return None
+
+    async def fake_create_merge_history(**kwargs: object) -> object:
+        return SimpleNamespace(
+            id=901,
+            turn_index=kwargs["turn_index"],
+            source_assistant_message_ids=[],
+            assistant_content="",
+            status=MergeHistoryStatus.PROCESSING,
+        )
+
+    async def fake_create_message(**kwargs: object) -> object:
+        return SimpleNamespace(
+            id=701,
+            conversation_id=kwargs["conversation_id"],
+            sender_type=kwargs["sender_type"],
+            content=kwargs["content"],
+            emotion=kwargs["emotion"],
+            merge_history_id=kwargs["merge_history_id"],
+            turn_sequence=kwargs["turn_sequence"],
+            message_group_type=kwargs["message_group_type"],
+            created_at=datetime.now(timezone.utc),
+        )
+
+    async def fake_get_conversation_by_id(*, db: object, conversation_id: int) -> object:
+        return conversation
+
+    monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_get_next_turn_index)
+    monkeypatch.setattr(message_sender_module, "get_completed_merge_history_by_idempotency_key", fake_none)
+    monkeypatch.setattr(message_sender_module, "get_completed_merge_history_by_source_user_message_ids", fake_none)
+    monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_merge_history)
+    monkeypatch.setattr(message_sender_module, "create_message", fake_create_message)
+    monkeypatch.setattr(message_sender_module, "get_conversation_by_id", fake_get_conversation_by_id)
+
+    plan = ReplyChunkPlan(
+        user_id=1,
+        character_id=10,
+        conversation_id=100,
+        merged_user_content="hello",
+        full_reply_text="reply",
+        sanitized_reply_text="reply",
+        emotion="calm",
+        chunk_list=["reply"],
+        chunk_count=1,
+        chunk_strategy="fixed",
+        timing=ChunkTimingConfig(seconds_per_char=0, min_delay_seconds=0, max_delay_seconds=0),
+        request_ids=["req-race"],
+        trace_id="trace-race",
+    )
+
+    merge_history_id, messages = await sender.send_reply_plan(
+        db=db,  # type: ignore[arg-type]
+        conversation=conversation,  # type: ignore[arg-type]
+        plan=plan,
+        source_user_message_ids=[501],
+    )
+
+    assert merge_history_id == 901
+    assert messages[0].turn_sequence == 4
+    assert db.rollback_count == 1
+    assert db.commit_count == 2
+    assert len(db.executed) == 2
+    assert "FOR UPDATE" in str(db.executed[0])

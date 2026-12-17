@@ -28,11 +28,15 @@ class Live2DProactiveDecision:
 
 @dataclass(frozen=True, slots=True)
 class Live2DProactiveFrequencyConfig:
-    """自动主动消息的用户频率配置。"""
+    """自动主动消息的用户频率与安静时段配置。"""
 
     mode: _Live2DProactiveFrequencyMode
     interval_minutes: int
     probability: int
+    quiet_hours_enabled: bool = False
+    quiet_hours_start_hour: int = 23
+    quiet_hours_end_hour: int = 8
+    quiet_hours_timezone_offset_minutes: int = 480
 
     @property
     def interval_seconds(self) -> int:
@@ -47,6 +51,12 @@ class Live2DProactiveFrequencyConfig:
             "mode": self.mode,
             "interval_minutes": self.interval_minutes,
             "probability": self.probability,
+            "quiet_hours": {
+                "enabled": self.quiet_hours_enabled,
+                "start_hour": self.quiet_hours_start_hour,
+                "end_hour": self.quiet_hours_end_hour,
+                "timezone_offset_minutes": self.quiet_hours_timezone_offset_minutes,
+            },
         }
 
 

@@ -296,3 +296,53 @@ async def test_worker_shutdown_closes_memory_capture_dispatcher() -> None:
     await worker.shutdown()
 
     assert closed == ["capture"]
+
+
+@pytest.mark.asyncio
+async def test_skip_claimed_task_persists_skip_reason_similarity_and_matched_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 7, 18, 12, 30, tzinfo=timezone.utc)
+    row = SimpleNamespace(
+        status="processing",
+        completed_at=None,
+        failed_at=None,
+        last_error_type="old",
+        last_error_message="old",
+        skip_reason=None,
+        skip_similarity=None,
+        skip_matched_merge_history_id=None,
+        lease_owner="worker-1",
+        lease_token="lease-1",
+        lease_expires_at=now,
+        updated_at=now,
+    )
+    flushed = 0
+
+    class FlushDb:
+        async def flush(self) -> None:
+            nonlocal flushed
+            flushed += 1
+
+    async def fake_get_claimed(db: object, *, claim: ClaimedProactiveTask) -> object:
+        return row
+
+    monkeypatch.setattr(worker_repository, "_get_claimed_task", fake_get_claimed)
+
+    applied = await worker_repository.skip_claimed_live2d_proactive_task(
+        FlushDb(),  # type: ignore[arg-type]
+        claim=_claim(),
+        reason="duplicate_content",
+        similarity=0.97,
+        matched_merge_history_id=88,
+        now=now,
+    )
+
+    assert applied is True
+    assert flushed == 1
+    assert row.status == "skipped"
+    assert row.skip_reason == "duplicate_content"
+    assert row.skip_similarity == 0.97
+    assert row.skip_matched_merge_history_id == 88
+    assert row.lease_owner is None
+    assert row.lease_token is None

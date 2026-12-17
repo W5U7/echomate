@@ -329,3 +329,86 @@ def test_contract_validation_rejects_invalid_retry_budget_and_empty_message() ->
         _policy(max_retries=4)
     with pytest.raises(ValueError, match="must not be empty"):
         LLMMessage(role="user", content=" ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw_content",
+    (
+        '```json\n{"answer": "fenced"}\n```',
+        '<think>let me check</think>\n{"answer": "fenced",}',
+        'Here is the JSON:\n{"answer": "line1\nline2"}',
+    ),
+)
+async def test_structured_response_repairs_fenced_and_lightly_malformed_json(
+    raw_content: str,
+) -> None:
+    provider = FakeProvider([LLMResponse(content=raw_content, finish_reason="stop")])
+    client = ResilientLLMClient(
+        provider=provider,
+        default_policy=_policy(max_retries=0),
+    )
+
+    result = await client.complete_structured(
+        [LLMMessage(role="system", content="Return JSON")],
+        schema=AnswerPayload,
+        context=LLMCallContext(purpose="character_runtime"),
+    )
+
+    assert result.parsed.answer in {"fenced", "line1\nline2"}
+    assert result.metadata["json_repaired"] is True
+    assert len(provider.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_structured_response_retries_once_on_schema_error_with_feedback() -> None:
+    provider = FakeProvider(
+        [
+            LLMResponse(content='{"wrong": "field"}', finish_reason="stop"),
+            LLMResponse(content='{"answer": "fixed"}', finish_reason="stop"),
+        ]
+    )
+    policy = LLMPurposePolicy(
+        model="deepseek-v4-flash",
+        timeout_seconds=0.2,
+        max_retries=0,
+        default_max_output_tokens=2048,
+        structured_repair_retries=1,
+    )
+    client = ResilientLLMClient(provider=provider, default_policy=policy)
+
+    result = await client.complete_structured(
+        [
+            LLMMessage(role="system", content="Return JSON"),
+            LLMMessage(role="user", content="Answer me"),
+        ],
+        schema=AnswerPayload,
+        context=LLMCallContext(purpose="character_runtime"),
+    )
+
+    assert result.parsed == AnswerPayload(answer="fixed")
+    assert result.metadata["structured_repair_attempts"] == 1
+    assert len(provider.requests) == 2
+    assert provider.requests[0].max_output_tokens == 2048
+    assert [msg.role for msg in provider.requests[1].messages] == ["system", "user"]
+    assert "[格式修正要求]" in provider.requests[1].messages[-1].content
+    assert "answer" in provider.requests[1].messages[-1].content
+
+
+@pytest.mark.asyncio
+async def test_whitespace_only_response_records_length_detail_and_retries() -> None:
+    provider = FakeProvider(
+        [
+            LLMResponse(content="        ", finish_reason="stop"),
+        ]
+    )
+    client = ResilientLLMClient(provider=provider, default_policy=_policy(max_retries=0))
+
+    with pytest.raises(LLMEmptyResponseError) as captured:
+        await client.complete(
+            [LLMMessage(role="user", content="hello")],
+            context=LLMCallContext(purpose="character_runtime"),
+        )
+
+    assert captured.value.retryable is True
+    assert captured.value.details["whitespace_only_length"] == 8

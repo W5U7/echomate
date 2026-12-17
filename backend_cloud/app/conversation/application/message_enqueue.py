@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+
+logger = logging.getLogger(__name__)
 
 from app.conversation.application._transaction import reload_conversation_or_raise
 from app.conversation.application.results import QueueMessageResult
@@ -33,7 +37,7 @@ async def enqueue_user_message(
     trace_id_normalizer: Callable[[str | None], str],
     merge_window_resolver: Callable[[object | None], int],
 ) -> QueueMessageResult:
-    """落库用户消息、写入 Redis 合并窗口，并在入队成功后提交数据库。"""
+    """落库并提交用户消息后，再写入 Redis 合并窗口，避免未提交数据被 worker 读到或产生幽灵队列项。"""
     await get_owned_character(db=db, user_id=user_id, character_id=character_id)
     conversation, _ = await get_or_create_conversation(
         db=db,
@@ -66,13 +70,24 @@ async def enqueue_user_message(
     update_conversation_last_message(conversation, command.normalized_text)
 
     try:
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+    try:
         enqueue_result = await window_cache.enqueue(
             command,
             window_seconds=merge_window_seconds,
         )
-        await db.commit()
     except Exception:
-        await db.rollback()
+        logger.exception(
+            "Failed to enqueue committed user message into Redis window "
+            "conversation_id=%s user_message_id=%s trace_id=%s",
+            conversation.id,
+            user_message.id,
+            effective_trace_id,
+        )
         raise
 
     conversation = await reload_conversation_or_raise(db=db, conversation_id=conversation.id)

@@ -22,7 +22,14 @@ TIME_METADATA_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-BRACKET_CONTENT_PATTERN = re.compile(r"\[[^\]\n]*\]")
+# 仅匹配非 Markdown 链接 `[label](url)` 的普通方括号片段。
+BRACKET_SEGMENT_PATTERN = re.compile(r"\[([^\]\n]*)\](?!\()")
+LEAKED_HEADER_BRACKET_PATTERN = re.compile(
+    r"^(历史消息|歷史消息|当前消息|當前消息|CONTACT_USER\s*->\s*SELF_BOT|SELF_BOT\s*->\s*CONTACT_USER|时间=|時間=|time=)",
+    re.IGNORECASE,
+)
+# 短舞台动作/表情标签上限（例如 `[笑]`、`[微笑]`、`[叹气]`）
+_MAX_STAGE_TAG_CHARS = 6
 
 
 class ReplySanitizer:
@@ -32,7 +39,16 @@ class ReplySanitizer:
         lines = self._remove_internal_fences(normalized.splitlines())
         lines = self._remove_time_metadata_lines(lines)
         visible_lines: list[str] = []
+        in_code_fence = False
         for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                in_code_fence = not in_code_fence
+                visible_lines.append(stripped)
+                continue
+            if in_code_fence:
+                visible_lines.append(line)
+                continue
             cleaned = self._strip_bracket_content(line).strip()
             if cleaned and not self._is_internal_line(cleaned):
                 visible_lines.append(cleaned)
@@ -49,7 +65,20 @@ class ReplySanitizer:
 
     @staticmethod
     def _strip_bracket_content(line: str) -> str:
-        return BRACKET_CONTENT_PATTERN.sub("", line)
+        """剥离泄露的消息头标签和短舞台动作标签，保护 Markdown 链接与长正文内容。"""
+
+        def _replace(match: re.Match[str]) -> str:
+            inner = match.group(1).strip()
+            if not inner:
+                return ""
+            if LEAKED_HEADER_BRACKET_PATTERN.search(inner):
+                return ""
+            if len(inner) <= _MAX_STAGE_TAG_CHARS and not _contains_code_or_sentence_punctuation(inner):
+                return ""
+            # 长方括号片段多为正文引用或模型误包整句，剥离括号保留实质文本，避免整轮被洗空进死信。
+            return inner
+
+        return BRACKET_SEGMENT_PATTERN.sub(_replace, line)
 
     @staticmethod
     def _remove_tagged_block(text: str, tag_name: str) -> str:
@@ -106,3 +135,7 @@ class ReplySanitizer:
                 visible.append(line)
 
         return visible
+
+
+def _contains_code_or_sentence_punctuation(text: str) -> bool:
+    return any(ch in text for ch in (",", "，", "。", ".", ":", "：", ";", "；", "=", "/", "(", ")"))

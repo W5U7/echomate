@@ -17,28 +17,146 @@ from app.contracts.message import (
 )
 
 
+DEFAULT_MAX_BATCH_MESSAGES = 10
+DEFAULT_MAX_WAIT_MULTIPLIER = 3
+DEFAULT_MAX_WAIT_CEILING_SECONDS = 120
+
+
 ENQUEUE_WINDOW_SCRIPT = """
+local function days_from_civil(y, m, d)
+    if m <= 2 then
+        y = y - 1
+    end
+    local era = math.floor(y / 400)
+    local yoe = y - era * 400
+    local mp = m + (m > 2 and -3 or 9)
+    local doy = math.floor((153 * mp + 2) / 5) + d - 1
+    local doe = yoe * 365 + math.floor(yoe / 4) - math.floor(yoe / 100) + doy
+    return era * 146097 + doe - 719468
+end
+
+local function civil_from_days(z)
+    z = z + 719468
+    local era = math.floor(z / 146097)
+    local doe = z - era * 146097
+    local yoe = math.floor((doe - math.floor(doe / 1460) + math.floor(doe / 36524) - math.floor(doe / 146096)) / 365)
+    local y = yoe + era * 400
+    local doy = doe - (365 * yoe + math.floor(yoe / 4) - math.floor(yoe / 100))
+    local mp = math.floor((5 * doy + 2) / 153)
+    local d = doy - math.floor((153 * mp + 2) / 5) + 1
+    local m = mp + (mp < 10 and 3 or -9)
+    if m <= 2 then
+        y = y + 1
+    end
+    return y, m, d
+end
+
+local function parse_iso_to_epoch(iso)
+    if not iso or iso == '' then
+        return nil
+    end
+    local y, mo, d, h, mi, s, rest = string.match(
+        iso,
+        '^(%d%d%d%d)%-(%d%d)%-(%d%d)[T ](%d%d):(%d%d):(%d%d)(.*)$'
+    )
+    if not y then
+        return nil
+    end
+    local days = days_from_civil(tonumber(y), tonumber(mo), tonumber(d))
+    local epoch = days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(s)
+    local frac_str = string.match(rest, '^%.(%d+)')
+    local frac = 0
+    if frac_str then
+        frac = tonumber('0.' .. frac_str) or 0
+        rest = string.sub(rest, #frac_str + 2)
+    end
+    local sign, oh, om = string.match(rest, '^([+-])(%d%d):(%d%d)$')
+    if sign then
+        local offset = tonumber(oh) * 3600 + tonumber(om) * 60
+        if sign == '+' then
+            epoch = epoch - offset
+        else
+            epoch = epoch + offset
+        end
+    end
+    return epoch + frac
+end
+
+local function format_epoch_to_utc_iso(ts)
+    local sec = math.floor(ts)
+    local usec = math.floor((ts - sec) * 1000000 + 0.5)
+    if usec >= 1000000 then
+        sec = sec + 1
+        usec = usec - 1000000
+    elseif usec < 0 then
+        usec = 0
+    end
+    local days = math.floor(sec / 86400)
+    local rem = sec - days * 86400
+    local h = math.floor(rem / 3600)
+    local mi = math.floor((rem % 3600) / 60)
+    local s = rem % 60
+    local y, mo, d = civil_from_days(days)
+    local iso
+    if usec > 0 then
+        iso = string.format('%04d-%02d-%02dT%02d:%02d:%02d.%06d+00:00', y, mo, d, h, mi, s, usec)
+    else
+        iso = string.format('%04d-%02d-%02dT%02d:%02d:%02d+00:00', y, mo, d, h, mi, s)
+    end
+    return iso, sec + usec / 1000000
+end
+
 local window_key = KEYS[1]
 local meta_key = KEYS[2]
 local due_key = KEYS[3]
 
 local queued_count = redis.call('RPUSH', window_key, ARGV[1])
+local first_message_at = ARGV[5]
+if queued_count > 1 then
+    local existing_first = redis.call('HGET', meta_key, 'first_message_at')
+    if existing_first and existing_first ~= '' then
+        first_message_at = existing_first
+    end
+end
+
+local deadline_iso = ARGV[6]
+local deadline_score = tonumber(ARGV[8])
+local now_iso = ARGV[10]
+local now_score = tonumber(ARGV[11])
+local max_wait_seconds = tonumber(ARGV[12]) or 0
+local max_batch_messages = tonumber(ARGV[13]) or 0
+
+if queued_count > 1 and max_wait_seconds > 0 then
+    local first_ts = parse_iso_to_epoch(first_message_at)
+    if first_ts then
+        local max_deadline_ts = first_ts + max_wait_seconds
+        if deadline_score > max_deadline_ts then
+            deadline_iso, deadline_score = format_epoch_to_utc_iso(max_deadline_ts)
+        end
+    end
+end
+
+if max_batch_messages > 0 and queued_count >= max_batch_messages then
+    if now_score and deadline_score > now_score then
+        deadline_score = now_score
+        deadline_iso = now_iso
+    end
+end
+
 redis.call(
     'HSET',
     meta_key,
     'user_id', ARGV[2],
     'character_id', ARGV[3],
     'conversation_id', ARGV[4],
+    'first_message_at', first_message_at,
     'last_message_at', ARGV[5],
-    'deadline_at', ARGV[6],
+    'deadline_at', deadline_iso,
     'trace_id', ARGV[7],
     'retry_count', '0'
 )
-if queued_count == 1 then
-    redis.call('HSET', meta_key, 'first_message_at', ARGV[5])
-end
 redis.call('HINCRBY', meta_key, 'version', 1)
-redis.call('ZADD', due_key, ARGV[8], ARGV[4])
+redis.call('ZADD', due_key, string.format('%.6f', deadline_score), ARGV[4])
 redis.call('EXPIRE', window_key, ARGV[9])
 redis.call('EXPIRE', meta_key, ARGV[9])
 return queued_count
@@ -227,11 +345,22 @@ class RedisMessageWindowCache(MessageWindowCache):
     一个 sorted set 记录窗口到期时间。worker 通过 due set 领取到期 batch。
     """
 
-    def __init__(self) -> None:
-        """初始化 Redis 连接、key 前缀和窗口 TTL。"""
+    def __init__(
+        self,
+        *,
+        max_wait_seconds: int | None = None,
+        max_batch_messages: int = DEFAULT_MAX_BATCH_MESSAGES,
+    ) -> None:
+        """初始化 Redis 连接、key 前缀、窗口 TTL 及有界防抖上限。"""
+        if max_wait_seconds is not None and max_wait_seconds < 0:
+            raise ValueError("max_wait_seconds must not be negative")
+        if max_batch_messages <= 0:
+            raise ValueError("max_batch_messages must be positive")
         self._redis: Redis = redis_from_url(settings.REDIS_URL, decode_responses=True)
         self._prefix = "mw"
         self._ttl_seconds = 3600
+        self._max_wait_seconds = max_wait_seconds
+        self._max_batch_messages = int(max_batch_messages)
 
     async def enqueue(
         self,
@@ -239,12 +368,15 @@ class RedisMessageWindowCache(MessageWindowCache):
         *,
         window_seconds: int,
     ) -> WindowEnqueueResult:
-        """把用户消息追加到 conversation 的合并窗口，并刷新窗口截止时间。"""
+        """把用户消息追加到 conversation 的合并窗口，并按有界防抖刷新截止时间。"""
         if command.conversation_id is None:
             raise ValidationError("conversation_id 不能为空", code="MISSING_CONVERSATION_ID")
 
         conversation_id = command.conversation_id
-        deadline_at = datetime.now(timezone.utc) + timedelta(seconds=max(0, window_seconds))
+        effective_window = max(0, window_seconds)
+        effective_max_wait = self._resolve_max_wait_seconds(effective_window)
+        now = datetime.now(timezone.utc)
+        deadline_at = now + timedelta(seconds=effective_window)
         payload = self._serialize_command(command)
         queued_count = await self._redis.eval(
             ENQUEUE_WINDOW_SCRIPT,
@@ -261,11 +393,25 @@ class RedisMessageWindowCache(MessageWindowCache):
             command.trace_id or "",
             str(deadline_at.timestamp()),
             str(self._ttl_seconds),
+            now.isoformat(),
+            str(now.timestamp()),
+            str(effective_max_wait),
+            str(self._max_batch_messages),
         )
 
         return WindowEnqueueResult(
             queued_count=int(queued_count),
-            window_seconds=max(0, window_seconds),
+            window_seconds=effective_window,
+        )
+
+    def _resolve_max_wait_seconds(self, window_seconds: int) -> int:
+        if window_seconds <= 0:
+            return 0
+        if self._max_wait_seconds is not None:
+            return max(window_seconds, self._max_wait_seconds)
+        return max(
+            window_seconds,
+            min(DEFAULT_MAX_WAIT_CEILING_SECONDS, window_seconds * DEFAULT_MAX_WAIT_MULTIPLIER),
         )
 
     async def pop_due_batches(self, *, limit: int = 20) -> list[PendingMessageBatch]:

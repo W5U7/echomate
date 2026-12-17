@@ -258,11 +258,57 @@ async def test_memory_llm_extractor_rejects_question_like_candidate_content() ->
     )
     extractor = MemoryLLMExtractor(llm_client=client)
 
-    with pytest.raises(ValidationError) as exc_info:
-        await extractor.extract(user_text="Please remember what drink I like?")
+    result = await extractor.extract(user_text="Please remember what drink I like?")
 
-    assert exc_info.value.code == "MEMORY_LLM_OUTPUT_INVALID"
+    assert result == []
     assert len(client.structured_calls) == 1
+
+
+async def test_memory_llm_extractor_drops_unusable_candidate_without_discarding_valid_siblings() -> None:
+    client = FakeStructuredLLMClient(
+        [
+            {
+                "candidates": [
+                    {
+                        "type": "user_profile_fact",
+                        "fact_type": "like",
+                        "content": "CONTACT_USER 可能喜欢什么茶？",
+                        "confidence": 85,
+                        "salience": 70,
+                    },
+                    {
+                        "type": "user_profile_fact",
+                        "fact_type": "like",
+                        "content": "CONTACT_USER 平时喜欢喝冰美式",
+                        "confidence": 90,
+                        "salience": 75,
+                    },
+                ]
+            }
+        ]
+    )
+    extractor = MemoryLLMExtractor(llm_client=client)
+
+    result = await extractor.extract(user_text="我平时喜欢喝冰美式，对了你记得我喜欢什么茶吗？")
+
+    assert len(result) == 1
+    assert result[0].content == "CONTACT_USER 平时喜欢喝冰美式"
+
+
+@pytest.mark.parametrize(
+    "small_talk",
+    ("嗯", "好的！", "晚安~", "哈哈哈", "ok", "hi!", "👍😀", "..."),
+)
+async def test_memory_llm_extractor_skips_short_phatic_messages_without_calling_llm(
+    small_talk: str,
+) -> None:
+    client = FakeStructuredLLMClient([])
+    extractor = MemoryLLMExtractor(llm_client=client)
+
+    result = await extractor.extract(user_text=small_talk, assistant_text="嗯嗯")
+
+    assert result == []
+    assert client.structured_calls == []
 
 
 async def test_memory_llm_extractor_returns_empty_when_question_has_no_candidates() -> None:

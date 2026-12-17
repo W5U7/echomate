@@ -97,9 +97,83 @@ async def test_lorebook_matcher_ignores_disabled_and_empty_entries() -> None:
 
 
 @pytest.mark.asyncio
-async def test_lorebook_matcher_raises_invalid_stored_regex() -> None:
-    repository = FakeRepository([make_row(id=8, trigger_type="regex", regex_pattern="[", priority=100)])
+async def test_lorebook_matcher_skips_malformed_rows_without_aborting_valid_entries(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    repository = FakeRepository(
+        [
+            make_row(id=8, trigger_type="regex", regex_pattern="[", priority=100),
+            make_row(id=9, trigger_type="regex", regex_pattern="", priority=95),
+            make_row(id=10, trigger_type="semantic", priority=90),
+            make_row(id=None, trigger_type="always", trigger_keys=[], priority=85),
+            make_row(id=11, token_budget=0, priority=80),
+            make_row(id=12, trigger_keys=[""], priority=75),
+            make_row(id=13, title="有效设定", content="冰冰住在台北。", trigger_keys=["台北"], priority=50),
+        ]
+    )
     matcher = LorebookMatcher(repository=repository)  # type: ignore[arg-type]
+
+    with caplog.at_level("WARNING"):
+        entries = await matcher.match(object(), state=make_state("台北"))
+
+    assert [entry.entry_id for entry in entries] == [13]
+    assert "LOREBOOK_REGEX_PATTERN_INVALID" in caplog.text
+    assert "LOREBOOK_TRIGGER_TYPE_INVALID" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_lorebook_matcher_enforces_global_total_token_budget() -> None:
+    repository = FakeRepository(
+        [
+            make_row(
+                id=1,
+                title="高优条目",
+                content="世" * 800,
+                trigger_keys=["台北"],
+                priority=90,
+                token_budget=1000,
+            ),
+            make_row(
+                id=2,
+                title="中优条目",
+                content="界" * 800,
+                trigger_keys=["台北"],
+                priority=70,
+                token_budget=1000,
+            ),
+            make_row(
+                id=3,
+                title="低优超额条目",
+                content="观" * 800,
+                trigger_keys=["台北"],
+                priority=50,
+                token_budget=1000,
+            ),
+            make_row(
+                id=4,
+                title="低优精简条目",
+                content="短设定",
+                trigger_keys=["台北"],
+                priority=40,
+                token_budget=100,
+            ),
+        ]
+    )
+    matcher = LorebookMatcher(
+        repository=repository,  # type: ignore[arg-type]
+        max_entries=6,
+        max_total_tokens=1700,
+    )
+
+    entries = await matcher.match(object(), state=make_state("台北"))
+
+    assert [entry.entry_id for entry in entries] == [1, 2, 4]
+
+
+@pytest.mark.asyncio
+async def test_lorebook_matcher_strict_mode_raises_invalid_stored_regex() -> None:
+    repository = FakeRepository([make_row(id=8, trigger_type="regex", regex_pattern="[", priority=100)])
+    matcher = LorebookMatcher(repository=repository, strict=True)  # type: ignore[arg-type]
 
     with pytest.raises(ValidationError) as exc_info:
         await matcher.match(object(), state=make_state("台北"))
@@ -108,9 +182,9 @@ async def test_lorebook_matcher_raises_invalid_stored_regex() -> None:
 
 
 @pytest.mark.asyncio
-async def test_lorebook_matcher_raises_missing_regex_pattern() -> None:
+async def test_lorebook_matcher_strict_mode_raises_missing_regex_pattern() -> None:
     repository = FakeRepository([make_row(id=9, trigger_type="regex", regex_pattern="")])
-    matcher = LorebookMatcher(repository=repository)  # type: ignore[arg-type]
+    matcher = LorebookMatcher(repository=repository, strict=True)  # type: ignore[arg-type]
 
     with pytest.raises(ValidationError) as exc_info:
         await matcher.match(object(), state=make_state("台北"))
@@ -119,9 +193,9 @@ async def test_lorebook_matcher_raises_missing_regex_pattern() -> None:
 
 
 @pytest.mark.asyncio
-async def test_lorebook_matcher_raises_invalid_trigger_type() -> None:
+async def test_lorebook_matcher_strict_mode_raises_invalid_trigger_type() -> None:
     repository = FakeRepository([make_row(id=10, trigger_type="semantic")])
-    matcher = LorebookMatcher(repository=repository)  # type: ignore[arg-type]
+    matcher = LorebookMatcher(repository=repository, strict=True)  # type: ignore[arg-type]
 
     with pytest.raises(ValidationError) as exc_info:
         await matcher.match(object(), state=make_state("台北"))
@@ -130,9 +204,9 @@ async def test_lorebook_matcher_raises_invalid_trigger_type() -> None:
 
 
 @pytest.mark.asyncio
-async def test_lorebook_matcher_raises_invalid_entry_id() -> None:
+async def test_lorebook_matcher_strict_mode_raises_invalid_entry_id() -> None:
     repository = FakeRepository([make_row(id=None, trigger_type="always", trigger_keys=[])])
-    matcher = LorebookMatcher(repository=repository)  # type: ignore[arg-type]
+    matcher = LorebookMatcher(repository=repository, strict=True)  # type: ignore[arg-type]
 
     with pytest.raises(ValidationError) as exc_info:
         await matcher.match(object(), state=make_state("台北"))
@@ -141,9 +215,9 @@ async def test_lorebook_matcher_raises_invalid_entry_id() -> None:
 
 
 @pytest.mark.asyncio
-async def test_lorebook_matcher_raises_invalid_token_budget() -> None:
+async def test_lorebook_matcher_strict_mode_raises_invalid_token_budget() -> None:
     repository = FakeRepository([make_row(id=11, token_budget=0)])
-    matcher = LorebookMatcher(repository=repository)  # type: ignore[arg-type]
+    matcher = LorebookMatcher(repository=repository, strict=True)  # type: ignore[arg-type]
 
     with pytest.raises(ValidationError) as exc_info:
         await matcher.match(object(), state=make_state("台北"))
@@ -152,9 +226,9 @@ async def test_lorebook_matcher_raises_invalid_token_budget() -> None:
 
 
 @pytest.mark.asyncio
-async def test_lorebook_matcher_raises_empty_keyword_keys() -> None:
+async def test_lorebook_matcher_strict_mode_raises_empty_keyword_keys() -> None:
     repository = FakeRepository([make_row(id=12, trigger_keys=[""])])
-    matcher = LorebookMatcher(repository=repository)  # type: ignore[arg-type]
+    matcher = LorebookMatcher(repository=repository, strict=True)  # type: ignore[arg-type]
 
     with pytest.raises(ValidationError) as exc_info:
         await matcher.match(object(), state=make_state("台北"))
