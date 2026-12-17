@@ -1,4 +1,3 @@
-import { chatStreamManager } from '@renderer/services/chatStreamManager'
 import { getCharacterDetail } from '@renderer/services/characterService'
 import { resolveCharacterLive2DProactiveFrequencyConfig } from '@renderer/services/live2dProactiveFrequency'
 import { resolveCharacterLive2DProactiveScreenObservationConfig } from '@renderer/services/live2dProactiveScreenObservation'
@@ -22,10 +21,13 @@ import {
   type ScreenObservationWorkflowRequest
 } from './screenObservationWorkflow'
 
-interface ProactiveSchedulerDependencies {
+const CHAT_ACTIVE_SUPPRESS_DELAY_MS = 180_000
+
+export interface ProactiveSchedulerDependencies {
   getCharacterDetail: typeof getCharacterDetail
   getPetSettings: () => Promise<{ visible: boolean }>
-  ensureStreamConnected: () => Promise<void>
+  getMainStreamReady: () => Promise<{ ready: boolean }>
+  isChatRecentlyActive?: () => boolean
   reportSignal: typeof reportLive2DProactiveSignalByCharacter
   reportWithScreenObservation: (
     request: ScreenObservationWorkflowRequest
@@ -56,7 +58,7 @@ export function createLive2DProactiveScheduler(
   const dependencies: ProactiveSchedulerDependencies = {
     getCharacterDetail,
     getPetSettings: () => window.api.live2dPet.getSettings(),
-    ensureStreamConnected: () => chatStreamManager.ensureConnected(),
+    getMainStreamReady: () => window.api.chatStream.getReadyState(),
     reportSignal: reportLive2DProactiveSignalByCharacter,
     reportWithScreenObservation: screenWorkflow.observeAndTrigger,
     resolveFrequencyConfig: resolveCharacterLive2DProactiveFrequencyConfig,
@@ -192,8 +194,19 @@ export function createLive2DProactiveScheduler(
         return
       }
 
-      await dependencies.ensureStreamConnected()
+      if (dependencies.isChatRecentlyActive?.()) {
+        nextDelayMs = CHAT_ACTIVE_SUPPRESS_DELAY_MS
+        return
+      }
+
+      // 仅复用主窗口共享 SSE，未就绪时延迟复检，不建立冗余 EventSource 也不浪费远程推理
+      const streamState = await dependencies.getMainStreamReady()
       if (!isCurrent(signalGeneration, character.id)) return
+      if (!streamState.ready) {
+        nextDelayMs = PET_PERIODIC_RECHECK_MS
+        return
+      }
+
       const result = await sendProactiveAttempt(character, signalGeneration)
       if (!isCurrent(signalGeneration, character.id)) return
 

@@ -7,6 +7,7 @@ import {
   isMainWindowCloseDecision,
   isMainWindowState,
   isPositiveInteger,
+  isProactiveContextAnchor,
   type CaptureAndDiffOptions,
   type EchoMatePreloadApi,
   type ChatStreamEventName,
@@ -17,6 +18,7 @@ import {
   type MainToRendererEventContract,
   type MainWindowCloseResponse,
   type MainWindowState,
+  type ProactiveContextAnchor,
   type RendererToMainEventContract,
   type ScreenObservationCaptureSettingsInput
 } from '../shared/electronIpcContract'
@@ -72,7 +74,11 @@ const api = {
         if (!isChatStreamEventName(event) || typeof rawData !== 'string') return
         listener(event, rawData)
       })
-    }
+    },
+    reportReadyState: (ready: boolean) => {
+      sendToMain(IPC_CHANNELS.chatStream.reportReadyState, Boolean(ready))
+    },
+    getReadyState: () => invokeMain(IPC_CHANNELS.chatStream.getReadyState)
   },
   mainWindow: {
     completeStartup: async () => {
@@ -154,6 +160,21 @@ const api = {
         }
         console.error('[Live2D pet preload] invalid command payload', command)
       })
+    },
+    openMainChat: (anchor: ProactiveContextAnchor) => {
+      if (!isProactiveContextAnchor(anchor)) {
+        throw new Error('INVALID_PROACTIVE_CONTEXT_ANCHOR')
+      }
+      sendToMain(IPC_CHANNELS.live2dPet.openMainChat, anchor)
+    },
+    onOpenMainChat: (listener: (anchor: ProactiveContextAnchor) => void) => {
+      return subscribeToMain(IPC_CHANNELS.live2dPet.openMainChat, (anchor) => {
+        if (isProactiveContextAnchor(anchor)) {
+          listener(anchor)
+          return
+        }
+        console.error('[Live2D pet preload] invalid openMainChat payload', anchor)
+      })
     }
   },
   screenObservation: {
@@ -166,7 +187,9 @@ const api = {
     getCaptureSettings: () => invokeMain(IPC_CHANNELS.screenObservation.getCaptureSettings),
     setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) =>
       invokeMain(IPC_CHANNELS.screenObservation.setCaptureSettings, settings),
-    clearSessionGrants: () => invokeMain(IPC_CHANNELS.screenObservation.clearSessionGrants)
+    clearSessionGrants: () => invokeMain(IPC_CHANNELS.screenObservation.clearSessionGrants),
+    reportChatActivity: (timestampMs?: number) =>
+      sendToMain(IPC_CHANNELS.screenObservation.reportChatActivity, timestampMs)
   }
 } satisfies EchoMatePreloadApi
 

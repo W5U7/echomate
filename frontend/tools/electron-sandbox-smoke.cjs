@@ -15,6 +15,8 @@ const REQUIRE_LIVE2D = process.argv.includes('--require-live2d')
 const TIMEOUT_MS = 60000
 
 const CHANNELS = {
+  chatStreamReportReadyState: 'chat-stream:report-ready-state',
+  chatStreamGetReadyState: 'chat-stream:get-ready-state',
   completeStartup: 'main-window:complete-startup',
   getMainWindowState: 'main-window:get-state',
   getPetSettings: 'live2d-pet:get-settings',
@@ -25,10 +27,12 @@ const CHANNELS = {
   captureAndDiff: 'screen-observation:capture-and-diff',
   getCapturePermissionStatus: 'screen-observation:get-capture-permission-status',
   clearScreenObservationGrants: 'screen-observation:clear-session-grants',
+  reportChatActivity: 'screen-observation:report-chat-activity',
   dragStart: 'live2d-pet:drag-start',
   dragMove: 'live2d-pet:drag-move',
   dragEnd: 'live2d-pet:drag-end',
-  command: 'live2d-pet:command'
+  command: 'live2d-pet:command',
+  openMainChat: 'live2d-pet:open-main-chat'
 }
 
 const LIVE2D_CONTEXT = {
@@ -59,6 +63,7 @@ const skipped = []
 let dragState = null
 let live2dContext = { ...LIVE2D_CONTEXT }
 let rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
+let mainChatStreamReady = false
 
 app.enableSandbox()
 
@@ -139,6 +144,10 @@ function assertSandboxCompatiblePreloadBundle() {
 }
 
 function registerIpc() {
+  ipcMain.handle(CHANNELS.chatStreamGetReadyState, () => ({ ready: mainChatStreamReady }))
+  ipcMain.on(CHANNELS.chatStreamReportReadyState, (_event, ready) => {
+    mainChatStreamReady = Boolean(ready)
+  })
   ipcMain.handle(CHANNELS.completeStartup, (event) => {
     senderIds.set('startup', event.sender.id)
   })
@@ -180,6 +189,13 @@ function registerIpc() {
     canOpenSettings: process.platform === 'darwin'
   }))
   ipcMain.handle(CHANNELS.clearScreenObservationGrants, () => undefined)
+  ipcMain.on(CHANNELS.reportChatActivity, () => undefined)
+  ipcMain.on(CHANNELS.openMainChat, (_event, anchor) => {
+    const mainWindow = windows.get('main')
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(CHANNELS.openMainChat, anchor)
+    }
+  })
 
   ipcMain.on(CHANNELS.command, (_event, command) => {
     if (command.type === 'select-character') {
@@ -328,6 +344,34 @@ async function verifyCrossWindowIpc() {
     modelId: LIVE2D_COMMAND.modelId,
     emotion: LIVE2D_COMMAND.emotion
   })
+
+  await mainWindow.webContents.executeJavaScript(
+    'window.api.chatStream.reportReadyState(true); true'
+  )
+  const streamReady = await petWindow.webContents.executeJavaScript(
+    'window.api.chatStream.getReadyState()'
+  )
+  assert.deepEqual(streamReady, { ready: true })
+
+  const sampleAnchor = {
+    characterId: 1,
+    proactiveMessageId: 42,
+    observationId: 'obs_smoke_1',
+    interactionId: 'int_smoke_1',
+    bubbleText: '这段报错我刚好看到啦'
+  }
+  await mainWindow.webContents.executeJavaScript(
+    'window.__sandboxSmokeAnchor = null; window.api.live2dPet.onOpenMainChat(function (value) { window.__sandboxSmokeAnchor = value }); true'
+  )
+  await petWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.openMainChat(' + JSON.stringify(sampleAnchor) + '); true'
+  )
+  const receivedAnchor = await waitForRendererValue(
+    mainWindow,
+    'window.__sandboxSmokeAnchor',
+    (value) => value && value.observationId === sampleAnchor.observationId
+  )
+  assert.deepEqual(receivedAnchor, sampleAnchor)
   checks.push('multi-window-ipc-round-trip')
 }
 

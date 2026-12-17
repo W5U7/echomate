@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import datetime, timezone
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.runtime import RuntimeReplyResult
@@ -8,6 +11,10 @@ from app.memory.llm_extractor import MemoryLLMExtractor
 from app.memory.repository import MemoryRepository
 from app.memory.review_service import MemoryReviewService
 from app.memory.screen_observation_capture import (
+    SCREEN_OBSERVATION_CONSOLIDATION_MERGE_COUNT,
+    SCREEN_OBSERVATION_EVENT_TYPE,
+    SCREEN_OBSERVATION_MAX_SALIENCE,
+    SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
     build_daily_screen_digest_capture_key,
     build_daily_screen_digest_title,
     build_screen_observation_capture_text,
@@ -87,8 +94,21 @@ class MemoryCaptureService:
             db,
             capture_key=capture_key,
         )
-        if existing is not None and existing.status != MemoryRecordStatus.CANDIDATE:
-            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+        # 用户已人工编辑锁定或归档的纪要绝不允许被覆盖：转入当天扩展分段键
+        if existing is not None and (
+            existing.status == MemoryRecordStatus.ARCHIVED
+            or bool(getattr(existing, "locked_by_user", False))
+        ):
+            capture_key = f"{capture_key}:auto_ext"
+            existing = await self._repository.get_relationship_event_by_capture_key(
+                db,
+                capture_key=capture_key,
+            )
+            if existing is not None and (
+                existing.status == MemoryRecordStatus.ARCHIVED
+                or bool(getattr(existing, "locked_by_user", False))
+            ):
+                return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
 
         existing_digest = existing.content if existing is not None else None
         candidates = prepare_screen_observation_candidates(
@@ -104,24 +124,47 @@ class MemoryCaptureService:
         candidate = candidates[0]
         title = build_daily_screen_digest_title(day)
         if existing is not None:
-            if existing.content.strip() == candidate.content.strip():
+            next_merge_count = int(getattr(existing, "merge_count", 1) or 1) + 1
+            consolidated_confidence = candidate.confidence
+            if next_merge_count >= SCREEN_OBSERVATION_CONSOLIDATION_MERGE_COUNT:
+                consolidated_confidence = max(
+                    int(getattr(existing, "confidence", 0) or 0),
+                    candidate.confidence,
+                    min(88, 70 + next_merge_count * 5),
+                )
+            if hasattr(existing, "merge_count"):
+                existing.merge_count = next_merge_count
+
+            if (
+                existing.content.strip() == candidate.content.strip()
+                and consolidated_confidence <= int(getattr(existing, "confidence", 0) or 0)
+            ):
                 return MemoryCaptureResult(
                     candidates=candidates,
                     created_records=[],
                     review_result=None,
                 )
+
             updated = await self._repository.replace_relationship_event_digest(
                 db,
                 event=existing,
                 content=candidate.content,
                 title=title,
-                confidence=candidate.confidence,
-                salience=candidate.salience,
+                confidence=consolidated_confidence,
+                salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
             )
+            review_result = None
+            if self._auto_review and updated.status == MemoryRecordStatus.CANDIDATE:
+                review_candidate = replace(candidate, confidence=consolidated_confidence)
+                review_result = await self._review_service.review_created_records(
+                    db=db,
+                    candidates=[review_candidate],
+                    records=[updated],
+                )
             return MemoryCaptureResult(
                 candidates=candidates,
                 created_records=[updated],
-                review_result=None,
+                review_result=review_result,
             )
 
         record = await self._repository.create_relationship_event(
@@ -129,13 +172,13 @@ class MemoryCaptureService:
             user_id=batch.user_id,
             character_id=batch.character_id,
             conversation_id=batch.conversation_id,
-            event_type=candidate.event_type or "screen_observation",
+            event_type=candidate.event_type or SCREEN_OBSERVATION_EVENT_TYPE,
             content=candidate.content,
             event_date=digest_event_datetime(day),
             source_message_ids=[],
             capture_key=capture_key,
             confidence=candidate.confidence,
-            salience=candidate.salience,
+            salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
             status=MemoryRecordStatus.CANDIDATE,
             title=title,
         )
@@ -151,6 +194,54 @@ class MemoryCaptureService:
             created_records=[record],
             review_result=review_result,
         )
+
+    async def promote_daily_screen_observation_on_feedback(
+        self,
+        *,
+        db: AsyncSession,
+        user_id: int,
+        character_id: int,
+        now: datetime | None = None,
+    ) -> MemoryRecord | None:
+        """用户点击气泡续聊或点赞时，将当日候选屏幕纪要置信度 +20 并立即触发审核晋升。"""
+        day = screen_observation_digest_day(now or datetime.now(timezone.utc))
+        base_key = build_daily_screen_digest_capture_key(
+            user_id=user_id,
+            character_id=character_id,
+            day=day,
+        )
+        for key in (f"{base_key}:auto_ext", base_key):
+            event = await self._repository.get_relationship_event_by_capture_key(
+                db,
+                capture_key=key,
+            )
+            if event is None or event.status != MemoryRecordStatus.CANDIDATE:
+                continue
+            boosted_confidence = min(
+                100,
+                int(getattr(event, "confidence", 75) or 75)
+                + SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
+            )
+            event.confidence = boosted_confidence
+            await db.flush()
+            candidate = MemoryExtractionCandidate(
+                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                content=event.content,
+                confidence=boosted_confidence,
+                salience=min(
+                    int(getattr(event, "salience", SCREEN_OBSERVATION_MAX_SALIENCE) or SCREEN_OBSERVATION_MAX_SALIENCE),
+                    SCREEN_OBSERVATION_MAX_SALIENCE,
+                ),
+                reason="positive_proactive_feedback",
+                event_type=SCREEN_OBSERVATION_EVENT_TYPE,
+            )
+            await self._review_service.review_created_records(
+                db=db,
+                candidates=[candidate],
+                records=[event],
+            )
+            return event
+        return None
 
     async def _persist_candidates(
         self,

@@ -13,6 +13,7 @@ from pydantic import (
 
 from app.core.errors import ValidationError
 from app.llm_gateway.contracts import LLMCallContext, LLMClient, LLMMessage
+from app.memory.screen_observation_capture import normalize_screen_observation_statement
 from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
 
 _EXTRACTION_SYSTEM_PROMPT = """你是 EchoMate 的长期记忆抽取器。
@@ -138,12 +139,19 @@ class MemoryDigestCandidatePayload(BaseModel):
     confidence: int = Field(ge=0, le=100)
     salience: int = Field(ge=0, le=100)
 
-    @field_validator("event_type", "content", mode="before")
+    @field_validator("event_type", mode="before")
     @classmethod
-    def normalize_text(cls, value: object) -> object:
-        """规范化模型输出的文本字段，去掉多余空白。"""
+    def normalize_event_type(cls, value: object) -> object:
         if isinstance(value, str):
             return " ".join(value.split()).strip()
+        return value
+
+    @field_validator("content", mode="before")
+    @classmethod
+    def normalize_content(cls, value: object) -> object:
+        """规范化每日屏幕纪要文本，将排查疑问句转为带 CONTACT_USER 的确定陈述句。"""
+        if isinstance(value, str):
+            return normalize_screen_observation_statement(value)
         return value
 
     @model_validator(mode="after")

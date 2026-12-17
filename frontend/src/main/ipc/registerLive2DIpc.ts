@@ -2,10 +2,12 @@ import {
   IPC_CHANNELS,
   isLive2DPetCharacterContext,
   isLive2DPetCommand,
+  isProactiveContextAnchor,
   type Live2DPetCharacterContext,
   type Live2DPetCommand,
   type Live2DPetDragPoint,
-  type Live2DPetWindowResult
+  type Live2DPetWindowResult,
+  type ProactiveContextAnchor
 } from '../../shared/electronIpcContract'
 import {
   isPetRendererPreferencesPatch,
@@ -33,6 +35,7 @@ export interface Live2DIpcPort {
   moveDrag(point: Live2DPetDragPoint): void
   endDrag(): void
   handleCommand(command: Live2DPetCommand): void
+  openMainChat(anchor: ProactiveContextAnchor): void
 }
 
 export function registerLive2DIpc(
@@ -118,6 +121,19 @@ export function registerLive2DIpc(
         return
       }
       port.handleCommand(command)
+    }
+  )
+
+  registerRendererEvent(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.live2dPet.openMainChat,
+    (_event, anchor: unknown) => {
+      if (!isProactiveContextAnchor(anchor)) {
+        console.error('[Live2D pet main] invalid proactive anchor payload', anchor)
+        return
+      }
+      port.openMainChat(anchor)
     }
   )
 }

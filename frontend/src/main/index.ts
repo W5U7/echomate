@@ -18,6 +18,7 @@ import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import windowsIcon from '../../resources/icon.ico?asset'
 
+import { IPC_CHANNELS } from '../shared/electronIpcContract'
 import {
   DEFAULT_LIVE2D_MODEL_ID,
   isLive2DModelId,
@@ -174,10 +175,15 @@ function bootstrapMainProcess(): void {
     return null
   }, rendererSecurityPolicy.isTrustedFrameUrl)
 
-  registerChatStreamIpc(ipcMain, authorizeIpc, () => {
-    const window = live2DPetWindowController.getWindow()
-    return window && !window.isDestroyed() ? window.webContents : null
-  })
+  registerChatStreamIpc(
+    ipcMain,
+    authorizeIpc,
+    () => {
+      const window = live2DPetWindowController.getWindow()
+      return window && !window.isDestroyed() ? window.webContents : null
+    },
+    () => mainWindowController.isRendererAvailable()
+  )
 
   registerMainWindowIpc(ipcMain, authorizeIpc, {
     completeStartup: () => startupWindowController.complete(),
@@ -213,7 +219,14 @@ function bootstrapMainProcess(): void {
     beginDrag: (point) => live2DPetWindowController.beginDrag(point),
     moveDrag: (point) => live2DPetWindowController.moveDrag(point),
     endDrag: () => live2DPetWindowController.endDrag(),
-    handleCommand: (command) => live2DPetWindowController.handleCommand(command)
+    handleCommand: (command) => live2DPetWindowController.handleCommand(command),
+    openMainChat: (anchor) => {
+      mainWindowController.show()
+      const mainWindow = mainWindowController.getWindow()
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(IPC_CHANNELS.live2dPet.openMainChat, anchor)
+      }
+    }
   })
 
   const screenObservationSettingsRepository = new ScreenObservationSettingsRepository({

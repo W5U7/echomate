@@ -45,6 +45,7 @@ export function createScreenObservationPort(
     })
   const dwellTracker = new WindowDwellTracker()
   const anchorCache = new MemoryAnchorRingCache()
+  let lastChatActivityAt: number | null = null
 
   return {
     captureAllowedWindow: () =>
@@ -67,7 +68,10 @@ export function createScreenObservationPort(
           anchorCache,
           platform: dependencies.platform
         },
-        options
+        {
+          ...options,
+          lastChatActivityAtMs: options?.lastChatActivityAtMs ?? lastChatActivityAt
+        }
       ),
     getCapturePermissionStatus: () => availabilityMonitor.getPermissionStatus(),
     listCaptureWindows: () =>
@@ -84,6 +88,12 @@ export function createScreenObservationPort(
       dependencies.settingsRepository.clearSessionGrants()
       anchorCache.clear()
       dwellTracker.reset()
+    },
+    reportChatActivity: (timestampMs?: number) => {
+      lastChatActivityAt =
+        typeof timestampMs === 'number' && Number.isFinite(timestampMs) && timestampMs > 0
+          ? timestampMs
+          : Date.now()
     },
     dispose: () => {
       anchorCache.clear()

@@ -172,8 +172,15 @@ class ChatFlowService:
         character_id: int,
         raw_text: str,
         trace_id: str | None,
+        reply_to_proactive_message_id: int | None = None,
+        observation_id: str | None = None,
     ) -> QueueMessageResult:
         """通过会话模块持久化用户消息并写入共享 Redis 合并窗口。"""
+        extra_kwargs: dict[str, Any] = {}
+        if reply_to_proactive_message_id is not None:
+            extra_kwargs["reply_to_proactive_message_id"] = reply_to_proactive_message_id
+        if observation_id is not None:
+            extra_kwargs["observation_id"] = observation_id
         return await self._conversation_facade.enqueue_user_message(
             db=db,
             user_id=current_user.id,
@@ -184,6 +191,7 @@ class ChatFlowService:
             window_cache=self._window_cache,
             trace_id_normalizer=self._trace_id_normalizer,
             merge_window_resolver=self._merge_window_resolver,
+            **extra_kwargs,
         )
 
     async def enqueue_live2d_proactive_message(

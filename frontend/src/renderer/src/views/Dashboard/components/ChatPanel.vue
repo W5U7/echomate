@@ -30,6 +30,22 @@
         @scroll="handleChatScroll"
       />
 
+      <div v-if="!isLive2DHistory && activeProactiveAnchor" class="proactive-anchor-strip">
+        <div class="proactive-anchor-content">
+          <span class="proactive-anchor-badge">桌宠屏幕提示</span>
+          <span class="proactive-anchor-text">{{ activeProactiveAnchor.bubbleText }}</span>
+        </div>
+        <button
+          type="button"
+          class="proactive-anchor-dismiss"
+          aria-label="取消引用"
+          title="取消引用"
+          @click="dismissProactiveAnchor"
+        >
+          ×
+        </button>
+      </div>
+
       <ChatComposer
         v-if="!isLive2DHistory"
         v-model="chatInput"
@@ -55,6 +71,10 @@ import 'element-plus/es/components/message-box/style/css'
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
 import { ensureCurrentUser } from '@renderer/services/authSessionState'
 import { getCachedCurrentUser } from '@renderer/services/authSessionStateStore'
+import {
+  clearPendingProactiveAnchor,
+  pendingProactiveAnchor
+} from '@renderer/services/proactiveChatHandoffStore'
 import StateBlock from '@renderer/components/StateBlock.vue'
 import {
   DEFAULT_LIVE2D_MODEL_ID,
@@ -128,6 +148,16 @@ const { messages, activeConversation, loadingMessages, loadingOlderMessages, cle
   history
 const temporaryMessageIdAllocator = createTemporaryMessageIdAllocator()
 
+const activeProactiveAnchor = computed(() => {
+  const anchor = pendingProactiveAnchor.value
+  if (!anchor || props.activeCharacter?.id !== anchor.characterId) return null
+  return anchor
+})
+
+function dismissProactiveAnchor(): void {
+  clearPendingProactiveAnchor()
+}
+
 const composer = useChatComposer({
   messages,
   activeConversation,
@@ -140,7 +170,9 @@ const composer = useChatComposer({
     errorMessage.value = message
   },
   scrollToBottom,
-  allocateTemporaryMessageId: temporaryMessageIdAllocator.next
+  allocateTemporaryMessageId: temporaryMessageIdAllocator.next,
+  getProactiveAnchor: () => activeProactiveAnchor.value,
+  clearProactiveAnchor: dismissProactiveAnchor
 })
 const { chatInput, pendingRequests } = composer
 const sendMessage = composer.sendMessage
@@ -326,6 +358,7 @@ async function clearMessages(): Promise<void> {
   try {
     const response = await history.clear(character.id)
     if (!response) return
+    clearPendingProactiveAnchor()
     clearAssistantStreamDisplays()
     ElMessage.success('聊天记录已删除')
     await scrollToBottom()
@@ -346,8 +379,15 @@ watch(
     clearAssistantStreamDisplays()
     const activeCharacter = props.activeCharacter
     if (characterId !== previousCharacterId && activeCharacter) {
+      if (
+        pendingProactiveAnchor.value &&
+        pendingProactiveAnchor.value.characterId !== activeCharacter.id
+      ) {
+        clearPendingProactiveAnchor()
+      }
       selectLive2DPetCharacter(activeCharacter)
     } else if (characterId !== previousCharacterId) {
+      clearPendingProactiveAnchor()
       selectLive2DPetCharacter(null)
     }
     if (!characterId) {
@@ -357,6 +397,17 @@ watch(
     const currentCharacter = props.activeCharacter
     if (currentCharacter?.id !== characterId || activeHistoryChannel.value !== historyChannel)
       return
+  },
+  { immediate: true }
+)
+
+watch(
+  pendingProactiveAnchor,
+  (anchor) => {
+    if (!anchor) return
+    if (activeHistoryChannel.value !== 'chat') {
+      activeHistoryChannel.value = 'chat'
+    }
   },
   { immediate: true }
 )
@@ -371,6 +422,9 @@ const unsubscribeStream = useChatStreamDelivery({
   },
   onReplyDone: (payload) => {
     // 最终完成事件负责把流式分片落成正式消息。左侧预览由好友列表自己订阅 reply_done。
+    if (!payload.display_target || payload.display_target === 'chat') {
+      window.api?.screenObservation?.reportChatActivity?.(Date.now())
+    }
     assistantStreamAssembler.enqueueDone(payload)
   },
   onError: (payload) => {
@@ -413,6 +467,63 @@ onBeforeUnmount(() => {
 .chat-state-strip {
   flex-shrink: 0;
   margin: 10px 10px 0;
+}
+
+.proactive-anchor-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--em-border);
+  background: rgba(235, 244, 255, 0.78);
+  color: #1c4476;
+  font-size: 12px;
+}
+
+.proactive-anchor-content {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.proactive-anchor-badge {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(47, 109, 184, 0.14);
+  color: #245ca0;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.proactive-anchor-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proactive-anchor-dismiss {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: #466894;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.proactive-anchor-dismiss:hover {
+  background: rgba(28, 68, 118, 0.12);
+  color: #17375f;
 }
 
 .chat-empty {

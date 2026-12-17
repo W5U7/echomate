@@ -4,10 +4,16 @@
 
     <Live2DPetBubble
       ref="bubbleComponentRef"
+      :compact-text="bubbleCompactText"
+      :interactive="Boolean(bubbleMetadata && bubbleTone === 'normal')"
       :max-bottom-px="bubbleMaxBottomPx"
       :text="bubbleText"
       :tone="bubbleTone"
       :visible="bubbleVisible"
+      @dismiss="handleBubbleDismiss"
+      @handoff="handleBubbleHandoff"
+      @hover-end="bubble.resumeHide()"
+      @hover-start="bubble.pauseHide()"
     />
 
     <div
@@ -22,8 +28,13 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { parseChatStreamEvent } from '@renderer/services/chatStreamManager'
+import { reportLive2DProactiveFeedbackByCharacter } from '@renderer/services/screenObservationService'
 import type { ChatStreamEvent } from '@renderer/types/chatStreamContract'
-import type { Live2DPetCharacterContext, Live2DPetCommand } from '@shared/electronIpcContract'
+import type {
+  Live2DPetCharacterContext,
+  Live2DPetCommand,
+  ProactiveContextAnchor
+} from '@shared/electronIpcContract'
 import { isLive2DEmotion } from '@shared/live2dModelContract'
 
 import { createLive2DProactiveScheduler } from './application/proactiveScheduler'
@@ -47,9 +58,32 @@ const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
 const scaleMultiplier = ref(1)
 const bubbleMaxBottomPx = ref<number | null>(null)
 
-const bubble = useLive2DPetBubble()
-const { text: bubbleText, visible: bubbleVisible, tone: bubbleTone } = bubble
-const proactiveScheduler = createLive2DProactiveScheduler()
+const bubble = useLive2DPetBubble({
+  onAutoHide: (meta) => {
+    if (!meta?.interactionId) return
+    void reportLive2DProactiveFeedbackByCharacter(meta.characterId, {
+      interaction_id: meta.interactionId,
+      observation_id: meta.observationId,
+      signal_type: 'bubble_ignored',
+      topic_tag: meta.topicTag,
+      app_category: meta.appCategory
+    }).catch(() => undefined)
+  }
+})
+const {
+  text: bubbleText,
+  compactText: bubbleCompactText,
+  metadata: bubbleMetadata,
+  visible: bubbleVisible,
+  tone: bubbleTone
+} = bubble
+const proactiveScheduler = createLive2DProactiveScheduler({
+  notifyScreenObservation: () => {
+    if (petState.characterId !== null) {
+      dispatchLive2DPetEvent({ type: 'observing', characterId: petState.characterId })
+    }
+  }
+})
 const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
   hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false,
@@ -65,6 +99,45 @@ let stopActivePetCharacterWatcher: (() => void) | null = null
 let mounted = false
 let receivedSelectionCommand = false
 let hydrationVersion = 0
+
+function handleBubbleHandoff(): void {
+  const meta = bubbleMetadata.value
+  if (!meta) return
+  const anchor: ProactiveContextAnchor = {
+    characterId: meta.characterId,
+    proactiveMessageId: meta.proactiveMessageId,
+    observationId: meta.observationId,
+    interactionId: meta.interactionId,
+    bubbleText: meta.bubbleText || bubbleText.value,
+    topicTag: meta.topicTag,
+    appCategory: meta.appCategory
+  }
+  window.api.live2dPet.openMainChat(anchor)
+  if (meta.interactionId) {
+    void reportLive2DProactiveFeedbackByCharacter(meta.characterId, {
+      interaction_id: meta.interactionId,
+      observation_id: meta.observationId,
+      signal_type: 'bubble_reply',
+      topic_tag: meta.topicTag,
+      app_category: meta.appCategory
+    }).catch(() => undefined)
+  }
+  bubble.reset()
+}
+
+function handleBubbleDismiss(): void {
+  const meta = bubbleMetadata.value
+  if (meta?.interactionId) {
+    void reportLive2DProactiveFeedbackByCharacter(meta.characterId, {
+      interaction_id: meta.interactionId,
+      observation_id: meta.observationId,
+      signal_type: 'bubble_dismiss',
+      topic_tag: meta.topicTag,
+      app_category: meta.appCategory
+    }).catch(() => undefined)
+  }
+  bubble.reset()
+}
 
 function handleCommand(command: Live2DPetCommand): void {
   if (command.type === 'select-character') {
@@ -203,6 +276,7 @@ onBeforeUnmount(() => {
   stopActivePetCharacterWatcher?.()
   stopActivePetCharacterWatcher = null
   proactiveScheduler.stop()
+  streamDelivery.dispose()
   bubble.stop()
   pointer.stop()
 })

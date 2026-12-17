@@ -3,10 +3,31 @@
     v-if="visible"
     ref="elementRef"
     class="pet-bubble"
-    :class="{ 'is-error': tone === 'error', 'is-compact': isCompact }"
+    :class="{
+      'is-error': tone === 'error',
+      'is-compact': isCompact,
+      'is-interactive': interactive
+    }"
     :style="bubbleStyle"
+    @mouseenter="handleMouseEnter"
+    @mouseleave="handleMouseLeave"
+    @click="handleBubbleClick"
   >
-    <p>{{ text }}</p>
+    <button
+      v-if="interactive"
+      type="button"
+      class="pet-bubble-close"
+      aria-label="忽略提示"
+      title="忽略"
+      @pointerdown.stop
+      @click.stop="emit('dismiss')"
+    >
+      ×
+    </button>
+    <p>{{ displayText }}</p>
+    <div v-if="interactive && !isCompact" class="pet-bubble-footer">
+      <span class="pet-bubble-handoff-hint">聊两句 ↗</span>
+    </div>
   </div>
 </template>
 
@@ -22,13 +43,24 @@ const props = withDefaults(
   defineProps<{
     visible: boolean
     text: string
+    compactText?: string | null
     tone: Live2DPetBubbleTone
+    interactive?: boolean
     maxBottomPx?: number | null
   }>(),
   {
+    compactText: null,
+    interactive: false,
     maxBottomPx: null
   }
 )
+
+const emit = defineEmits<{
+  handoff: []
+  dismiss: []
+  hoverStart: []
+  hoverEnd: []
+}>()
 
 const elementRef = ref<HTMLElement | null>(null)
 const bubbleHeight = ref(0)
@@ -37,6 +69,25 @@ let resizeObserver: ResizeObserver | null = null
 const isCompact = computed(
   () => props.maxBottomPx !== null && props.maxBottomPx < COMPACT_THRESHOLD_PX
 )
+
+const displayText = computed(() =>
+  isCompact.value && props.compactText ? props.compactText : props.text
+)
+
+function handleMouseEnter(): void {
+  if (!props.interactive) return
+  emit('hoverStart')
+}
+
+function handleMouseLeave(): void {
+  if (!props.interactive) return
+  emit('hoverEnd')
+}
+
+function handleBubbleClick(): void {
+  if (!props.interactive) return
+  emit('handoff')
+}
 
 const bubbleStyle = computed<CSSProperties>(() => {
   if (props.maxBottomPx === null || isCompact.value) {
@@ -76,7 +127,7 @@ function attachObserver(): void {
 }
 
 watch(
-  () => [props.visible, props.text, props.maxBottomPx],
+  () => [props.visible, props.text, props.compactText, props.maxBottomPx],
   () => {
     if (props.visible) {
       requestAnimationFrame(() => attachObserver())
@@ -124,6 +175,20 @@ defineExpose({
   pointer-events: none;
 }
 
+.pet-bubble.is-interactive {
+  padding-right: 26px;
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.pet-bubble.is-interactive:hover {
+  border-color: rgba(74, 134, 212, 0.95);
+  box-shadow: 0 12px 28px rgba(34, 64, 104, 0.24);
+}
+
 .pet-bubble.is-compact {
   left: 6px;
   right: 6px;
@@ -131,6 +196,10 @@ defineExpose({
   border-radius: 9px;
   font-size: 11px;
   line-height: 1.35;
+}
+
+.pet-bubble.is-compact.is-interactive {
+  padding-right: 22px;
 }
 
 .pet-bubble.is-error {
@@ -148,5 +217,42 @@ defineExpose({
 
 .pet-bubble.is-compact p {
   -webkit-line-clamp: 2;
+}
+
+.pet-bubble-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(23, 55, 95, 0.52);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pet-bubble-close:hover {
+  background: rgba(23, 55, 95, 0.1);
+  color: #17375f;
+}
+
+.pet-bubble-footer {
+  margin-top: 4px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pet-bubble-handoff-hint {
+  font-size: 11px;
+  font-weight: 600;
+  color: #2f6db8;
+  opacity: 0.86;
 }
 </style>

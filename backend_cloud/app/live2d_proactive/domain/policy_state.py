@@ -97,21 +97,21 @@ def apply_feedback_signal(
     safe_base = max(MIN_EFFECTIVE_INTERVAL_SECONDS, int(base_interval_seconds))
     state = normalize_policy_state(raw_state, base_interval_seconds=safe_base, now=current)
     affinity = dict(state["topic_affinity"])  # type: ignore[arg-type]
-    key = _affinity_key(topic_tag, app_category)
+    keys = _affinity_keys(topic_tag, app_category)
 
     if signal_type in _POSITIVE_SIGNALS:
         state["consecutive_ignores"] = 0
         state["effective_interval_seconds"] = safe_base
-        if key:
-            affinity[key] = round(min(1.0, float(affinity.get(key, 0.0)) + 0.2), 3)
+        for key in keys:
+            affinity[key] = round(min(1.0, float(affinity.get(key, 0.0)) + 0.25), 3)
     elif signal_type in _NEGATIVE_SIGNALS:
         ignores = int(state["consecutive_ignores"]) + 1  # type: ignore[arg-type]
         state["consecutive_ignores"] = ignores
         # AIMD multiplicative backoff: 1x -> 2x -> 4x ... clamped to MAX_BACKOFF_INTERVAL_SECONDS
         backed_off = safe_base * (2 ** min(ignores, 6))
         state["effective_interval_seconds"] = _clamp_interval(backed_off)
-        if key:
-            penalty = 0.35 if signal_type in {"bubble_dismiss", "app_blocked"} else 0.15
+        penalty = 0.35 if signal_type in {"bubble_dismiss", "app_blocked"} else 0.15
+        for key in keys:
             affinity[key] = round(max(-1.0, float(affinity.get(key, 0.0)) - penalty), 3)
 
     state["topic_affinity"] = affinity
@@ -149,12 +149,14 @@ def is_daily_bubble_budget_exhausted(state: dict[str, object]) -> bool:
     return used >= budget
 
 
-def _affinity_key(topic_tag: str | None, app_category: str | None) -> str | None:
-    if isinstance(topic_tag, str) and topic_tag.strip():
-        return topic_tag.strip()[:64]
-    if isinstance(app_category, str) and app_category.strip():
-        return app_category.strip()[:64]
-    return None
+def _affinity_keys(topic_tag: str | None, app_category: str | None) -> tuple[str, ...]:
+    keys: list[str] = []
+    for raw in (topic_tag, app_category):
+        if isinstance(raw, str) and raw.strip():
+            normalized = raw.strip()[:64]
+            if normalized not in keys:
+                keys.append(normalized)
+    return tuple(keys)
 
 
 def _clamp_interval(seconds: int, *, min_seconds: int = MIN_EFFECTIVE_INTERVAL_SECONDS) -> int:

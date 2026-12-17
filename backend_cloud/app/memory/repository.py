@@ -414,10 +414,15 @@ class MemoryRepository:
         event: RelationshipEvent,
         updates: dict[str, object],
     ) -> RelationshipEvent:
-        """编辑关系事件的标题、内容与元信息。"""
+        """编辑关系事件的标题、内容与元信息；人工修改内容或标题时自动锁定防覆写。"""
+        edited_by_user = False
         for field in ("title", "content", "impact_scope", "topic_tags"):
             if field in updates:
                 setattr(event, field, updates[field])
+                if field in {"title", "content"}:
+                    edited_by_user = True
+        if edited_by_user and hasattr(event, "locked_by_user"):
+            event.locked_by_user = True
         await db.flush()
         return event
 
@@ -430,12 +435,15 @@ class MemoryRepository:
         title: str | None,
         confidence: int,
         salience: int,
+        merge_count: int | None = None,
     ) -> RelationshipEvent:
-        """用合并后的每日纪要覆盖仍处于候选状态的关系事件。"""
+        """用合并后的每日纪要更新未被用户锁定的关系事件。"""
         event.content = content
         event.title = title
         event.confidence = self._require_score(confidence, "confidence")
         event.salience = self._require_score(salience, "salience")
+        if merge_count is not None and hasattr(event, "merge_count"):
+            event.merge_count = max(1, int(merge_count))
         await db.flush()
         return event
 

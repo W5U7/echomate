@@ -13,7 +13,9 @@ import {
 
 export const IPC_CHANNELS = {
   chatStream: {
-    event: 'chat-stream:event'
+    event: 'chat-stream:event',
+    reportReadyState: 'chat-stream:report-ready-state',
+    getReadyState: 'chat-stream:get-ready-state'
   },
   mainWindow: {
     completeStartup: 'main-window:complete-startup',
@@ -38,7 +40,8 @@ export const IPC_CHANNELS = {
     dragStart: 'live2d-pet:drag-start',
     dragMove: 'live2d-pet:drag-move',
     dragEnd: 'live2d-pet:drag-end',
-    command: 'live2d-pet:command'
+    command: 'live2d-pet:command',
+    openMainChat: 'live2d-pet:open-main-chat'
   },
   screenObservation: {
     captureAllowedWindow: 'screen-observation:capture-allowed-window',
@@ -47,12 +50,14 @@ export const IPC_CHANNELS = {
     listCaptureWindows: 'screen-observation:list-capture-windows',
     getCaptureSettings: 'screen-observation:get-capture-settings',
     setCaptureSettings: 'screen-observation:set-capture-settings',
-    clearSessionGrants: 'screen-observation:clear-session-grants'
+    clearSessionGrants: 'screen-observation:clear-session-grants',
+    reportChatActivity: 'screen-observation:report-chat-activity'
   }
 } as const
 
 export const IPC_CHANNEL_GROUPS = {
   invoke: [
+    IPC_CHANNELS.chatStream.getReadyState,
     IPC_CHANNELS.mainWindow.completeStartup,
     IPC_CHANNELS.mainWindow.minimize,
     IPC_CHANNELS.mainWindow.toggleMaximize,
@@ -76,18 +81,22 @@ export const IPC_CHANNEL_GROUPS = {
   ],
   rendererToMain: [
     IPC_CHANNELS.chatStream.event,
+    IPC_CHANNELS.chatStream.reportReadyState,
     IPC_CHANNELS.live2dPet.setIgnoreMouseEvents,
     IPC_CHANNELS.live2dPet.showContextMenu,
     IPC_CHANNELS.live2dPet.dragStart,
     IPC_CHANNELS.live2dPet.dragMove,
     IPC_CHANNELS.live2dPet.dragEnd,
-    IPC_CHANNELS.live2dPet.command
+    IPC_CHANNELS.live2dPet.command,
+    IPC_CHANNELS.live2dPet.openMainChat,
+    IPC_CHANNELS.screenObservation.reportChatActivity
   ],
   mainToRenderer: [
     IPC_CHANNELS.chatStream.event,
     IPC_CHANNELS.mainWindow.closeRequested,
     IPC_CHANNELS.mainWindow.stateChanged,
-    IPC_CHANNELS.live2dPet.command
+    IPC_CHANNELS.live2dPet.command,
+    IPC_CHANNELS.live2dPet.openMainChat
   ]
 } as const
 
@@ -288,7 +297,22 @@ export type Live2DPetCommand =
       preferences: PetRendererPreferences
     }
 
+export type ChatStreamReadyState = {
+  ready: boolean
+}
+
+export type ProactiveContextAnchor = {
+  characterId: number
+  proactiveMessageId: number | null
+  observationId: string | null
+  interactionId: string | null
+  bubbleText: string
+  topicTag?: string | null
+  appCategory?: string | null
+}
+
 export type IpcInvokeContract = {
+  [IPC_CHANNELS.chatStream.getReadyState]: { args: []; result: ChatStreamReadyState }
   [IPC_CHANNELS.mainWindow.completeStartup]: { args: []; result: void }
   [IPC_CHANNELS.mainWindow.minimize]: { args: []; result: MainWindowState }
   [IPC_CHANNELS.mainWindow.toggleMaximize]: { args: []; result: MainWindowState }
@@ -346,12 +370,15 @@ export type IpcInvokeContract = {
 
 export type RendererToMainEventContract = {
   [IPC_CHANNELS.chatStream.event]: { args: [event: ChatStreamEventName, rawData: string] }
+  [IPC_CHANNELS.chatStream.reportReadyState]: { args: [ready: boolean] }
   [IPC_CHANNELS.live2dPet.setIgnoreMouseEvents]: { args: [ignored: boolean] }
   [IPC_CHANNELS.live2dPet.showContextMenu]: { args: [] }
   [IPC_CHANNELS.live2dPet.dragStart]: { args: [point: Live2DPetDragPoint] }
   [IPC_CHANNELS.live2dPet.dragMove]: { args: [point: Live2DPetDragPoint] }
   [IPC_CHANNELS.live2dPet.dragEnd]: { args: [] }
   [IPC_CHANNELS.live2dPet.command]: { args: [command: Live2DPetCommand] }
+  [IPC_CHANNELS.live2dPet.openMainChat]: { args: [anchor: ProactiveContextAnchor] }
+  [IPC_CHANNELS.screenObservation.reportChatActivity]: { args: [timestampMs?: number] }
 }
 
 export type MainToRendererEventContract = {
@@ -359,6 +386,7 @@ export type MainToRendererEventContract = {
   [IPC_CHANNELS.mainWindow.closeRequested]: { args: [payload: MainWindowCloseRequest] }
   [IPC_CHANNELS.mainWindow.stateChanged]: { args: [state: MainWindowState] }
   [IPC_CHANNELS.live2dPet.command]: { args: [command: Live2DPetCommand] }
+  [IPC_CHANNELS.live2dPet.openMainChat]: { args: [anchor: ProactiveContextAnchor] }
 }
 
 export type EchoMatePreloadApi = {
@@ -366,6 +394,8 @@ export type EchoMatePreloadApi = {
   chatStream: {
     forward: (event: ChatStreamEventName, rawData: string) => void
     onEvent: (listener: (event: ChatStreamEventName, rawData: string) => void) => () => void
+    reportReadyState: (ready: boolean) => void
+    getReadyState: () => Promise<ChatStreamReadyState>
   }
   mainWindow: {
     completeStartup: () => Promise<void>
@@ -392,6 +422,8 @@ export type EchoMatePreloadApi = {
     endDrag: () => void
     sendCommand: (command: Live2DPetCommand) => void
     onCommand: (listener: (command: Live2DPetCommand) => void) => () => void
+    openMainChat: (anchor: ProactiveContextAnchor) => void
+    onOpenMainChat: (listener: (anchor: ProactiveContextAnchor) => void) => () => void
   }
   screenObservation: {
     captureAllowedWindow: () => Promise<CaptureAllowedWindowResult>
@@ -401,6 +433,7 @@ export type EchoMatePreloadApi = {
     getCaptureSettings: () => Promise<ScreenObservationCaptureSettings>
     setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) => Promise<void>
     clearSessionGrants: () => Promise<void>
+    reportChatActivity: (timestampMs?: number) => void
   }
 }
 
@@ -439,6 +472,18 @@ export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
     value.type === 'character-config-changed' &&
     isPositiveInteger(value.characterId) &&
     isLive2DModelId(value.modelId)
+  )
+}
+
+export function isProactiveContextAnchor(value: unknown): value is ProactiveContextAnchor {
+  return (
+    isRecord(value) &&
+    isPositiveInteger(value.characterId) &&
+    (value.proactiveMessageId === null || isPositiveInteger(value.proactiveMessageId)) &&
+    (value.observationId === null || typeof value.observationId === 'string') &&
+    (value.interactionId === null || typeof value.interactionId === 'string') &&
+    typeof value.bubbleText === 'string' &&
+    value.bubbleText.trim().length > 0
   )
 }
 

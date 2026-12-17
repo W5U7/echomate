@@ -53,6 +53,8 @@ class StrictChatRequest(BaseModel):
 
 class ConversationChatRequest(StrictChatRequest):
     message: str = Field(..., min_length=1, max_length=4000)
+    reply_to_proactive_message_id: int | None = Field(default=None, ge=1)
+    observation_id: str | None = Field(default=None, max_length=64)
 
 
 class Live2DProactiveMessageRequest(StrictChatRequest):

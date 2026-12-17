@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+import re
 
 from app.contracts.message import PendingMessageBatch
 from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
@@ -11,7 +12,38 @@ SCREEN_OBSERVATION_BATCH_SOURCES = frozenset(
 )
 SCREEN_OBSERVATION_EVENT_TYPE = "screen_observation"
 SCREEN_OBSERVATION_MAX_CONFIDENCE = 75
+SCREEN_OBSERVATION_CONSOLIDATED_MIN_CONFIDENCE = 85
+SCREEN_OBSERVATION_CONSOLIDATION_MERGE_COUNT = 3
+SCREEN_OBSERVATION_MAX_SALIENCE = 55
+SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST = 20
 SCREEN_OBSERVATION_DIGEST_TIMEZONE = timezone(timedelta(hours=8))
+
+_STATEMENT_REWRITES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(为什么|为啥)"), "原因与"),
+    (re.compile(r"(怎么|怎样|如何)"), "方式与"),
+    (re.compile(r"(是不是|是否|有没有|能不能|可不可以|会不会|要不要)"), ""),
+    (re.compile(r"(不确定|不知道|可能|也许|大概|好像|似乎|应该|估计)"), ""),
+    (re.compile(r"(哪里|哪儿|什么|啥)"), "相关"),
+    (re.compile(r"[哪谁几]|多少"), ""),
+    (re.compile(r"[?？]+"), ""),
+)
+_TRAILING_PARTICLES_RE = re.compile(r"[吗嘛么呢吧?？\s]+$")
+
+
+def normalize_screen_observation_statement(text: str) -> str:
+    """将视觉摘要/草稿规范化为以 CONTACT_USER 为主语的确定性陈述句，兼容记忆审核护栏。"""
+    cleaned = " ".join(str(text).split()).strip()
+    if not cleaned:
+        return ""
+    for pattern, replacement in _STATEMENT_REWRITES:
+        cleaned = pattern.sub(replacement, cleaned)
+    cleaned = _TRAILING_PARTICLES_RE.sub("", cleaned).strip()
+    cleaned = " ".join(cleaned.split()).strip("，,、。.;； ")
+    if not cleaned:
+        return ""
+    if "CONTACT_USER" not in cleaned:
+        cleaned = f"CONTACT_USER {cleaned}"
+    return cleaned
 
 
 def is_screen_observation_memory_batch(batch: PendingMessageBatch) -> bool:
@@ -74,16 +106,21 @@ def digest_event_datetime(day: date) -> datetime:
 def prepare_screen_observation_candidates(
     candidates: list[MemoryExtractionCandidate],
 ) -> list[MemoryExtractionCandidate]:
-    """屏幕观察只保留一条关系事件纪要，并压低置信度，让记录先进入审核候选。"""
+    """屏幕观察只保留一条关系事件纪要，规范化陈述句并限制单次置信度与显著性。"""
     prepared: list[MemoryExtractionCandidate] = []
     for candidate in candidates:
         if candidate.kind != MemoryCandidateKind.RELATIONSHIP_EVENT:
             continue
+        normalized_content = normalize_screen_observation_statement(candidate.content)
+        if not normalized_content:
+            continue
         prepared.append(
             replace(
                 candidate,
+                content=normalized_content,
                 event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 confidence=min(int(candidate.confidence), SCREEN_OBSERVATION_MAX_CONFIDENCE),
+                salience=min(int(candidate.salience), SCREEN_OBSERVATION_MAX_SALIENCE),
             )
         )
         break

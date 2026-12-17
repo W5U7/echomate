@@ -466,15 +466,17 @@ async def test_memory_capture_service_updates_same_day_screen_digest() -> None:
     assert len(repository.update_calls) == 1
     assert second_extractor.screen_calls[0]["existing_digest"] == "CONTACT_USER 今天主要在使用代码编辑器"
     assert repository.update_calls[0]["content"] == "CONTACT_USER 今天先写代码，后来改去浏览文档"
-    assert result.review_result is None
+    assert result.review_result is not None
+    assert result.review_result.decisions[0].action == MemoryReviewAction.KEPT_CANDIDATE
     assert result.created_records[0].content == "CONTACT_USER 今天先写代码，后来改去浏览文档"
 
 
-async def test_memory_capture_service_does_not_rewrite_reviewed_daily_digest() -> None:
+async def test_memory_capture_service_does_not_rewrite_user_locked_daily_digest() -> None:
     repository = FakeRepository()
     existing = SimpleNamespace(
         status=MemoryRecordStatus.ACTIVE,
-        content="CONTACT_USER 今天已经确认过的纪要",
+        locked_by_user=True,
+        content="CONTACT_USER 今天已经手工修订确认的纪要",
         capture_key="relationship_event:daily_screen:1:10:2026-05-24",
     )
     repository.existing_by_capture_key[existing.capture_key] = existing
@@ -498,10 +500,11 @@ async def test_memory_capture_service_does_not_rewrite_reviewed_daily_digest() -
         runtime_result=make_runtime_result(),
     )
 
-    assert result.created_records == []
-    assert llm_extractor.screen_calls == []
-    assert repository.event_calls == []
+    assert existing.content == "CONTACT_USER 今天已经手工修订确认的纪要"
     assert repository.update_calls == []
+    assert len(repository.event_calls) == 1
+    assert repository.event_calls[0]["capture_key"] == "relationship_event:daily_screen:1:10:2026-05-24:auto_ext"
+    assert result.created_records[0].content == "CONTACT_USER 又打开了编辑器"
 
 
 async def test_memory_capture_service_skips_idle_proactive_without_screen_facts() -> None:

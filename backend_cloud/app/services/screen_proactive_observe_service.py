@@ -28,7 +28,12 @@ from app.contracts.message import (
     ProcessedReplyResult,
     ReplyChunkPlan,
 )
-from app.contracts.runtime import CharacterReplyContext, RuntimeReplyResult
+from app.contracts.runtime import (
+    CharacterReplyContext,
+    CharacterRuntimeState,
+    RuntimeIntent,
+    RuntimeReplyResult,
+)
 from app.core.config import settings
 from app.core.errors import ValidationError
 from app.core.trace_ids import normalize_trace_id
@@ -39,6 +44,7 @@ from app.crud.conversation import (
     get_conversation_by_id,
     get_conversation_by_user_character,
     get_or_create_conversation,
+    list_messages_by_conversation,
     lock_conversation_for_update,
 )
 from app.crud.merge_history import (
@@ -58,6 +64,18 @@ from app.live2d_proactive.public import (
     record_screen_dispatch,
     resolve_live2d_proactive_frequency,
 )
+from app.memory.repository import MemoryRepository
+from app.memory.retriever import MemoryRetriever
+from app.memory.review_service import MemoryReviewService
+from app.memory.screen_observation_capture import (
+    SCREEN_OBSERVATION_EVENT_TYPE,
+    SCREEN_OBSERVATION_MAX_SALIENCE,
+    SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
+    build_daily_screen_digest_capture_key,
+    normalize_screen_observation_statement,
+    screen_observation_digest_day,
+)
+from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
 from app.message.public import (
     MessageSender,
     ReplyChunker,
@@ -66,7 +84,7 @@ from app.message.public import (
     resolve_chunk_timing,
 )
 from app.models.chat import Message
-from app.models.enums import MessageSenderType
+from app.models.enums import MemoryRecordStatus, MessageSenderType
 from app.runtime_observability.public import (
     create_llm_raw_output,
     create_prompt_assembly_report,
@@ -78,12 +96,18 @@ from app.schemas.chat_model import (
 )
 from app.screen_observation.contracts import (
     ScreenObservationUploadSource,
+    ScreenWorkingMemoryNode,
+    ScreenWorkingMemoryStore,
     ValidatedScreenImageBytes,
 )
 from app.screen_observation.public import (
     complete_direct_screen_observation_analysis,
     create_direct_screen_observation_analysis,
+    create_screen_working_memory_store,
     fail_direct_screen_observation_analysis,
+    format_working_memory_lines,
+    is_semantic_topic_duplicate,
+    recent_bubble_topic_tags,
     run_screen_observation_image_task,
     validate_capture_session_id,
     validate_captured_at,
@@ -188,6 +212,10 @@ class ProactiveObserveExecutor:
         reply_guard: ProactiveReplyGuard | None = None,
         reply_sanitizer: ReplySanitizer | None = None,
         chunker: ReplyChunker | None = None,
+        working_memory_store: ScreenWorkingMemoryStore | None = None,
+        memory_retriever: MemoryRetriever | None = None,
+        memory_repository: MemoryRepository | None = None,
+        memory_review_service: MemoryReviewService | None = None,
         redis_client: Any | None = None,
         max_concurrency: int = SCREEN_OBSERVE_MAX_CONCURRENCY,
     ) -> None:
@@ -198,6 +226,17 @@ class ProactiveObserveExecutor:
         self._reply_guard = reply_guard or ProactiveReplyGuard()
         self._reply_sanitizer = reply_sanitizer or ReplySanitizer()
         self._chunker = chunker or ReplyChunker()
+        self._working_memory_store = working_memory_store or create_screen_working_memory_store(
+            redis_client=redis_client
+        )
+        self._memory_repository = memory_repository or MemoryRepository()
+        self._memory_retriever = memory_retriever or MemoryRetriever(
+            repository=self._memory_repository,
+            top_k=4,
+        )
+        self._memory_review_service = memory_review_service or MemoryReviewService(
+            repository=self._memory_repository
+        )
         self._lock_manager = _ObserveLeaseLockManager(redis_client=redis_client)
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
         self._tasks: set[asyncio.Task[None]] = set()
@@ -210,6 +249,7 @@ class ProactiveObserveExecutor:
         runtime_service: CharacterRuntimeService | None = None,
         message_sender: MessageSender | None = None,
         memory_capture_dispatcher: Any | None = None,
+        working_memory_store: ScreenWorkingMemoryStore | None = None,
         redis_client: Any | None = None,
         session_factory: Callable[[], Any] | None = None,
     ) -> None:
@@ -219,10 +259,20 @@ class ProactiveObserveExecutor:
             self._message_sender = message_sender
         if memory_capture_dispatcher is not None:
             self._memory_capture_dispatcher = memory_capture_dispatcher
+        if working_memory_store is not None:
+            self._working_memory_store = working_memory_store
         if redis_client is not None:
             self._lock_manager = _ObserveLeaseLockManager(redis_client=redis_client)
+            if working_memory_store is None:
+                self._working_memory_store = create_screen_working_memory_store(
+                    redis_client=redis_client
+                )
         if session_factory is not None:
             self._session_factory = session_factory
+
+    @property
+    def working_memory_store(self) -> ScreenWorkingMemoryStore:
+        return self._working_memory_store
 
     async def startup(self) -> None:
         self._shutting_down = False
@@ -473,6 +523,13 @@ class ProactiveObserveExecutor:
         )
         if profile is not None:
             profile.proactive_policy_state = updated_state
+            if signal in {"bubble_reply", "bubble_positive"}:
+                await self._promote_daily_screen_memory_on_positive_feedback(
+                    db=db,
+                    user_id=user_id,
+                    character_id=character_id,
+                    now=now,
+                )
             await db.commit()
         return Live2DProactiveFeedbackResponse(
             interaction_id=payload.interaction_id,
@@ -522,7 +579,15 @@ class ProactiveObserveExecutor:
                 code="PROACTIVE_EXECUTOR_NOT_CONFIGURED",
             )
 
-        # 短事务 A：读取人设、近期去重回复列表后立即释放数据库连接
+        # 读取 L1 短期屏幕工作记忆窗口（Redis 为主，无 Redis 自动降级有界 LRU）
+        working_memory_nodes = await self._working_memory_store.list_nodes(
+            user_id=job.user_id,
+            character_id=job.character_id,
+        )
+        working_memory_lines = format_working_memory_lines(working_memory_nodes, max_tokens=250)
+        recent_topic_tags = recent_bubble_topic_tags(working_memory_nodes, limit=5)
+
+        # 短事务 A：读取人设、跨通道只读摘要、L2/L3 长期记忆与策略偏好后立即释放数据库连接
         async with self._session_factory() as read_db:
             character = await get_owned_character(
                 db=read_db,
@@ -552,6 +617,22 @@ class ProactiveObserveExecutor:
             timing: ChunkTimingConfig = resolve_chunk_timing(
                 profile.reply_strategy if profile is not None else None
             )
+            policy_snapshot = normalize_policy_state(
+                getattr(profile, "proactive_policy_state", None),
+                base_interval_seconds=job.base_interval_seconds,
+            )
+            topic_affinity_map: dict[str, float] = dict(policy_snapshot.get("topic_affinity") or {})  # type: ignore[arg-type]
+            cross_channel_recent_lines = await _load_cross_channel_readonly_context(
+                db=read_db,
+                user_id=job.user_id,
+                character_id=job.character_id,
+                recent_live2d_replies=recent_replies[:4],
+            )
+            retrieved_memory_lines = await self._load_recalled_memories(
+                db=read_db,
+                job=job,
+                working_memory_lines=working_memory_lines,
+            )
 
         # 纯异步阶段：线程池编码内存 DataURL + 外部 VLM-First 多模态调用（不持有任何 DB 连接）
         current_data_url = await run_screen_observation_image_task(
@@ -579,6 +660,11 @@ class ProactiveObserveExecutor:
             app_name=job.app_name,
             local_diff_summary=_format_local_diff_summary(job.local_diff),
             recent_proactive_replies=tuple(text for _, text in recent_replies[:6]),
+            working_memory_lines=working_memory_lines,
+            retrieved_memory_lines=retrieved_memory_lines,
+            cross_channel_recent_lines=cross_channel_recent_lines,
+            recent_topic_tags=recent_topic_tags,
+            topic_affinity_hint=_format_affinity_hint(topic_affinity_map),
             character_context=character_context,
             character_name=character_name,
             daily_bubble_budget_exhausted=job.daily_bubble_budget_exhausted,
@@ -586,7 +672,7 @@ class ProactiveObserveExecutor:
         runtime_result = await self._runtime_service.observe_screen(runtime_input)
         reply = runtime_result.reply
 
-        # 二阶安全洗净与重复内容抑制
+        # 二阶安全洗净、偏好门控与前置语义/字面防重
         action = reply.action
         skip_reason = reply.skip_reason
         sanitized_bubble = (
@@ -609,25 +695,54 @@ class ProactiveObserveExecutor:
             if reply.visual_evidence
             else None
         )
+        sanitized_memory_draft = (
+            normalize_screen_observation_statement(
+                self._reply_sanitizer.sanitize_screen_proactive_text(reply.memory_draft)
+            )
+            if reply.memory_draft
+            else normalize_screen_observation_statement(sanitized_summary)
+        )
 
         if action == "bubble_comment":
-            if not sanitized_bubble and sanitized_compact:
-                sanitized_bubble = sanitized_compact
-            if not sanitized_compact and sanitized_bubble:
-                sanitized_compact = sanitized_bubble[:28]
-            if not sanitized_bubble:
-                action = "silent"
-                skip_reason = "sanitized_empty"
+            # 场景亲和度 <= -0.6 时自动降级为 react_only，减少负向场景打扰
+            affinity_score = _resolve_topic_affinity_score(
+                topic_affinity_map,
+                topic_tag=reply.topic_tag,
+                app_category=reply.app_category,
+            )
+            if affinity_score <= -0.6:
+                action = "react_only"
+                skip_reason = "low_topic_affinity"
+                sanitized_bubble = None
+                sanitized_compact = None
+            elif is_semantic_topic_duplicate(
+                topic_tag=reply.topic_tag,
+                scene_summary=sanitized_summary,
+                visual_anchors=reply.visual_anchors,
+                recent_nodes=working_memory_nodes,
+            ):
+                action = "react_only"
+                skip_reason = "semantic_topic_duplicate"
+                sanitized_bubble = None
+                sanitized_compact = None
             else:
-                guard_decision = self._reply_guard.evaluate(
-                    candidate_text=sanitized_bubble,
-                    recent_replies=recent_replies,
-                )
-                if guard_decision.suppressed:
+                if not sanitized_bubble and sanitized_compact:
+                    sanitized_bubble = sanitized_compact
+                if not sanitized_compact and sanitized_bubble:
+                    sanitized_compact = sanitized_bubble[:28]
+                if not sanitized_bubble:
                     action = "silent"
-                    skip_reason = guard_decision.reason or "duplicate_content"
-                    sanitized_bubble = None
-                    sanitized_compact = None
+                    skip_reason = "sanitized_empty"
+                else:
+                    guard_decision = self._reply_guard.evaluate(
+                        candidate_text=sanitized_bubble,
+                        recent_replies=recent_replies,
+                    )
+                    if guard_decision.suppressed:
+                        action = "silent"
+                        skip_reason = guard_decision.reason or "duplicate_content"
+                        sanitized_bubble = None
+                        sanitized_compact = None
 
         interaction_id = f"int_{uuid4().hex[:16]}"
         # 短事务 B：conversations 行锁复核主聊天活跃 + 落库调试记录与策略状态
@@ -713,6 +828,27 @@ class ProactiveObserveExecutor:
                 )
             await write_db.commit()
 
+            # 无论 silent / react_only / bubble_comment 均写入 L1 工作记忆（4h TTL，不写画像）
+            await self._working_memory_store.append_node(
+                user_id=job.user_id,
+                character_id=job.character_id,
+                node=ScreenWorkingMemoryNode(
+                    ts=now.isoformat(),
+                    observation_id=job.observation_id,
+                    app_category=reply.app_category or "other",
+                    activity=reply.activity or "unknown",
+                    scene_summary=sanitized_summary or reply.activity or "屏幕观察",
+                    topic_tag=reply.topic_tag,
+                    action=action,
+                    workstream_pattern=reply.workstream_pattern or "unknown",
+                    visual_anchors=tuple(
+                        self._reply_sanitizer.sanitize_screen_proactive_text(a)[:64]
+                        for a in reply.visual_anchors
+                        if a and self._reply_sanitizer.sanitize_screen_proactive_text(a)
+                    ),
+                ),
+            )
+
             sender = self._message_sender or MessageSender(SSEEventPublisher())
             if action == "react_only":
                 await sender.send_pet_reaction(
@@ -725,64 +861,65 @@ class ProactiveObserveExecutor:
                     duration_ms=2400,
                     trace_id=job.trace_id,
                 )
-                return
+            elif action == "bubble_comment" and sanitized_bubble:
+                conversation = await get_conversation_by_id(
+                    db=write_db,
+                    conversation_id=job.conversation_id,
+                )
+                if conversation is not None:
+                    plan = ReplyChunkPlan(
+                        user_id=job.user_id,
+                        character_id=job.character_id,
+                        conversation_id=job.conversation_id,
+                        merged_user_content=sanitized_summary or "屏幕观察主动互动",
+                        full_reply_text=sanitized_bubble,
+                        sanitized_reply_text=sanitized_bubble,
+                        emotion=reply.emotion,
+                        chunk_list=[sanitized_bubble],
+                        chunk_count=1,
+                        chunk_strategy="single",
+                        timing=timing,
+                        request_ids=[job.candidate_id],
+                        trace_id=job.trace_id,
+                        source="proactive_screen_observation",
+                        display_target="live2d",
+                        trigger_type="screen",
+                        observation_id=job.observation_id,
+                        companion_mode=True,
+                        turn_kind="proactive",
+                    )
+                    idempotency_key = build_live2d_proactive_idempotency_key(
+                        task_id=f"obs_{job.observation_id}"
+                    )
+                    await sender.send_reply_plan(
+                        db=write_db,
+                        conversation=conversation,
+                        plan=plan,
+                        source_user_message_ids=[],
+                        idempotency_key=idempotency_key,
+                        extra_event_fields={
+                            "interaction_id": interaction_id,
+                            "compact_text": sanitized_compact or sanitized_bubble[:28],
+                            "bubble_text": sanitized_bubble,
+                            "topic_tag": reply.topic_tag,
+                            "app_category": reply.app_category,
+                            "micro_action": reply.micro_action,
+                            "visual_evidence": sanitized_evidence,
+                        },
+                    )
 
-            if action != "bubble_comment" or not sanitized_bubble:
-                return
-
-            conversation = await get_conversation_by_id(
-                db=write_db,
-                conversation_id=job.conversation_id,
-            )
-            if conversation is None:
-                return
-            plan = ReplyChunkPlan(
-                user_id=job.user_id,
-                character_id=job.character_id,
-                conversation_id=job.conversation_id,
-                merged_user_content=sanitized_summary or "屏幕观察主动互动",
-                full_reply_text=sanitized_bubble,
-                sanitized_reply_text=sanitized_bubble,
-                emotion=reply.emotion,
-                chunk_list=[sanitized_bubble],
-                chunk_count=1,
-                chunk_strategy="single",
-                timing=timing,
-                request_ids=[job.candidate_id],
-                trace_id=job.trace_id,
-                source="proactive_screen_observation",
-                display_target="live2d",
-                trigger_type="screen",
-                observation_id=job.observation_id,
-                companion_mode=True,
-                turn_kind="proactive",
-            )
-            idempotency_key = build_live2d_proactive_idempotency_key(
-                task_id=f"obs_{job.observation_id}"
-            )
-            await sender.send_reply_plan(
-                db=write_db,
-                conversation=conversation,
-                plan=plan,
-                source_user_message_ids=[],
-                idempotency_key=idempotency_key,
-                extra_event_fields={
-                    "interaction_id": interaction_id,
-                    "compact_text": sanitized_compact or sanitized_bubble[:28],
-                    "bubble_text": sanitized_bubble,
-                    "topic_tag": reply.topic_tag,
-                    "app_category": reply.app_category,
-                    "micro_action": reply.micro_action,
-                },
-            )
-
-        if self._memory_capture_dispatcher is not None:
+        # L2 屏幕记忆闭环：不仅限 bubble_comment，对置信度 >= 60 的有效观察也沉淀至每日纪要
+        if (
+            self._memory_capture_dispatcher is not None
+            and (sanitized_memory_draft or sanitized_summary)
+            and (action == "bubble_comment" or reply.confidence >= 60)
+        ):
             self._dispatch_memory(
                 job=job,
-                summary=sanitized_summary,
+                summary=sanitized_memory_draft or sanitized_summary,
                 activity=reply.activity,
                 change_summary=sanitized_evidence,
-                visible_text=sanitized_bubble,
+                visible_text=sanitized_bubble or "",
                 emotion=reply.emotion,
                 runtime_result=runtime_result,
             )
@@ -880,6 +1017,164 @@ class ProactiveObserveExecutor:
             oldest = next(iter(self._seen_candidates))
             self._seen_candidates.pop(oldest, None)
         self._seen_candidates[key] = observation_id
+
+    async def _load_recalled_memories(
+        self,
+        *,
+        db: AsyncSession,
+        job: _PendingObservationJob,
+        working_memory_lines: tuple[str, ...],
+    ) -> tuple[str, ...]:
+        """按屏幕上下文查询 ACTIVE 长期记忆（含已激活屏幕纪要），供 VLM 双路回流参考。"""
+        if not hasattr(db, "execute"):
+            return ()
+        query_parts = [
+            job.app_name or "",
+            job.source_name or "",
+            working_memory_lines[-1] if working_memory_lines else "",
+        ]
+        retrieval_query = " ".join(part.strip() for part in query_parts if part and part.strip())
+        if not retrieval_query:
+            return ()
+        state = CharacterRuntimeState(
+            user_id=job.user_id,
+            character_id=job.character_id,
+            conversation_id=job.conversation_id,
+            current_user_message="",
+            current_message_time=None,
+            trace_id=job.trace_id,
+            turn_kind="proactive",
+            retrieval_query=retrieval_query,
+        )
+        result = await self._memory_retriever.retrieve(
+            db,
+            state=state,
+            intent=RuntimeIntent(needs_memory=True, needs_lorebook=False),
+        )
+        lines: list[str] = []
+        for item in result.memories[:4]:
+            content = " ".join(item.content.split()).strip()
+            if not content:
+                continue
+            if (
+                item.memory_type == "relationship_event"
+                and getattr(item.source, "event_type", None) == SCREEN_OBSERVATION_EVENT_TYPE
+            ):
+                lines.append(f"[过往屏幕纪要（系统曾观察到，非用户口述）] {content}")
+            elif item.memory_type == "user_profile_fact":
+                lines.append(f"[用户画像] {content}")
+            else:
+                lines.append(f"[{item.memory_type}] {content}")
+        return tuple(lines)
+
+    async def _promote_daily_screen_memory_on_positive_feedback(
+        self,
+        *,
+        db: AsyncSession,
+        user_id: int,
+        character_id: int,
+        now: datetime,
+    ) -> None:
+        """用户点击气泡续聊/点赞时，为当日候选屏幕纪要加权 +20 并显式触发审核晋升。"""
+        if not hasattr(db, "execute"):
+            return
+        day = screen_observation_digest_day(now)
+        base_key = build_daily_screen_digest_capture_key(
+            user_id=user_id,
+            character_id=character_id,
+            day=day,
+        )
+        for key in (f"{base_key}:auto_ext", base_key):
+            event = await self._memory_repository.get_relationship_event_by_capture_key(
+                db,
+                capture_key=key,
+            )
+            if event is None or event.status != MemoryRecordStatus.CANDIDATE:
+                continue
+            boosted = min(
+                100,
+                int(getattr(event, "confidence", 75) or 75)
+                + SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
+            )
+            event.confidence = boosted
+            await db.flush()
+            candidate = MemoryExtractionCandidate(
+                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                content=event.content,
+                confidence=boosted,
+                salience=min(
+                    int(getattr(event, "salience", SCREEN_OBSERVATION_MAX_SALIENCE) or SCREEN_OBSERVATION_MAX_SALIENCE),
+                    SCREEN_OBSERVATION_MAX_SALIENCE,
+                ),
+                reason="positive_proactive_feedback",
+                event_type=SCREEN_OBSERVATION_EVENT_TYPE,
+            )
+            await self._memory_review_service.review_created_records(
+                db=db,
+                candidates=[candidate],
+                records=[event],
+            )
+            return
+
+
+async def _load_cross_channel_readonly_context(
+    *,
+    db: AsyncSession,
+    user_id: int,
+    character_id: int,
+    recent_live2d_replies: list[tuple[int, str]],
+) -> tuple[str, ...]:
+    """单向只读聚合主聊天最近 6 条消息与桌宠最近 4 条气泡（清空主聊天后自动为空，不回带旧数据）。"""
+    lines: list[str] = []
+    if hasattr(db, "execute"):
+        chat_conv = await get_conversation_by_user_character(
+            db=db,
+            user_id=user_id,
+            character_id=character_id,
+            channel=DEFAULT_CONVERSATION_CHANNEL,
+        )
+        if chat_conv is not None:
+            chat_messages, _ = await list_messages_by_conversation(
+                db=db,
+                conversation_id=chat_conv.id,
+                limit=6,
+            )
+            for msg in chat_messages[-6:]:
+                content = " ".join((msg.content or "").split()).strip()[:80]
+                if not content:
+                    continue
+                speaker = "用户" if msg.sender_type == MessageSenderType.USER else "你"
+                lines.append(f"[主聊天-{speaker}] {content}")
+    for _, bubble_text in recent_live2d_replies[:4]:
+        cleaned = " ".join(bubble_text.split()).strip()[:80]
+        if cleaned:
+            lines.append(f"[桌宠气泡] {cleaned}")
+    return tuple(lines)
+
+
+def _resolve_topic_affinity_score(
+    affinity_map: dict[str, float],
+    *,
+    topic_tag: str | None,
+    app_category: str | None,
+) -> float:
+    scores: list[float] = []
+    if topic_tag and topic_tag.strip() in affinity_map:
+        scores.append(float(affinity_map[topic_tag.strip()]))
+    if app_category and app_category.strip() in affinity_map:
+        scores.append(float(affinity_map[app_category.strip()]))
+    if not scores:
+        return 0.0
+    if min(scores) <= -0.6:
+        return min(scores)
+    return scores[0]
+
+
+def _format_affinity_hint(affinity_map: dict[str, float]) -> str | None:
+    if not affinity_map:
+        return None
+    parts = [f"{k}={v:+.2f}" for k, v in list(affinity_map.items())[:8]]
+    return ", ".join(parts)
 
 
 async def _resolve_latest_cooldown_timestamp(

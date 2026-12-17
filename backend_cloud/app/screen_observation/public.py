@@ -36,11 +36,19 @@ from app.screen_observation.application.validation import (
 from app.screen_observation.application.image_processing import (
     run_screen_observation_image_task,
 )
+from app.screen_observation.application.working_memory import (
+    create_screen_working_memory_store,
+    format_working_memory_lines,
+    is_semantic_topic_duplicate,
+    recent_bubble_topic_tags,
+)
 from app.screen_observation.contracts import (
     LoadedScreenObservation as _LoadedScreenObservation,
     ScreenObservationImageState as _ScreenObservationImageState,
     ScreenObservationStorageGateway as _ScreenObservationStorageGateway,
     ScreenObservationUploadSource as _ScreenObservationUploadSource,
+    ScreenWorkingMemoryNode,
+    ScreenWorkingMemoryStore,
     StoredScreenObservation as _StoredScreenObservation,
 )
 from app.screen_observation.domain.image_similarity import (
@@ -135,6 +143,8 @@ __all__ = (
     "SCREEN_OBSERVATION_MAX_BYTES",
     "ScreenObservationAnalysisClaim",
     "ScreenObservationImageError",
+    "ScreenWorkingMemoryNode",
+    "ScreenWorkingMemoryStore",
     "begin_screen_observation_analysis",
     "cancel_screen_observation_analysis",
     "complete_direct_screen_observation_analysis",
@@ -144,6 +154,7 @@ __all__ = (
     "create_direct_screen_observation_analysis",
     "create_exact_fingerprint",
     "create_screen_observation_analysis",
+    "create_screen_working_memory_store",
     "delete_screen_observation_image",
     "dhash_similarity",
     "exact_fingerprints_equal",
@@ -151,11 +162,14 @@ __all__ = (
     "fail_direct_screen_observation_analysis",
     "fail_screen_observation_analysis",
     "fingerprints_compatible",
+    "format_working_memory_lines",
     "get_screen_observation_analysis",
     "get_screen_observation_prior_similar_streak",
+    "is_semantic_topic_duplicate",
     "list_screen_observation_analyses",
     "load_screen_observation",
     "prepare_screen_observation_image_deletion",
+    "recent_bubble_topic_tags",
     "resolve_screen_observation_image_state",
     "renew_screen_observation_analysis_claim",
     "run_screen_observation_image_task",

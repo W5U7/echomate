@@ -20,6 +20,7 @@ from app.models.memory import ExplicitNote, RelationshipEvent, UserProfileFact
 
 _PROFILE_FACT_AUTO_ACTIVATION_MIN_CONFIDENCE = 70
 _EXPLICIT_NOTE_AUTO_ACTIVATION_MIN_CONFIDENCE = 70
+_SCREEN_OBSERVATION_AUTO_ACTIVATION_MIN_CONFIDENCE = 85
 _SINGLE_VALUE_PROFILE_FACT_TYPES = {
     "name",
     "nickname",
@@ -114,6 +115,11 @@ class MemoryReviewService:
             return candidate.confidence >= _PROFILE_FACT_AUTO_ACTIVATION_MIN_CONFIDENCE
         if candidate.kind == MemoryCandidateKind.EXPLICIT_NOTE:
             return candidate.confidence >= _EXPLICIT_NOTE_AUTO_ACTIVATION_MIN_CONFIDENCE
+        if (
+            candidate.kind == MemoryCandidateKind.RELATIONSHIP_EVENT
+            and candidate.event_type == "screen_observation"
+        ):
+            return candidate.confidence >= _SCREEN_OBSERVATION_AUTO_ACTIVATION_MIN_CONFIDENCE
         return candidate.confidence >= self._activation_min_confidence
 
     async def _contradict_conflicting_profile_facts(
@@ -171,7 +177,8 @@ class MemoryReviewService:
                 limit=self._duplicate_lookup_limit,
             )
             return any(
-                self._same_text(row, record)
+                not self._is_same_record(row, record)
+                and self._same_text(row, record)
                 and row.fact_type == fact.fact_type
                 for row in rows
             )
@@ -184,7 +191,8 @@ class MemoryReviewService:
                 limit=self._duplicate_lookup_limit,
             )
             return any(
-                self._same_text(row, record)
+                not self._is_same_record(row, record)
+                and self._same_text(row, record)
                 and row.event_type == event.event_type
                 for row in rows
             )
@@ -197,7 +205,8 @@ class MemoryReviewService:
                 limit=self._duplicate_lookup_limit,
             )
             return any(
-                self._same_text(row, record)
+                not self._is_same_record(row, record)
+                and self._same_text(row, record)
                 and row.note_type == note.note_type
                 for row in rows
             )
@@ -231,6 +240,14 @@ class MemoryReviewService:
                 status=status,
             )
         raise ValueError(f"Unsupported memory candidate kind: {candidate.kind}")
+
+    @staticmethod
+    def _is_same_record(left: MemoryRecord, right: MemoryRecord) -> bool:
+        if left is right:
+            return True
+        left_id = getattr(left, "id", None)
+        right_id = getattr(right, "id", None)
+        return left_id is not None and right_id is not None and int(left_id) == int(right_id)
 
     @staticmethod
     def _same_text(left: MemoryRecord, right: MemoryRecord) -> bool:

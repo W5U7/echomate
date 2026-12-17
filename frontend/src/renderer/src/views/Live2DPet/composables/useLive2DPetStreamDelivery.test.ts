@@ -1,0 +1,163 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { createLive2DPetStateMachine } from '../live2dPetState'
+import { BUBBLE_AUTO_HIDE_MS, useLive2DPetBubble } from './useLive2DPetBubble'
+import { useLive2DPetStreamDelivery } from './useLive2DPetStreamDelivery'
+
+describe('useLive2DPetStreamDelivery and dual-layer bubble closed loop', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('handles Use Case B pet_reaction without showing text bubble and reverts after 2400ms', () => {
+    const machine = createLive2DPetStateMachine()
+    machine.dispatch({
+      type: 'select-character',
+      characterId: 7,
+      modelId: 'default',
+      emotion: 'calm'
+    })
+    machine.dispatch({ type: 'observing', characterId: 7 })
+    expect(machine.state.observing).toBe(true)
+
+    const bubble = useLive2DPetBubble()
+    const delivery = useLive2DPetStreamDelivery({
+      bubble,
+      dependencies: { dispatch: machine.dispatch }
+    })
+
+    const result = delivery.handleEvent({
+      event: 'pet_reaction',
+      data: {
+        event_id: 'evt_react_1',
+        ts: '2026-05-24T10:00:00Z',
+        character_id: 7,
+        interaction_id: 'int_react_1',
+        observation_id: 'obs_react_1',
+        emotion: 'happy',
+        micro_action: 'nod',
+        duration_ms: 2400,
+        display_target: 'live2d'
+      }
+    })
+
+    expect(result).toBe('applied')
+    expect(machine.state.observing).toBe(false)
+    expect(machine.state.emotion).toBe('happy')
+    expect(machine.state.microAction).toBe('nod')
+    expect(machine.state.phase).toBe('idle')
+    expect(bubble.visible.value).toBe(false)
+
+    vi.advanceTimersByTime(2400)
+    expect(machine.state.microAction).toBeNull()
+    expect(machine.state.phase).toBe('idle')
+    expect(bubble.visible.value).toBe(false)
+    delivery.dispose()
+  })
+
+  it('populates compact_text, bubble_text, metadata, supports hover pause, and emits onAutoHide', () => {
+    const machine = createLive2DPetStateMachine()
+    machine.dispatch({
+      type: 'select-character',
+      characterId: 9,
+      modelId: 'default',
+      emotion: 'calm'
+    })
+
+    const onAutoHide = vi.fn()
+    const bubble = useLive2DPetBubble({ onAutoHide })
+    const delivery = useLive2DPetStreamDelivery({
+      bubble,
+      dependencies: { dispatch: machine.dispatch }
+    })
+
+    delivery.handleEvent({
+      event: 'reply_chunk',
+      data: {
+        event_id: 'evt_chunk_1',
+        request_id: 'req_1',
+        character_id: 9,
+        conversation_id: 99,
+        chunk_index: 0,
+        chunk_total: 1,
+        chunk_text: '那个 TS2345 看起来是漏了空值判断哦',
+        compact_text: 'TS2345 像漏了空值判断哦',
+        emotion: 'calm',
+        display_target: 'live2d',
+        source: 'proactive_screen_observation',
+        observation_id: 'obs_9',
+        ts: '2026-05-24T10:01:00Z'
+      }
+    })
+
+    expect(bubble.visible.value).toBe(true)
+    expect(bubble.compactText.value).toBe('TS2345 像漏了空值判断哦')
+    expect(machine.state.phase).toBe('talking')
+
+    delivery.handleEvent({
+      event: 'reply_done',
+      data: {
+        event_id: 'evt_done_1',
+        character_id: 9,
+        conversation_id: 99,
+        merge_history_id: 301,
+        assistant_message_ids: [501],
+        assistant_messages: [
+          {
+            id: 501,
+            conversation_id: 99,
+            sender_type: 2,
+            content: '那个 TS2345 看起来是漏了空值判断哦',
+            emotion: 'happy',
+            created_at: '2026-05-24T10:01:01Z'
+          }
+        ],
+        interaction_id: 'int_9',
+        observation_id: 'obs_9',
+        bubble_text: '那个 TS2345 看起来是漏了空值判断哦',
+        compact_text: 'TS2345 像漏了空值判断哦',
+        topic_tag: 'debug_ts2345',
+        app_category: 'ide_coding',
+        display_target: 'live2d',
+        source: 'proactive_screen_observation',
+        ts: '2026-05-24T10:01:01Z'
+      }
+    })
+
+    expect(machine.state.phase).toBe('idle')
+    expect(machine.state.emotion).toBe('happy')
+    expect(bubble.metadata.value).toEqual({
+      characterId: 9,
+      interactionId: 'int_9',
+      observationId: 'obs_9',
+      proactiveMessageId: 501,
+      bubbleText: '那个 TS2345 看起来是漏了空值判断哦',
+      compactText: 'TS2345 像漏了空值判断哦',
+      topicTag: 'debug_ts2345',
+      appCategory: 'ide_coding'
+    })
+
+    // Hover 暂停自动隐藏
+    bubble.pauseHide()
+    vi.advanceTimersByTime(BUBBLE_AUTO_HIDE_MS * 2)
+    expect(bubble.visible.value).toBe(true)
+    expect(onAutoHide).not.toHaveBeenCalled()
+
+    // 移开鼠标恢复计时 -> 超时自动隐藏并触发 bubble_ignored 回调
+    bubble.resumeHide()
+    vi.advanceTimersByTime(BUBBLE_AUTO_HIDE_MS)
+    expect(bubble.visible.value).toBe(false)
+    expect(onAutoHide).toHaveBeenCalledTimes(1)
+    expect(onAutoHide.mock.calls[0][0]).toMatchObject({
+      characterId: 9,
+      interactionId: 'int_9',
+      topicTag: 'debug_ts2345'
+    })
+    delivery.dispose()
+  })
+})

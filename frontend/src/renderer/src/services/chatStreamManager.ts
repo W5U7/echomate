@@ -14,6 +14,7 @@ import { isLive2DEmotion } from '@shared/live2dModelContract'
 
 type ConnectionState = 'idle' | 'connecting' | 'open' | 'retrying' | 'closed'
 type EventHandler = (event: ChatStreamEvent) => void
+type StateHandler = (state: ConnectionState) => void
 type OpenWaiter = {
   resolve: () => void
   reject: (error: Error) => void
@@ -28,6 +29,7 @@ export class ChatStreamManager {
   private manualClose = false
   private state: ConnectionState = 'idle'
   private listeners = new Set<EventHandler>()
+  private stateListeners = new Set<StateHandler>()
   private openWaiters = new Set<OpenWaiter>()
   private lastEventId: string | null = null
 
@@ -45,7 +47,7 @@ export class ChatStreamManager {
       this.source.close()
       this.source = null
     }
-    this.state = 'closed'
+    this.setState('closed')
     this.lastEventId = null
     this.rejectOpenWaiters(new Error('CHAT_STREAM_CLOSED'))
   }
@@ -68,25 +70,41 @@ export class ChatStreamManager {
     }
   }
 
+  subscribeState(handler: StateHandler): () => void {
+    this.stateListeners.add(handler)
+    handler(this.state)
+    return () => {
+      this.stateListeners.delete(handler)
+    }
+  }
+
   getState(): ConnectionState {
     return this.state
   }
 
+  private setState(next: ConnectionState): void {
+    if (this.state === next) return
+    this.state = next
+    for (const listener of this.stateListeners) {
+      listener(next)
+    }
+  }
+
   private openSource(): void {
-    this.state = this.reconnectAttempts > 0 ? 'retrying' : 'connecting'
+    this.setState(this.reconnectAttempts > 0 ? 'retrying' : 'connecting')
 
     const source = openGlobalChatEventsSSE(this.lastEventId)
     this.source = source
 
     source.onopen = () => {
-      this.state = 'open'
+      this.setState('open')
       this.reconnectAttempts = 0
       this.resolveOpenWaiters()
     }
 
     source.onerror = () => {
       if (this.manualClose) return
-      this.state = 'retrying'
+      this.setState('retrying')
       if (source.readyState === EventSource.CLOSED) {
         this.rejectOpenWaiters(new Error('CHAT_STREAM_CONNECTION_FAILED'))
         this.reconnect()
@@ -114,7 +132,7 @@ export class ChatStreamManager {
     const delay =
       RECONNECT_DELAYS_MS[Math.min(this.reconnectAttempts, RECONNECT_DELAYS_MS.length - 1)]
     this.reconnectAttempts += 1
-    this.state = 'retrying'
+    this.setState('retrying')
     this.reconnectTimer = setTimeout(() => {
       if (!this.manualClose && !this.source) {
         this.openSource()

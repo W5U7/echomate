@@ -2,8 +2,13 @@ import { ref, type Ref } from 'vue'
 
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
 import { sendConversationMessageByCharacter } from '@renderer/services/conversationService'
-import type { ConversationChannel, ConversationSummary } from '@renderer/types/conversationContract'
+import type {
+  ConversationChannel,
+  ConversationChatRequest,
+  ConversationSummary
+} from '@renderer/types/conversationContract'
 import { getErrorMessage } from '@renderer/utils'
+import type { ProactiveContextAnchor } from '@shared/electronIpcContract'
 
 import {
   createTemporaryUserMessage,
@@ -22,6 +27,8 @@ export interface ChatComposerOptions {
   setError: (message: string) => void
   scrollToBottom: () => Promise<void>
   allocateTemporaryMessageId: () => number
+  getProactiveAnchor?: () => ProactiveContextAnchor | null
+  clearProactiveAnchor?: () => void
 }
 
 export interface ChatComposer {
@@ -68,6 +75,8 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
     const content = chatInput.value.trim()
     if (!content) return
     const operationGeneration = generation
+    const anchor = options.getProactiveAnchor?.() ?? null
+    window.api?.screenObservation?.reportChatActivity?.(Date.now())
 
     try {
       await chatStreamManager.ensureConnected()
@@ -93,8 +102,20 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
     if (!isCurrent(operationGeneration)) return
 
     try {
-      const response = await sendConversationMessageByCharacter(characterId, { message: content })
+      const requestPayload: ConversationChatRequest = { message: content }
+      if (anchor && anchor.characterId === characterId) {
+        if (anchor.proactiveMessageId) {
+          requestPayload.reply_to_proactive_message_id = anchor.proactiveMessageId
+        }
+        if (anchor.observationId) {
+          requestPayload.observation_id = anchor.observationId
+        }
+      }
+      const response = await sendConversationMessageByCharacter(characterId, requestPayload)
       if (!isCurrent(operationGeneration)) return
+      if (anchor && anchor.characterId === characterId) {
+        options.clearProactiveAnchor?.()
+      }
       options.messages.value = replaceTemporaryUserMessage(
         options.messages.value,
         temporaryMessage.id,

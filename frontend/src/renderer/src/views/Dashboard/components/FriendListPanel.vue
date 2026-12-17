@@ -53,10 +53,11 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
 import { getCharacterChatList } from '@renderer/services/characterService'
+import { pendingProactiveAnchor } from '@renderer/services/proactiveChatHandoffStore'
 import AvatarImage from '@renderer/components/AvatarImage.vue'
 import StateBlock from '@renderer/components/StateBlock.vue'
 import type { ConversationSummary } from '@renderer/types/conversationContract'
@@ -106,6 +107,13 @@ function selectCharacter(character: CharacterItem): void {
   emit('select', character)
 }
 
+function selectCharacterById(characterId: number): boolean {
+  const matched = characters.value.find((item) => item.id === characterId)
+  if (!matched) return false
+  selectCharacter(matched)
+  return true
+}
+
 async function loadCharacters(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
@@ -119,8 +127,10 @@ async function loadCharacters(): Promise<void> {
       return
     }
 
-    const current = activeCharacterId.value
-    const selected = current ? characters.value.find((item) => item.id === current) : undefined
+    const preferredId = pendingProactiveAnchor.value?.characterId ?? activeCharacterId.value
+    const selected = preferredId
+      ? characters.value.find((item) => item.id === preferredId)
+      : undefined
     const next = selected || characters.value[0]
     activeCharacterId.value = next.id
     emit('select', next)
@@ -155,7 +165,13 @@ function shouldRenderInChat(payload: ChatDeliveryMetadata): boolean {
 
 defineExpose({
   loadCharacters,
-  patchConversation
+  patchConversation,
+  selectCharacterById
+})
+
+watch(pendingProactiveAnchor, (anchor) => {
+  if (!anchor) return
+  selectCharacterById(anchor.characterId)
 })
 
 const unsubscribeStream = chatStreamManager.subscribe((event) => {

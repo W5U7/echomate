@@ -48,6 +48,8 @@ async def send_message_by_character(
         character_id=character_id,
         raw_text=payload.message,
         trace_id=_request_trace_id(request),
+        reply_to_proactive_message_id=payload.reply_to_proactive_message_id,
+        observation_id=payload.observation_id,
     )
     response_payload = {
         "conversation": ConversationResponse.model_validate(

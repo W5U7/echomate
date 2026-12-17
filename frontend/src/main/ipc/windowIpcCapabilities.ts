@@ -14,6 +14,8 @@ export const WINDOW_IPC_CAPABILITIES = {
   startup: [IPC_CHANNELS.mainWindow.completeStartup],
   main: [
     IPC_CHANNELS.chatStream.event,
+    IPC_CHANNELS.chatStream.reportReadyState,
+    IPC_CHANNELS.chatStream.getReadyState,
     IPC_CHANNELS.mainWindow.minimize,
     IPC_CHANNELS.mainWindow.toggleMaximize,
     IPC_CHANNELS.mainWindow.close,
@@ -33,9 +35,11 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.screenObservation.listCaptureWindows,
     IPC_CHANNELS.screenObservation.getCaptureSettings,
     IPC_CHANNELS.screenObservation.setCaptureSettings,
-    IPC_CHANNELS.screenObservation.clearSessionGrants
+    IPC_CHANNELS.screenObservation.clearSessionGrants,
+    IPC_CHANNELS.screenObservation.reportChatActivity
   ],
   'live2d-pet': [
+    IPC_CHANNELS.chatStream.getReadyState,
     IPC_CHANNELS.live2dPet.getSettings,
     IPC_CHANNELS.live2dPet.getContext,
     IPC_CHANNELS.live2dPet.getRendererPreferences,
@@ -45,6 +49,7 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.live2dPet.dragStart,
     IPC_CHANNELS.live2dPet.dragMove,
     IPC_CHANNELS.live2dPet.dragEnd,
+    IPC_CHANNELS.live2dPet.openMainChat,
     IPC_CHANNELS.screenObservation.captureAllowedWindow,
     IPC_CHANNELS.screenObservation.captureAndDiff,
     IPC_CHANNELS.screenObservation.getCapturePermissionStatus,

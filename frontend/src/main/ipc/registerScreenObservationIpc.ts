@@ -8,7 +8,12 @@ import {
   type ScreenObservationCaptureSettingsInput,
   type ScreenObservationPermissionStatus
 } from '../../shared/electronIpcContract'
-import { registerInvokeHandler, type IpcMainRegistrar, type MaybePromise } from './typedIpc'
+import {
+  registerInvokeHandler,
+  registerRendererEvent,
+  type IpcMainRegistrar,
+  type MaybePromise
+} from './typedIpc'
 import type { IpcAuthorizer } from './windowIpcCapabilities'
 
 export interface ScreenObservationIpcPort {
@@ -19,6 +24,7 @@ export interface ScreenObservationIpcPort {
   getCaptureSettings(): MaybePromise<ScreenObservationCaptureSettings>
   setCaptureSettings(settings: ScreenObservationCaptureSettingsInput): MaybePromise<void>
   clearSessionGrants(): MaybePromise<void>
+  reportChatActivity(timestampMs?: number): void
 }
 
 export function registerScreenObservationIpc(
@@ -68,6 +74,14 @@ export function registerScreenObservationIpc(
     authorizer,
     IPC_CHANNELS.screenObservation.clearSessionGrants,
     () => guardRejection('clearSessionGrants', () => port.clearSessionGrants())
+  )
+  registerRendererEvent(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.screenObservation.reportChatActivity,
+    (_event, timestampMs?: number) => {
+      port.reportChatActivity(timestampMs)
+    }
   )
 }
 
