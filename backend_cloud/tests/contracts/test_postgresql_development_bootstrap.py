@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,12 +23,10 @@ from app.crud.character import get_owned_character
 from app.db.base import Base
 from app.db.database import import_models
 from app.screen_observation.public import (
-    ScreenObservationAnalysisClaim,
-    begin_screen_observation_analysis,
     cancel_screen_observation_analysis,
-    complete_screen_observation_analysis,
+    complete_direct_screen_observation_analysis,
+    create_direct_screen_observation_analysis,
     prepare_screen_observation_image_deletion,
-    renew_screen_observation_analysis_claim,
 )
 
 
@@ -150,7 +149,6 @@ async def _verify_disposable_database(
         await target_connection.close()
         target_connection = None
 
-        await _verify_screen_observation_claim_concurrency(target_url)
         await _verify_screen_observation_image_deletion_fencing(target_url)
 
         _run_child(
@@ -368,190 +366,12 @@ async def _assert_screen_observation_comments_match_orm(
     assert actual == expected
 
 
-async def _verify_screen_observation_claim_concurrency(target_url: URL) -> None:
-    """用两个真实 AsyncSession 验证 observation claim、序列阻塞和 fencing CAS。"""
-    connection = await _connect(target_url)
-    capture_session_id = "11111111-1111-4111-8111-111111111111"
-    try:
-        user_id = int(
-            await connection.fetchval(
-                "INSERT INTO users (account, password_hash) VALUES ($1, $2) RETURNING id",
-                f"claim-test-{uuid4().hex}",
-                "test-password-hash",
-            )
-        )
-        character_id = int(
-            await connection.fetchval(
-                "INSERT INTO characters (user_id, name) VALUES ($1, $2) RETURNING id",
-                user_id,
-                "Claim Test Character",
-            )
-        )
-        conversation_id = int(
-            await connection.fetchval(
-                "INSERT INTO conversations (user_id, character_id, channel) "
-                "VALUES ($1, $2, 'live2d') RETURNING id",
-                user_id,
-                character_id,
-            )
-        )
-        observation_ids = (
-            f"claim-a-{uuid4().hex}",
-            f"claim-b-{uuid4().hex}",
-            f"claim-c-{uuid4().hex}",
-        )
-        for observation_id in observation_ids:
-            await connection.execute(
-                "INSERT INTO screen_observation_debug_records "
-                "(observation_id, capture_session_id, user_id, character_id, conversation_id, "
-                "file_url, content_type, size, captured_at, model_name, base_url, request_json, "
-                "response_json, raw_text, status) "
-                "VALUES ($1, $2, $3, $4, $5, $6, 'image/png', 128, CURRENT_TIMESTAMP, "
-                "'vision-model', 'https://example.test/v1', '{}'::jsonb, '{}'::jsonb, '', 'uploaded')",
-                observation_id,
-                capture_session_id,
-                user_id,
-                character_id,
-                conversation_id,
-                f"/debug/{observation_id}",
-            )
-    finally:
-        await connection.close()
-
-    sqlalchemy_url = target_url.set(drivername="postgresql+asyncpg")
-    engine = create_async_engine(sqlalchemy_url.render_as_string(hide_password=False))
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
-
-    async def claim(observation_id: str) -> ScreenObservationAnalysisClaim | str:
-        async with session_factory() as db:
-            try:
-                await get_owned_character(
-                    db=db,
-                    user_id=user_id,
-                    character_id=character_id,
-                    for_update=True,
-                )
-                result = await begin_screen_observation_analysis(
-                    db,
-                    user_id=user_id,
-                    character_id=character_id,
-                    observation_id=observation_id,
-                    trace_id=f"trace-{uuid4().hex}",
-                    model_name="vision-model",
-                    base_url="https://example.test/v1",
-                )
-                await db.commit()
-                return result
-            except ConflictError as exc:
-                await db.rollback()
-                return exc.code
-
-    async def complete(observation_id: str, token: str) -> bool:
-        async with session_factory() as db:
-            row = await complete_screen_observation_analysis(
-                db,
-                record_id=await _screen_observation_record_id(db, observation_id),
-                user_id=user_id,
-                character_id=character_id,
-                analysis_token=token,
-                model_name="vision-model",
-                base_url="https://example.test/v1",
-                request_json={"request": True},
-                response_json={"response": True},
-                raw_text='{"summary":"coding"}',
-                parsed_json={"summary": "coding"},
-                summary="coding",
-                activity="work",
-                confidence=90,
-                suggested_topic="task",
-                should_comment=True,
-                exact_fingerprint=f"rgbhmac256-v1:k1:{'1' * 64}",
-                perceptual_fingerprint=f"dhash256-v1:{'2' * 64}",
-                reference_observation_id=None,
-                comparison_anchor_observation_id=None,
-                provider_reference_observation_id=None,
-                semantic_anchor_observation_id=observation_id,
-                hash_similarity=None,
-                changed_pixel_ratio=None,
-                anchor_hash_similarity=None,
-                anchor_changed_pixel_ratio=None,
-                change_level="initial",
-                similar_streak=0,
-                semantic_reuse_count=0,
-                analysis_mode="initial",
-                change_summary=None,
-                latency_ms=10,
-            )
-            if row is None:
-                await db.rollback()
-                return False
-            await db.commit()
-            return True
-
-    async def cancel(observation_id: str) -> str:
-        async with session_factory() as db:
-            await get_owned_character(
-                db=db,
-                user_id=user_id,
-                character_id=character_id,
-                for_update=True,
-            )
-            row = await cancel_screen_observation_analysis(
-                db,
-                user_id=user_id,
-                character_id=character_id,
-                observation_id=observation_id,
-            )
-            await db.commit()
-            return row.status
-
-    try:
-        concurrent_results = await asyncio.wait_for(
-            asyncio.gather(
-                claim(observation_ids[0]),
-                claim(observation_ids[0]),
-            ),
-            timeout=5,
-        )
-        claims = [item for item in concurrent_results if isinstance(item, ScreenObservationAnalysisClaim)]
-        conflicts = [item for item in concurrent_results if isinstance(item, str)]
-        assert len(claims) == 1
-        assert conflicts == ["SCREEN_OBSERVATION_ANALYSIS_IN_PROGRESS"]
-        first_claim = claims[0]
-        assert first_claim.analysis_token is not None
-
-        assert await claim(observation_ids[1]) == "SCREEN_OBSERVATION_SEQUENCE_BUSY"
-        assert await cancel(observation_ids[1]) == "superseded"
-        assert await complete(observation_ids[0], first_claim.analysis_token)
-
-        second_claim = await claim(observation_ids[2])
-        assert isinstance(second_claim, ScreenObservationAnalysisClaim)
-        assert second_claim.analysis_token is not None
-        assert not await complete(observation_ids[2], "wrong-token")
-        assert await complete(observation_ids[2], second_claim.analysis_token)
-    finally:
-        await engine.dispose()
-
-
-async def _screen_observation_record_id(db: object, observation_id: str) -> int:
-    from sqlalchemy import select
-
-    from app.models.screen_observation_debug import ScreenObservationDebugRecord
-
-    result = await db.execute(  # type: ignore[attr-defined]
-        select(ScreenObservationDebugRecord.id).where(
-            ScreenObservationDebugRecord.observation_id == observation_id
-        )
-    )
-    return int(result.scalar_one())
-
-
 async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> None:
-    """用真实行锁验证续租与原图删除之间的双向 fencing。"""
+    """用真实 PostgreSQL 行锁验证删图 fencing、取消上传及 VLM-First 直写生命周期。"""
     connection = await _connect(target_url)
-    renew_session_id = "22222222-2222-4222-8222-222222222222"
+    active_session_id = "22222222-2222-4222-8222-222222222222"
     expired_session_id = "33333333-3333-4333-8333-333333333333"
-    renew_token = f"renew-{uuid4().hex}"
+    active_token = f"active-{uuid4().hex}"
     expired_token = f"expired-{uuid4().hex}"
     try:
         user_id = int(
@@ -607,26 +427,28 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
                 )
             )
 
-        renew_target_id = f"renew-target-{uuid4().hex}"
-        renew_active_id = f"renew-active-{uuid4().hex}"
+        active_target_id = f"active-target-{uuid4().hex}"
+        active_analyzing_id = f"active-analyzing-{uuid4().hex}"
         expired_target_id = f"expired-target-{uuid4().hex}"
-        expired_active_id = f"expired-active-{uuid4().hex}"
-        await insert_record(renew_target_id, renew_session_id, "success")
-        renew_active_record_id = await insert_record(
-            renew_active_id,
-            renew_session_id,
+        expired_analyzing_id = f"expired-analyzing-{uuid4().hex}"
+        uploaded_id = f"uploaded-{uuid4().hex}"
+        await insert_record(active_target_id, active_session_id, "success")
+        await insert_record(
+            active_analyzing_id,
+            active_session_id,
             "analyzing",
-            analysis_token=renew_token,
+            analysis_token=active_token,
             lease_interval="30 seconds",
         )
         await insert_record(expired_target_id, expired_session_id, "success")
-        expired_active_record_id = await insert_record(
-            expired_active_id,
+        await insert_record(
+            expired_analyzing_id,
             expired_session_id,
             "analyzing",
             analysis_token=expired_token,
             lease_interval="-1 minute",
         )
+        await insert_record(uploaded_id, active_session_id, "uploaded")
     finally:
         await connection.close()
 
@@ -634,8 +456,8 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
     engine = create_async_engine(sqlalchemy_url.render_as_string(hide_password=False))
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
-    async def renew_while_holding_character_lock(
-        renewed: asyncio.Event,
+    async def hold_character_lock(
+        locked: asyncio.Event,
         allow_commit: asyncio.Event,
     ) -> None:
         async with session_factory() as db:
@@ -645,18 +467,11 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
                 character_id=character_id,
                 for_update=True,
             )
-            assert await renew_screen_observation_analysis_claim(
-                db,
-                record_id=renew_active_record_id,
-                user_id=user_id,
-                character_id=character_id,
-                analysis_token=renew_token,
-            )
-            renewed.set()
+            locked.set()
             await allow_commit.wait()
             await db.commit()
 
-    async def prepare_deletion_after_renew(
+    async def prepare_deletion_after_lock(
         started: asyncio.Event,
         character_lock_acquired: asyncio.Event,
     ) -> str:
@@ -674,7 +489,7 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
                     db,
                     user_id=user_id,
                     character_id=character_id,
-                    observation_id=renew_target_id,
+                    observation_id=active_target_id,
                 )
             except ConflictError as exc:
                 await db.rollback()
@@ -683,22 +498,20 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
             return "allowed"
 
     try:
-        renewed = asyncio.Event()
-        allow_renew_commit = asyncio.Event()
+        locked = asyncio.Event()
+        allow_commit = asyncio.Event()
         deletion_started = asyncio.Event()
         deletion_lock_acquired = asyncio.Event()
-        renew_task = asyncio.create_task(
-            renew_while_holding_character_lock(renewed, allow_renew_commit)
-        )
-        await asyncio.wait_for(renewed.wait(), timeout=5)
+        lock_task = asyncio.create_task(hold_character_lock(locked, allow_commit))
+        await asyncio.wait_for(locked.wait(), timeout=5)
         delete_task = asyncio.create_task(
-            prepare_deletion_after_renew(deletion_started, deletion_lock_acquired)
+            prepare_deletion_after_lock(deletion_started, deletion_lock_acquired)
         )
         await asyncio.wait_for(deletion_started.wait(), timeout=5)
         await asyncio.sleep(0.1)
         deletion_was_blocked = not deletion_lock_acquired.is_set() and not delete_task.done()
-        allow_renew_commit.set()
-        await asyncio.wait_for(renew_task, timeout=5)
+        allow_commit.set()
+        await asyncio.wait_for(lock_task, timeout=5)
         deletion_result = await asyncio.wait_for(delete_task, timeout=5)
 
         assert deletion_was_blocked
@@ -706,12 +519,56 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
         assert deletion_result == "SCREEN_OBSERVATION_IMAGE_IN_USE"
 
         async with session_factory() as db:
-            completed = await complete_screen_observation_analysis(
-                db,
-                record_id=renew_active_record_id,
+            await get_owned_character(
+                db=db,
                 user_id=user_id,
                 character_id=character_id,
-                analysis_token=renew_token,
+                for_update=True,
+            )
+            expired_target = await prepare_screen_observation_image_deletion(
+                db,
+                user_id=user_id,
+                character_id=character_id,
+                observation_id=expired_target_id,
+            )
+            assert expired_target.observation_id == expired_target_id
+            cancelled = await cancel_screen_observation_analysis(
+                db,
+                user_id=user_id,
+                character_id=character_id,
+                observation_id=uploaded_id,
+            )
+            assert cancelled.status == "superseded"
+            await db.commit()
+
+        direct_observation_id = f"direct-{uuid4().hex}"
+        async with session_factory() as db:
+            created = await create_direct_screen_observation_analysis(
+                db,
+                observation_id=direct_observation_id,
+                trace_id=f"trace-{uuid4().hex}",
+                user_id=user_id,
+                character_id=character_id,
+                conversation_id=conversation_id,
+                capture_session_id=expired_session_id,
+                file_url="",
+                content_type="image/jpeg",
+                size=256,
+                width=1280,
+                height=720,
+                source_name="VS Code",
+                app_name="Code.exe",
+                captured_at=datetime.now(timezone.utc),
+                model_name="vision-model",
+                base_url="https://example.test/v1",
+                analysis_mode="vlm_direct",
+            )
+            assert created.status == "processing"
+            completed = await complete_direct_screen_observation_analysis(
+                db,
+                observation_id=direct_observation_id,
+                user_id=user_id,
+                character_id=character_id,
                 model_name="vision-model",
                 base_url="https://example.test/v1",
                 request_json={"request": True},
@@ -723,41 +580,19 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
                 confidence=90,
                 suggested_topic="task",
                 should_comment=True,
-                exact_fingerprint=f"rgbhmac256-v1:k1:{'3' * 64}",
-                perceptual_fingerprint=f"dhash256-v1:{'4' * 64}",
-                reference_observation_id=renew_target_id,
-                comparison_anchor_observation_id=renew_target_id,
-                provider_reference_observation_id=renew_target_id,
-                semantic_anchor_observation_id=renew_active_id,
-                hash_similarity=0.5,
-                changed_pixel_ratio=0.5,
-                anchor_hash_similarity=0.5,
-                anchor_changed_pixel_ratio=0.5,
                 change_level="major",
-                similar_streak=0,
-                semantic_reuse_count=0,
-                analysis_mode="dual",
                 change_summary="task changed",
+                action="bubble_comment",
+                visual_evidence="code editor",
+                compact_text="code editor",
+                topic_tag="coding",
+                app_category="coding",
+                analysis_mode="vlm_direct",
                 latency_ms=10,
             )
             assert completed is not None
+            assert completed.status == "success"
             await db.commit()
-
-        async with session_factory() as db:
-            await get_owned_character(
-                db=db,
-                user_id=user_id,
-                character_id=character_id,
-                for_update=True,
-            )
-            terminal_target = await prepare_screen_observation_image_deletion(
-                db,
-                user_id=user_id,
-                character_id=character_id,
-                observation_id=renew_target_id,
-            )
-            assert terminal_target.observation_id == renew_target_id
-            await db.rollback()
     finally:
         await engine.dispose()
 

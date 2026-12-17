@@ -8,19 +8,6 @@ from pathlib import Path
 from typing import Protocol
 
 
-class ScreenObservationDebugSource(Protocol):
-    """可持久化为屏幕观察调试记录的最小只读视图。"""
-
-    observation_id: str
-    file_url: str
-    content_type: str
-    size: int
-    width: int | None
-    height: int | None
-    source_name: str | None
-    captured_at: datetime
-
-
 class ScreenObservationUploadSource(Protocol):
     """不依赖 FastAPI 的截图上传最小接口。"""
 

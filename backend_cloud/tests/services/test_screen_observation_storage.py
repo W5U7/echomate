@@ -3,19 +3,19 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from io import BytesIO
+from uuid import uuid4
 
 import pytest
 from PIL import Image
 
 from app.core import storage_paths
 from app.core.errors import NotFoundError, ValidationError
-from app.screen_observation.application import observations as observations_module
 from app.screen_observation.infrastructure import storage as storage_infrastructure
 from app.screen_observation.public import (
     delete_screen_observation_image,
     load_screen_observation,
     resolve_screen_observation_image_state,
-    save_screen_observation_upload,
+    validate_screen_observation_bytes,
 )
 
 
@@ -34,27 +34,41 @@ def _png_bytes(*, width: int = 16, height: int = 9) -> bytes:
     return buffer.getvalue()
 
 
-@pytest.mark.asyncio
-async def test_save_screen_observation_upload_stores_image_and_metadata(
+def _store_legacy_fixture(
+    *,
+    user_id: int = 7,
+    character_id: int = 3,
+    content: bytes | None = None,
+    captured_at: datetime | None = None,
+) -> storage_infrastructure.StoredScreenObservation:
+    payload = _png_bytes() if content is None else content
+    now = datetime(2026, 6, 28, 12, 30, tzinfo=timezone.utc) if captured_at is None else captured_at
+    return storage_infrastructure.FileSystemScreenObservationStorage().store(
+        observation_id=uuid4().hex,
+        user_id=user_id,
+        character_id=character_id,
+        content=payload,
+        extension=".png",
+        content_type="image/png",
+        width=16,
+        height=9,
+        source_name="Screen 1",
+        captured_at=now,
+        stored_at=now,
+    )
+
+
+def test_filesystem_storage_stores_and_loads_legacy_image_and_metadata(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(storage_paths, "UPLOAD_ROOT", tmp_path)
     private_root = tmp_path / "private-screen-observations"
     monkeypatch.setattr(storage_paths, "SCREEN_OBSERVATION_ROOT", private_root)
-    monkeypatch.setattr(observations_module, "SCREEN_OBSERVATION_MAX_BYTES", 1024)
 
     captured_at = datetime(2026, 6, 28, 12, 30, tzinfo=timezone.utc)
     png_content = _png_bytes()
-    result = await save_screen_observation_upload(
-        file=FakeUploadFile(png_content, "image/png"),  # type: ignore[arg-type]
-        user_id=7,
-        character_id=3,
-        source_name="Screen 1",
-        captured_at=captured_at,
-        width=16,
-        height=9,
-    )
+    result = _store_legacy_fixture(content=png_content, captured_at=captured_at)
 
     assert result.file_url == f"/api/debug/screen-observations/{result.observation_id}/image"
     assert result.content_type == "image/png"
@@ -79,54 +93,35 @@ async def test_save_screen_observation_upload_stores_image_and_metadata(
 
 
 @pytest.mark.asyncio
-async def test_save_screen_observation_upload_rejects_invalid_image(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(storage_paths, "UPLOAD_ROOT", tmp_path)
-    monkeypatch.setattr(storage_paths, "SCREEN_OBSERVATION_ROOT", tmp_path / "private-screen-observations")
-    monkeypatch.setattr(observations_module, "SCREEN_OBSERVATION_MAX_BYTES", 1024)
-
+async def test_validate_screen_observation_bytes_rejects_invalid_image() -> None:
     with pytest.raises(ValidationError) as exc_info:
-        await save_screen_observation_upload(
+        await validate_screen_observation_bytes(
             file=FakeUploadFile(b"<svg></svg>", "image/svg+xml"),  # type: ignore[arg-type]
-            user_id=7,
-            character_id=3,
+            max_bytes=1024,
         )
 
     assert exc_info.value.code == "INVALID_SCREEN_OBSERVATION_TYPE"
 
 
 @pytest.mark.asyncio
-async def test_save_screen_observation_upload_rejects_content_type_mismatch(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(storage_paths, "SCREEN_OBSERVATION_ROOT", tmp_path / "private")
-    monkeypatch.setattr(observations_module, "SCREEN_OBSERVATION_MAX_BYTES", 1024)
-
+async def test_validate_screen_observation_bytes_rejects_content_type_mismatch() -> None:
     with pytest.raises(ValidationError) as exc_info:
-        await save_screen_observation_upload(
+        await validate_screen_observation_bytes(
             file=FakeUploadFile(b"\x89PNG\r\n\x1a\nscreen", "image/jpeg"),  # type: ignore[arg-type]
-            user_id=7,
-            character_id=3,
-            source_name="Screen 1",
-            captured_at=datetime(2026, 6, 28, 12, 30, tzinfo=timezone.utc),
             width=1920,
             height=1080,
+            max_bytes=1024,
         )
 
     assert exc_info.value.code == "SCREEN_OBSERVATION_TYPE_MISMATCH"
 
 
-@pytest.mark.asyncio
-async def test_save_screen_observation_upload_rolls_back_image_when_metadata_write_fails(
+def test_filesystem_storage_rolls_back_image_when_metadata_write_fails(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(storage_paths, "UPLOAD_ROOT", tmp_path)
     monkeypatch.setattr(storage_paths, "SCREEN_OBSERVATION_ROOT", tmp_path / "private-screen-observations")
-    monkeypatch.setattr(observations_module, "SCREEN_OBSERVATION_MAX_BYTES", 1024)
 
     def fail_write_metadata(*_: object) -> None:
         raise RuntimeError("metadata write failed")
@@ -138,15 +133,7 @@ async def test_save_screen_observation_upload_rolls_back_image_when_metadata_wri
     )
 
     with pytest.raises(RuntimeError, match="metadata write failed"):
-        await save_screen_observation_upload(
-            file=FakeUploadFile(_png_bytes(), "image/png"),  # type: ignore[arg-type]
-            user_id=7,
-            character_id=3,
-            source_name="Screen 1",
-            captured_at=datetime(2026, 6, 28, 12, 30, tzinfo=timezone.utc),
-            width=16,
-            height=9,
-        )
+        _store_legacy_fixture()
 
     assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
 
@@ -182,7 +169,6 @@ def test_load_screen_observation_rejects_corrupt_metadata(tmp_path, monkeypatch:
     assert exc_info.value.code == "SCREEN_OBSERVATION_METADATA_INVALID"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("field_name", "invalid_value"),
     (
@@ -193,7 +179,7 @@ def test_load_screen_observation_rejects_corrupt_metadata(tmp_path, monkeypatch:
         ("stored_at", None),
     ),
 )
-async def test_load_screen_observation_rejects_metadata_binding_mismatch(
+def test_load_screen_observation_rejects_metadata_binding_mismatch(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
     field_name: str,
@@ -201,16 +187,7 @@ async def test_load_screen_observation_rejects_metadata_binding_mismatch(
 ) -> None:
     private_root = tmp_path / "private-screen-observations"
     monkeypatch.setattr(storage_paths, "SCREEN_OBSERVATION_ROOT", private_root)
-    monkeypatch.setattr(observations_module, "SCREEN_OBSERVATION_MAX_BYTES", 1024)
-    stored = await save_screen_observation_upload(
-        file=FakeUploadFile(_png_bytes(), "image/png"),  # type: ignore[arg-type]
-        user_id=7,
-        character_id=3,
-        source_name="Screen 1",
-        captured_at=datetime(2026, 6, 28, 12, 30, tzinfo=timezone.utc),
-        width=16,
-        height=9,
-    )
+    stored = _store_legacy_fixture()
     metadata_path = (private_root / stored.storage_key).with_suffix(".json")
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     metadata[field_name] = invalid_value
@@ -240,22 +217,13 @@ def test_load_screen_observation_rejects_unknown_id(tmp_path, monkeypatch: pytes
     assert exc_info.value.code == "SCREEN_OBSERVATION_NOT_FOUND"
 
 
-@pytest.mark.asyncio
-async def test_delete_screen_observation_image_removes_private_image_and_metadata(
+def test_delete_screen_observation_image_removes_private_image_and_metadata(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     private_root = tmp_path / "private-screen-observations"
     monkeypatch.setattr(storage_paths, "SCREEN_OBSERVATION_ROOT", private_root)
-    stored = await save_screen_observation_upload(
-        file=FakeUploadFile(_png_bytes(), "image/png"),  # type: ignore[arg-type]
-        user_id=7,
-        character_id=3,
-        source_name="Screen 1",
-        captured_at=datetime.now(timezone.utc),
-        width=16,
-        height=9,
-    )
+    stored = _store_legacy_fixture(captured_at=datetime.now(timezone.utc))
 
     before = resolve_screen_observation_image_state(
         user_id=7,
