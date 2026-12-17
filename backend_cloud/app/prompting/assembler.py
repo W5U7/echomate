@@ -11,7 +11,7 @@ from app.contracts.prompting import (
     PromptMessageJSON,
 )
 from app.core.errors import ValidationError
-from app.llm_gateway.contracts import LLMMessage
+from app.llm_gateway.contracts import LLMImagePart, LLMMessage, LLMTextPart
 from app.prompting.token_counter import estimate_message_tokens, estimate_text_tokens
 
 if TYPE_CHECKING:
@@ -194,18 +194,17 @@ class PromptAssembler:
 
     @staticmethod
     def _serialize_messages(messages: list[LLMMessage]) -> list[dict[str, PromptMessageJSON]]:
-        """把项目消息转换成保持现有字段语义的调试报告结构。"""
+        """把项目消息转换成保持现有字段语义的调试报告结构，并脱敏多模态图像。"""
         serialized: list[dict[str, PromptMessageJSON]] = []
         for index, message in enumerate(messages):
             content = PromptAssembler._serialize_message_content(message.content)
-            text_for_tokens = content if isinstance(content, str) else str(content)
             serialized.append(
                 {
                     "index": index,
                     "role": message.role,
                     "type": PromptAssembler._legacy_message_type(message),
                     "content": content,
-                    "tokens": estimate_text_tokens(text_for_tokens),
+                    "tokens": estimate_message_tokens([message]),
                 }
             )
         return serialized
@@ -221,10 +220,18 @@ class PromptAssembler:
 
     @staticmethod
     def _serialize_message_content(content: object) -> PromptMessageJSON:
-        """递归序列化消息内容，确保 prompt report 可以 JSON 化。"""
+        """递归序列化消息内容并脱敏图像 DataURL，确保 prompt report 安全可 JSON 化。"""
         if content is None or isinstance(content, str | int | float | bool):
             return content
-        if isinstance(content, list):
+        if isinstance(content, LLMTextPart):
+            return {"type": "text", "text": content.text}
+        if isinstance(content, LLMImagePart):
+            return {
+                "type": "image_summary",
+                "detail": content.detail,
+                "bytes_approx": _approx_image_url_bytes(content.url),
+            }
+        if isinstance(content, (list, tuple)):
             return [PromptAssembler._serialize_message_content(item) for item in content]
         if isinstance(content, dict):
             return {str(key): PromptAssembler._serialize_message_content(value) for key, value in content.items()}
@@ -232,3 +239,10 @@ class PromptAssembler:
             f"Unsupported prompt message content type: {type(content).__name__}",
             code="UNSUPPORTED_PROMPT_MESSAGE_CONTENT",
         )
+
+
+def _approx_image_url_bytes(url: str) -> int:
+    if url.startswith("data:") and ";base64," in url:
+        encoded = url.split(";base64,", 1)[1]
+        return max(0, (len(encoded) * 3) // 4)
+    return len(url.encode("utf-8"))

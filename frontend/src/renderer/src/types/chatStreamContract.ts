@@ -38,6 +38,12 @@ export interface ChatReplyChunkEventData extends ChatDeliveryMetadata {
   chunk_total: number
   chunk_text: string
   emotion?: ReplyEmotion | null
+  interaction_id?: string | null
+  compact_text?: string | null
+  bubble_text?: string | null
+  topic_tag?: string | null
+  app_category?: string | null
+  micro_action?: string | null
   ts: string
 }
 
@@ -51,6 +57,25 @@ export interface ChatReplyDoneEventData extends ChatDeliveryMetadata {
   merge_history_id: number
   assistant_message_ids: number[]
   assistant_messages: ConversationMessage[]
+  interaction_id?: string | null
+  compact_text?: string | null
+  bubble_text?: string | null
+  topic_tag?: string | null
+  app_category?: string | null
+  micro_action?: string | null
+  visual_evidence?: string | null
+}
+
+export interface ChatPetReactionEventData extends ChatDeliveryMetadata {
+  event_id: string
+  ts: string
+  character_id: number
+  conversation_id?: number | null
+  interaction_id: string
+  observation_id?: string | null
+  emotion: ReplyEmotion
+  micro_action: string
+  duration_ms: number
 }
 
 export interface ChatErrorEventData extends ChatDeliveryMetadata {
@@ -72,4 +97,5 @@ export type ChatStreamEvent =
   | { event: 'processing'; data: ChatProcessingEventData }
   | { event: 'reply_chunk'; data: ChatReplyChunkEventData }
   | { event: 'reply_done'; data: ChatReplyDoneEventData }
+  | { event: 'pet_reaction'; data: ChatPetReactionEventData }
   | { event: 'error'; data: ChatErrorEventData }

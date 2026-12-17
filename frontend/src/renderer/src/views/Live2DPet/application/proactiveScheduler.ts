@@ -58,7 +58,7 @@ export function createLive2DProactiveScheduler(
     getPetSettings: () => window.api.live2dPet.getSettings(),
     ensureStreamConnected: () => chatStreamManager.ensureConnected(),
     reportSignal: reportLive2DProactiveSignalByCharacter,
-    reportWithScreenObservation: screenWorkflow.preflightAndTrigger,
+    reportWithScreenObservation: screenWorkflow.observeAndTrigger,
     resolveFrequencyConfig: resolveCharacterLive2DProactiveFrequencyConfig,
     resolveScreenObservationConfig: resolveCharacterLive2DProactiveScreenObservationConfig,
     createCandidateId: () => crypto.randomUUID(),

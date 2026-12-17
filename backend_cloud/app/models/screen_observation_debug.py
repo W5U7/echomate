@@ -27,19 +27,6 @@ class ScreenObservationDebugRecord(Base):
             "status",
             "id",
         ),
-        Index(
-            "uq_screen_observation_debug_active_session",
-            "user_id",
-            "character_id",
-            "capture_session_id",
-            unique=True,
-            postgresql_where=text("capture_session_id IS NOT NULL AND status = 'analyzing'"),
-        ),
-        CheckConstraint(
-            "(status = 'analyzing' AND analysis_token IS NOT NULL AND analysis_expires_at IS NOT NULL) "
-            "OR (status <> 'analyzing' AND analysis_token IS NULL AND analysis_expires_at IS NULL)",
-            name="ck_screen_observation_debug_analysis_lease",
-        ),
         CheckConstraint(
             "hash_similarity IS NULL OR (hash_similarity >= 0 AND hash_similarity <= 1)",
             name="ck_screen_observation_debug_hash_similarity",
@@ -60,6 +47,10 @@ class ScreenObservationDebugRecord(Base):
         CheckConstraint(
             "change_level IS NULL OR change_level IN ('initial', 'unchanged', 'minor', 'major')",
             name="ck_screen_observation_debug_change_level",
+        ),
+        CheckConstraint(
+            "action IS NULL OR action IN ('silent', 'react_only', 'bubble_comment')",
+            name="ck_screen_observation_debug_action",
         ),
         CheckConstraint(
             "similar_streak >= 0 AND semantic_reuse_count >= 0",
@@ -95,12 +86,13 @@ class ScreenObservationDebugRecord(Base):
         nullable=False,
         comment="会话 ID",
     )
-    file_url: Mapped[str] = mapped_column(String(512), nullable=False, comment="截图访问路径")
+    file_url: Mapped[str] = mapped_column(String(512), nullable=False, default="", server_default=text("''"), comment="截图访问路径")
     content_type: Mapped[str] = mapped_column(String(64), nullable=False, comment="截图 MIME 类型")
     size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, comment="截图字节数")
     width: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None, comment="截图宽度")
     height: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None, comment="截图高度")
     source_name: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None, comment="截图来源屏幕名称")
+    app_name: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None, comment="截图所属应用名称")
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="截图捕获时间")
     model_name: Mapped[str] = mapped_column(String(128), nullable=False, comment="视觉理解模型名称")
     base_url: Mapped[str] = mapped_column(String(255), nullable=False, comment="视觉模型 OpenAI 兼容接口地址")
@@ -224,6 +216,49 @@ class ScreenObservationDebugRecord(Base):
         nullable=True,
         default=None,
         comment="相对 provider reference 的可观察变化摘要",
+    )
+    action: Mapped[str | None] = mapped_column(
+        String(24),
+        nullable=True,
+        default=None,
+        comment="VLM-First 决策动作 silent/react_only/bubble_comment",
+    )
+    visual_evidence: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        default=None,
+        comment="支撑本次评论的关键视觉证据",
+    )
+    max_block_changed_ratio: Mapped[float | None] = mapped_column(
+        Float,
+        nullable=True,
+        default=None,
+        comment="端侧 8x6 网格最大局部突变比例",
+    )
+    local_suppressed_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+        comment="本次上传前客户端本地拦截的连续静默次数",
+    )
+    compact_text: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        default=None,
+        comment="紧凑模式桌宠气泡文案",
+    )
+    topic_tag: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        default=None,
+        comment="本次屏幕观察主题标签",
+    )
+    app_category: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        default=None,
+        comment="本次屏幕观察应用类别",
     )
     analysis_token: Mapped[str | None] = mapped_column(
         String(64),

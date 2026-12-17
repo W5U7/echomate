@@ -49,9 +49,7 @@ const bubbleMaxBottomPx = ref<number | null>(null)
 
 const bubble = useLive2DPetBubble()
 const { text: bubbleText, visible: bubbleVisible, tone: bubbleTone } = bubble
-const proactiveScheduler = createLive2DProactiveScheduler({
-  notifyScreenObservation: () => bubble.show('👀 已截取观察窗口，正在上传并处理…', 'normal', 3000)
-})
+const proactiveScheduler = createLive2DProactiveScheduler()
 const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
   hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false,
@@ -149,6 +147,7 @@ async function hydrateSelectionEmotion(characterId: number, version: number): Pr
 }
 
 function streamCarriesEmotion(event: ChatStreamEvent): boolean {
+  if (event.event === 'pet_reaction') return isLive2DEmotion(event.data.emotion)
   if (event.event === 'reply_chunk') return isLive2DEmotion(event.data.emotion)
   if (event.event !== 'reply_done') return false
   return event.data.assistant_messages.some((message) => isLive2DEmotion(message.emotion))

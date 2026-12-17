@@ -32,7 +32,7 @@ from app.screen_observation.public import (
     resolve_screen_observation_image_state,
     run_screen_observation_image_task,
 )
-from app.services.screen_observation_service import (
+from app.services.screen_observation_privacy_service import (
     delete_screen_observation_image_for_user as delete_screen_observation_image_service,
 )
 
@@ -225,6 +225,7 @@ def _serialize_screen_observation_debug(
             "width": record.width,
             "height": record.height,
             "source_name": record.source_name,
+            "app_name": getattr(record, "app_name", None),
             "captured_at": _isoformat(record.captured_at),
             "model_name": record.model_name,
             "base_url": record.base_url,
@@ -232,8 +233,13 @@ def _serialize_screen_observation_debug(
             "response_json": _normalize_mapping(record.response_json),
             "raw_text": record.raw_text,
             "parsed_json": record.parsed_json,
+            "action": getattr(record, "action", None),
             "summary": record.summary,
             "activity": record.activity,
+            "visual_evidence": getattr(record, "visual_evidence", None),
+            "compact_text": getattr(record, "compact_text", None),
+            "topic_tag": getattr(record, "topic_tag", None),
+            "app_category": getattr(record, "app_category", None),
             "confidence": record.confidence,
             "suggested_topic": record.suggested_topic,
             "should_comment": getattr(record, "should_comment", None),
@@ -251,6 +257,8 @@ def _serialize_screen_observation_debug(
             ),
             "hash_similarity": getattr(record, "hash_similarity", None),
             "changed_pixel_ratio": getattr(record, "changed_pixel_ratio", None),
+            "max_block_changed_ratio": getattr(record, "max_block_changed_ratio", None),
+            "local_suppressed_count": getattr(record, "local_suppressed_count", 0) or 0,
             "anchor_hash_similarity": getattr(record, "anchor_hash_similarity", None),
             "anchor_changed_pixel_ratio": getattr(
                 record, "anchor_changed_pixel_ratio", None

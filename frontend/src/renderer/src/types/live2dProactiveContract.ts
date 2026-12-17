@@ -4,7 +4,6 @@ export interface Live2DProactiveMessageRequest {
   trigger_type?: 'screen' | 'schedule' | 'manual'
   source?: 'proactive_screen_observation' | 'system_nudge'
   observation_id?: string | null
-  decision_ticket?: string | null
 }
 
 export interface Live2DProactiveSignalRequest {

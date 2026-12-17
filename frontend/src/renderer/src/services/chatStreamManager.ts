@@ -176,6 +176,7 @@ export function parseChatStreamEvent(event: ChatStreamEventName, rawData: string
   if (event === 'processing' && isProcessingData(data)) return { event, data }
   if (event === 'reply_chunk' && isReplyChunkData(data)) return { event, data }
   if (event === 'reply_done' && isReplyDoneData(data)) return { event, data }
+  if (event === 'pet_reaction' && isPetReactionData(data)) return { event, data }
   if (event === 'error' && isErrorData(data)) return { event, data }
   return buildClientErrorEvent(
     event,
@@ -261,6 +262,23 @@ function isReplyDoneData(
     isStringArrayOrMissing(data.request_ids) &&
     isNumberArray(data.assistant_message_ids) &&
     Array.isArray(data.assistant_messages) &&
+    hasValidDeliveryMetadata(data)
+  )
+}
+
+function isPetReactionData(
+  data: unknown
+): data is Extract<ChatStreamEvent, { event: 'pet_reaction' }>['data'] {
+  if (!isPlainObject(data)) return false
+  return (
+    isNonEmptyString(data.event_id) &&
+    isNonEmptyString(data.ts) &&
+    isFiniteNumber(data.character_id) &&
+    isFiniteNumberOrNullOrMissing(data.conversation_id) &&
+    isNonEmptyString(data.interaction_id) &&
+    isLive2DEmotion(data.emotion) &&
+    isNonEmptyString(data.micro_action) &&
+    isFiniteNumber(data.duration_ms) &&
     hasValidDeliveryMetadata(data)
   )
 }

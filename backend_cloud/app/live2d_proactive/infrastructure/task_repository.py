@@ -74,6 +74,10 @@ async def get_latest_live2d_frequency_task(
                     Live2DProactiveTask.source == "proactive_idle",
                     Live2DProactiveTask.trigger_type == "idle",
                 ),
+                and_(
+                    Live2DProactiveTask.source == "proactive_screen_observation",
+                    Live2DProactiveTask.trigger_type == "screen",
+                ),
             ),
         )
         .order_by(Live2DProactiveTask.created_at.desc(), Live2DProactiveTask.id.desc())

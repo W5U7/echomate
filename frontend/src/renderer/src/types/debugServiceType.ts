@@ -91,6 +91,7 @@ export interface ScreenObservationDebugReport {
   width?: number | null
   height?: number | null
   source_name?: string | null
+  app_name?: string | null
   captured_at?: string | null
   model_name: string
   base_url: string
@@ -98,8 +99,13 @@ export interface ScreenObservationDebugReport {
   response_json: Record<string, unknown>
   raw_text: string
   parsed_json?: Record<string, unknown> | null
+  action?: string | null
   summary?: string | null
   activity?: string | null
+  visual_evidence?: string | null
+  compact_text?: string | null
+  topic_tag?: string | null
+  app_category?: string | null
   confidence?: number | null
   suggested_topic?: string | null
   should_comment?: boolean | null
@@ -111,6 +117,8 @@ export interface ScreenObservationDebugReport {
   semantic_anchor_observation_id?: string | null
   hash_similarity?: number | null
   changed_pixel_ratio?: number | null
+  max_block_changed_ratio?: number | null
+  local_suppressed_count?: number
   anchor_hash_similarity?: number | null
   anchor_changed_pixel_ratio?: number | null
   change_level?: string | null

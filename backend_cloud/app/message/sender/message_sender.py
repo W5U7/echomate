@@ -10,6 +10,7 @@ from app.crud.conversation import (
     create_message,
     get_conversation_by_id,
     list_assistant_messages_by_merge_history_id,
+    lock_conversation_for_update,
     update_conversation_last_message,
 )
 from app.crud.merge_history import (
@@ -22,6 +23,7 @@ from app.crud.merge_history import (
 from app.message.application.event_stream import MessageEventPublishPort
 from app.contracts.message import ChunkTimingConfig, ReplyChunkPlan
 from app.message.sender.payloads import (
+    build_pet_reaction_payload,
     build_processing_payload,
     build_reply_chunk_payload,
     build_reply_done_payload,
@@ -50,14 +52,12 @@ class MessageSender:
         plan: ReplyChunkPlan,
         source_user_message_ids: list[int],
         idempotency_key: str | None = None,
+        extra_event_fields: dict[str, object] | None = None,
     ) -> tuple[int, list[Message]]:
         """保存新的 assistant 分片消息，并向前端推送 processing/chunk/done。
 
-        这里使用 source_user_message_ids 构造幂等键，防止 worker 重试或并发处理时
-        为同一组用户消息重复创建 assistant 回复。
-
-        Live2D 主动消息没有真实用户消息 ID，调用方会传空列表；但 source/display_target
-        会继续随 ReplyChunkPlan 传入 SSE payload，保证桌宠窗口能识别并展示。
+        写入前先对 conversations 行加 FOR UPDATE 锁并在并发 turn_index 冲突时自动重试，
+        避免并发写入 MergeHistory(conversation_id, turn_index) 触发 500。
         """
         effective_idempotency_key = idempotency_key or build_merge_history_idempotency_key(
             conversation_id=plan.conversation_id,
@@ -95,83 +95,104 @@ class MessageSender:
                 trigger_type=plan.trigger_type,
                 observation_id=plan.observation_id,
                 companion_mode=plan.companion_mode,
+                extra_event_fields=extra_event_fields,
             )
 
-        try:
-            turn_index = await get_next_turn_index(db=db, conversation_id=plan.conversation_id)
-            merge_history = await create_merge_history(
-                db=db,
-                conversation_id=plan.conversation_id,
-                character_id=plan.character_id,
-                turn_index=turn_index,
-                idempotency_key=effective_idempotency_key,
-                source_user_message_ids=source_user_message_ids,
-                source_assistant_message_ids=[],
-                merged_user_content=plan.merged_user_content,
-                assistant_content=plan.sanitized_reply_text,
-                assistant_chunks=plan.chunk_list,
-                request_ids=plan.request_ids,
-                source=plan.source,
-                turn_kind=plan.turn_kind,
-                trace_id=plan.trace_id,
-                status=MergeHistoryStatus.PROCESSING,
-            )
-
-            assistant_messages: list[Message] = []
-            for chunk in plan.chunk_list:
-                message = await create_message(
+        max_turn_alloc_attempts = 3
+        merge_history = None
+        assistant_messages: list[Message] = []
+        for attempt in range(max_turn_alloc_attempts):
+            try:
+                locked_conversation = await lock_conversation_for_update(
                     db=db,
                     conversation_id=plan.conversation_id,
-                    sender_type=MessageSenderType.ASSISTANT,
-                    content=chunk,
-                    emotion=plan.emotion,
-                    merge_history_id=merge_history.id,
-                    turn_sequence=turn_index,
-                    message_group_type="assistant_chunk",
                 )
-                assistant_messages.append(message)
-
-            merge_history.source_assistant_message_ids = [item.id for item in assistant_messages]
-            merge_history.assistant_content = plan.sanitized_reply_text
-            merge_history.status = MergeHistoryStatus.COMPLETED
-            update_conversation_last_message(conversation, plan.chunk_list[-1] if plan.chunk_list else "")
-            await db.commit()
-        except IntegrityError:
-            await db.rollback()
-            existing_merge_history = await get_completed_merge_history_by_idempotency_key(
-                db=db,
-                conversation_id=plan.conversation_id,
-                idempotency_key=effective_idempotency_key,
-            )
-            if existing_merge_history is None:
-                existing_merge_history = await get_completed_merge_history_by_source_user_message_ids(
+                target_conversation = locked_conversation or conversation
+                turn_index = await get_next_turn_index(db=db, conversation_id=plan.conversation_id)
+                merge_history = await create_merge_history(
                     db=db,
                     conversation_id=plan.conversation_id,
+                    character_id=plan.character_id,
+                    turn_index=turn_index,
+                    idempotency_key=effective_idempotency_key,
                     source_user_message_ids=source_user_message_ids,
+                    source_assistant_message_ids=[],
+                    merged_user_content=plan.merged_user_content,
+                    assistant_content=plan.sanitized_reply_text,
+                    assistant_chunks=plan.chunk_list,
+                    request_ids=plan.request_ids,
+                    source=plan.source,
+                    turn_kind=plan.turn_kind,
+                    trace_id=plan.trace_id,
+                    status=MergeHistoryStatus.PROCESSING,
                 )
-            if existing_merge_history is None:
-                raise
 
-            assistant_messages = await list_assistant_messages_by_merge_history_id(
-                db=db,
-                merge_history_id=existing_merge_history.id,
-            )
-            return await self.send_existing_reply(
-                user_id=plan.user_id,
-                character_id=plan.character_id,
-                conversation_id=plan.conversation_id,
-                request_ids=plan.request_ids,
-                trace_id=plan.trace_id,
-                merge_history_id=existing_merge_history.id,
-                assistant_messages=assistant_messages,
-                timing=plan.timing,
-                source=plan.source,
-                display_target=plan.display_target,
-                trigger_type=plan.trigger_type,
-                observation_id=plan.observation_id,
-                companion_mode=plan.companion_mode,
-            )
+                assistant_messages = []
+                for chunk in plan.chunk_list:
+                    message = await create_message(
+                        db=db,
+                        conversation_id=plan.conversation_id,
+                        sender_type=MessageSenderType.ASSISTANT,
+                        content=chunk,
+                        emotion=plan.emotion,
+                        merge_history_id=merge_history.id,
+                        turn_sequence=turn_index,
+                        message_group_type="assistant_chunk",
+                    )
+                    assistant_messages.append(message)
 
+                merge_history.source_assistant_message_ids = [item.id for item in assistant_messages]
+                merge_history.assistant_content = plan.sanitized_reply_text
+                merge_history.status = MergeHistoryStatus.COMPLETED
+                update_conversation_last_message(
+                    target_conversation,
+                    plan.chunk_list[-1] if plan.chunk_list else "",
+                )
+                if target_conversation is not conversation:
+                    update_conversation_last_message(
+                        conversation,
+                        plan.chunk_list[-1] if plan.chunk_list else "",
+                    )
+                await db.commit()
+                break
+            except IntegrityError:
+                await db.rollback()
+                existing_merge_history = await get_completed_merge_history_by_idempotency_key(
+                    db=db,
+                    conversation_id=plan.conversation_id,
+                    idempotency_key=effective_idempotency_key,
+                )
+                if existing_merge_history is None:
+                    existing_merge_history = await get_completed_merge_history_by_source_user_message_ids(
+                        db=db,
+                        conversation_id=plan.conversation_id,
+                        source_user_message_ids=source_user_message_ids,
+                    )
+                if existing_merge_history is not None:
+                    assistant_messages = await list_assistant_messages_by_merge_history_id(
+                        db=db,
+                        merge_history_id=existing_merge_history.id,
+                    )
+                    return await self.send_existing_reply(
+                        user_id=plan.user_id,
+                        character_id=plan.character_id,
+                        conversation_id=plan.conversation_id,
+                        request_ids=plan.request_ids,
+                        trace_id=plan.trace_id,
+                        merge_history_id=existing_merge_history.id,
+                        assistant_messages=assistant_messages,
+                        timing=plan.timing,
+                        source=plan.source,
+                        display_target=plan.display_target,
+                        trigger_type=plan.trigger_type,
+                        observation_id=plan.observation_id,
+                        companion_mode=plan.companion_mode,
+                        extra_event_fields=extra_event_fields,
+                    )
+                if attempt + 1 >= max_turn_alloc_attempts:
+                    raise
+
+        assert merge_history is not None
         conversation = await _reload_conversation_or_raise(db=db, conversation_id=conversation.id)
         await self._publish_reply_events(
             user_id=plan.user_id,
@@ -187,8 +208,38 @@ class MessageSender:
             trigger_type=plan.trigger_type,
             observation_id=plan.observation_id,
             companion_mode=plan.companion_mode,
+            extra_event_fields=extra_event_fields,
         )
         return merge_history.id, assistant_messages
+
+    async def send_pet_reaction(
+        self,
+        *,
+        user_id: int,
+        character_id: int,
+        interaction_id: str,
+        observation_id: str | None,
+        emotion: str,
+        micro_action: str,
+        duration_ms: int = 2400,
+        trace_id: str | None = None,
+        source: str = "proactive_screen_observation",
+    ) -> None:
+        """发布无气泡微表情动作事件，不写 merge_history/messages。"""
+        await self._publisher.publish(
+            user_id,
+            event="pet_reaction",
+            data=build_pet_reaction_payload(
+                character_id=character_id,
+                interaction_id=interaction_id,
+                observation_id=observation_id,
+                emotion=emotion,
+                micro_action=micro_action,
+                duration_ms=duration_ms,
+                trace_id=trace_id,
+                source=source,
+            ),
+        )
 
     async def send_existing_reply(
         self,
@@ -206,6 +257,7 @@ class MessageSender:
         trigger_type: str = "manual",
         observation_id: str | None = None,
         companion_mode: bool = False,
+        extra_event_fields: dict[str, object] | None = None,
     ) -> tuple[int, list[Message]]:
         """遇到已完成 merge_history 时复用既有回复，只重新发布 SSE 事件。"""
         await self._publish_reply_events(
@@ -222,6 +274,7 @@ class MessageSender:
             trigger_type=trigger_type,
             observation_id=observation_id,
             companion_mode=companion_mode,
+            extra_event_fields=extra_event_fields,
         )
         return merge_history_id, assistant_messages
 
@@ -241,6 +294,7 @@ class MessageSender:
         trigger_type: str,
         observation_id: str | None,
         companion_mode: bool,
+        extra_event_fields: dict[str, object] | None = None,
     ) -> None:
         """按前端约定的事件顺序发布 processing、reply_chunk 和 reply_done。
 
@@ -287,6 +341,7 @@ class MessageSender:
                     trigger_type=trigger_type,
                     observation_id=observation_id,
                     companion_mode=companion_mode,
+                    extra_fields=extra_event_fields,
                 ),
             )
 
@@ -305,6 +360,7 @@ class MessageSender:
                 trigger_type=trigger_type,
                 observation_id=observation_id,
                 companion_mode=companion_mode,
+                extra_fields=extra_event_fields,
             ),
         )
 

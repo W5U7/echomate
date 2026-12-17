@@ -3,7 +3,11 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-from app.llm_gateway.contracts import LLMMessage
+from app.llm_gateway.contracts import LLMImagePart, LLMMessage, LLMTextPart
+
+
+LOW_DETAIL_IMAGE_TOKENS = 256
+HIGH_DETAIL_IMAGE_TOKENS = 768
 
 
 def estimate_text_tokens(text: str | None) -> int:
@@ -35,7 +39,19 @@ def estimate_text_tokens(text: str | None) -> int:
 def estimate_message_tokens(messages: Sequence[LLMMessage]) -> int:
     total = 0
     for message in messages:
-        total += estimate_text_tokens(message.content)
+        content = message.content
+        if isinstance(content, str):
+            total += estimate_text_tokens(content)
+            continue
+        for part in content:
+            if isinstance(part, LLMTextPart):
+                total += estimate_text_tokens(part.text)
+            elif isinstance(part, LLMImagePart):
+                total += (
+                    HIGH_DETAIL_IMAGE_TOKENS
+                    if part.detail == "high"
+                    else LOW_DETAIL_IMAGE_TOKENS
+                )
     return total
 
 

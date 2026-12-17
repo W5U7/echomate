@@ -18,9 +18,15 @@ Live2DProactiveInteractionType: TypeAlias = Literal[
     "manual_topic",
 ]
 Live2DProactiveQueueStatus: TypeAlias = Literal["queued", "skipped"]
-Live2DProactivePreflightStatus: TypeAlias = Literal[
-    "ready",
-    "skipped",
+ProactiveFeedbackSignal: TypeAlias = Literal[
+    "bubble_reply",
+    "bubble_positive",
+    "manual_observe",
+    "bubble_ignored",
+    "bubble_dismiss",
+    "observation_paused",
+    "app_blocked",
+    "pet_hidden_after_bubble",
 ]
 Live2DProactiveFrequencyMode: TypeAlias = Literal[
     "silent",
@@ -73,11 +79,11 @@ __all__ = [
     "Live2DModelId",
     "Live2DProactiveFrequencyMode",
     "Live2DProactiveInteractionType",
-    "Live2DProactivePreflightStatus",
     "Live2DProactiveQueueStatus",
     "Live2DProactiveSource",
     "Live2DProactiveTriggerType",
     "PRESET_LIVE2D_PROACTIVE_FREQUENCY",
+    "ProactiveFeedbackSignal",
     "default_live2d_proactive_frequency_for_persist",
     "default_live2d_proactive_screen_observation_for_persist",
 ]

@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+
+from app.llm_gateway.contracts import (
+    LLMCallContext,
+    LLMImagePart,
+    LLMMessage,
+    LLMTextPart,
+)
+from app.llm_gateway.errors import (
+    LLMAuthenticationError,
+    LLMConfigurationError,
+    LLMInvocationError,
+)
+from app.llm_gateway.infrastructure.deepseek_http import DeepSeekHTTPProvider
+from app.llm_gateway.runtime import SCREEN_PROACTIVE_PURPOSE, build_llm_runtime
+
+
+def _completion_response(content: str, *, model: str) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "id": "resp-1",
+            "object": "chat.completion",
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": 120,
+                "completion_tokens": 24,
+                "total_tokens": 144,
+            },
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_purpose_routed_runtime_routes_text_to_deepseek_and_vision_to_dashscope() -> None:
+    captured: list[tuple[str, dict[str, object], str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured.append((str(request.url), body, request.headers.get("authorization", "")))
+        if "dashscope" in str(request.url):
+            return _completion_response('{"action":"silent"}', model="qwen3-vl-flash")
+        return _completion_response("普通文本回复", model="deepseek-chat")
+
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    runtime = build_llm_runtime(
+        api_key="sk-deepseek-secret",
+        base_url="https://api.deepseek.com/v1",
+        model="deepseek-chat",
+        vision_api_key="sk-qwen-vl-secret",
+        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        vision_model="qwen3-vl-flash",
+        http_async_client=async_client,
+    )
+    await runtime.startup()
+    try:
+        text_resp = await runtime.client.complete(
+            [LLMMessage(role="user", content="你好")],
+            context=LLMCallContext(purpose="character_runtime"),
+        )
+        vision_resp = await runtime.client.complete(
+            [
+                LLMMessage(
+                    role="user",
+                    content=(
+                        LLMTextPart(text="观察这两张图"),
+                        LLMImagePart(
+                            url="data:image/webp;base64,UklGRh4AAABXRUJQVlA4",
+                            detail="high",
+                        ),
+                    ),
+                )
+            ],
+            context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+        )
+    finally:
+        await runtime.shutdown()
+        await async_client.aclose()
+
+    assert text_resp.content == "普通文本回复"
+    assert vision_resp.content == '{"action":"silent"}'
+    assert len(captured) == 2
+
+    text_url, text_body, text_auth = captured[0]
+    assert text_url == "https://api.deepseek.com/v1/chat/completions"
+    assert text_body["model"] == "deepseek-chat"
+    assert text_auth == "Bearer sk-deepseek-secret"
+
+    vision_url, vision_body, vision_auth = captured[1]
+    assert vision_url == "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+    assert vision_body["model"] == "qwen3-vl-flash"
+    assert vision_auth == "Bearer sk-qwen-vl-secret"
+    vision_content = vision_body["messages"][0]["content"]  # type: ignore[index]
+    assert vision_content == [
+        {"type": "text", "text": "观察这两张图"},
+        {
+            "type": "image_url",
+            "image_url": {
+                "url": "data:image/webp;base64,UklGRh4AAABXRUJQVlA4",
+                "detail": "high",
+            },
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_missing_qwen_vl_key_is_validated_lazily_without_breaking_text_startup() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _completion_response("text ok", model="deepseek-chat")
+
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    runtime = build_llm_runtime(
+        api_key="sk-deepseek-only",
+        base_url="https://api.deepseek.com/v1",
+        model="deepseek-chat",
+        vision_api_key="",
+        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        vision_model="qwen3-vl-flash",
+        http_async_client=async_client,
+    )
+    await runtime.startup()
+    try:
+        # 文本链路正常可用，不因缺少 QWEN_VL_API_KEY 而中断启动
+        text_resp = await runtime.client.complete(
+            [LLMMessage(role="user", content="ping")],
+            context=LLMCallContext(purpose="character_runtime"),
+        )
+        assert text_resp.content == "text ok"
+
+        # 只有真正调用视觉 purpose 时才懒校验独立 Key
+        with pytest.raises(LLMConfigurationError, match="QWEN_VL_API_KEY"):
+            await runtime.client.complete(
+                [LLMMessage(role="user", content=(LLMTextPart(text="看图"),))],
+                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+            )
+    finally:
+        await runtime.shutdown()
+        await async_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_multimodal_provider_redacts_api_key_on_http_error() -> None:
+    secret = "sk-dashscope-super-secret-999"
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            401,
+            json={"error": {"message": f"Invalid token {secret} in Bearer {secret}"}},
+        )
+
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    runtime = build_llm_runtime(
+        api_key="sk-deepseek",
+        vision_api_key=secret,
+        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        vision_model="qwen3-vl-flash",
+        http_async_client=async_client,
+    )
+    await runtime.startup()
+    try:
+        with pytest.raises(LLMAuthenticationError) as exc_info:
+            await runtime.client.complete(
+                [LLMMessage(role="user", content=(LLMTextPart(text="看图"),))],
+                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+            )
+    finally:
+        await runtime.shutdown()
+        await async_client.aclose()
+
+    details_str = json.dumps(exc_info.value.details, ensure_ascii=False)
+    assert secret not in details_str
+    assert "[REDACTED]" in details_str
+
+
+@pytest.mark.asyncio
+async def test_deepseek_provider_rejects_image_parts_explicitly() -> None:
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: _completion_response("ok", model="deepseek")))
+    provider = DeepSeekHTTPProvider(
+        api_key="sk-deepseek",
+        http_client=async_client,
+    )
+    try:
+        with pytest.raises(LLMInvocationError, match="image content parts"):
+            provider._request_payload(  # noqa: SLF001
+                type(
+                    "Req",
+                    (),
+                    {
+                        "model": "deepseek-chat",
+                        "messages": (
+                            LLMMessage(
+                                role="user",
+                                content=(
+                                    LLMImagePart(
+                                        url="data:image/webp;base64,AAAA",
+                                        detail="low",
+                                    ),
+                                ),
+                            ),
+                        ),
+                        "output_mode": "text",
+                        "temperature": None,
+                        "max_output_tokens": None,
+                    },
+                )()
+            )
+    finally:
+        await async_client.aclose()

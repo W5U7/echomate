@@ -548,3 +548,163 @@ async def get_screen_observation_reference_record(
         .limit(1)
     )
     return (await db.execute(stmt)).scalars().first()
+
+
+async def create_direct_screen_observation_debug_record(
+    db: AsyncSession,
+    *,
+    observation_id: str,
+    trace_id: str | None,
+    user_id: int,
+    character_id: int,
+    conversation_id: int,
+    capture_session_id: str | None,
+    file_url: str,
+    content_type: str,
+    size: int,
+    width: int | None,
+    height: int | None,
+    source_name: str | None,
+    app_name: str | None,
+    captured_at: datetime,
+    model_name: str,
+    base_url: str,
+    analysis_mode: str,
+    perceptual_fingerprint: str | None = None,
+    hash_similarity: float | None = None,
+    changed_pixel_ratio: float | None = None,
+    max_block_changed_ratio: float | None = None,
+    local_suppressed_count: int = 0,
+    reference_observation_id: str | None = None,
+) -> ScreenObservationDebugRecord:
+    """创建 VLM-First 异步观察初始记录（无需租约状态机，生产环境零落盘）。"""
+    row = ScreenObservationDebugRecord(
+        observation_id=observation_id,
+        capture_session_id=capture_session_id,
+        trace_id=trace_id,
+        user_id=user_id,
+        character_id=character_id,
+        conversation_id=conversation_id,
+        file_url=file_url,
+        content_type=content_type,
+        size=size,
+        width=width,
+        height=height,
+        source_name=source_name,
+        app_name=app_name,
+        captured_at=captured_at,
+        model_name=model_name,
+        base_url=base_url,
+        request_json={},
+        response_json={},
+        raw_text="",
+        parsed_json=None,
+        perceptual_fingerprint=perceptual_fingerprint,
+        reference_observation_id=reference_observation_id,
+        hash_similarity=hash_similarity,
+        changed_pixel_ratio=changed_pixel_ratio,
+        max_block_changed_ratio=max_block_changed_ratio,
+        local_suppressed_count=max(0, int(local_suppressed_count)),
+        analysis_mode=analysis_mode,
+        status="processing",
+    )
+    db.add(row)
+    await db.flush()
+    return row
+
+
+async def complete_direct_screen_observation_debug_record(
+    db: AsyncSession,
+    *,
+    observation_id: str,
+    user_id: int,
+    character_id: int,
+    model_name: str,
+    base_url: str,
+    request_json: dict[str, object],
+    response_json: dict[str, object],
+    raw_text: str,
+    parsed_json: dict[str, object] | None,
+    summary: str | None,
+    activity: str | None,
+    confidence: int | None,
+    suggested_topic: str | None,
+    should_comment: bool,
+    change_level: str | None,
+    change_summary: str | None,
+    action: str,
+    visual_evidence: str | None,
+    compact_text: str | None,
+    topic_tag: str | None,
+    app_category: str | None,
+    analysis_mode: str,
+    latency_ms: int,
+) -> ScreenObservationDebugRecord | None:
+    """原子写入 VLM-First 观察成功终态。"""
+    stmt = (
+        update(ScreenObservationDebugRecord)
+        .where(
+            ScreenObservationDebugRecord.observation_id == observation_id,
+            ScreenObservationDebugRecord.user_id == user_id,
+            ScreenObservationDebugRecord.character_id == character_id,
+        )
+        .values(
+            model_name=model_name,
+            base_url=base_url,
+            request_json=request_json,
+            response_json=response_json,
+            raw_text=raw_text,
+            parsed_json=parsed_json,
+            summary=summary,
+            activity=activity,
+            confidence=confidence,
+            suggested_topic=suggested_topic,
+            should_comment=should_comment,
+            change_level=change_level,
+            change_summary=change_summary,
+            action=action,
+            visual_evidence=visual_evidence,
+            compact_text=compact_text,
+            topic_tag=topic_tag,
+            app_category=app_category,
+            analysis_mode=analysis_mode,
+            status="success",
+            error_code=None,
+            error_message=None,
+            latency_ms=max(0, int(latency_ms)),
+            updated_at=func.now(),
+        )
+        .returning(ScreenObservationDebugRecord)
+    )
+    return (await db.execute(stmt)).scalars().first()
+
+
+async def fail_direct_screen_observation_debug_record(
+    db: AsyncSession,
+    *,
+    observation_id: str,
+    user_id: int,
+    character_id: int,
+    error_code: str,
+    error_message: str,
+    latency_ms: int,
+) -> ScreenObservationDebugRecord | None:
+    """原子写入 VLM-First 观察失败终态。"""
+    stmt = (
+        update(ScreenObservationDebugRecord)
+        .where(
+            ScreenObservationDebugRecord.observation_id == observation_id,
+            ScreenObservationDebugRecord.user_id == user_id,
+            ScreenObservationDebugRecord.character_id == character_id,
+        )
+        .values(
+            status="failed",
+            should_comment=False,
+            error_code=error_code[:64],
+            error_message=error_message[:500],
+            latency_ms=max(0, int(latency_ms)),
+            updated_at=func.now(),
+        )
+        .returning(ScreenObservationDebugRecord)
+    )
+    return (await db.execute(stmt)).scalars().first()

@@ -1,4 +1,4 @@
-"""Read-only Debug API for durable Live2D proactive tasks."""
+"""Read-only Debug API for durable Live2D proactive tasks and direct screen observations."""
 
 from __future__ import annotations
 
@@ -34,10 +34,14 @@ from app.schemas.debug_model import (
     Live2DProactiveTaskSummaryResponse,
     ScreenObservationDebugResponse,
 )
-from app.screen_observation.public import get_screen_observation_analysis
+from app.screen_observation.public import (
+    get_screen_observation_analysis,
+    list_screen_observation_analyses,
+)
 
 
 router = APIRouter()
+_DIRECT_OBSERVATION_TASK_PREFIX = "obs_"
 
 
 @router.get(
@@ -59,8 +63,28 @@ async def list_character_live2d_proactive_tasks(
         character_id=character_id,
         limit=limit,
     )
+    observations = await list_screen_observation_analyses(
+        db,
+        user_id=current_user.id,
+        character_id=character_id,
+        limit=limit,
+    )
+    linked_observation_ids = {
+        task.observation_id for task in tasks if getattr(task, "observation_id", None)
+    }
+    summaries: list[Live2DProactiveTaskSummaryResponse] = [
+        _serialize_task_summary(task) for task in tasks
+    ]
+    for record in observations:
+        if record.observation_id in linked_observation_ids:
+            continue
+        summaries.append(_serialize_direct_observation_summary(record))
+    summaries.sort(
+        key=lambda item: (item.created_at or "", item.id),
+        reverse=True,
+    )
     return success_response(
-        [_serialize_task_summary(task).model_dump(mode="json") for task in tasks]
+        [item.model_dump(mode="json") for item in summaries[:limit]]
     )
 
 
@@ -84,6 +108,36 @@ async def get_character_live2d_proactive_task(
         task_id=task_id,
     )
     if task is None:
+        if task_id.startswith(_DIRECT_OBSERVATION_TASK_PREFIX):
+            obs_id = task_id[len(_DIRECT_OBSERVATION_TASK_PREFIX) :]
+            record = await get_screen_observation_analysis(
+                db,
+                user_id=current_user.id,
+                observation_id=obs_id,
+            )
+            if record is not None and int(record.character_id) == int(character_id):
+                prompt_report = None
+                llm_output = None
+                if record.trace_id:
+                    prompt_report = await get_prompt_assembly_report_by_trace_id(
+                        db,
+                        trace_id=record.trace_id,
+                        user_id=current_user.id,
+                    )
+                    llm_output = await get_llm_raw_output_by_trace_id(
+                        db,
+                        trace_id=record.trace_id,
+                        user_id=current_user.id,
+                    )
+                serialized_observation = await _serialize_screen_observation_debug_async(record)
+                payload = _serialize_direct_observation_detail(
+                    task_id=task_id,
+                    record=record,
+                    serialized_screen_observation=serialized_observation,
+                    prompt_report=prompt_report,
+                    llm_output=llm_output,
+                )
+                return success_response(payload.model_dump(mode="json"))
         raise NotFoundError(
             "Live2D proactive task not found",
             code="LIVE2D_PROACTIVE_TASK_NOT_FOUND",
@@ -124,6 +178,68 @@ async def get_character_live2d_proactive_task(
         llm_output=llm_output,
     )
     return success_response(payload.model_dump(mode="json"))
+
+
+def _map_direct_observation_status(status: str) -> str:
+    if status == "analyzed":
+        return "completed"
+    if status == "analyzing":
+        return "processing"
+    if status == "superseded":
+        return "cancelled"
+    return status
+
+
+def _serialize_direct_observation_summary(
+    record: ScreenObservationDebugRecord,
+) -> Live2DProactiveTaskSummaryResponse:
+    mapped_status = _map_direct_observation_status(record.status)
+    return Live2DProactiveTaskSummaryResponse.model_validate(
+        {
+            "id": record.id,
+            "task_id": f"{_DIRECT_OBSERVATION_TASK_PREFIX}{record.observation_id}",
+            "candidate_id": record.capture_session_id or record.observation_id,
+            "user_id": record.user_id,
+            "character_id": record.character_id,
+            "conversation_id": record.conversation_id,
+            "status": mapped_status,
+            "source": "proactive_screen_observation",
+            "trigger_type": "screen",
+            "observation_id": record.observation_id,
+            "trace_id": record.trace_id,
+            "merge_history_id": None,
+            "last_error_type": record.error_code,
+            "last_error_message": record.error_message,
+            "processing_started_at": _isoformat(record.created_at),
+            "completed_at": _isoformat(record.updated_at) if mapped_status == "completed" else None,
+            "failed_at": _isoformat(record.updated_at) if mapped_status == "failed" else None,
+            "created_at": _isoformat(record.created_at),
+            "updated_at": _isoformat(record.updated_at),
+        }
+    )
+
+
+def _serialize_direct_observation_detail(
+    *,
+    task_id: str,
+    record: ScreenObservationDebugRecord,
+    serialized_screen_observation: ScreenObservationDebugResponse,
+    prompt_report: PromptAssemblyReportRecord | None,
+    llm_output: LLMRawOutput | None,
+) -> Live2DProactiveTaskDebugResponse:
+    mapped_status = _map_direct_observation_status(record.status)
+    return Live2DProactiveTaskDebugResponse(
+        task_id=task_id,
+        status=mapped_status,
+        updated_at=_isoformat(record.updated_at),
+        failed_at=_isoformat(record.updated_at) if mapped_status == "failed" else None,
+        last_error_type=record.error_code,
+        last_error_message=record.error_message,
+        has_screen_observation=True,
+        screen_observation=serialized_screen_observation,
+        prompt_report=_serialize_prompt_report(prompt_report) if prompt_report else None,
+        llm_output=_serialize_llm_output(llm_output) if llm_output else None,
+    )
 
 
 def _serialize_task_summary(

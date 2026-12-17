@@ -113,6 +113,7 @@ export const CHAT_STREAM_EVENT_NAMES = [
   'processing',
   'reply_chunk',
   'reply_done',
+  'pet_reaction',
   'error'
 ] as const
 

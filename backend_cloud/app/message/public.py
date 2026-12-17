@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from app.message.chunking.reply_chunker import ReplyChunker
     from app.message.factory.inbound_factory import InboundMessageFactory
     from app.message.processor.processor import MessageProcessor
+    from app.message.processor.reply_sanitizer import ReplySanitizer
     from app.message.sender.message_sender import MessageSender
     from app.message.sender.publisher import SSEEventPublisher
     from app.message.window.redis_cache import RedisMessageWindowCache
@@ -34,6 +35,10 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
         "RedisMessageWindowCache",
     ),
     "ReplyChunker": ("app.message.chunking.reply_chunker", "ReplyChunker"),
+    "ReplySanitizer": (
+        "app.message.processor.reply_sanitizer",
+        "ReplySanitizer",
+    ),
     "SSEEventPublisher": ("app.message.sender.publisher", "SSEEventPublisher"),
     "build_error_payload": ("app.message.sender.payloads", "build_error_payload"),
 }
@@ -63,6 +68,7 @@ __all__ = [
     "MessageSender",
     "RedisMessageWindowCache",
     "ReplyChunker",
+    "ReplySanitizer",
     "SSEEventPublisher",
     "build_error_payload",
     "resolve_chunk_timing",

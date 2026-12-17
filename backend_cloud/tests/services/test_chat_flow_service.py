@@ -186,39 +186,6 @@ async def test_enqueue_live2d_proactive_message_propagates_module_error() -> Non
 
 
 @pytest.mark.asyncio
-async def test_preflight_live2d_proactive_message_propagates_module_error() -> None:
-    db = FakeDb()
-    cache = FakeWindowCache()
-    publisher = FakePublisher()
-    user = User(id=1, account="test-user", password_hash="hash")
-
-    async def fail_preflight(**kwargs: object) -> object:
-        raise RuntimeError("preflight failed")
-
-    service = ChatFlowService(
-        proactive_use_cases=SimpleNamespace(
-            preflight_live2d_proactive_message=fail_preflight,
-        ),
-        window_cache=cache,  # type: ignore[arg-type]
-        publisher=publisher,
-    )
-
-    with pytest.raises(RuntimeError, match="preflight failed"):
-        await service.preflight_live2d_proactive_message(
-            db=db,  # type: ignore[arg-type]
-            current_user=user,
-            character_id=10,
-            candidate_id="candidate-existing",
-        )
-    await service.shutdown()
-
-    assert db.commit_count == 0
-    assert db.rollback_count == 0
-    assert cache.closed is True
-    assert publisher.closed is True
-
-
-@pytest.mark.asyncio
 async def test_startup_is_idempotent_and_shutdown_preserves_resource_order() -> None:
     lifecycle: list[str] = []
 

@@ -1,21 +1,17 @@
-import { preflightLive2DProactiveByCharacter } from '@renderer/services/live2dProactivePreflightService'
 import { triggerLive2DProactiveMessageByCharacter } from '@renderer/services/live2dProactiveService'
 import {
-  analyzeScreenObservationByCharacter,
-  cancelScreenObservationByCharacter,
-  uploadScreenObservationByCharacter
-} from '@renderer/services/screenObservationService'
-import { buildScreenObservationUploadFile } from '@renderer/services/screenCaptureFile'
+  ANCHOR_FRAME_BUDGET_BYTES,
+  CURRENT_FRAME_BUDGET_BYTES,
+  encodeCapturedRawFrame
+} from '@renderer/services/screenFrameEncoder'
+import { observeScreenProactiveByCharacter } from '@renderer/services/screenObservationService'
 import type { Live2DProactiveAttemptResult } from '@renderer/types/live2dProactiveContract'
-import type { Live2DProactivePreflightResponse } from '@renderer/types/live2dProactivePreflightContract'
+import type { Live2DProactiveObserveAcceptedResponse } from '@renderer/types/screenObservationContract'
 
 interface ScreenObservationWorkflowDependencies {
-  preflight: typeof preflightLive2DProactiveByCharacter
-  captureAllowedWindow: typeof window.api.screenObservation.captureAllowedWindow
-  buildUpload: typeof buildScreenObservationUploadFile
-  upload: typeof uploadScreenObservationByCharacter
-  analyze: typeof analyzeScreenObservationByCharacter
-  cancel: typeof cancelScreenObservationByCharacter
+  captureAndDiff: typeof window.api.screenObservation.captureAndDiff
+  encodeFrame: typeof encodeCapturedRawFrame
+  observe: typeof observeScreenProactiveByCharacter
   trigger: typeof triggerLive2DProactiveMessageByCharacter
   notifyCapture: () => void
 }
@@ -27,12 +23,9 @@ export interface ScreenObservationWorkflowRequest {
 }
 
 const defaultDependencies: ScreenObservationWorkflowDependencies = {
-  preflight: preflightLive2DProactiveByCharacter,
-  captureAllowedWindow: () => window.api.screenObservation.captureAllowedWindow(),
-  buildUpload: buildScreenObservationUploadFile,
-  upload: uploadScreenObservationByCharacter,
-  analyze: analyzeScreenObservationByCharacter,
-  cancel: cancelScreenObservationByCharacter,
+  captureAndDiff: () => window.api.screenObservation.captureAndDiff(),
+  encodeFrame: encodeCapturedRawFrame,
+  observe: observeScreenProactiveByCharacter,
   trigger: triggerLive2DProactiveMessageByCharacter,
   notifyCapture: () => undefined
 }
@@ -45,7 +38,7 @@ export class Live2DProactiveWorkflowCancelledError extends Error {
 }
 
 export interface ScreenObservationWorkflow {
-  preflightAndTrigger: (
+  observeAndTrigger: (
     request: ScreenObservationWorkflowRequest
   ) => Promise<Live2DProactiveAttemptResult>
 }
@@ -55,92 +48,85 @@ export function createScreenObservationWorkflow(
 ): ScreenObservationWorkflow {
   const dependencies = { ...defaultDependencies, ...dependencyOverrides }
 
-  async function preflightAndTrigger(
+  async function observeAndTrigger(
     request: ScreenObservationWorkflowRequest
   ): Promise<Live2DProactiveAttemptResult> {
     const isCurrent = request.isCurrent ?? (() => true)
     assertCurrent(isCurrent)
-    const preflight = await dependencies.preflight(request.characterId, {
-      candidate_id: request.candidateId
-    })
-    assertCurrent(isCurrent)
-    if (preflight.status === 'skipped') return skippedResult(preflight)
-    return captureAndTrigger(request.characterId, preflight, isCurrent)
-  }
 
-  async function captureAndTrigger(
-    characterId: number,
-    preflight: Live2DProactivePreflightResponse,
-    isCurrent: () => boolean
-  ): Promise<Live2DProactiveAttemptResult> {
-    let observationId: string | null = null
-    try {
-      const capture = await dependencies.captureAllowedWindow()
-      assertCurrent(isCurrent)
-      if (capture.kind === 'skipped') {
-        return dependencies.trigger(characterId, {
-          candidate_id: preflight.candidate_id,
+    const capture = await dependencies.captureAndDiff()
+    assertCurrent(isCurrent)
+
+    if (capture.kind === 'skipped') {
+      if (capture.fallbackToTextNudge) {
+        return dependencies.trigger(request.characterId, {
+          candidate_id: request.candidateId,
           trigger_type: 'schedule',
           source: 'system_nudge',
-          observation_id: null,
-          decision_ticket: preflight.decision_ticket
+          observation_id: null
         })
       }
-
-      const upload = dependencies.buildUpload(capture)
-      dependencies.notifyCapture()
-      const uploaded = await dependencies.upload(characterId, upload.file, {
-        ...upload.metadata,
-        capture_session_id: capture.captureSessionId
-      })
-      observationId = uploaded.observation_id
-      assertCurrent(isCurrent)
-      const analysis = await dependencies.analyze(characterId, observationId)
-      assertCurrent(isCurrent)
-      if (analysis.should_comment !== true) {
-        return {
-          status: 'skipped',
-          skip_reason:
-            analysis.change_level === 'unchanged'
-              ? 'screen_unchanged'
-              : 'screen_change_not_actionable'
-        }
+      return {
+        status: 'skipped',
+        skip_reason: capture.reason
       }
-
-      return dependencies.trigger(characterId, {
-        candidate_id: preflight.candidate_id,
-        trigger_type: 'screen',
-        source: 'proactive_screen_observation',
-        observation_id: observationId,
-        decision_ticket: preflight.decision_ticket
-      })
-    } catch (error) {
-      await cancelUnfinishedObservation(characterId, observationId)
-      throw error
     }
+
+    const encodedCurrent = await dependencies.encodeFrame(capture.currentFrame, {
+      maxBytes: CURRENT_FRAME_BUDGET_BYTES,
+      filePrefix: 'screen-current'
+    })
+    let anchorFile: File | null = null
+    if (capture.anchorFrame) {
+      try {
+        const encodedAnchor = await dependencies.encodeFrame(capture.anchorFrame, {
+          maxBytes: ANCHOR_FRAME_BUDGET_BYTES,
+          filePrefix: 'screen-anchor'
+        })
+        anchorFile = encodedAnchor.file
+      } catch {
+        // 锚点编码超限或异常时优雅回退至单图直出，不阻塞本次观察
+        anchorFile = null
+      }
+    }
+    assertCurrent(isCurrent)
+
+    dependencies.notifyCapture()
+    const accepted = await dependencies.observe(request.characterId, {
+      currentImage: encodedCurrent.file,
+      anchorImage: anchorFile,
+      candidateId: request.candidateId,
+      captureSessionId: capture.captureSessionId,
+      sourceName: capture.sourceName,
+      appName: capture.appName,
+      capturedAt: capture.currentFrame.capturedAt,
+      width: encodedCurrent.width,
+      height: encodedCurrent.height,
+      anchorObservationId: capture.anchorObservationId,
+      localDiff: capture.diffMetrics
+    })
+    assertCurrent(isCurrent)
+    return mapObserveAcceptedToAttemptResult(accepted)
   }
 
-  async function cancelUnfinishedObservation(
-    characterId: number,
-    observationId: string | null
-  ): Promise<void> {
-    if (!observationId) return
-    try {
-      await dependencies.cancel(characterId, observationId)
-    } catch (error) {
-      console.error('failed to cancel unfinished screen observation', error)
-    }
-  }
-
-  return { preflightAndTrigger }
+  return { observeAndTrigger }
 }
 
-function skippedResult(preflight: Live2DProactivePreflightResponse): Live2DProactiveAttemptResult {
+function mapObserveAcceptedToAttemptResult(
+  accepted: Live2DProactiveObserveAcceptedResponse
+): Live2DProactiveAttemptResult {
+  if (accepted.status === 'accepted') {
+    return {
+      status: 'queued',
+      task_id: accepted.observation_id ?? null,
+      next_check_after_seconds: accepted.next_check_after_seconds ?? null
+    }
+  }
   return {
     status: 'skipped',
-    skip_reason: preflight.skip_reason,
-    retry_after_seconds: preflight.retry_after_seconds,
-    next_check_after_seconds: preflight.next_check_after_seconds
+    skip_reason: accepted.skip_reason ?? accepted.status,
+    retry_after_seconds: accepted.retry_after_seconds ?? null,
+    next_check_after_seconds: accepted.next_check_after_seconds ?? null
   }
 }
 

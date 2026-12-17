@@ -29,6 +29,7 @@ export type Live2DPetStreamEvent =
   | { type: 'processing'; characterId: number }
   | { type: 'reply-chunk'; characterId: number; emotion?: Live2DEmotion | null }
   | { type: 'reply-done'; characterId: number; emotion?: Live2DEmotion | null }
+  | { type: 'pet-reaction'; characterId: number; emotion: Live2DEmotion }
   | { type: 'error'; characterId: number }
 
 export type Live2DPetEvent =
@@ -81,7 +82,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       return 'ignored'
     }
 
-    if (event.type === 'hydrate-emotion') {
+    if (event.type === 'hydrate-emotion' || event.type === 'pet-reaction') {
       mutableState.emotion = event.emotion
       return 'applied'
     }

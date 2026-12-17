@@ -9,13 +9,17 @@ from app.screen_observation.application.observations import (
     load_screen_observation as _load_screen_observation,
     resolve_screen_observation_image_state as _resolve_screen_observation_image_state,
     save_screen_observation_upload as _save_screen_observation_upload,
+    validate_screen_observation_bytes,
 )
 from app.screen_observation.application.debug_records import (
     ScreenObservationAnalysisClaim,
     begin_screen_observation_analysis,
     cancel_screen_observation_analysis,
+    complete_direct_screen_observation_analysis,
     complete_screen_observation_analysis,
+    create_direct_screen_observation_analysis,
     create_screen_observation_analysis,
+    fail_direct_screen_observation_analysis,
     fail_screen_observation_analysis,
     get_screen_observation_analysis,
     get_screen_observation_prior_similar_streak,
@@ -26,6 +30,8 @@ from app.screen_observation.application.debug_records import (
 from app.screen_observation.application.validation import (
     SCREEN_OBSERVATION_MAX_BYTES,
     validate_capture_session_id,
+    validate_captured_at,
+    validate_source_name,
 )
 from app.screen_observation.application.image_processing import (
     run_screen_observation_image_task,
@@ -131,15 +137,18 @@ __all__ = (
     "ScreenObservationImageError",
     "begin_screen_observation_analysis",
     "cancel_screen_observation_analysis",
+    "complete_direct_screen_observation_analysis",
     "complete_screen_observation_analysis",
     "changed_pixel_ratio",
     "classify_change",
+    "create_direct_screen_observation_analysis",
     "create_exact_fingerprint",
     "create_screen_observation_analysis",
     "delete_screen_observation_image",
     "dhash_similarity",
     "exact_fingerprints_equal",
     "extract_image_features",
+    "fail_direct_screen_observation_analysis",
     "fail_screen_observation_analysis",
     "fingerprints_compatible",
     "get_screen_observation_analysis",
@@ -152,4 +161,7 @@ __all__ = (
     "run_screen_observation_image_task",
     "save_screen_observation_upload",
     "validate_capture_session_id",
+    "validate_captured_at",
+    "validate_screen_observation_bytes",
+    "validate_source_name",
 )

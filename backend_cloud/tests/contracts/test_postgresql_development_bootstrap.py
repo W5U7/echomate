@@ -29,8 +29,6 @@ from app.screen_observation.public import (
     prepare_screen_observation_image_deletion,
     renew_screen_observation_analysis_claim,
 )
-from app.services import screen_observation_service
-from app.services.screen_observation_analyzer import ScreenObservationAnalysis
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -706,109 +704,6 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
         assert deletion_was_blocked
         assert deletion_lock_acquired.is_set()
         assert deletion_result == "SCREEN_OBSERVATION_IMAGE_IN_USE"
-
-        provider_calls = 0
-        provider_result = ScreenObservationAnalysis(
-            base_url="https://example.test/v1",
-            model="vision-model",
-            summary="coding",
-            activity="work",
-            confidence=90,
-            suggested_topic="task",
-            request_json={},
-            response_json={},
-            raw_text='{"summary":"coding"}',
-            parsed_json={"summary": "coding"},
-        )
-
-        async def provider_after_committed_renewal() -> ScreenObservationAnalysis:
-            nonlocal provider_calls
-            provider_calls += 1
-            async with session_factory() as lock_probe:
-                await asyncio.wait_for(
-                    get_owned_character(
-                        db=lock_probe,
-                        user_id=user_id,
-                        character_id=character_id,
-                        for_update=True,
-                    ),
-                    timeout=5,
-                )
-                await lock_probe.rollback()
-            return provider_result
-
-        async with session_factory() as db:
-            result = await asyncio.wait_for(
-                screen_observation_service._run_provider_with_lease(
-                    db=db,
-                    record_id=renew_active_record_id,
-                    user_id=user_id,
-                    character_id=character_id,
-                    analysis_token=renew_token,
-                    provider=provider_after_committed_renewal,
-                ),
-                timeout=5,
-            )
-        assert result is provider_result
-        assert provider_calls == 1
-
-        deletion_prepared = asyncio.Event()
-        allow_deletion_commit = asyncio.Event()
-
-        async def prepare_expired_deletion_first() -> str:
-            async with session_factory() as db:
-                await get_owned_character(
-                    db=db,
-                    user_id=user_id,
-                    character_id=character_id,
-                    for_update=True,
-                )
-                record = await prepare_screen_observation_image_deletion(
-                    db,
-                    user_id=user_id,
-                    character_id=character_id,
-                    observation_id=expired_target_id,
-                )
-                deletion_prepared.set()
-                await allow_deletion_commit.wait()
-                await db.commit()
-                return record.observation_id
-
-        expired_provider_calls = 0
-
-        async def expired_provider() -> ScreenObservationAnalysis:
-            nonlocal expired_provider_calls
-            expired_provider_calls += 1
-            return provider_result
-
-        async def run_expired_provider_after_deletion() -> str:
-            async with session_factory() as db:
-                try:
-                    await screen_observation_service._run_provider_with_lease(
-                        db=db,
-                        record_id=expired_active_record_id,
-                        user_id=user_id,
-                        character_id=character_id,
-                        analysis_token=expired_token,
-                        provider=expired_provider,
-                    )
-                except ConflictError as exc:
-                    return exc.code
-            return "provider-called"
-
-        deletion_task = asyncio.create_task(prepare_expired_deletion_first())
-        await asyncio.wait_for(deletion_prepared.wait(), timeout=5)
-        expired_provider_task = asyncio.create_task(run_expired_provider_after_deletion())
-        await asyncio.sleep(0.1)
-        expired_provider_was_blocked = not expired_provider_task.done()
-        assert expired_provider_calls == 0
-        allow_deletion_commit.set()
-        assert await asyncio.wait_for(deletion_task, timeout=5) == expired_target_id
-        expired_provider_result = await asyncio.wait_for(expired_provider_task, timeout=5)
-
-        assert expired_provider_was_blocked
-        assert expired_provider_result == "SCREEN_OBSERVATION_ANALYSIS_CLAIM_LOST"
-        assert expired_provider_calls == 0
 
         async with session_factory() as db:
             completed = await complete_screen_observation_analysis(

@@ -18,7 +18,6 @@ from app.contracts.live2d import Live2DProactiveSource, Live2DProactiveTriggerTy
 from app.live2d_proactive.contracts import Live2DProactiveFrequencyConfig
 from app.live2d_proactive.public import (
     Live2DProactiveDecider,
-    ProactiveMessagePreflightResult,
     ProactiveMessageAttemptResult,
     resolve_live2d_proactive_frequency,
 )
@@ -48,11 +47,6 @@ class ConversationFacadePort(Protocol):
 
 
 class ProactiveUseCasesPort(Protocol):
-    async def preflight_live2d_proactive_message(
-        self,
-        **kwargs: Any,
-    ) -> ProactiveMessagePreflightResult: ...
-
     async def enqueue_live2d_proactive_message(
         self,
         **kwargs: Any,
@@ -192,24 +186,6 @@ class ChatFlowService:
             merge_window_resolver=self._merge_window_resolver,
         )
 
-    async def preflight_live2d_proactive_message(
-        self,
-        *,
-        db: AsyncSession,
-        current_user: User,
-        character_id: int,
-        candidate_id: str | None = None,
-    ) -> ProactiveMessagePreflightResult:
-        """通过主动消息模块完成截图前鉴权、幂等判断和频率决策。"""
-        return await self._proactive_use_cases.preflight_live2d_proactive_message(
-            db=db,
-            user_id=current_user.id,
-            character_id=character_id,
-            candidate_id=candidate_id,
-            frequency_resolver=self._frequency_resolver,
-            decision_resolver=self._proactive_decider.decide,
-        )
-
     async def enqueue_live2d_proactive_message(
         self,
         *,
@@ -222,7 +198,6 @@ class ChatFlowService:
         trigger_type: Live2DProactiveTriggerType = "schedule",
         source: Live2DProactiveSource = "system_nudge",
         observation_id: str | None = None,
-        decision_ticket: str | None = None,
     ) -> ProactiveMessageAttemptResult:
         """通过主动消息模块完成生成入队、幂等校验和任务状态同步。"""
         return await self._proactive_use_cases.enqueue_live2d_proactive_message(
@@ -235,7 +210,6 @@ class ChatFlowService:
             trigger_type=trigger_type,
             source=source,
             observation_id=observation_id,
-            decision_ticket=decision_ticket,
             frequency_resolver=self._frequency_resolver,
             decision_resolver=self._proactive_decider.decide,
             trace_id_normalizer=self._trace_id_normalizer,

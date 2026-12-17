@@ -97,6 +97,8 @@ REMOVED_MODULES = frozenset(
         "app.live2d_proactive._persistence_policy",
         "app.live2d_proactive.application._ports",
         "app.live2d_proactive.application._transaction",
+        "app.live2d_proactive.application.decision_ticket",
+        "app.live2d_proactive.application.preflight",
         "app.live2d_proactive.domain.types",
         "app.message.chunking.plans",
         "app.message.chunking.timing",
@@ -114,6 +116,8 @@ REMOVED_MODULES = frozenset(
         "app.services.live2d_proactive_frequency_service",
         "app.services.proactive_reply_guard",
         "app.services.reply_strategy_service",
+        "app.services.screen_observation_analyzer",
+        "app.services.screen_observation_service",
         "app.services.screen_observation_storage",
     )
 )

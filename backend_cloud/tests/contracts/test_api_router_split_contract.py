@@ -26,7 +26,7 @@ def test_aichat_canonical_routers_are_unique_and_registered_at_top_level() -> No
         *_route_keys(live2d_proactive.router),
     ]
 
-    assert len(route_keys) == len(set(route_keys)) == 7
+    assert len(route_keys) == len(set(route_keys)) == 8
     assert set(route_keys) <= set(_route_keys(api_router))
     _assert_top_level_tags(route_keys, expected_tag="AIChat")
 
@@ -49,7 +49,7 @@ def test_avatar_and_screen_observation_routers_have_distinct_top_level_tags() ->
     screen_observation_route_keys = _route_keys(screen_observations.router)
     route_keys = [*avatar_route_keys, *screen_observation_route_keys]
 
-    assert len(route_keys) == len(set(route_keys)) == 8
+    assert len(route_keys) == len(set(route_keys)) == 5
     assert set(route_keys) <= set(_route_keys(api_router))
     _assert_top_level_tags(avatar_route_keys, expected_tag="Avatars")
     _assert_top_level_tags(screen_observation_route_keys, expected_tag="Screen Observations")

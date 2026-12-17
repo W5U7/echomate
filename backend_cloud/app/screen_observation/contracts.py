@@ -67,6 +67,18 @@ class ScreenObservationImageState:
     file_url: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class ValidatedScreenImageBytes:
+    """经过线程池安全解码验证的纯内存截图数据（生产环境零落盘）。"""
+
+    content: bytes
+    content_type: str
+    extension: str
+    size: int
+    width: int
+    height: int
+
+
 class ScreenObservationStorageGateway(Protocol):
     """截图应用用例所需的文件存储端口。"""
 

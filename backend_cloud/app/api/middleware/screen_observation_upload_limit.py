@@ -10,16 +10,16 @@ from fastapi.responses import JSONResponse
 
 from app.api.response import error_response
 from app.core.trace_ids import normalize_trace_id
-from app.screen_observation.public import SCREEN_OBSERVATION_MAX_BYTES
 
 
+SCREEN_OBSERVATION_MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
 SCREEN_OBSERVATION_MULTIPART_OVERHEAD_BYTES = 64 * 1024
 SCREEN_OBSERVATION_MAX_REQUEST_BYTES = (
-    SCREEN_OBSERVATION_MAX_BYTES + SCREEN_OBSERVATION_MULTIPART_OVERHEAD_BYTES
+    SCREEN_OBSERVATION_MAX_PAYLOAD_BYTES + SCREEN_OBSERVATION_MULTIPART_OVERHEAD_BYTES
 )
 
 _UPLOAD_PATH = re.compile(
-    r"^/api/aichat/conversations/by-character/[^/]+/screen-observations/?$"
+    r"^/api/aichat/conversations/by-character/[^/]+/live2d/proactive-observe/?$"
 )
 
 ASGIScope: TypeAlias = dict[str, Any]

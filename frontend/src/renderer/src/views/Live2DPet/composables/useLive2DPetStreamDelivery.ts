@@ -82,6 +82,16 @@ export function useLive2DPetStreamDelivery(
       return result
     }
 
+    if (event.event === 'pet_reaction') {
+      const payload = event.data
+      if (!shouldRenderInLive2D(payload)) return null
+      return dependencies.dispatch({
+        type: 'pet-reaction',
+        characterId: payload.character_id,
+        emotion: payload.emotion
+      })
+    }
+
     const payload = event.data
     if (!isValidCharacterId(payload.character_id)) return null
 

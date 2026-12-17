@@ -166,6 +166,20 @@ class RelationshipEvent(Base):
     )
     confidence: Mapped[int] = mapped_column(Integer, nullable=False, default=60, comment="置信度，0-100")
     salience: Mapped[int] = mapped_column(Integer, nullable=False, default=50, comment="重要性，0-100")
+    locked_by_user: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+        comment="是否已由用户人工编辑锁定，防止屏幕观察自动覆写",
+    )
+    merge_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
+        comment="同日或同幂等键合并次数",
+    )
     status: Mapped[MemoryRecordStatus] = mapped_column(
         SQLEnum(
             MemoryRecordStatus,

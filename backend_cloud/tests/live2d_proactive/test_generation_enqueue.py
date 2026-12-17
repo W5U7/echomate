@@ -127,35 +127,10 @@ async def test_queued_decision_creates_exactly_one_durable_task(
 
 
 @pytest.mark.asyncio
-async def test_screen_followup_requires_a_valid_decision_ticket(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    arrange(monkeypatch)
-    with pytest.raises(ValidationError) as exc:
-        await generation_enqueue.enqueue_live2d_proactive_message(
-            db=object(),  # type: ignore[arg-type]
-            user_id=2,
-            character_id=3,
-            candidate_id="candidate-1",
-            topic=None,
-            trace_id="trace-1",
-            trigger_type="screen",
-            source="proactive_screen_observation",
-            observation_id="obs-1",
-            frequency_resolver=frequency,
-            decision_resolver=lambda **_kwargs: None,
-            trace_id_normalizer=lambda value: str(value),
-        )
-
-    assert exc.value.code == "LIVE2D_PROACTIVE_DECISION_TICKET_REQUIRED"
-
-
-@pytest.mark.asyncio
-async def test_approved_screen_followup_bypasses_a_second_frequency_attempt(
+async def test_screen_observation_enqueue_works_without_legacy_decision_ticket(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls = arrange(monkeypatch)
-    monkeypatch.setattr(generation_enqueue, "validate_decision_ticket", lambda *_args, **_kwargs: True)
     seen: dict[str, object] = {}
 
     def decide(**kwargs: object) -> object:
@@ -172,15 +147,13 @@ async def test_approved_screen_followup_bypasses_a_second_frequency_attempt(
         trigger_type="screen",
         source="proactive_screen_observation",
         observation_id="obs-1",
-        decision_ticket="signed-ticket",
         frequency_resolver=frequency,
         decision_resolver=decide,
         trace_id_normalizer=lambda value: str(value),
     )
 
     assert result.status == "queued"
-    assert seen["frequency_config"] is None
-    assert "latest" not in calls
+    assert seen["observation_id"] == "obs-1"
     assert calls["create"]["observation_id"] == "obs-1"  # type: ignore[index]
 
 

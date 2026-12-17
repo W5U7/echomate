@@ -49,7 +49,13 @@ export function useChatStreamDelivery(options: ChatStreamDeliveryOptions): () =>
   const stream = options.stream ?? chatStreamManager
 
   return stream.subscribe((event) => {
-    if (event.event === 'connected' || event.event === 'heartbeat') return
+    if (
+      event.event === 'connected' ||
+      event.event === 'heartbeat' ||
+      event.event === 'pet_reaction'
+    ) {
+      return
+    }
     const activeCharacterId = options.getActiveCharacterId()
     const historyChannel = options.getActiveHistoryChannel()
     const conversationId = options.getActiveConversationId()

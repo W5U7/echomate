@@ -1,31 +1,4 @@
-export interface ScreenObservationUploadMetadata {
-  source_name: string
-  captured_at: string
-  width: number
-  height: number
-  capture_session_id?: string
-}
-
-export interface ScreenObservationResponse {
-  observation_id: string
-  character_id: number
-  conversation_id: number
-  capture_session_id?: string | null
-  file_url?: string | null
-  content_type: string
-  size: number
-  width?: number | null
-  height?: number | null
-  source_name?: string | null
-  captured_at: string
-  status: 'uploaded'
-}
-
-export interface ScreenObservationCancelResponse {
-  observation_id: string
-  character_id: number
-  status: 'superseded'
-}
+import type { LocalDiffMetrics } from '@shared/electronIpcContract'
 
 export interface ScreenObservationPrivacyCleanupResponse {
   character_id: number
@@ -34,21 +7,56 @@ export interface ScreenObservationPrivacyCleanupResponse {
 
 export type ScreenObservationChangeLevel = 'initial' | 'unchanged' | 'minor' | 'major'
 
-export interface ScreenObservationAnalysisResponse {
-  observation_id: string
-  character_id: number
-  conversation_id: number
-  model: string
-  summary: string
-  activity: string
-  confidence: number
-  suggested_topic: string | null
-  should_comment: boolean
-  reference_observation_id?: string | null
-  hash_similarity?: number | null
-  changed_pixel_ratio?: number | null
-  change_level?: ScreenObservationChangeLevel | null
-  similar_streak?: number
-  change_summary?: string | null
-  status: 'analyzed'
+export type Live2DProactiveObserveStatus = 'accepted' | 'skipped_cooldown' | 'skipped_busy'
+
+export interface Live2DProactiveObserveAcceptedResponse {
+  status: Live2DProactiveObserveStatus
+  candidate_id: string
+  observation_id?: string | null
+  trace_id?: string | null
+  skip_reason?: string | null
+  retry_after_seconds?: number | null
+  next_check_after_seconds?: number | null
+}
+
+export interface ScreenObservationObservePayload {
+  currentImage: File
+  anchorImage?: File | null
+  candidateId: string
+  captureSessionId?: string | null
+  sourceName: string
+  appName?: string | null
+  capturedAt: string
+  width: number
+  height: number
+  anchorObservationId?: string | null
+  localDiff?: LocalDiffMetrics | null
+  lastChatActivityAt?: string | null
+}
+
+export type ProactiveFeedbackSignal =
+  | 'bubble_reply'
+  | 'bubble_positive'
+  | 'manual_observe'
+  | 'bubble_ignored'
+  | 'bubble_dismiss'
+  | 'observation_paused'
+  | 'app_blocked'
+  | 'pet_hidden_after_bubble'
+
+export interface Live2DProactiveFeedbackRequest {
+  interaction_id: string
+  observation_id?: string | null
+  signal_type: ProactiveFeedbackSignal
+  topic_tag?: string | null
+  app_category?: string | null
+}
+
+export interface Live2DProactiveFeedbackResponse {
+  interaction_id: string
+  signal_type: ProactiveFeedbackSignal
+  effective_interval_seconds: number
+  consecutive_ignores: number
+  daily_bubble_used: number
+  daily_bubble_budget: number
 }

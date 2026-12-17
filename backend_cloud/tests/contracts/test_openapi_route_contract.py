@@ -41,12 +41,10 @@ EXPECTED_OPERATIONS = {
     ("PATCH", "/api/me"),
     ("PATCH", "/api/memory/relationship_events/{event_id}"),
     ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive"),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-preflight"),
+    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-feedback"),
+    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-observe"),
     ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-signals"),
     ("POST", "/api/aichat/conversations/by-character/{character_id}/messages"),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/screen-observations"),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/analyze"),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/cancel"),
     ("POST", "/api/auth/change-password"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/auth/logout"),
@@ -138,11 +136,17 @@ EXPECTED_AFFECTED_OPERATION_CONTRACTS = {
         "#/components/schemas/Live2DProactiveMessageRequest",
         "#/components/schemas/ApiSuccessResponse_Live2DProactiveAttemptResponse_",
     ),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-preflight"): (
+    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-observe"): (
         "202",
+        "multipart/form-data",
+        "#/components/schemas/Body_observe_live2d_proactive_screen_api_aichat_conversations_by_character__character_id__live2d_proactive_observe_post",
+        "#/components/schemas/ApiSuccessResponse_Live2DProactiveObserveAcceptedResponse_",
+    ),
+    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-feedback"): (
+        "200",
         "application/json",
-        "#/components/schemas/Live2DProactivePreflightRequest",
-        "#/components/schemas/ApiSuccessResponse_Live2DProactivePreflightResponse_",
+        "#/components/schemas/Live2DProactiveFeedbackRequest",
+        "#/components/schemas/ApiSuccessResponse_Live2DProactiveFeedbackResponse_",
     ),
     ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-signals"): (
         "202",
@@ -155,30 +159,6 @@ EXPECTED_AFFECTED_OPERATION_CONTRACTS = {
         None,
         None,
         {},
-    ),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/screen-observations"): (
-        "200",
-        "multipart/form-data",
-        "#/components/schemas/Body_upload_screen_observation_api_aichat_conversations_by_character__character_id__screen_observations_post",
-        "#/components/schemas/ApiSuccessResponse_ScreenObservationResponse_",
-    ),
-    (
-        "POST",
-        "/api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/analyze",
-    ): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_ScreenObservationAnalysisResponse_",
-    ),
-    (
-        "POST",
-        "/api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/cancel",
-    ): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_ScreenObservationCancelResponse_",
     ),
     ("GET", "/api/debug/screen-observations/{observation_id}/image"): (
         "200",
@@ -203,12 +183,10 @@ EXPECTED_AFFECTED_OPERATION_CONTRACTS = {
 AFFECTED_OPENAPI_PATHS = (
     "/api/aichat/conversations/by-character/{character_id}/messages",
     "/api/aichat/conversations/by-character/{character_id}/live2d/proactive",
-    "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-preflight",
+    "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-observe",
+    "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-feedback",
     "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-signals",
     "/api/aichat/events/stream",
-    "/api/aichat/conversations/by-character/{character_id}/screen-observations",
-    "/api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/analyze",
-    "/api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/cancel",
     "/api/aichat/conversations/by-character/{character_id}/screen-observations/images",
     "/api/debug/characters/{character_id}/prompt-reports",
     "/api/debug/prompts/{trace_id}",
@@ -220,17 +198,14 @@ AFFECTED_OPENAPI_PATHS = (
     "/api/debug/characters/{character_id}/live2d-proactive-tasks",
     "/api/debug/characters/{character_id}/live2d-proactive-tasks/{task_id}",
 )
-AFFECTED_OPENAPI_SHA256 = "8e5f3d25eafcefd78aab40766eacd0bf0faf47dc8b0b2be9bf1830f6b6790182"
+AFFECTED_OPENAPI_SHA256 = "9c691ff95b4f24f2d23d416495a2fd2c4082a452f5d2f9242d9ae18a38995190"
 AVATAR_AND_SCREEN_OBSERVATION_PATHS = (
     "/api/me/avatar",
     "/api/characters/{character_id}/avatar",
-    "/api/aichat/conversations/by-character/{character_id}/screen-observations",
-    "/api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/analyze",
-    "/api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/cancel",
     "/api/aichat/conversations/by-character/{character_id}/screen-observations/images",
 )
 AVATAR_AND_SCREEN_OBSERVATION_OPENAPI_SHA256 = (
-    "cb108eb711d7f3c4eedddf0044978c35d81da3805a339065c9021b1bc08dde4e"
+    "ddf14ca55e2362f727ce3d617f3a8e68ac61b3c8a01cea7fb091f7ea47e84261"
 )
 
 
@@ -281,7 +256,7 @@ def test_affected_openapi_paths_match_the_frozen_pre_split_hash() -> None:
         separators=(",", ":"),
     ).encode("utf-8")
 
-    assert len(affected_paths) == 18
+    assert len(affected_paths) == 16
     assert hashlib.sha256(serialized).hexdigest() == AFFECTED_OPENAPI_SHA256
 
 
@@ -298,7 +273,7 @@ def test_avatar_and_screen_observation_openapi_contract_matches_frozen_hash() ->
         separators=(",", ":"),
     ).encode("utf-8")
 
-    assert len(affected_paths) == 6
+    assert len(affected_paths) == 3
     assert (
         hashlib.sha256(serialized).hexdigest()
         == AVATAR_AND_SCREEN_OBSERVATION_OPENAPI_SHA256

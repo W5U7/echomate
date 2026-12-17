@@ -37,6 +37,23 @@ async def get_conversation_by_id(
     return result.scalars().first()
 
 
+async def lock_conversation_for_update(
+    db: AsyncSession,
+    *,
+    conversation_id: int,
+) -> Conversation | None:
+    """对单条会话加行锁，串行化同一会话内的 turn_index 分配与落库。"""
+    if not callable(getattr(db, "execute", None)):
+        return None
+    stmt = (
+        select(Conversation)
+        .where(Conversation.id == conversation_id)
+        .with_for_update()
+    )
+    result = await db.execute(stmt)
+    return result.scalars().first()
+
+
 async def get_conversation_by_user_character(
     db: AsyncSession,
     *,

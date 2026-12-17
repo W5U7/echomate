@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -13,8 +14,11 @@ from app.screen_observation.contracts import ScreenObservationDebugSource
 from app.screen_observation.infrastructure.debug_record_repository import (
     cancel_uploaded_screen_observation_debug_record as _cancel_uploaded_screen_observation_debug_record,
     claim_screen_observation_debug_record as _claim_screen_observation_debug_record,
+    complete_direct_screen_observation_debug_record as _complete_direct_screen_observation_debug_record,
     complete_screen_observation_debug_record as _complete_screen_observation_debug_record,
+    create_direct_screen_observation_debug_record as _create_direct_screen_observation_debug_record,
     create_screen_observation_debug_record as _create_screen_observation_debug_record,
+    fail_direct_screen_observation_debug_record as _fail_direct_screen_observation_debug_record,
     fail_screen_observation_debug_record as _fail_screen_observation_debug_record,
     get_active_screen_observation_session_analysis as _get_active_screen_observation_session_analysis,
     get_owned_screen_observation_debug_record_for_update as _get_owned_screen_observation_debug_record_for_update,
@@ -469,11 +473,145 @@ async def cancel_screen_observation_analysis(
     return cancelled
 
 
+async def create_direct_screen_observation_analysis(
+    db: AsyncSession,
+    *,
+    observation_id: str,
+    trace_id: str | None,
+    user_id: int,
+    character_id: int,
+    conversation_id: int,
+    capture_session_id: str | None,
+    file_url: str,
+    content_type: str,
+    size: int,
+    width: int | None,
+    height: int | None,
+    source_name: str | None,
+    app_name: str | None,
+    captured_at: datetime,
+    model_name: str,
+    base_url: str,
+    analysis_mode: str,
+    perceptual_fingerprint: str | None = None,
+    hash_similarity: float | None = None,
+    changed_pixel_ratio: float | None = None,
+    max_block_changed_ratio: float | None = None,
+    local_suppressed_count: int = 0,
+    reference_observation_id: str | None = None,
+) -> ScreenObservationDebugRecord:
+    return await _create_direct_screen_observation_debug_record(
+        db,
+        observation_id=observation_id,
+        trace_id=trace_id,
+        user_id=user_id,
+        character_id=character_id,
+        conversation_id=conversation_id,
+        capture_session_id=capture_session_id,
+        file_url=file_url,
+        content_type=content_type,
+        size=size,
+        width=width,
+        height=height,
+        source_name=source_name,
+        app_name=app_name,
+        captured_at=captured_at,
+        model_name=model_name,
+        base_url=base_url,
+        analysis_mode=analysis_mode,
+        perceptual_fingerprint=perceptual_fingerprint,
+        hash_similarity=hash_similarity,
+        changed_pixel_ratio=changed_pixel_ratio,
+        max_block_changed_ratio=max_block_changed_ratio,
+        local_suppressed_count=local_suppressed_count,
+        reference_observation_id=reference_observation_id,
+    )
+
+
+async def complete_direct_screen_observation_analysis(
+    db: AsyncSession,
+    *,
+    observation_id: str,
+    user_id: int,
+    character_id: int,
+    model_name: str,
+    base_url: str,
+    request_json: dict[str, object],
+    response_json: dict[str, object],
+    raw_text: str,
+    parsed_json: dict[str, object] | None,
+    summary: str | None,
+    activity: str | None,
+    confidence: int | None,
+    suggested_topic: str | None,
+    should_comment: bool,
+    change_level: str | None,
+    change_summary: str | None,
+    action: str,
+    visual_evidence: str | None,
+    compact_text: str | None,
+    topic_tag: str | None,
+    app_category: str | None,
+    analysis_mode: str,
+    latency_ms: int,
+) -> ScreenObservationDebugRecord | None:
+    return await _complete_direct_screen_observation_debug_record(
+        db,
+        observation_id=observation_id,
+        user_id=user_id,
+        character_id=character_id,
+        model_name=model_name,
+        base_url=base_url,
+        request_json=request_json,
+        response_json=response_json,
+        raw_text=raw_text,
+        parsed_json=parsed_json,
+        summary=summary,
+        activity=activity,
+        confidence=confidence,
+        suggested_topic=suggested_topic,
+        should_comment=should_comment,
+        change_level=change_level,
+        change_summary=change_summary,
+        action=action,
+        visual_evidence=visual_evidence,
+        compact_text=compact_text,
+        topic_tag=topic_tag,
+        app_category=app_category,
+        analysis_mode=analysis_mode,
+        latency_ms=latency_ms,
+    )
+
+
+async def fail_direct_screen_observation_analysis(
+    db: AsyncSession,
+    *,
+    observation_id: str,
+    user_id: int,
+    character_id: int,
+    error_code: str,
+    error_message: str,
+    latency_ms: int,
+) -> ScreenObservationDebugRecord | None:
+    return await _fail_direct_screen_observation_debug_record(
+        db,
+        observation_id=observation_id,
+        user_id=user_id,
+        character_id=character_id,
+        error_code=error_code,
+        error_message=error_message,
+        latency_ms=latency_ms,
+    )
+
+
 __all__ = (
     "begin_screen_observation_analysis",
     "cancel_screen_observation_analysis",
+    "complete_direct_screen_observation_analysis",
     "complete_screen_observation_analysis",
+    "create_direct_screen_observation_analysis",
     "create_screen_observation_analysis",
+    "fail_direct_screen_observation_analysis",
     "fail_screen_observation_analysis",
     "get_screen_observation_analysis",
     "get_screen_observation_prior_similar_streak",

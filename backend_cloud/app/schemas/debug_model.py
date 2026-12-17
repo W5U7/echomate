@@ -103,6 +103,7 @@ class ScreenObservationDebugResponse(BaseModel):
     width: int | None = None
     height: int | None = None
     source_name: str | None = None
+    app_name: str | None = None
     captured_at: str | None = None
     model_name: str
     base_url: str
@@ -110,8 +111,13 @@ class ScreenObservationDebugResponse(BaseModel):
     response_json: JSONObject
     raw_text: str
     parsed_json: JSONObject | None = None
+    action: str | None = None
     summary: str | None = None
     activity: str | None = None
+    visual_evidence: str | None = None
+    compact_text: str | None = None
+    topic_tag: str | None = None
+    app_category: str | None = None
     confidence: int | None = None
     suggested_topic: str | None = None
     should_comment: bool | None = None
@@ -123,6 +129,8 @@ class ScreenObservationDebugResponse(BaseModel):
     semantic_anchor_observation_id: str | None = None
     hash_similarity: float | None = None
     changed_pixel_ratio: float | None = None
+    max_block_changed_ratio: float | None = None
+    local_suppressed_count: int = 0
     anchor_hash_similarity: float | None = None
     anchor_changed_pixel_ratio: float | None = None
     change_level: str | None = None

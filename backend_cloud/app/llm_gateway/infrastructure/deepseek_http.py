@@ -9,8 +9,11 @@ import httpx
 
 from app.llm_gateway.contracts import (
     JSONValue,
+    LLMImagePart,
+    LLMMessageContent,
     LLMProviderRequest,
     LLMResponse,
+    LLMTextPart,
     LLMUsage,
 )
 from app.llm_gateway.errors import (
@@ -97,7 +100,7 @@ class DeepSeekHTTPProvider:
         payload: dict[str, object] = {
             "model": request.model,
             "messages": [
-                {"role": message.role, "content": message.content}
+                {"role": message.role, "content": _serialize_text_content(message.content)}
                 for message in request.messages
             ],
             "stream": False,
@@ -111,6 +114,21 @@ class DeepSeekHTTPProvider:
         if self._thinking_mode is not None:
             payload["thinking"] = {"type": self._thinking_mode}
         return payload
+
+
+def _serialize_text_content(content: LLMMessageContent) -> str:
+    if isinstance(content, str):
+        return content
+    parts: list[str] = []
+    for part in content:
+        if isinstance(part, LLMTextPart):
+            parts.append(part.text)
+        elif isinstance(part, LLMImagePart):
+            raise LLMInvocationError(
+                "DeepSeek text provider does not accept image content parts",
+                details={"provider": "deepseek_http"},
+            )
+    return "\n".join(parts)
 
 
 def _chat_completions_endpoint(base_url: str) -> str:

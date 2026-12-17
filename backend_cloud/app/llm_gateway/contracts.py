@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -18,16 +18,53 @@ type JSONValue = (
 )
 type LLMRole = Literal["system", "user", "assistant"]
 type LLMOutputMode = Literal["text", "json_object"]
+type LLMImageDetail = Literal["low", "high"]
+
+
+@dataclass(frozen=True, slots=True)
+class LLMTextPart:
+    text: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.text, str) or not self.text.strip():
+            raise ValueError("LLM text part must not be empty")
+
+
+@dataclass(frozen=True, slots=True)
+class LLMImagePart:
+    url: str
+    detail: LLMImageDetail = "low"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.url, str) or not self.url.strip():
+            raise ValueError("LLM image part url must not be empty")
+        if self.detail not in {"low", "high"}:
+            raise ValueError(f"unsupported LLM image detail: {self.detail}")
+
+
+type LLMContentPart = LLMTextPart | LLMImagePart
+type LLMMessageContent = str | tuple[LLMContentPart, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class LLMMessage:
     role: LLMRole
-    content: str
+    content: LLMMessageContent
 
     def __post_init__(self) -> None:
         if self.role not in {"system", "user", "assistant"}:
             raise ValueError(f"unsupported LLM message role: {self.role}")
-        if not isinstance(self.content, str) or not self.content.strip():
-            raise ValueError("LLM message content must not be empty")
+        if isinstance(self.content, str):
+            if not self.content.strip():
+                raise ValueError("LLM message content must not be empty")
+            return
+        if isinstance(self.content, tuple):
+            if not self.content:
+                raise ValueError("LLM message content parts must not be empty")
+            if not all(isinstance(part, (LLMTextPart, LLMImagePart)) for part in self.content):
+                raise ValueError("LLM message content parts must be LLMTextPart or LLMImagePart")
+            return
+        raise ValueError("LLM message content must be a string or tuple of content parts")
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +167,11 @@ __all__ = [
     "JSONValue",
     "LLMCallContext",
     "LLMClient",
+    "LLMContentPart",
+    "LLMImageDetail",
+    "LLMImagePart",
     "LLMMessage",
+    "LLMMessageContent",
     "LLMOptions",
     "LLMOutputMode",
     "LLMProvider",
@@ -138,6 +179,7 @@ __all__ = [
     "LLMPurposePolicy",
     "LLMResponse",
     "LLMRole",
+    "LLMTextPart",
     "LLMUsage",
     "StructuredLLMResponse",
 ]

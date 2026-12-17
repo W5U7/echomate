@@ -14,7 +14,6 @@ from app.crud.character import get_profile_by_character_id
 from app.conversation.public import commit_or_rollback
 from app.live2d_proactive.application.decision_support import normalize_candidate_id
 from app.live2d_proactive.domain.policies import resolve_next_check_after_seconds
-from app.live2d_proactive.application.decision_ticket import validate_decision_ticket
 from app.live2d_proactive.application.execution_payload import (
     LIVE2D_PROACTIVE_PAYLOAD_VERSION,
     serialize_proactive_batch,
@@ -52,7 +51,6 @@ async def enqueue_live2d_proactive_message(
     trigger_type: Live2DProactiveTriggerType = "schedule",
     source: Live2DProactiveSource = "system_nudge",
     observation_id: str | None = None,
-    decision_ticket: str | None = None,
     frequency_resolver: FrequencyResolver,
     decision_resolver: DecisionResolver,
     trace_id_normalizer: TraceIdNormalizer,
@@ -72,25 +70,14 @@ async def enqueue_live2d_proactive_message(
     if existing_task is not None:
         return _build_replayed_attempt_result(task=existing_task)
 
-    has_approved_preflight = _validate_preflight_ticket(
-        decision_ticket,
-        user_id=user_id,
-        character_id=character_id,
-        candidate_id=effective_candidate_id,
-        source=source,
-    )
     profile = await get_profile_by_character_id(db=db, character_id=character_id)
     frequency_config = frequency_resolver(
         profile.reply_strategy if profile is not None else None
     )
-    latest_task = (
-        None
-        if has_approved_preflight
-        else await get_latest_live2d_frequency_task(
-            db,
-            user_id=user_id,
-            character_id=character_id,
-        )
+    latest_task = await get_latest_live2d_frequency_task(
+        db,
+        user_id=user_id,
+        character_id=character_id,
     )
 
     screen_observation: ScreenObservationDebugRecord | None = None
@@ -116,7 +103,7 @@ async def enqueue_live2d_proactive_message(
         observation_id=observation_id,
         screen_observation=screen_observation,
         expected_character_id=character_id,
-        frequency_config=None if has_approved_preflight else frequency_config,
+        frequency_config=frequency_config,
         last_frequency_attempt_at=latest_task.created_at if latest_task else None,
         now=now,
     )
@@ -196,34 +183,6 @@ async def enqueue_live2d_proactive_message(
         status="queued",
         next_check_after_seconds=next_check_after_seconds,
     )
-
-
-def _validate_preflight_ticket(
-    ticket: str | None,
-    *,
-    user_id: int,
-    character_id: int,
-    candidate_id: str,
-    source: Live2DProactiveSource,
-) -> bool:
-    if ticket is None:
-        if source == "proactive_screen_observation":
-            raise ValidationError(
-                "Automatic screen observation requires a valid decision ticket",
-                code="LIVE2D_PROACTIVE_DECISION_TICKET_REQUIRED",
-            )
-        return False
-    if not validate_decision_ticket(
-        ticket,
-        user_id=user_id,
-        character_id=character_id,
-        candidate_id=candidate_id,
-    ):
-        raise ValidationError(
-            "Live2D proactive decision ticket is invalid or expired",
-            code="LIVE2D_PROACTIVE_DECISION_TICKET_INVALID",
-        )
-    return True
 
 
 def _build_replayed_attempt_result(

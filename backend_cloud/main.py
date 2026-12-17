@@ -24,8 +24,9 @@ from app.live2d_proactive.worker.proactive_worker import ProactiveWorker
 from app.memory.capture_dispatcher import MemoryCaptureDispatcher
 from app.memory.capture_service import MemoryCaptureService
 from app.memory.llm_extractor import MemoryLLMExtractor
-from app.message.public import MessageProcessor
+from app.message.public import MessageProcessor, MessageSender, SSEEventPublisher
 from app.services.chat_flow_service import chat_flow_service
+from app.services.screen_proactive_observe_service import proactive_observe_executor
 
 
 logger = logging.getLogger(__name__)
@@ -33,9 +34,8 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     llm_runtime = build_llm_runtime()
-    processor = MessageProcessor(
-        runtime_service=CharacterRuntimeService(llm_client=llm_runtime.client)
-    )
+    runtime_service = CharacterRuntimeService(llm_client=llm_runtime.client)
+    processor = MessageProcessor(runtime_service=runtime_service)
     memory_capture_dispatcher = MemoryCaptureDispatcher(
         capture_service=MemoryCaptureService(
             llm_extractor=MemoryLLMExtractor(llm_client=llm_runtime.client)
@@ -45,11 +45,18 @@ async def lifespan(app: FastAPI):
         processor=processor,
         memory_capture_dispatcher=memory_capture_dispatcher,
     )
+    observe_publisher = SSEEventPublisher()
+    proactive_observe_executor.configure(
+        runtime_service=runtime_service,
+        message_sender=MessageSender(observe_publisher),
+        memory_capture_dispatcher=memory_capture_dispatcher,
+    )
     get_upload_root().mkdir(parents=True, exist_ok=True)
     await prepare_database(auto_upgrade=settings.ENV == "development")
     await llm_runtime.startup()
     try:
         await chat_flow_service.startup()
+        await proactive_observe_executor.startup()
         await proactive_worker.startup()
         yield
     finally:
@@ -57,9 +64,15 @@ async def lifespan(app: FastAPI):
             await proactive_worker.shutdown()
         finally:
             try:
-                await chat_flow_service.shutdown()
+                await proactive_observe_executor.shutdown()
             finally:
-                await llm_runtime.shutdown()
+                try:
+                    await observe_publisher.shutdown()
+                finally:
+                    try:
+                        await chat_flow_service.shutdown()
+                    finally:
+                        await llm_runtime.shutdown()
 
 
 app = FastAPI(title="Chat", lifespan=lifespan)
