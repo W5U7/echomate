@@ -90,26 +90,53 @@ export function useLive2DPetPointer(
     }
 
     window.addEventListener('pointermove', handleWindowPointerMove)
-    window.addEventListener('pointerup', handleWindowPointerUp, { once: true })
-    window.addEventListener('pointercancel', handleWindowPointerUp, { once: true })
+    window.addEventListener('pointerup', handleWindowPointerUp)
+    window.addEventListener('pointercancel', handleWindowPointerUp)
   }
 
   function start(): void {
     setMouseEventsIgnored(true)
     window.addEventListener('mousemove', handleWindowMouseMove)
     window.addEventListener('mouseleave', handleWindowMouseLeave)
+    window.addEventListener('blur', handleWindowBlur)
   }
 
   function stop(): void {
-    pendingPress = null
-    isDragging.value = false
+    cancelPendingPress()
     gestureTracker.resetAll()
     setMouseEventsIgnored(true)
     window.removeEventListener('mousemove', handleWindowMouseMove)
     window.removeEventListener('mouseleave', handleWindowMouseLeave)
+    window.removeEventListener('blur', handleWindowBlur)
+  }
+
+  function cancelPendingPress(): void {
+    const press = pendingPress
+    pendingPress = null
     window.removeEventListener('pointermove', handleWindowPointerMove)
     window.removeEventListener('pointerup', handleWindowPointerUp)
     window.removeEventListener('pointercancel', handleWindowPointerUp)
+
+    if (press?.captureTarget?.hasPointerCapture?.(press.pointerId)) {
+      press.captureTarget.releasePointerCapture(press.pointerId)
+    }
+
+    if (isDragging.value) {
+      isDragging.value = false
+      window.api.live2dPet.endDrag()
+      if (press && !press.startedOnBubble && !options.isGravityEnabled?.()) {
+        options.onInteraction?.({ type: 'drag-end' })
+      }
+    }
+  }
+
+  function handleWindowBlur(): void {
+    if (pendingPress || isDragging.value) {
+      cancelPendingPress()
+    }
+    gestureTracker.resetHeadStroke()
+    setMouseEventsIgnored(true)
+    options.onInteraction?.({ type: 'pointer-clear' })
   }
 
   function setMouseEventsIgnored(ignored: boolean): void {

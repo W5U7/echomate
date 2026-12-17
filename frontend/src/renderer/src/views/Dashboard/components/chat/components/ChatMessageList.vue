@@ -27,9 +27,38 @@
           :name="messageAvatarName(message)"
           :fallback="message.sender_type === 1 ? 'U' : 'AI'"
         />
-        <div class="bubble">
+        <div class="bubble" :class="{ 'is-failed': message.deliveryStatus === 'failed' }">
           <p>{{ message.content }}</p>
-          <span>{{ formatTime(message.created_at) }}</span>
+          <div class="bubble-meta">
+            <span>{{ formatTime(message.created_at) }}</span>
+            <span v-if="message.deliveryStatus === 'sending'" class="status-tag">发送中...</span>
+          </div>
+          <div v-if="message.deliveryStatus === 'failed'" class="failed-bar" role="alert">
+            <span class="failed-reason">{{ message.deliveryError || '发送失败' }}</span>
+            <div class="failed-actions">
+              <button
+                type="button"
+                class="failed-action-btn primary"
+                @click="emit('retryMessage', message.id)"
+              >
+                重试
+              </button>
+              <button
+                type="button"
+                class="failed-action-btn"
+                @click="emit('restoreMessage', message.id)"
+              >
+                编辑
+              </button>
+              <button
+                type="button"
+                class="failed-action-btn"
+                @click="emit('dismissMessage', message.id)"
+              >
+                删除
+              </button>
+            </div>
+          </div>
         </div>
       </article>
     </template>
@@ -63,6 +92,9 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   scroll: []
+  retryMessage: [tempId: number]
+  restoreMessage: [tempId: number]
+  dismissMessage: [tempId: number]
 }>()
 
 const bodyRef = ref<HTMLElement | null>(null)
@@ -166,11 +198,69 @@ defineExpose({ getScrollElement })
   line-height: 1.55;
 }
 
-.bubble span {
-  display: block;
+.bubble-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-top: 6px;
+}
+
+.bubble-meta span {
+  display: inline-block;
   color: var(--em-muted-2);
   font-size: 11px;
+}
+
+.status-tag {
+  color: var(--em-accent-strong);
+}
+
+.bubble.is-failed {
+  border: 1px solid var(--em-danger-border);
+  background: var(--em-danger-soft);
+}
+
+.failed-bar {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--em-danger-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.failed-reason {
+  color: var(--em-danger);
+  font-size: 12px;
+}
+
+.failed-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.failed-action-btn {
+  border: 1px solid var(--em-border);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--em-text-soft);
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.failed-action-btn.primary {
+  border-color: var(--em-danger);
+  color: var(--em-danger);
+}
+
+.failed-action-btn:hover {
+  background: var(--em-panel-soft);
 }
 
 .chat-state {

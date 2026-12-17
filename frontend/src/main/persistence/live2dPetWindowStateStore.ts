@@ -1,4 +1,5 @@
 import { JsonFileRepository, type SyncFileSystem } from './jsonFileRepository'
+import type { PersistenceWarningLogger } from './mainWindowSettingsRepository'
 import {
   LIVE2D_PET_WINDOW_STATE_FILE_NAME,
   parseLive2DPetWindowState,
@@ -10,6 +11,7 @@ export type Live2DPetWindowStateStoreOptions = {
   userDataRoot: string
   delayMs: number
   fileSystem?: SyncFileSystem
+  warn?: PersistenceWarningLogger
 }
 
 export class Live2DPetWindowStateStore {
@@ -17,6 +19,7 @@ export class Live2DPetWindowStateStore {
 
   private readonly file: JsonFileRepository<Live2DPetWindowState>
   private readonly delayMs: number
+  private readonly warn: PersistenceWarningLogger
   private timer: ReturnType<typeof setTimeout> | null = null
   private pending: Live2DPetWindowState | null = null
   private disposed = false
@@ -26,6 +29,7 @@ export class Live2DPetWindowStateStore {
       throw new Error('INVALID_DEBOUNCE_DELAY')
     }
     this.delayMs = options.delayMs
+    this.warn = options.warn ?? ((message, error) => console.warn(message, error))
     this.file = new JsonFileRepository({
       userDataRoot: options.userDataRoot,
       fileName: LIVE2D_PET_WINDOW_STATE_FILE_NAME,
@@ -37,7 +41,12 @@ export class Live2DPetWindowStateStore {
   }
 
   read(): Live2DPetWindowState {
-    return this.file.read() ?? {}
+    try {
+      return this.file.read() ?? {}
+    } catch (error) {
+      this.warn('[Live2D pet state] failed to read state, using defaults', error)
+      return {}
+    }
   }
 
   save(runtime: Live2DPetWindowState, patch?: Live2DPetWindowState): void {
@@ -60,9 +69,9 @@ export class Live2DPetWindowStateStore {
   flush(): boolean {
     if (this.disposed || !this.pending) return false
     this.clearTimer()
-    this.write(this.merge(this.read(), this.pending))
+    const snapshot = this.pending
     this.pending = null
-    return true
+    return this.write(this.merge(this.read(), snapshot))
   }
 
   dispose(): void {
@@ -72,8 +81,14 @@ export class Live2DPetWindowStateStore {
     this.disposed = true
   }
 
-  private write(state: Live2DPetWindowState): void {
-    this.file.write(state)
+  private write(state: Live2DPetWindowState): boolean {
+    try {
+      this.file.write(state)
+      return true
+    } catch (error) {
+      this.warn('[Live2D pet state] failed to persist state', error)
+      return false
+    }
   }
 
   private clearTimer(): void {
@@ -90,6 +105,7 @@ export class Live2DPetWindowStateStore {
     return {
       bounds: patch?.bounds ?? runtime.bounds ?? persisted.bounds,
       alwaysOnTop: patch?.alwaysOnTop ?? runtime.alwaysOnTop ?? persisted.alwaysOnTop,
+      gravityEnabled: patch?.gravityEnabled ?? runtime.gravityEnabled ?? persisted.gravityEnabled,
       scaleMultiplier:
         patch?.scaleMultiplier ?? runtime.scaleMultiplier ?? persisted.scaleMultiplier,
       rendererPreferences:

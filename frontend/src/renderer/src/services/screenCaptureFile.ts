@@ -23,8 +23,11 @@ export function buildScreenObservationUploadFile(
 export function buildScreenObservationUploadMetadata(
   capture: CapturedScreenObservationWindow
 ): ScreenObservationUploadMetadata {
+  const normalizedSourceName = capture.sourceName.trim()
+    ? capture.sourceName.trim().slice(0, 120)
+    : '未命名窗口'
   return {
-    source_name: capture.sourceName,
+    source_name: normalizedSourceName,
     captured_at: capture.capturedAt,
     width: capture.width,
     height: capture.height,
@@ -42,7 +45,7 @@ function assertWindowCaptureResult(capture: WindowCaptureResult): void {
   if (!Number.isFinite(capture.height) || capture.height <= 0) {
     throw new Error('截图高度无效')
   }
-  if (!capture.sourceName || typeof capture.sourceName !== 'string') {
+  if (typeof capture.sourceName !== 'string') {
     throw new Error('截图来源无效')
   }
   if (!capture.capturedAt || Number.isNaN(Date.parse(capture.capturedAt))) {

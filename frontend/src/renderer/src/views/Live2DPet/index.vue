@@ -98,6 +98,15 @@ function handleCommand(command: Live2DPetCommand): void {
     return
   }
 
+  if (command.type === 'character-deleted') {
+    const result = dispatchLive2DPetEvent(command)
+    if (result === 'applied') {
+      hydrationVersion += 1
+      bubble.reset()
+    }
+    return
+  }
+
   const result = dispatchLive2DPetEvent(command)
   if (result === 'applied') {
     proactiveScheduler.handleCharacterConfigChanged(command.characterId)

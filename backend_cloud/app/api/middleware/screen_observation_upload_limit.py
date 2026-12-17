@@ -113,6 +113,11 @@ def _content_length(scope: ASGIScope) -> int | None:
 
 
 def _request_trace_id(scope: ASGIScope) -> str:
+    state = scope.get("state")
+    if isinstance(state, dict):
+        state_trace_id = state.get("trace_id")
+        if isinstance(state_trace_id, str) and state_trace_id.strip():
+            return normalize_trace_id(state_trace_id)
     for raw_name, raw_value in scope.get("headers", ()):  # type: ignore[misc]
         if raw_name.lower() == b"x-trace-id":
             return normalize_trace_id(raw_value.decode("ascii", errors="ignore"))

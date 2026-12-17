@@ -90,7 +90,8 @@ export function registerLive2DIpc(
     ipcMain,
     authorizer,
     IPC_CHANNELS.live2dPet.setIgnoreMouseEvents,
-    (_event, ignored: boolean) => {
+    (_event, ignored: unknown) => {
+      if (typeof ignored !== 'boolean') return
       port.setIgnoreMouseEvents(ignored)
     }
   )

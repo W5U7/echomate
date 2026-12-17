@@ -72,6 +72,16 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       return 'applied'
     }
 
+    if (event.type === 'character-deleted') {
+      if (mutableState.characterId !== event.characterId) return 'ignored'
+      mutableState.characterId = null
+      mutableState.modelId = DEFAULT_LIVE2D_MODEL_ID
+      mutableState.emotion = 'calm'
+      mutableState.phase = 'idle'
+      mutableState.talkingSequence = 0
+      return 'applied'
+    }
+
     if (event.type === 'set-renderer-preference') {
       mutableState.rendererPreferences = normalizePetRendererPreferences(event.preferences)
       return 'applied'

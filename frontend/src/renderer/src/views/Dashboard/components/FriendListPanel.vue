@@ -267,7 +267,7 @@ onBeforeUnmount(() => {
   height: 40px;
   border-radius: 10px;
   background: var(--em-accent-soft);
-  color: #ffffff;
+  color: var(--em-accent-strong);
   display: flex;
   align-items: center;
   justify-content: center;

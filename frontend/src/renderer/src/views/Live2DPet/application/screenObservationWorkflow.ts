@@ -78,7 +78,7 @@ export function createScreenObservationWorkflow(
       const capture = await dependencies.captureAllowedWindow()
       assertCurrent(isCurrent)
       if (capture.kind === 'skipped') {
-        return dependencies.trigger(characterId, {
+        return await dependencies.trigger(characterId, {
           candidate_id: preflight.candidate_id,
           trigger_type: 'schedule',
           source: 'system_nudge',
@@ -107,7 +107,7 @@ export function createScreenObservationWorkflow(
         }
       }
 
-      return dependencies.trigger(characterId, {
+      return await dependencies.trigger(characterId, {
         candidate_id: preflight.candidate_id,
         trigger_type: 'screen',
         source: 'proactive_screen_observation',

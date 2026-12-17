@@ -212,6 +212,19 @@ export class Live2DPetWindowController {
     return this.result()
   }
 
+  resetForSessionEnd(): void {
+    this.context = {
+      characterId: null,
+      modelId: DEFAULT_LIVE2D_MODEL_ID,
+      emotion: 'calm'
+    }
+    if (this.window && !this.window.isDestroyed()) {
+      this.stopGravitySimulation(false)
+      this.saveState()
+      this.window.close()
+    }
+  }
+
   showMainWindow(): Live2DPetWindowResult {
     this.dependencies.showMainWindow()
     return this.result()
@@ -619,7 +632,7 @@ export class Live2DPetWindowController {
     vx: number
     vy: number
   }): void {
-    if (!this.window || this.window.isDestroyed()) return
+    if (!this.window || this.window.isDestroyed() || this.window.webContents.isDestroyed()) return
     sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, {
       type: 'physics-event',
       ...event
@@ -631,6 +644,7 @@ export class Live2DPetWindowController {
   }
 
   handleCommand(command: Live2DPetCommand): void {
+    let shouldHideForDeletedCharacter = false
     if (command.type === 'select-character') {
       this.context = {
         characterId: command.characterId,
@@ -645,10 +659,25 @@ export class Live2DPetWindowController {
       if (this.context.characterId === command.characterId) {
         this.context = { ...this.context, modelId: command.modelId }
       }
+    } else if (command.type === 'character-deleted') {
+      if (this.context.characterId === command.characterId) {
+        this.context = {
+          characterId: null,
+          modelId: DEFAULT_LIVE2D_MODEL_ID,
+          emotion: 'calm'
+        }
+        shouldHideForDeletedCharacter = true
+      }
     }
 
-    if (this.window && !this.window.isDestroyed()) {
+    if (this.window && !this.window.isDestroyed() && !this.window.webContents.isDestroyed()) {
       sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, command)
+    }
+
+    if (shouldHideForDeletedCharacter && this.window && !this.window.isDestroyed()) {
+      this.stopGravitySimulation(false)
+      this.window.hide()
+      this.saveState()
     }
   }
 

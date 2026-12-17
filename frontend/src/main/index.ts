@@ -16,6 +16,7 @@ import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import windowsIcon from '../../resources/icon.ico?asset'
 
+import { IPC_CHANNELS, type ChatStreamStatus } from '../shared/electronIpcContract'
 import {
   DEFAULT_LIVE2D_MODEL_ID,
   isLive2DModelId,
@@ -23,10 +24,13 @@ import {
 } from '../shared/live2dModelContract'
 import { isPixelPetModelId } from '../shared/petRendererContract'
 
+import { AuthSessionCoordinator } from './ipc/authSessionCoordinator'
+import { registerAuthIpc } from './ipc/registerAuthIpc'
 import { registerChatStreamIpc } from './ipc/registerChatStreamIpc'
 import { registerLive2DIpc } from './ipc/registerLive2DIpc'
 import { registerMainWindowIpc } from './ipc/registerMainWindowIpc'
 import { registerScreenObservationIpc } from './ipc/registerScreenObservationIpc'
+import { sendToRenderer } from './ipc/typedIpc'
 import { createIpcAuthorizer, type WindowKind } from './ipc/windowIpcCapabilities'
 import { Live2DPetWindowStateStore } from './persistence/live2dPetWindowStateStore'
 import { MainWindowSettingsRepository } from './persistence/mainWindowSettingsRepository'
@@ -73,11 +77,19 @@ function bootstrapMainProcess(): void {
     rendererUrl: process.env['ELECTRON_RENDERER_URL']
   }
   const rendererSecurityPolicy = createRendererSecurityPolicy(rendererOptions)
+  const authSessionCoordinator = new AuthSessionCoordinator()
+  let chatStreamStatus: ChatStreamStatus = 'idle'
 
   app.on('browser-window-created', (_event, window) => {
+    const webContentsId = window.webContents.id
+    window.webContents.once('destroyed', () => {
+      authSessionCoordinator.releaseOwnerLeases(webContentsId)
+    })
     optimizer.watchWindowShortcuts(window)
     installWindowSecurityPolicy(window.webContents, rendererSecurityPolicy, (url) => {
-      void shell.openExternal(url)
+      void shell.openExternal(url).catch((error) => {
+        console.warn('[Window security] failed to open external url', error)
+      })
     })
   })
 
@@ -168,10 +180,22 @@ function bootstrapMainProcess(): void {
     return null
   }, rendererSecurityPolicy.isTrustedFrameUrl)
 
-  registerChatStreamIpc(ipcMain, authorizeIpc, () => {
-    const window = live2DPetWindowController.getWindow()
-    return window && !window.isDestroyed() ? window.webContents : null
-  })
+  registerChatStreamIpc(
+    ipcMain,
+    authorizeIpc,
+    () => {
+      const window = live2DPetWindowController.getWindow()
+      return window && !window.isDestroyed() && !window.webContents.isDestroyed()
+        ? window.webContents
+        : null
+    },
+    {
+      getStatus: () => chatStreamStatus,
+      setStatus: (status) => {
+        chatStreamStatus = status
+      }
+    }
+  )
 
   registerMainWindowIpc(ipcMain, authorizeIpc, {
     completeStartup: () => startupWindowController.complete(),
@@ -221,6 +245,29 @@ function bootstrapMainProcess(): void {
       collectSelfMediaSourceIds(mainWindowController, live2DPetWindowController)
   })
   registerScreenObservationIpc(ipcMain, authorizeIpc, screenObservationPort)
+
+  registerAuthIpc(ipcMain, authorizeIpc, {
+    beginRefresh: (seenGeneration, senderId) =>
+      authSessionCoordinator.beginRefresh(seenGeneration, senderId),
+    finishRefresh: ({ leaseId, succeeded }) =>
+      authSessionCoordinator.finishRefresh(leaseId, succeeded),
+    notifySessionEnded: (senderId) => {
+      authSessionCoordinator.resetForSessionEnd()
+      chatStreamStatus = 'closed'
+      screenObservationPort.clearSessionGrants()
+      live2DPetWindowController.resetForSessionEnd()
+
+      const mainWindow = mainWindowController.getWindow()
+      if (
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        !mainWindow.webContents.isDestroyed() &&
+        mainWindow.webContents.id !== senderId
+      ) {
+        sendToRenderer(mainWindow.webContents, IPC_CHANNELS.auth.sessionEnded)
+      }
+    }
+  })
 
   closeBehavior =
     mainWindowSettingsRepository.read().closeBehavior ?? DEFAULT_MAIN_WINDOW_CLOSE_BEHAVIOR

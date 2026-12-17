@@ -6,20 +6,26 @@ import {
   getCachedSessionState,
   type AuthSessionState
 } from '@renderer/services/authSessionStateStore'
+import { getSessionEpoch } from '@renderer/services/sessionCoordinator'
 import type { UserMeResponse } from '@renderer/types/authServiceType'
 import { ApiAuthenticationExpiredError } from '@renderer/types/common'
 
 let sessionStateRequest: Promise<AuthSessionState> | null = null
+let currentUserRequest: Promise<UserMeResponse> | null = null
 
 export async function resolveSessionState(): Promise<AuthSessionState> {
   const cachedSessionState = getCachedSessionState()
   if (cachedSessionState) return cachedSessionState
 
   if (!sessionStateRequest) {
-    sessionStateRequest = fetchSessionState()
+    const startEpoch = getSessionEpoch()
+    sessionStateRequest = fetchSessionState(startEpoch)
       .then((state) => {
-        cacheSessionState(state)
-        return state
+        if (getSessionEpoch() === startEpoch) {
+          cacheSessionState(state)
+          return state
+        }
+        return getCachedSessionState() ?? state
       })
       .finally(() => {
         sessionStateRequest = null
@@ -33,18 +39,35 @@ export async function ensureCurrentUser(): Promise<UserMeResponse> {
   const cached = getCachedCurrentUser()
   if (cached) return cached
 
-  const user = await getCurrentUserMe()
-  cacheCurrentUser(user)
-  cacheSessionState('active')
-  return user
+  if (!currentUserRequest) {
+    const startEpoch = getSessionEpoch()
+    currentUserRequest = getCurrentUserMe()
+      .then((user) => {
+        if (getSessionEpoch() === startEpoch) {
+          cacheCurrentUser(user)
+          cacheSessionState('active')
+        }
+        return user
+      })
+      .finally(() => {
+        currentUserRequest = null
+      })
+  }
+
+  return currentUserRequest
 }
 
-async function fetchSessionState(): Promise<AuthSessionState> {
+async function fetchSessionState(startEpoch: number): Promise<AuthSessionState> {
   try {
-    cacheCurrentUser(await getCurrentUserMe())
+    const user = await getCurrentUserMe()
+    if (getSessionEpoch() === startEpoch) {
+      cacheCurrentUser(user)
+    }
     return 'active'
   } catch (error) {
-    cacheCurrentUser(null)
+    if (getSessionEpoch() === startEpoch) {
+      cacheCurrentUser(null)
+    }
     if (error instanceof ApiAuthenticationExpiredError) {
       return 'expired'
     }

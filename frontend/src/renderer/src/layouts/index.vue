@@ -12,21 +12,46 @@
 import { onBeforeUnmount, onMounted } from 'vue'
 
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
+import { expireSession } from '@renderer/services/sessionCoordinator'
+import { refreshAccessToken } from '@renderer/services/util/api'
+import { ApiAuthenticationExpiredError } from '@renderer/types/common'
 import Sidebar from './sidebar/index.vue'
 import AppMain from './mainapp/index.vue'
 
 let unsubscribeChatStream: (() => void) | null = null
+let unsubscribeChatStreamState: (() => void) | null = null
 
 onMounted(() => {
+  chatStreamManager.setAuthRecoveryHandler(async () => {
+    try {
+      await refreshAccessToken()
+      return 'recovered'
+    } catch (error) {
+      if (error instanceof ApiAuthenticationExpiredError) {
+        await expireSession({ reason: 'expired' })
+        return 'expired'
+      }
+      return 'transient'
+    }
+  })
+
+  unsubscribeChatStreamState = chatStreamManager.onStateChange((state) => {
+    window.api.chatStream.reportStatus(state)
+  })
   unsubscribeChatStream = chatStreamManager.subscribe((event) => {
     window.api.chatStream.forward(event.event, JSON.stringify(event.data))
   })
+  window.api.chatStream.reportStatus(chatStreamManager.getState())
 })
 
 onBeforeUnmount(() => {
+  chatStreamManager.setAuthRecoveryHandler(null)
   unsubscribeChatStream?.()
   unsubscribeChatStream = null
+  unsubscribeChatStreamState?.()
+  unsubscribeChatStreamState = null
   chatStreamManager.disconnect()
+  window.api.chatStream.reportStatus('closed')
 })
 </script>
 

@@ -25,6 +25,7 @@ interface CharacterProfileEditorOptions {
     characterId: number,
     live2DModelId: CharacterProfileEditorForm['live2d_model_id']
   ) => void
+  notifyDeleted?: (characterId: number) => void
   notifyError: (message: string) => void
   notifySuccess: (message: string) => void
 }
@@ -133,6 +134,7 @@ export function useCharacterProfileEditor(
     errorMessage.value = ''
     try {
       await deleteCharacter(characterId)
+      options.notifyDeleted?.(characterId)
       options.notifySuccess('删除成功')
       await options.navigateBack()
     } catch (error) {

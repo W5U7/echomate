@@ -2,13 +2,16 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC_CHANNELS,
   isChatStreamEventName,
+  isChatStreamStatus,
   isLive2DPetCharacterContext,
   isLive2DPetCommand,
   isMainWindowCloseDecision,
   isMainWindowState,
   isPositiveInteger,
+  type AuthRefreshFinishPayload,
   type EchoMatePreloadApi,
   type ChatStreamEventName,
+  type ChatStreamStatus,
   type IpcInvokeContract,
   type Live2DPetCharacterContext,
   type Live2DPetCommand,
@@ -59,6 +62,33 @@ function subscribeToMain<TChannel extends keyof MainToRendererEventContract>(
 // Custom APIs for renderer
 const api = {
   platform: process.platform,
+  auth: {
+    beginRefresh: (seenGeneration: number) => {
+      if (
+        typeof seenGeneration !== 'number' ||
+        !Number.isInteger(seenGeneration) ||
+        seenGeneration < 0
+      ) {
+        throw new Error('INVALID_AUTH_REFRESH_GENERATION')
+      }
+      return invokeMain(IPC_CHANNELS.auth.beginRefresh, seenGeneration)
+    },
+    finishRefresh: (payload: AuthRefreshFinishPayload) => {
+      if (
+        !isRecord(payload) ||
+        !isPositiveInteger(payload.leaseId) ||
+        typeof payload.succeeded !== 'boolean'
+      ) {
+        throw new Error('INVALID_AUTH_REFRESH_FINISH')
+      }
+      return invokeMain(IPC_CHANNELS.auth.finishRefresh, payload)
+    },
+    notifySessionEnded: () => invokeMain(IPC_CHANNELS.auth.notifySessionEnded),
+    onSessionEnded: (listener: () => void) =>
+      subscribeToMain(IPC_CHANNELS.auth.sessionEnded, () => {
+        listener()
+      })
+  },
   chatStream: {
     forward: (event: ChatStreamEventName, rawData: string) => {
       if (!isChatStreamEventName(event) || typeof rawData !== 'string') {
@@ -66,6 +96,13 @@ const api = {
       }
       sendToMain(IPC_CHANNELS.chatStream.event, event, rawData)
     },
+    reportStatus: (status: ChatStreamStatus) => {
+      if (!isChatStreamStatus(status)) {
+        throw new Error('INVALID_CHAT_STREAM_STATUS')
+      }
+      sendToMain(IPC_CHANNELS.chatStream.status, status)
+    },
+    getStatus: () => invokeMain(IPC_CHANNELS.chatStream.getStatus),
     onEvent: (listener: (event: ChatStreamEventName, rawData: string) => void) => {
       return subscribeToMain(IPC_CHANNELS.chatStream.event, (event, rawData) => {
         if (!isChatStreamEventName(event) || typeof rawData !== 'string') return

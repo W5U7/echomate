@@ -42,6 +42,10 @@ export class MainWindowSettingsRepository {
   }
 
   write(settings: MainWindowSettings): void {
-    this.repository.write(settings)
+    try {
+      this.repository.write(settings)
+    } catch (error) {
+      this.warn('[Main window settings] failed to persist settings', error)
+    }
   }
 }

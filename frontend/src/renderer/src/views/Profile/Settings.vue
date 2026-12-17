@@ -293,7 +293,7 @@ async function submitPassword(): Promise<void> {
     await changePassword({ ...passwordForm })
     clearPasswordForm()
     ElMessage.success('密码已更新，请重新登录')
-    await expireSession()
+    await expireSession({ reason: 'logout' })
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '修改密码失败'))
   } finally {

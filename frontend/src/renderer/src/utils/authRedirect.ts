@@ -2,7 +2,11 @@ const AUTH_ENTRY_PATHS = new Set(['/login', '/register', '/forgot-password'])
 const DEFAULT_POST_AUTH_PATH = '/dashboard'
 
 export function isSafeAppPath(path: string): boolean {
-  return path.startsWith('/') && !AUTH_ENTRY_PATHS.has(path)
+  if (!path.startsWith('/') || path.startsWith('//') || path.startsWith('/\\')) {
+    return false
+  }
+  const pathname = path.split(/[?#]/, 1)[0].replace(/\/+$/, '') || '/'
+  return !AUTH_ENTRY_PATHS.has(pathname)
 }
 
 export function resolvePostAuthRedirect(redirect: unknown): string {

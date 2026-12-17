@@ -46,6 +46,7 @@ export interface ConversationHistory {
   hasMoreMessages: Ref<boolean>
   nextBeforeMessageId: Ref<number | null>
   load: (characterId: number) => Promise<void>
+  reconcile: (characterId: number) => Promise<void>
   loadOlder: (characterId: number) => Promise<void>
   clear: (characterId: number) => Promise<ConversationClearResponse | null>
   dispose: () => void
@@ -110,7 +111,12 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
         channel: options.getActiveChannel()
       })
       if (!isCurrent(operationGeneration)) return
-      messages.value = response.messages
+      const activeTemporary = messages.value.filter(
+        (item) =>
+          item.isTemporary &&
+          (item.conversation_id === 0 || item.conversation_id === response.conversation.id)
+      )
+      messages.value = mergeMessages(activeTemporary, response.messages)
       hasMoreMessages.value = response.has_more
       nextBeforeMessageId.value = response.next_before_id ?? null
       activeConversation.value = response.conversation
@@ -125,6 +131,23 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
     }
 
     if (shouldScroll && isCurrent(operationGeneration)) await options.scrollToBottom()
+  }
+
+  async function reconcile(characterId: number): Promise<void> {
+    if (disposed || loadingMessages.value || clearingMessages.value) return
+    const operationGeneration = generation
+    try {
+      const response = await gateway.getMessages(characterId, {
+        limit: MESSAGE_PAGE_SIZE,
+        channel: options.getActiveChannel()
+      })
+      if (!isCurrent(operationGeneration)) return
+      messages.value = mergeMessages(messages.value, response.messages)
+      activeConversation.value = response.conversation
+      options.onConversationUpdated(response.conversation)
+    } catch (error) {
+      console.warn('[Chat] failed to reconcile conversation after reconnect', error)
+    }
   }
 
   async function loadOlder(characterId: number): Promise<void> {
@@ -192,6 +215,7 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
     hasMoreMessages,
     nextBeforeMessageId,
     load,
+    reconcile,
     loadOlder,
     clear,
     dispose,

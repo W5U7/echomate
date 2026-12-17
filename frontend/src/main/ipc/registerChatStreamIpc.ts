@@ -1,23 +1,59 @@
 import {
   IPC_CHANNELS,
   isChatStreamEventName,
-  type ChatStreamEventName
+  isChatStreamStatus,
+  type ChatStreamEventName,
+  type ChatStreamStatus
 } from '../../shared/electronIpcContract'
-import { registerRendererEvent, type IpcMainRegistrar, type RendererEventTarget } from './typedIpc'
+import {
+  registerInvokeHandler,
+  registerRendererEvent,
+  sendToRenderer,
+  type IpcMainRegistrar,
+  type RendererEventTarget
+} from './typedIpc'
 import type { IpcAuthorizer } from './windowIpcCapabilities'
+
+export interface ChatStreamStatusPort {
+  getStatus(): ChatStreamStatus
+  setStatus(status: ChatStreamStatus): void
+}
 
 export function registerChatStreamIpc(
   ipcMain: IpcMainRegistrar,
   authorizer: IpcAuthorizer,
-  getPetTarget: () => RendererEventTarget | null
+  getPetTarget: () => RendererEventTarget | null,
+  statusPort?: ChatStreamStatusPort
 ): void {
+  let fallbackStatus: ChatStreamStatus = 'idle'
+  const statusStore: ChatStreamStatusPort = statusPort ?? {
+    getStatus: () => fallbackStatus,
+    setStatus: (status) => {
+      fallbackStatus = status
+    }
+  }
+
   registerRendererEvent(
     ipcMain,
     authorizer,
     IPC_CHANNELS.chatStream.event,
     (_event, event: ChatStreamEventName, rawData: string) => {
       if (!isChatStreamEventName(event) || typeof rawData !== 'string') return
-      getPetTarget()?.send(IPC_CHANNELS.chatStream.event, event, rawData)
+      sendToRenderer(getPetTarget(), IPC_CHANNELS.chatStream.event, event, rawData)
     }
+  )
+
+  registerRendererEvent(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.chatStream.status,
+    (_event, status: unknown) => {
+      if (!isChatStreamStatus(status)) return
+      statusStore.setStatus(status)
+    }
+  )
+
+  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.chatStream.getStatus, () =>
+    statusStore.getStatus()
   )
 }

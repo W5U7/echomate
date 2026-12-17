@@ -12,8 +12,16 @@ import {
 } from './petRendererContract'
 
 export const IPC_CHANNELS = {
+  auth: {
+    beginRefresh: 'auth:begin-refresh',
+    finishRefresh: 'auth:finish-refresh',
+    notifySessionEnded: 'auth:notify-session-ended',
+    sessionEnded: 'auth:session-ended'
+  },
   chatStream: {
-    event: 'chat-stream:event'
+    event: 'chat-stream:event',
+    status: 'chat-stream:status',
+    getStatus: 'chat-stream:get-status'
   },
   mainWindow: {
     completeStartup: 'main-window:complete-startup',
@@ -52,6 +60,10 @@ export const IPC_CHANNELS = {
 
 export const IPC_CHANNEL_GROUPS = {
   invoke: [
+    IPC_CHANNELS.auth.beginRefresh,
+    IPC_CHANNELS.auth.finishRefresh,
+    IPC_CHANNELS.auth.notifySessionEnded,
+    IPC_CHANNELS.chatStream.getStatus,
     IPC_CHANNELS.mainWindow.completeStartup,
     IPC_CHANNELS.mainWindow.minimize,
     IPC_CHANNELS.mainWindow.toggleMaximize,
@@ -74,6 +86,7 @@ export const IPC_CHANNEL_GROUPS = {
   ],
   rendererToMain: [
     IPC_CHANNELS.chatStream.event,
+    IPC_CHANNELS.chatStream.status,
     IPC_CHANNELS.live2dPet.setIgnoreMouseEvents,
     IPC_CHANNELS.live2dPet.showContextMenu,
     IPC_CHANNELS.live2dPet.dragStart,
@@ -82,6 +95,7 @@ export const IPC_CHANNEL_GROUPS = {
     IPC_CHANNELS.live2dPet.command
   ],
   mainToRenderer: [
+    IPC_CHANNELS.auth.sessionEnded,
     IPC_CHANNELS.chatStream.event,
     IPC_CHANNELS.mainWindow.closeRequested,
     IPC_CHANNELS.mainWindow.stateChanged,
@@ -115,6 +129,21 @@ export const CHAT_STREAM_EVENT_NAMES = [
 ] as const
 
 export type ChatStreamEventName = (typeof CHAT_STREAM_EVENT_NAMES)[number]
+
+export const CHAT_STREAM_STATUSES = ['idle', 'connecting', 'open', 'retrying', 'closed'] as const
+
+export type ChatStreamStatus = (typeof CHAT_STREAM_STATUSES)[number]
+
+export type AuthRefreshTurnResult = {
+  status: 'run' | 'already-refreshed' | 'failed'
+  generation: number
+  leaseId?: number
+}
+
+export type AuthRefreshFinishPayload = {
+  leaseId: number
+  succeeded: boolean
+}
 
 export type MainWindowState = {
   maximized: boolean
@@ -197,6 +226,10 @@ export type Live2DPetCommand =
       modelId: Live2DModelId
     }
   | {
+      type: 'character-deleted'
+      characterId: number
+    }
+  | {
       type: 'set-renderer-preference'
       preferences: PetRendererPreferences
     }
@@ -213,6 +246,16 @@ export type Live2DPetCommand =
     }
 
 export type IpcInvokeContract = {
+  [IPC_CHANNELS.auth.beginRefresh]: {
+    args: [seenGeneration: number]
+    result: AuthRefreshTurnResult
+  }
+  [IPC_CHANNELS.auth.finishRefresh]: {
+    args: [payload: AuthRefreshFinishPayload]
+    result: { generation: number }
+  }
+  [IPC_CHANNELS.auth.notifySessionEnded]: { args: []; result: void }
+  [IPC_CHANNELS.chatStream.getStatus]: { args: []; result: ChatStreamStatus }
   [IPC_CHANNELS.mainWindow.completeStartup]: { args: []; result: void }
   [IPC_CHANNELS.mainWindow.minimize]: { args: []; result: MainWindowState }
   [IPC_CHANNELS.mainWindow.toggleMaximize]: { args: []; result: MainWindowState }
@@ -266,6 +309,7 @@ export type IpcInvokeContract = {
 
 export type RendererToMainEventContract = {
   [IPC_CHANNELS.chatStream.event]: { args: [event: ChatStreamEventName, rawData: string] }
+  [IPC_CHANNELS.chatStream.status]: { args: [status: ChatStreamStatus] }
   [IPC_CHANNELS.live2dPet.setIgnoreMouseEvents]: { args: [ignored: boolean] }
   [IPC_CHANNELS.live2dPet.showContextMenu]: { args: [] }
   [IPC_CHANNELS.live2dPet.dragStart]: { args: [point: Live2DPetDragPoint] }
@@ -275,6 +319,7 @@ export type RendererToMainEventContract = {
 }
 
 export type MainToRendererEventContract = {
+  [IPC_CHANNELS.auth.sessionEnded]: { args: [] }
   [IPC_CHANNELS.chatStream.event]: { args: [event: ChatStreamEventName, rawData: string] }
   [IPC_CHANNELS.mainWindow.closeRequested]: { args: [payload: MainWindowCloseRequest] }
   [IPC_CHANNELS.mainWindow.stateChanged]: { args: [state: MainWindowState] }
@@ -283,8 +328,16 @@ export type MainToRendererEventContract = {
 
 export type EchoMatePreloadApi = {
   platform: string
+  auth: {
+    beginRefresh: (seenGeneration: number) => Promise<AuthRefreshTurnResult>
+    finishRefresh: (payload: AuthRefreshFinishPayload) => Promise<{ generation: number }>
+    notifySessionEnded: () => Promise<void>
+    onSessionEnded: (listener: () => void) => () => void
+  }
   chatStream: {
     forward: (event: ChatStreamEventName, rawData: string) => void
+    reportStatus: (status: ChatStreamStatus) => void
+    getStatus: () => Promise<ChatStreamStatus>
     onEvent: (listener: (event: ChatStreamEventName, rawData: string) => void) => () => void
   }
   mainWindow: {
@@ -331,6 +384,10 @@ export function isChatStreamEventName(value: unknown): value is ChatStreamEventN
   return CHAT_STREAM_EVENT_NAMES.some((event) => event === value)
 }
 
+export function isChatStreamStatus(value: unknown): value is ChatStreamStatus {
+  return CHAT_STREAM_STATUSES.some((status) => status === value)
+}
+
 export function isMainWindowCloseDecision(value: unknown): value is MainWindowCloseDecision {
   return value === 'minimize-to-tray' || value === 'quit'
 }
@@ -371,6 +428,9 @@ export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
       typeof value.vy === 'number' &&
       Number.isFinite(value.vy)
     )
+  }
+  if (value.type === 'character-deleted') {
+    return isPositiveInteger(value.characterId)
   }
   return (
     value.type === 'character-config-changed' &&

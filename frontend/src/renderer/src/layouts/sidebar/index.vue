@@ -96,11 +96,13 @@ async function handleLogout(): Promise<void> {
 
   loggingOut.value = true
   try {
-    await logout()
+    try {
+      await logout()
+    } catch (error) {
+      ElMessage.warning(`${getErrorMessage(error, '退出登录请求失败')}，已清除本地登录状态`)
+    }
     isSettingsMenuVisible.value = false
-    await expireSession()
-  } catch (error) {
-    ElMessage.error(getErrorMessage(error, '退出登录失败'))
+    await expireSession({ reason: 'logout' })
   } finally {
     loggingOut.value = false
   }

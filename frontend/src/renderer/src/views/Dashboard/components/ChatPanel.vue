@@ -28,6 +28,9 @@
         :current-user="currentUser"
         :active-character="activeCharacter"
         @scroll="handleChatScroll"
+        @retry-message="composer.retryFailedMessage"
+        @restore-message="composer.restoreFailedMessage"
+        @dismiss-message="composer.dismissFailedMessage"
       />
 
       <ChatComposer
@@ -62,7 +65,6 @@ import {
 } from '@renderer/services/live2dModelRegistry'
 import type {
   ConversationChannel,
-  ConversationMessage,
   ConversationSummary,
   ReplyEmotion
 } from '@renderer/types/conversationContract'
@@ -86,7 +88,7 @@ import {
 } from './chat/stream/assistantStreamAssembler'
 import {
   compareMessageTime,
-  mergeMessages,
+  promoteStreamingMessages,
   resolveCurrentMood,
   resolveLatestAssistantEmotion,
   type ChatMessageItem
@@ -159,7 +161,11 @@ async function loadCurrentUser(): Promise<void> {
   }
 }
 
+let assistantChunkOrderSequence = 0
+let hasSeenStreamConnection = false
+
 function appendStreamingAssistantChunk(item: PendingAssistantDisplay): number {
+  assistantChunkOrderSequence += 1
   const tempAssistantMessage: ChatMessageItem = {
     id: temporaryMessageIdAllocator.next(),
     conversation_id: item.conversationId,
@@ -168,6 +174,7 @@ function appendStreamingAssistantChunk(item: PendingAssistantDisplay): number {
     emotion: item.emotion,
     created_at: item.createdAt,
     isTemporary: true,
+    clientOrder: assistantChunkOrderSequence,
     streamDisplayKey: item.displayKey
   }
   messages.value = [...messages.value, tempAssistantMessage].sort(compareMessageTime)
@@ -178,41 +185,17 @@ async function afterStreamingAssistantChunk(): Promise<void> {
   await scrollToBottom()
 }
 
-function promoteStreamingAssistantMessages(
-  tempIds: readonly number[],
-  assistantMessages: ConversationMessage[]
-): void {
-  if (tempIds.length !== assistantMessages.length) {
-    errorMessage.value = '回复分片数量与完成消息数量不一致'
-    return
-  }
-
-  const assistantByTempId = new Map<number, ConversationMessage>()
-  tempIds.forEach((tempId, index) => {
-    assistantByTempId.set(tempId, assistantMessages[index])
-  })
-
-  messages.value = messages.value.map((item) => {
-    const assistantMessage = assistantByTempId.get(item.id)
-    if (!assistantMessage) return item
-
-    const promoted: ChatMessageItem = { ...assistantMessage }
-    if (item.streamDisplayKey) {
-      promoted.streamDisplayKey = item.streamDisplayKey
-    }
-    return promoted
-  })
-}
-
 function finalizeReplyDone(
   payload: ChatReplyDoneEventData,
   temporaryMessageIds: readonly number[]
 ): void {
   const assistantMessages = payload.assistant_messages
-  if (temporaryMessageIds.length) {
-    promoteStreamingAssistantMessages(temporaryMessageIds, assistantMessages)
-  } else if (assistantMessages.length) {
-    messages.value = mergeMessages(messages.value, assistantMessages)
+  if (temporaryMessageIds.length || assistantMessages.length) {
+    messages.value = promoteStreamingMessages(
+      messages.value,
+      temporaryMessageIds,
+      assistantMessages
+    )
   }
   const lastAssistant = assistantMessages.length
     ? assistantMessages[assistantMessages.length - 1]
@@ -365,6 +348,14 @@ const unsubscribeStream = useChatStreamDelivery({
   getActiveCharacterId: () => props.activeCharacter?.id ?? null,
   getActiveConversationId: () => activeConversation.value?.id ?? null,
   getActiveHistoryChannel: () => activeHistoryChannel.value,
+  onConnected: () => {
+    const isReconnect = hasSeenStreamConnection
+    hasSeenStreamConnection = true
+    const characterId = props.activeCharacter?.id
+    if (isReconnect && characterId) {
+      void history.reconcile(characterId)
+    }
+  },
   onReplyChunk: (payload) => {
     // 全局 SSE 流包含当前用户所有角色事件，这里只消费当前面板角色的分片。
     assistantStreamAssembler.enqueueChunk(payload)
@@ -374,6 +365,13 @@ const unsubscribeStream = useChatStreamDelivery({
     assistantStreamAssembler.enqueueDone(payload)
   },
   onError: (payload) => {
+    if (payload.request_id) {
+      const orphanedTempIds = assistantStreamAssembler.discardRequest(payload.request_id)
+      if (orphanedTempIds.length) {
+        const orphanedSet = new Set(orphanedTempIds)
+        messages.value = messages.value.filter((item) => !orphanedSet.has(item.id))
+      }
+    }
     errorMessage.value = payload.message
     ElMessage.error(payload.message)
   }

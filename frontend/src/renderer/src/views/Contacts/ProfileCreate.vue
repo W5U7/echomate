@@ -198,6 +198,12 @@ const {
       modelId: live2DModelId
     })
   },
+  notifyDeleted: (id) => {
+    window.api.live2dPet.sendCommand({
+      type: 'character-deleted',
+      characterId: id
+    })
+  },
   notifyError: (message) => ElMessage.error(message),
   notifySuccess: (message) => ElMessage.success(message)
 })
