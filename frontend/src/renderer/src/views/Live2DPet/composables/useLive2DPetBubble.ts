@@ -1,6 +1,7 @@
 import { ref, type Ref } from 'vue'
 
 export const BUBBLE_AUTO_HIDE_MS = 5200
+const MIN_RESUMED_HIDE_DELAY_MS = 1200
 
 export type Live2DPetBubbleTone = 'normal' | 'error'
 
@@ -38,6 +39,8 @@ export interface Live2DPetBubbleController {
   finishReply: () => void
   pauseHide: () => void
   resumeHide: (delayMs?: number) => void
+  pauseAutoHide: () => void
+  resumeAutoHide: () => void
   reset: () => void
   scheduleHide: (delayMs: number) => void
   stop: () => void
@@ -53,8 +56,9 @@ export function useLive2DPetBubble(
   const tone = ref<Live2DPetBubbleTone>('normal')
   let replyText = ''
   let hideTimer: ReturnType<typeof setTimeout> | null = null
-  let pendingHideDelayMs = 0
-  let hidePaused = false
+  let hideDeadlineMs: number | null = null
+  let remainingHideMs: number | null = null
+  let autoHidePaused = false
 
   function show(
     value: string,
@@ -105,11 +109,18 @@ export function useLive2DPetBubble(
 
   function scheduleHide(delayMs: number): void {
     clearHideTimer()
-    pendingHideDelayMs = delayMs
-    if (hidePaused || delayMs <= 0) return
+    if (delayMs <= 0) return
+
+    if (autoHidePaused) {
+      remainingHideMs = delayMs
+      return
+    }
+
+    hideDeadlineMs = Date.now() + delayMs
     hideTimer = setTimeout(() => {
       hideTimer = null
-      pendingHideDelayMs = 0
+      hideDeadlineMs = null
+      remainingHideMs = null
       const expiredMetadata = metadata.value
       visible.value = false
       metadata.value = null
@@ -118,29 +129,52 @@ export function useLive2DPetBubble(
     }, delayMs)
   }
 
-  function pauseHide(): void {
-    hidePaused = true
-    clearHideTimer()
-  }
-
-  function resumeHide(delayMs?: number): void {
-    hidePaused = false
-    const effectiveDelay = delayMs ?? (pendingHideDelayMs || BUBBLE_AUTO_HIDE_MS)
-    if (visible.value && effectiveDelay > 0) {
-      scheduleHide(effectiveDelay)
+  function pauseAutoHide(): void {
+    if (autoHidePaused) return
+    autoHidePaused = true
+    if (hideTimer && hideDeadlineMs !== null) {
+      remainingHideMs = Math.max(MIN_RESUMED_HIDE_DELAY_MS, hideDeadlineMs - Date.now())
+      clearTimeout(hideTimer)
+      hideTimer = null
+      hideDeadlineMs = null
     }
   }
 
+  function resumeHide(delayMs?: number): void {
+    if (!autoHidePaused && delayMs === undefined) return
+    autoHidePaused = false
+    if (!visible.value) {
+      remainingHideMs = null
+      return
+    }
+    if (delayMs !== undefined) {
+      remainingHideMs = null
+      if (delayMs > 0) scheduleHide(delayMs)
+      return
+    }
+    if (remainingHideMs !== null) {
+      const nextDelay = Math.max(MIN_RESUMED_HIDE_DELAY_MS, remainingHideMs)
+      remainingHideMs = null
+      scheduleHide(nextDelay)
+    }
+  }
+
+  function resumeAutoHide(): void {
+    resumeHide()
+  }
+
   function clearHideTimer(): void {
-    if (!hideTimer) return
-    clearTimeout(hideTimer)
-    hideTimer = null
+    if (hideTimer) {
+      clearTimeout(hideTimer)
+      hideTimer = null
+    }
+    hideDeadlineMs = null
+    remainingHideMs = null
   }
 
   function reset(): void {
     clearHideTimer()
-    hidePaused = false
-    pendingHideDelayMs = 0
+    autoHidePaused = false
     replyText = ''
     text.value = ''
     compactText.value = null
@@ -161,8 +195,10 @@ export function useLive2DPetBubble(
     appendChunk,
     hasReplyText,
     finishReply,
-    pauseHide,
+    pauseHide: pauseAutoHide,
     resumeHide,
+    pauseAutoHide,
+    resumeAutoHide,
     reset,
     scheduleHide,
     stop: reset

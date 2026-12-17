@@ -178,7 +178,7 @@
 
 <script setup lang="ts">
 import { ElMessageBox } from 'element-plus'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import type {
   CaptureWindowInfo,
@@ -191,10 +191,11 @@ interface Props {
   enabled: boolean
 }
 
-defineProps<Props>()
+const props = defineProps<Props>()
 
 const expanded = ref(false)
 const loaded = ref(false)
+const settingsLoaded = ref(false)
 const mode = ref<ScreenObservationCaptureMode | null>(null)
 const foregroundScope = ref<ScreenObservationForegroundScope>('all')
 const allowlist = ref<string[]>([])
@@ -237,27 +238,50 @@ function togglePicker(): void {
   }
 }
 
-async function loadSettings(): Promise<void> {
-  loadingWindows.value = true
-  loadError.value = ''
+async function loadCaptureSettingsOnly(): Promise<void> {
   try {
-    const [settings, availableWindows] = await Promise.all([
-      window.api.screenObservation.getCaptureSettings(),
-      window.api.screenObservation.listCaptureWindows()
-    ])
+    const settings = await window.api.screenObservation.getCaptureSettings()
     mode.value = settings.mode
     foregroundScope.value = settings.foregroundScope
     allowlist.value = [...settings.allowlist]
     pinnedSourceId.value = settings.pinnedSourceId
-    windows.value = availableWindows
-    loaded.value = true
+    settingsLoaded.value = true
   } catch (error) {
-    loaded.value = false
     loadError.value = error instanceof Error ? error.message : '加载窗口设置失败'
+  }
+}
+
+async function loadSettings(): Promise<void> {
+  loadingWindows.value = true
+  loadError.value = ''
+  try {
+    await loadCaptureSettingsOnly()
+    try {
+      windows.value = await window.api.screenObservation.listCaptureWindows()
+      loaded.value = settingsLoaded.value
+    } catch (error) {
+      loaded.value = false
+      loadError.value = error instanceof Error ? error.message : '枚举窗口失败'
+    }
   } finally {
     loadingWindows.value = false
   }
 }
+
+watch(
+  () => props.enabled,
+  (isEnabled) => {
+    if (isEnabled) {
+      void loadCaptureSettingsOnly()
+      return
+    }
+    expanded.value = false
+    loaded.value = false
+    saved.value = false
+    saveError.value = ''
+  },
+  { immediate: true }
+)
 
 async function loadWindows(): Promise<void> {
   loadingWindows.value = true

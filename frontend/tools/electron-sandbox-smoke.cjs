@@ -17,9 +17,12 @@ const TIMEOUT_MS = 60000
 const CHANNELS = {
   chatStreamReportReadyState: 'chat-stream:report-ready-state',
   chatStreamGetReadyState: 'chat-stream:get-ready-state',
+  chatStreamReportStatus: 'chat-stream:report-status',
+  chatStreamGetStatus: 'chat-stream:get-status',
   completeStartup: 'main-window:complete-startup',
   getMainWindowState: 'main-window:get-state',
   getPetSettings: 'live2d-pet:get-settings',
+  setPetGravityEnabled: 'live2d-pet:set-gravity-enabled',
   getPetContext: 'live2d-pet:get-context',
   getPetRendererPreferences: 'live2d-pet:get-renderer-preferences',
   setPetRendererPreferences: 'live2d-pet:set-renderer-preferences',
@@ -28,6 +31,8 @@ const CHANNELS = {
   getCapturePermissionStatus: 'screen-observation:get-capture-permission-status',
   clearScreenObservationGrants: 'screen-observation:clear-session-grants',
   reportChatActivity: 'screen-observation:report-chat-activity',
+  getScreenObservationPaused: 'screen-observation:get-paused',
+  setScreenObservationPaused: 'screen-observation:set-paused',
   dragStart: 'live2d-pet:drag-start',
   dragMove: 'live2d-pet:drag-move',
   dragEnd: 'live2d-pet:drag-end',
@@ -64,6 +69,9 @@ let dragState = null
 let live2dContext = { ...LIVE2D_CONTEXT }
 let rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
 let mainChatStreamReady = false
+let mainChatStreamStatus = 'closed'
+let screenObservationPaused = false
+let gravityEnabled = false
 
 app.enableSandbox()
 
@@ -147,6 +155,12 @@ function registerIpc() {
   ipcMain.handle(CHANNELS.chatStreamGetReadyState, () => ({ ready: mainChatStreamReady }))
   ipcMain.on(CHANNELS.chatStreamReportReadyState, (_event, ready) => {
     mainChatStreamReady = Boolean(ready)
+    mainChatStreamStatus = mainChatStreamReady ? 'open' : 'closed'
+  })
+  ipcMain.handle(CHANNELS.chatStreamGetStatus, () => mainChatStreamStatus)
+  ipcMain.on(CHANNELS.chatStreamReportStatus, (_event, status) => {
+    mainChatStreamStatus = typeof status === 'string' ? status : 'closed'
+    mainChatStreamReady = mainChatStreamStatus === 'open'
   })
   ipcMain.handle(CHANNELS.completeStartup, (event) => {
     senderIds.set('startup', event.sender.id)
@@ -157,7 +171,18 @@ function registerIpc() {
   })
   ipcMain.handle(CHANNELS.getPetSettings, (event) => {
     senderIds.set('live2d-pet', event.sender.id)
-    return { visible: true, alwaysOnTop: true, scaleMultiplier: 1 }
+    return { visible: true, alwaysOnTop: true, gravityEnabled, scaleMultiplier: 1 }
+  })
+  ipcMain.handle(CHANNELS.setPetGravityEnabled, (_event, enabled) => {
+    gravityEnabled = Boolean(enabled)
+    const petWindow = windows.get('live2d-pet')
+    if (petWindow && !petWindow.isDestroyed()) {
+      petWindow.webContents.send(CHANNELS.command, {
+        type: 'set-gravity-enabled',
+        enabled: gravityEnabled
+      })
+    }
+    return { visible: true, alwaysOnTop: true, gravityEnabled, scaleMultiplier: 1 }
   })
   ipcMain.handle(CHANNELS.getPetContext, () => ({ ...live2dContext }))
   ipcMain.handle(CHANNELS.getPetRendererPreferences, () => ({ ...rendererPreferences }))
@@ -190,6 +215,11 @@ function registerIpc() {
   }))
   ipcMain.handle(CHANNELS.clearScreenObservationGrants, () => undefined)
   ipcMain.on(CHANNELS.reportChatActivity, () => undefined)
+  ipcMain.handle(CHANNELS.getScreenObservationPaused, () => screenObservationPaused)
+  ipcMain.handle(CHANNELS.setScreenObservationPaused, (_event, paused) => {
+    screenObservationPaused = Boolean(paused)
+    return screenObservationPaused
+  })
   ipcMain.on(CHANNELS.openMainChat, (_event, anchor) => {
     const mainWindow = windows.get('main')
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -309,8 +339,22 @@ async function verifyPreloadAndWindowIpc() {
     'window.api.live2dPet.setRendererPreferences({ defaultPixelStyle: "cat" })'
   )
 
+  const enabledGravity = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setGravityEnabled(true)'
+  )
+  const disabledGravity = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setGravityEnabled(false)'
+  )
+
   assert.deepEqual(mainState, { maximized: false })
-  assert.deepEqual(petSettings, { visible: true, alwaysOnTop: true, scaleMultiplier: 1 })
+  assert.deepEqual(petSettings, {
+    visible: true,
+    alwaysOnTop: true,
+    gravityEnabled: false,
+    scaleMultiplier: 1
+  })
+  assert.equal(enabledGravity.gravityEnabled, true)
+  assert.equal(disabledGravity.gravityEnabled, false)
   assert.deepEqual(initialPrefs, DEFAULT_RENDERER_PREFERENCES)
   assert.equal(updatedPrefs.defaultPixelStyle, 'dog')
   assert.equal(resetPrefs.defaultPixelStyle, 'cat')

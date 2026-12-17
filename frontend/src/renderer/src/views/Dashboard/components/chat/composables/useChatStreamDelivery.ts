@@ -17,6 +17,7 @@ export interface ChatStreamDeliveryOptions {
   getActiveCharacterId: () => number | null
   getActiveConversationId: () => number | null
   getActiveHistoryChannel: () => ConversationChannel
+  onConnected?: () => void
   onProcessing?: (payload: ChatProcessingEventData) => void
   onReplyChunk: (payload: ChatReplyChunkEventData) => void
   onReplyDone: (payload: ChatReplyDoneEventData) => void
@@ -49,11 +50,9 @@ export function useChatStreamDelivery(options: ChatStreamDeliveryOptions): () =>
   const stream = options.stream ?? chatStreamManager
 
   return stream.subscribe((event) => {
-    if (
-      event.event === 'connected' ||
-      event.event === 'heartbeat' ||
-      event.event === 'pet_reaction'
-    ) {
+    if (event.event === 'heartbeat' || event.event === 'pet_reaction') return
+    if (event.event === 'connected') {
+      options.onConnected?.()
       return
     }
     const activeCharacterId = options.getActiveCharacterId()
@@ -61,8 +60,12 @@ export function useChatStreamDelivery(options: ChatStreamDeliveryOptions): () =>
     const conversationId = options.getActiveConversationId()
     if (event.event === 'error') {
       const payload = event.data
+      if (!payload.character_id) {
+        if (activeCharacterId) options.onError?.(payload)
+        return
+      }
       if (!shouldRenderInActiveHistory(payload, historyChannel, conversationId)) return
-      if (!payload.character_id || activeCharacterId !== payload.character_id) return
+      if (activeCharacterId !== payload.character_id) return
       options.onError?.(payload)
       return
     }

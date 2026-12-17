@@ -104,7 +104,7 @@ export function useLive2DProactiveTaskExplorer(
       const nextSelectedTask =
         nextTasks.find((task) => task.task_id === currentTaskId) || nextTasks[0] || null
       selectedTaskSummary.value = nextSelectedTask
-      void loadTaskDetail(nextSelectedTask?.task_id || null)
+      void loadTaskDetail(nextSelectedTask?.task_id || null, { force: true })
     } catch (error) {
       if (!isCurrentListRequest(requestEpoch, requestedCharacterId)) return
       errorMessage.value = getErrorMessage(error, '加载桌宠主动任务失败')
@@ -121,7 +121,10 @@ export function useLive2DProactiveTaskExplorer(
     void loadTaskDetail(task.task_id)
   }
 
-  async function loadTaskDetail(taskId: string | null): Promise<void> {
+  async function loadTaskDetail(
+    taskId: string | null,
+    detailOptions?: { force?: boolean }
+  ): Promise<void> {
     const requestEpoch = ++detailRequestEpoch
     const requestedCharacterId = characterId.value
     taskErrorMessage.value = ''
@@ -131,12 +134,14 @@ export function useLive2DProactiveTaskExplorer(
       return
     }
 
-    if (selectedTask.value?.task_id === taskId) {
+    if (!detailOptions?.force && selectedTask.value?.task_id === taskId) {
       loadingTask.value = false
       return
     }
 
-    selectedTask.value = null
+    if (!detailOptions?.force) {
+      selectedTask.value = null
+    }
     loadingTask.value = true
     try {
       const task = await gateway.getTask(requestedCharacterId, taskId)

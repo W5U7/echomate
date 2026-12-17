@@ -285,3 +285,73 @@ def test_manual_trigger_bypasses_screen_and_frequency_gates() -> None:
     )
 
     assert decision.should_enqueue
+
+
+def test_quiet_hours_blocks_overnight_automatic_attempts_with_remaining_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unexpected_random() -> float:
+        raise AssertionError("quiet hours must not consume a probability roll")
+
+    monkeypatch.setattr(policies_module.random, "random", unexpected_random)
+    config = Live2DProactiveFrequencyConfig(
+        mode="high",
+        interval_minutes=10,
+        probability=100,
+        quiet_hours_enabled=True,
+        quiet_hours_start_hour=23,
+        quiet_hours_end_hour=8,
+        quiet_hours_timezone_offset_minutes=480,
+    )
+    # 2026-07-11 15:30 UTC == 2026-07-11 23:30 UTC+8 -> 8.5 hours until 08:00 next morning
+    late_night_utc = datetime(2026, 7, 11, 15, 30, tzinfo=timezone.utc)
+    decision = Live2DProactiveDecider().decide(
+        trigger_type="schedule",
+        source="system_nudge",
+        observation_id=None,
+        screen_observation=None,
+        frequency_config=config,
+        now=late_night_utc,
+    )
+
+    assert not decision.should_enqueue
+    assert decision.reason == "quiet_hours"
+    assert decision.retry_after_seconds == 8 * 3600 + 30 * 60
+
+
+def test_quiet_hours_allows_outside_window_and_manual_triggers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(policies_module.random, "random", lambda: 0.1)
+    config = Live2DProactiveFrequencyConfig(
+        mode="high",
+        interval_minutes=10,
+        probability=80,
+        quiet_hours_enabled=True,
+        quiet_hours_start_hour=23,
+        quiet_hours_end_hour=8,
+        quiet_hours_timezone_offset_minutes=480,
+    )
+    # 2026-07-11 02:00 UTC == 10:00 UTC+8 (outside quiet hours)
+    daytime_utc = datetime(2026, 7, 11, 2, 0, tzinfo=timezone.utc)
+    allowed = Live2DProactiveDecider().decide(
+        trigger_type="schedule",
+        source="system_nudge",
+        observation_id=None,
+        screen_observation=None,
+        frequency_config=config,
+        now=daytime_utc,
+    )
+    assert allowed.should_enqueue
+
+    # Manual trigger still bypasses quiet hours even at 23:30 UTC+8
+    late_night_utc = datetime(2026, 7, 11, 15, 30, tzinfo=timezone.utc)
+    manual = Live2DProactiveDecider().decide(
+        trigger_type="manual",
+        source="system_nudge",
+        observation_id=None,
+        screen_observation=None,
+        frequency_config=config,
+        now=late_night_utc,
+    )
+    assert manual.should_enqueue

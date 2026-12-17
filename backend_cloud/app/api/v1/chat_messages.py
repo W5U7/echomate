@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, get_current_user_without_session_hold
 from app.api.response import success_response
 from app.db.database import get_async_db
 from app.models.auth import User
@@ -76,7 +76,7 @@ async def send_message_by_character(
 async def stream_message_events(
     request: Request,
     last_event_id: str | None = Query(None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_without_session_hold),
 ):
     """打开当前用户的全局聊天 SSE 流。
 

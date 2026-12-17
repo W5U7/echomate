@@ -20,7 +20,7 @@
             id="account"
             v-model="form.account"
             type="text"
-            placeholder="手机号 / 邮箱 / 用户名"
+            placeholder="请输入账号（4-32 位字母、数字、_ 或 -）"
             autocomplete="username"
             :disabled="loading"
           />
@@ -126,11 +126,13 @@ async function handleSubmit(): Promise<void> {
 
 function goToRegister(): void {
   if (loading.value) return
-  router.push({ name: 'register' })
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : undefined
+  void router.push({ name: 'register', query: redirect ? { redirect } : undefined })
 }
 
 function goToForgotPassword(): void {
   if (loading.value) return
-  router.push({ name: 'forgot-password' })
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : undefined
+  void router.push({ name: 'forgot-password', query: redirect ? { redirect } : undefined })
 }
 </script>

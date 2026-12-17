@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -101,13 +102,14 @@ class MessageSender:
         max_turn_alloc_attempts = 3
         merge_history = None
         assistant_messages: list[Message] = []
+        active_conversation = conversation
         for attempt in range(max_turn_alloc_attempts):
             try:
                 locked_conversation = await lock_conversation_for_update(
                     db=db,
                     conversation_id=plan.conversation_id,
                 )
-                target_conversation = locked_conversation or conversation
+                target_conversation = locked_conversation or active_conversation
                 turn_index = await get_next_turn_index(db=db, conversation_id=plan.conversation_id)
                 merge_history = await create_merge_history(
                     db=db,
@@ -191,6 +193,10 @@ class MessageSender:
                     )
                 if attempt + 1 >= max_turn_alloc_attempts:
                     raise
+                active_conversation = await _reload_conversation_or_raise(
+                    db=db,
+                    conversation_id=plan.conversation_id,
+                )
 
         assert merge_history is not None
         conversation = await _reload_conversation_or_raise(db=db, conversation_id=conversation.id)
@@ -378,6 +384,15 @@ def _first_request_id(request_ids: list[str]) -> str:
     if not request_ids:
         raise ValueError("MessageSender requires at least one request_id")
     return request_ids[0]
+
+
+async def _lock_conversation_for_turn_write(*, db: AsyncSession, conversation_id: int) -> None:
+    """在写 turn_index 前对所属会话行加行锁，避免同会话并发批次产生 turn_index 冲突。"""
+    execute = getattr(db, "execute", None)
+    if not callable(execute):
+        return
+    stmt = select(Conversation.id).where(Conversation.id == conversation_id).with_for_update()
+    await execute(stmt)
 
 
 async def _reload_conversation_or_raise(*, db: AsyncSession, conversation_id: int) -> Conversation:

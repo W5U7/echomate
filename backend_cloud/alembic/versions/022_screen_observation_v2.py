@@ -1,7 +1,7 @@
 """screen observation v2: VLM-First fields, policy state, and user memory lock
 
-Revision ID: 021
-Revises: 020
+Revision ID: 022
+Revises: 021
 Create Date: 2026-12-16 00:00:00.000000
 """
 
@@ -12,8 +12,8 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 
-revision: str = "021"
-down_revision: Union[str, Sequence[str], None] = "020"
+revision: str = "022"
+down_revision: Union[str, Sequence[str], None] = "021"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

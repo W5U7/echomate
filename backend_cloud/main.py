@@ -3,9 +3,11 @@ import logging
 
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.middleware.screen_observation_upload_limit import (
     ScreenObservationUploadBodyLimitMiddleware,
@@ -117,6 +119,46 @@ async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
             details=exc.details,
             trace_id=trace_id,
         ),
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def handle_request_validation_error(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    trace_id = getattr(request.state, "trace_id", None) or normalize_trace_id(None)
+    errors = exc.errors()
+    message = "请求参数格式不正确"
+    if errors:
+        first_msg = errors[0].get("msg")
+        if isinstance(first_msg, str) and first_msg.strip():
+            message = first_msg.strip()
+    return JSONResponse(
+        status_code=422,
+        content=error_response(
+            message,
+            code="VALIDATION_ERROR",
+            details=errors,
+            trace_id=trace_id,
+        ),
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def handle_http_exception(
+    request: Request, exc: StarletteHTTPException
+) -> JSONResponse:
+    trace_id = getattr(request.state, "trace_id", None) or normalize_trace_id(None)
+    detail = exc.detail if isinstance(exc.detail, str) and exc.detail.strip() else "请求失败"
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=error_response(
+            detail,
+            code=f"HTTP_{exc.status_code}",
+            details=None if isinstance(exc.detail, str) else exc.detail,
+            trace_id=trace_id,
+        ),
+        headers=exc.headers,
     )
 
 

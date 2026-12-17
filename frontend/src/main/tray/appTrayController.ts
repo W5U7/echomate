@@ -8,7 +8,10 @@ export interface AppTrayControllerDependencies {
   buildMenu(template: MenuItemConstructorOptions[]): Menu
   showMainWindow(): void
   toggleLive2DPetWindow(): void
+  resetLive2DPetPosition?(): void
   isLive2DPetWindowVisible(): boolean
+  isScreenObservationPaused?(): boolean
+  setScreenObservationPaused?(paused: boolean): void
   getCloseBehavior(): MainWindowCloseBehavior
   setCloseBehavior(closeBehavior: MainWindowCloseBehavior): void
   quit(): void
@@ -31,11 +34,43 @@ export class AppTrayController {
     return tray
   }
 
+  destroy(): void {
+    if (!this.tray) return
+    if (!this.tray.isDestroyed()) {
+      this.tray.destroy()
+    }
+    this.tray = null
+  }
+
   update(): void {
     if (!this.tray || this.tray.isDestroyed()) return
 
     const closeBehavior = this.dependencies.getCloseBehavior()
     const petVisible = this.dependencies.isLive2DPetWindowVisible()
+    const observationPaused = this.dependencies.isScreenObservationPaused?.() ?? false
+    const optionalItems: MenuItemConstructorOptions[] = []
+
+    if (this.dependencies.resetLive2DPetPosition) {
+      optionalItems.push({
+        label: '重置桌宠位置',
+        click: () => {
+          this.dependencies.resetLive2DPetPosition?.()
+        }
+      })
+    }
+
+    if (this.dependencies.setScreenObservationPaused) {
+      optionalItems.push({
+        label: '暂停屏幕观察',
+        type: 'checkbox',
+        checked: observationPaused,
+        click: () => {
+          this.dependencies.setScreenObservationPaused?.(!observationPaused)
+          this.update()
+        }
+      })
+    }
+
     const template: MenuItemConstructorOptions[] = [
       {
         label: '打开 EchoMate',
@@ -48,6 +83,7 @@ export class AppTrayController {
           this.update()
         }
       },
+      ...optionalItems,
       {
         label: '关闭窗口时',
         submenu: [

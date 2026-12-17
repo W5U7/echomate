@@ -266,4 +266,60 @@ describe('IdleBehaviorDirector & PixelParticles (Phase 1)', () => {
     const catLoafNap = director.tick({ dtMs: 100, style: 'cat', emotion: 'calm', activity: 'idle' })
     expect(catLoafNap.bodyFrameOverride).toBe('sleep')
   })
+
+  it('reacts to gravity physics fall, bounce, wall-bonk, land events and workbench gravity_drop preview', () => {
+    const director = new IdleBehaviorDirector({ rng: () => 0.5 })
+
+    director.handleInteraction(
+      { type: 'physics-event', phase: 'fall', impactSpeed: 0, vx: 320, vy: 500 },
+      'slime'
+    )
+    const falling = director.tick({ dtMs: 32, style: 'slime', emotion: 'calm', activity: 'idle' })
+    expect(falling.state).toBe('physics_fall')
+    expect(falling.scaleY).toBeGreaterThan(1.06)
+    expect(falling.eyeStyleOverride).toBe('error-wide')
+
+    director.handleInteraction(
+      { type: 'physics-event', phase: 'bounce', impactSpeed: 760, vx: 220, vy: -520 },
+      'slime'
+    )
+    const bounced = director.tick({ dtMs: 60, style: 'slime', emotion: 'calm', activity: 'idle' })
+    expect(bounced.state).toBe('physics_bounce')
+    expect(bounced.scaleX).toBeGreaterThan(1.1)
+    expect(bounced.scaleY).toBeLessThan(0.9)
+    expect(director.getParticles().some((p) => p.kind === 'bubble')).toBe(true)
+
+    director.handleInteraction(
+      { type: 'physics-event', phase: 'wall-bonk', impactSpeed: 540, vx: -360, vy: -120 },
+      'cat'
+    )
+    const bonked = director.tick({ dtMs: 50, style: 'cat', emotion: 'calm', activity: 'idle' })
+    expect(bonked.state).toBe('physics_bounce')
+    expect(bonked.scaleX).toBeLessThan(0.96)
+    expect(bonked.scaleY).toBeGreaterThan(1.03)
+
+    director.handleInteraction(
+      { type: 'physics-event', phase: 'land', impactSpeed: 90, vx: 0, vy: 0 },
+      'cat'
+    )
+    const landed = director.tick({ dtMs: 60, style: 'cat', emotion: 'calm', activity: 'idle' })
+    expect(landed.state).toBe('physics_land')
+    const settled = director.tick({ dtMs: 420, style: 'cat', emotion: 'calm', activity: 'idle' })
+    expect(settled.state).toBe('base')
+
+    // Workbench gravity_drop preview bounces and settles cleanly
+    director.handleInteraction({ type: 'preview-action', action: 'gravity_drop' }, 'slime')
+    const midAir = director.tick({ dtMs: 16, style: 'slime', emotion: 'calm', activity: 'idle' })
+    expect(midAir.state).toBe('gravity_preview')
+    expect(midAir.extraOffsetY).toBeLessThan(-10)
+
+    let sawBounceParticle = false
+    for (let i = 0; i < 200; i += 1) {
+      director.tick({ dtMs: 25, style: 'slime', emotion: 'calm', activity: 'idle' })
+      if (director.getParticles().some((p) => p.kind === 'bubble')) sawBounceParticle = true
+      if (director.getState() === 'base') break
+    }
+    expect(sawBounceParticle).toBe(true)
+    expect(director.getState()).toBe('base')
+  })
 })

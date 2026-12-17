@@ -6,6 +6,10 @@ from typing import Literal, TypeAlias
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from app.contracts.live2d import (
+    DEFAULT_QUIET_HOURS_ENABLED,
+    DEFAULT_QUIET_HOURS_END_HOUR,
+    DEFAULT_QUIET_HOURS_START_HOUR,
+    DEFAULT_QUIET_HOURS_TIMEZONE_OFFSET_MINUTES,
     Live2DModelId,
     Live2DProactiveFrequencyMode,
     PRESET_LIVE2D_PROACTIVE_FREQUENCY,
@@ -65,10 +69,31 @@ class Live2DProactiveScreenObservationConfig(StrictRequestModel):
     enabled: StrictBool
 
 
+class Live2DProactiveQuietHoursConfig(StrictRequestModel):
+    enabled: StrictBool = DEFAULT_QUIET_HOURS_ENABLED
+    start_hour: int = Field(default=DEFAULT_QUIET_HOURS_START_HOUR, ge=0, le=23)
+    end_hour: int = Field(default=DEFAULT_QUIET_HOURS_END_HOUR, ge=0, le=23)
+    timezone_offset_minutes: int = Field(
+        default=DEFAULT_QUIET_HOURS_TIMEZONE_OFFSET_MINUTES,
+        ge=-720,
+        le=840,
+    )
+
+    @model_validator(mode="after")
+    def validate_quiet_window(self) -> "Live2DProactiveQuietHoursConfig":
+        """启用安静时段时，起始与结束小时不能相同。"""
+        if self.enabled and self.start_hour == self.end_hour:
+            raise ValueError("quiet_hours start_hour and end_hour must differ when enabled")
+        return self
+
+
 class ReplyLive2DConfig(StrictRequestModel):
     model_id: Live2DModelId
     proactive_frequency: Live2DProactiveFrequencyConfig
     proactive_screen_observation: Live2DProactiveScreenObservationConfig
+    quiet_hours: Live2DProactiveQuietHoursConfig = Field(
+        default_factory=Live2DProactiveQuietHoursConfig
+    )
 
 
 class ReplyStrategyConfig(StrictRequestModel):

@@ -16,22 +16,45 @@
       </button>
     </header>
 
-    <div class="status-tabs">
-      <button
-        v-for="item in statusTabs"
-        :key="item.value"
-        class="status-tab"
-        :class="{ active: selectedStatus === item.value }"
-        type="button"
-        @click="selectedStatus = item.value"
-      >
-        <span>{{ item.label }}</span>
-        <strong>{{ getStatusCount(item.value) }}</strong>
-      </button>
+    <div class="filter-bar">
+      <div class="status-tabs">
+        <button
+          v-for="item in statusTabs"
+          :key="item.value"
+          class="status-tab"
+          :class="{ active: selectedStatus === item.value }"
+          type="button"
+          @click="selectedStatus = item.value"
+        >
+          <span>{{ item.label }}</span>
+          <strong>{{ getStatusCount(item.value) }}</strong>
+        </button>
+      </div>
+      <div class="filter-controls">
+        <div class="type-pills" role="group" aria-label="按类型筛选">
+          <button
+            v-for="option in memoryTypeOptions"
+            :key="option.value"
+            type="button"
+            class="type-pill"
+            :class="{ active: selectedType === option.value }"
+            @click="selectedType = option.value"
+          >
+            {{ option.label }}
+          </button>
+        </div>
+        <input
+          v-model="searchQuery"
+          type="search"
+          class="memory-search-input"
+          placeholder="搜索记忆内容、标题或标签..."
+          aria-label="搜索记忆"
+        />
+      </div>
     </div>
 
     <p v-if="errorMessage" class="state error">{{ errorMessage }}</p>
-    <p v-else-if="loading" class="state">加载中...</p>
+    <p v-else-if="loading && !snapshot" class="state">加载中...</p>
 
     <section v-if="snapshot?.conversation_summary" class="summary-panel">
       <div class="section-title">
@@ -39,18 +62,27 @@
         <small>{{ formatDate(snapshot.conversation_summary.updated_at) }}</small>
       </div>
       <p>{{ snapshot.conversation_summary.summary_text }}</p>
+      <div v-if="openThreads.length" class="open-threads">
+        <span class="open-threads-label">待续话题</span>
+        <div class="open-thread-chips">
+          <span v-for="(thread, index) in openThreads" :key="index" class="thread-chip">
+            {{ thread }}
+          </span>
+        </div>
+      </div>
     </section>
 
-    <div v-if="!loading && !errorMessage" class="memory-list">
+    <div v-if="(!loading || snapshot) && !errorMessage" class="memory-list">
       <article v-for="record in displayedRecords" :key="record.key" class="memory-row">
         <div class="memory-main">
           <div class="memory-meta">
             <span class="type">{{ memoryTypeLabels[record.memory_type] }}</span>
             <span>{{ record.detail }}</span>
+            <span v-if="record.confirmed" class="confirmed-pill">已确认</span>
             <span>{{
               formatDate(record.eventDate || record.updated_at || record.created_at)
             }}</span>
-            <span v-if="record.conversationId">来源会话 {{ record.conversationId }}</span>
+            <span v-if="record.conversationId">来源会话 #{{ record.conversationId }}</span>
           </div>
           <template v-if="editing?.key === record.key">
             <div class="edit-form">
@@ -157,6 +189,7 @@ import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
 import { ref } from 'vue'
 
+import type { MemoryType } from '@renderer/types/memoryServiceType'
 import { formatDebugDateTime as formatDate } from '@renderer/utils/debugDateTime'
 import {
   MEMORY_STATUS_TABS as statusTabs,
@@ -170,6 +203,13 @@ interface Props {
 }
 
 const props = defineProps<Props>()
+
+const memoryTypeOptions: ReadonlyArray<{ value: MemoryType | 'all'; label: string }> = [
+  { value: 'all', label: '全部类型' },
+  { value: 'user_profile_fact', label: '用户事实' },
+  { value: 'relationship_event', label: '关系事件' },
+  { value: 'explicit_note', label: '显式备注' }
+]
 
 const statusActions = [
   { value: 'active' as const, label: '激活', title: '设为生效记忆', icon: Check },
@@ -189,8 +229,11 @@ const {
   loading,
   loadSnapshot,
   mutationPending,
+  openThreads,
+  searchQuery,
   saveRelationshipEvent,
   selectedStatus,
+  selectedType,
   snapshot
 } = useMemoryReview(() => props.characterId, {
   notifyError: (message) => ElMessage.error(message),
@@ -314,13 +357,105 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
   background: var(--em-accent-soft);
 }
 
+.filter-bar {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
 .status-tabs {
   display: flex;
   gap: 8px;
-  margin-bottom: 12px;
+  margin-bottom: 0;
   border-bottom: 0;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.type-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.type-pill {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--em-border);
+  border-radius: 999px;
+  background: var(--em-panel);
+  color: var(--em-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.type-pill.active {
+  border-color: rgba(82, 119, 255, 0.36);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+}
+
+.memory-search-input {
+  width: min(260px, 100%);
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--em-border);
+  border-radius: 8px;
+  background: var(--em-panel);
+  color: var(--em-text);
+  font: inherit;
+  font-size: 12px;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.open-threads {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--em-border);
+  display: grid;
+  gap: 6px;
+}
+
+.open-threads-label {
+  color: var(--em-accent-strong);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.open-thread-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.thread-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(82, 119, 255, 0.24);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.confirmed-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(47, 158, 68, 0.14);
+  color: #217a34;
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .status-tab {

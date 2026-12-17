@@ -2,7 +2,12 @@
   <main class="main-wrapper" :class="{ 'dashboard-workspace': isDashboardRoute }">
     <router-view v-slot="{ Component, route: matchedRoute }">
       <Transition name="content-page" mode="out-in">
-        <component :is="Component" :key="matchedRoute.fullPath" />
+        <KeepAlive include="DashboardView">
+          <component
+            :is="Component"
+            :key="matchedRoute.name === 'dashboard' ? 'dashboard' : matchedRoute.fullPath"
+          />
+        </KeepAlive>
       </Transition>
     </router-view>
   </main>

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 export interface SyncFileSystem {
@@ -8,6 +8,8 @@ export interface SyncFileSystem {
   writeText(path: string, content: string): void
 }
 
+let atomicWriteSequence = 0
+
 export const nodeSyncFileSystem: SyncFileSystem = {
   exists: (path) => existsSync(path),
   readText: (path) => readFileSync(path, 'utf8'),
@@ -15,7 +17,19 @@ export const nodeSyncFileSystem: SyncFileSystem = {
     mkdirSync(path, { recursive: true })
   },
   writeText: (path, content) => {
-    writeFileSync(path, content, 'utf8')
+    atomicWriteSequence += 1
+    const tempPath = `${path}.${process.pid}.${Date.now()}.${atomicWriteSequence}.tmp`
+    try {
+      writeFileSync(tempPath, content, 'utf8')
+      renameSync(tempPath, path)
+    } catch (error) {
+      try {
+        rmSync(tempPath, { force: true })
+      } catch {
+        // Ignore temp file cleanup errors
+      }
+      throw error
+    }
   }
 }
 

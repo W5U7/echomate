@@ -86,11 +86,20 @@
             <Lock class="field-icon" />
             <input
               v-model="form.passwordResetAnswer"
-              :type="showPassword ? 'text' : 'password'"
+              :type="showRecoveryAnswer ? 'text' : 'password'"
               placeholder="用于忘记密码时验证身份"
               autocomplete="off"
               :disabled="loading"
             />
+            <button
+              type="button"
+              class="toggle-btn"
+              :aria-label="showRecoveryAnswer ? '隐藏密保答案' : '显示密保答案'"
+              :disabled="loading"
+              @click="showRecoveryAnswer = !showRecoveryAnswer"
+            >
+              <component :is="showRecoveryAnswer ? Hide : View" class="toggle-icon" />
+            </button>
           </div>
         </label>
       </template>
@@ -158,6 +167,7 @@ import AuthLayout from '@renderer/views/Auth/components/AuthLayout.vue'
 import { register } from '@renderer/services/authService'
 import { activateSession } from '@renderer/services/sessionCoordinator'
 import type { UserGender } from '@renderer/types/authServiceType'
+import { ApiServerError } from '@renderer/types/common'
 import { getErrorMessage } from '@renderer/utils'
 import { resolvePostAuthRedirect } from '@renderer/utils/authRedirect'
 
@@ -187,6 +197,7 @@ const form = reactive({
 
 const loading = ref(false)
 const showPassword = ref(false)
+const showRecoveryAnswer = ref(false)
 const errorMessage = ref('')
 
 const stepCopy = computed(() => REGISTER_STEP_COPY[step.value])
@@ -224,6 +235,9 @@ async function handleFormSubmit(): Promise<void> {
     activateSession(session.user)
     await router.push(resolvePostAuthRedirect(route.query.redirect))
   } catch (error) {
+    if (error instanceof ApiServerError && error.code === 'ACCOUNT_ALREADY_EXISTS') {
+      step.value = 'account'
+    }
     errorMessage.value = getErrorMessage(error, '注册失败，请稍后重试')
   } finally {
     loading.value = false
@@ -240,6 +254,7 @@ function goBack(): void {
 
 function goToLogin(): void {
   if (loading.value) return
-  router.push({ name: 'login' })
+  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : undefined
+  void router.push({ name: 'login', query: redirect ? { redirect } : undefined })
 }
 </script>

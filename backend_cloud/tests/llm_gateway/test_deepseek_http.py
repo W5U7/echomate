@@ -231,6 +231,47 @@ async def test_provider_normalizes_reasoning_usage_and_metadata() -> None:
 
 
 @pytest.mark.asyncio
+async def test_provider_normalizes_cache_and_reasoning_tokens() -> None:
+    raw_payload = _success_payload(
+        content='{"visible_text": "hi", "emotion": "calm"}',
+        reasoning_content="think",
+        usage={
+            "prompt_tokens": 120,
+            "completion_tokens": 45,
+            "total_tokens": 165,
+            "prompt_cache_hit_tokens": 96,
+            "prompt_cache_miss_tokens": 24,
+            "completion_tokens_details": {"reasoning_tokens": 30},
+        },
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=raw_payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        response = await DeepSeekHTTPProvider(
+            api_key=API_KEY,
+            http_client=client,
+        ).complete(_provider_request(output_mode="json_object"))
+
+    assert response.usage is not None
+    assert response.usage.input_tokens == 120
+    assert response.usage.output_tokens == 45
+    assert response.usage.total_tokens == 165
+    assert response.usage.reasoning_tokens == 30
+    assert response.usage.prompt_cache_hit_tokens == 96
+    assert response.usage.prompt_cache_miss_tokens == 24
+    assert response.metadata["usage_metadata"] == {
+        "input_tokens": 120,
+        "output_tokens": 45,
+        "total_tokens": 165,
+        "reasoning_tokens": 30,
+        "prompt_cache_hit_tokens": 96,
+        "prompt_cache_miss_tokens": 24,
+    }
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status_code", "error_type", "retryable"),
     (

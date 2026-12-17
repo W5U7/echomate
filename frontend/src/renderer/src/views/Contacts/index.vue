@@ -5,11 +5,25 @@
         <span class="eyebrow">伙伴</span>
         <h1>伙伴管理</h1>
       </div>
-      <button class="new-btn" type="button" @click="goToCreateCharacter">新建伙伴</button>
+      <div class="header-tools">
+        <div v-if="characters.length > 2" class="search-box">
+          <Search class="search-icon" />
+          <input
+            v-model="searchQuery"
+            type="search"
+            placeholder="搜索伙伴名称或简介..."
+            aria-label="搜索伙伴"
+          />
+        </div>
+        <button class="new-btn" type="button" @click="goToCreateCharacter">新建伙伴</button>
+      </div>
     </header>
 
     <section class="cards-panel">
-      <div v-if="errorMessage" class="state-card error">{{ errorMessage }}</div>
+      <div v-if="errorMessage" class="state-card error error-row">
+        <span>{{ errorMessage }}</span>
+        <button class="retry-btn" type="button" @click="loadCharacters">重试</button>
+      </div>
       <div v-else-if="loading" class="state-card">伙伴加载中...</div>
 
       <div v-else class="cards-grid">
@@ -23,37 +37,80 @@
           <p>先创建一个桌面伙伴，再配置设定、记忆和桌宠外观。</p>
         </article>
 
-        <button
-          v-for="item in characters"
+        <article v-else-if="!filteredCharacters.length" class="empty-card">
+          <strong>未找到匹配伙伴</strong>
+          <p>没有匹配「{{ searchQuery.trim() }}」的伙伴。</p>
+        </article>
+
+        <article
+          v-for="item in filteredCharacters"
           :key="item.id"
           class="character-card"
-          type="button"
+          tabindex="0"
           @click="goToProfilePage(item.id)"
+          @keydown.enter.self="goToProfilePage(item.id)"
         >
           <div class="character-main">
             <AvatarImage class="avatar" :src="item.avatar_url" :name="item.name" fallback="AI" />
             <div class="identity">
               <div class="row top">
                 <p class="name">{{ item.name }}</p>
+                <span v-if="isPetBoundTo(item.id)" class="pet-badge">桌宠陪伴中</span>
               </div>
               <p class="desc">{{ item.short_description || '暂无描述' }}</p>
             </div>
           </div>
-          <div class="meta-row">
-            <span>ID {{ item.id }}</span>
-            <span>{{ formatDate(item.created_at) }}</span>
+          <div class="card-footer">
+            <div class="meta-row">
+              <span>创建于 {{ formatDate(item.created_at) }}</span>
+            </div>
+            <div class="quick-actions" @click.stop>
+              <button
+                type="button"
+                class="quick-btn primary"
+                title="进入对话"
+                @click="openChatWithCharacter(item)"
+              >
+                <ChatDotRound class="btn-icon" />
+                <span>对话</span>
+              </button>
+              <button
+                type="button"
+                class="quick-btn"
+                title="在桌面唤起该伙伴桌宠"
+                @click="openPetForCharacter(item)"
+              >
+                <Monitor class="btn-icon" />
+                <span>桌宠</span>
+              </button>
+              <button
+                type="button"
+                class="quick-btn"
+                title="配置设定、记忆与世界观"
+                @click="goToProfilePage(item.id)"
+              >
+                <Setting class="btn-icon" />
+                <span>配置</span>
+              </button>
+            </div>
           </div>
-        </button>
+        </article>
       </div>
     </section>
   </main>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ChatDotRound, Monitor, Search, Setting } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import 'element-plus/es/components/message/style/css'
 
 import { getCharacterList } from '@renderer/services/characterService'
+import { chatStreamManager } from '@renderer/services/chatStreamManager'
+import { resolveCharacterLive2DModelId } from '@renderer/services/live2dModelRegistry'
+import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import AvatarImage from '@renderer/components/AvatarImage.vue'
 import type { CharacterItem } from '@renderer/types/characterServiceType'
 import { getErrorMessage } from '@renderer/utils'
@@ -61,7 +118,23 @@ import { getErrorMessage } from '@renderer/utils'
 const router = useRouter()
 const loading = ref(false)
 const errorMessage = ref('')
+const searchQuery = ref('')
 const characters = ref<CharacterItem[]>([])
+
+const filteredCharacters = computed(() => {
+  const keyword = searchQuery.value.trim().toLowerCase()
+  if (!keyword) return characters.value
+  return characters.value.filter(
+    (item) =>
+      item.name.toLowerCase().includes(keyword) ||
+      (item.short_description || '').toLowerCase().includes(keyword)
+  )
+})
+
+function isPetBoundTo(characterId: number): boolean {
+  const petState = chatWorkspaceStore.state.petState
+  return petState.visible && petState.context.characterId === characterId
+}
 
 async function loadCharacters(): Promise<void> {
   loading.value = true
@@ -81,6 +154,26 @@ function goToCreateCharacter(): void {
 
 function goToProfilePage(characterId: number): void {
   void router.push({ name: 'character-profile-create', params: { characterId } })
+}
+
+function openChatWithCharacter(character: CharacterItem): void {
+  chatWorkspaceStore.setActiveHistoryChannel('chat')
+  chatWorkspaceStore.setActiveCharacterId(character.id)
+  void router.push({ name: 'dashboard' })
+}
+
+async function openPetForCharacter(character: CharacterItem): Promise<void> {
+  chatStreamManager.connect()
+  try {
+    await window.api.live2dPet.open({
+      characterId: character.id,
+      modelId: resolveCharacterLive2DModelId(character),
+      emotion: 'calm'
+    })
+    ElMessage.success(`已在桌面唤起「${character.name}」`)
+  } catch (error) {
+    ElMessage.error(getErrorMessage(error, '唤起桌面伙伴失败'))
+  }
 }
 
 function formatDate(value: string): string {
@@ -119,6 +212,45 @@ onMounted(() => {
   gap: 16px;
 }
 
+.header-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.search-box {
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--em-border);
+  border-radius: 8px;
+  background: var(--em-panel);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+}
+
+.search-box:focus-within {
+  border-color: var(--em-accent);
+  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+}
+
+.search-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--em-muted-2);
+}
+
+.search-box input {
+  width: 188px;
+  border: 0;
+  background: transparent;
+  color: var(--em-text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
 .eyebrow {
   display: block;
   margin-bottom: 4px;
@@ -141,6 +273,7 @@ onMounted(() => {
   background: var(--em-accent);
   color: #fff;
   padding: 0 16px;
+  font: inherit;
   font-weight: 700;
   cursor: pointer;
 }
@@ -159,20 +292,20 @@ onMounted(() => {
   border: 0;
   background: transparent;
   box-shadow: none;
-  padding: 0;
+  padding: 0 0 16px;
   box-sizing: border-box;
   overflow: auto;
 }
 
 .cards-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(272px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
   gap: 14px;
 }
 
 .create-card {
-  min-height: 138px;
-  border-radius: 8px;
+  min-height: 154px;
+  border-radius: 10px;
   border: 1px dashed var(--em-border-strong);
   background: rgba(255, 255, 255, 0.58);
   display: flex;
@@ -187,7 +320,7 @@ onMounted(() => {
 
 .create-card:hover {
   border-color: rgba(82, 119, 255, 0.46);
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 .plus {
@@ -201,22 +334,26 @@ onMounted(() => {
 }
 
 .character-card {
-  min-height: 138px;
-  border-radius: 8px;
+  min-height: 154px;
+  border-radius: 10px;
   border: 1px solid var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel);
   text-align: left;
   padding: 15px;
   cursor: pointer;
-  transition: 0.2s ease;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
   display: grid;
   align-content: space-between;
   gap: 14px;
 }
 
 .character-card:hover {
-  border-color: var(--em-border-strong);
-  background: #fbfcff;
+  border-color: rgba(82, 119, 255, 0.36);
+  box-shadow: 0 10px 24px rgba(31, 38, 54, 0.08);
+  transform: translateY(-1px);
 }
 
 .character-main {
@@ -260,6 +397,16 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.pet-badge {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .desc {
   margin: 6px 0 0;
   color: var(--em-muted);
@@ -271,19 +418,75 @@ onMounted(() => {
   overflow: hidden;
 }
 
-.meta-row {
+.card-footer {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--em-border);
+}
+
+.meta-row {
   color: var(--em-muted-2);
-  font-size: 12px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.quick-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quick-btn {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--em-border);
+  border-radius: 7px;
+  background: var(--em-panel);
+  color: var(--em-text-soft);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.quick-btn:hover {
+  border-color: rgba(82, 119, 255, 0.36);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+}
+
+.quick-btn.primary {
+  border-color: rgba(82, 119, 255, 0.32);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+}
+
+.quick-btn.primary:hover {
+  background: var(--em-accent);
+  border-color: var(--em-accent);
+  color: #ffffff;
+}
+
+.btn-icon {
+  width: 13px;
+  height: 13px;
 }
 
 .state-card,
 .empty-card {
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-muted);
   padding: 14px;
 }
@@ -294,12 +497,32 @@ onMounted(() => {
 
 .state-card.error {
   color: var(--em-danger);
-  background: #fff4f2;
-  border-color: #f1c9c4;
+  background: var(--em-danger-soft);
+  border-color: var(--em-danger-border);
+}
+
+.error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.retry-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--em-danger-border);
+  border-radius: 7px;
+  background: #ffffff;
+  color: var(--em-danger);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 .empty-card {
-  min-height: 138px;
+  min-height: 154px;
   display: grid;
   align-content: center;
   gap: 6px;
@@ -325,6 +548,16 @@ onMounted(() => {
   .page-header {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .header-tools {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .search-box input {
+    width: 100%;
   }
 
   .new-btn {

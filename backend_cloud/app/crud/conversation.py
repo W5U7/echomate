@@ -34,6 +34,8 @@ async def get_conversation_by_id(
     """按会话 ID 读取会话。"""
     stmt = select(Conversation).where(Conversation.id == conversation_id)
     result = await db.execute(stmt)
+    if result is None:
+        return None
     return result.scalars().first()
 
 
@@ -51,6 +53,8 @@ async def lock_conversation_for_update(
         .with_for_update()
     )
     result = await db.execute(stmt)
+    if result is None:
+        return None
     return result.scalars().first()
 
 
@@ -69,6 +73,8 @@ async def get_conversation_by_user_character(
         Conversation.channel == normalized_channel,
     )
     result = await db.execute(stmt)
+    if result is None:
+        return None
     return result.scalars().first()
 
 

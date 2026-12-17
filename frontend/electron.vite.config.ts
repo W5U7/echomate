@@ -21,6 +21,37 @@ export default defineConfig(({ mode }) => {
           '@shared': resolve('src/shared')
         }
       },
+      build: {
+        rollupOptions: {
+          output: {
+            manualChunks(id: string): string | undefined {
+              const normalized = id.replace(/\\/g, '/')
+              if (!normalized.includes('/node_modules/')) return undefined
+              if (
+                normalized.includes('/node_modules/pixi.js/') ||
+                normalized.includes('/node_modules/@pixi/') ||
+                normalized.includes('/node_modules/pixi-live2d-display/')
+              ) {
+                return 'pixi-vendor'
+              }
+              if (
+                normalized.includes('/node_modules/element-plus/') ||
+                normalized.includes('/node_modules/@element-plus/')
+              ) {
+                return 'element-plus'
+              }
+              if (
+                normalized.includes('/node_modules/vue/') ||
+                normalized.includes('/node_modules/@vue/') ||
+                normalized.includes('/node_modules/vue-router/')
+              ) {
+                return 'vue-vendor'
+              }
+              return undefined
+            }
+          }
+        }
+      },
       plugins: [vue()]
     }
   }

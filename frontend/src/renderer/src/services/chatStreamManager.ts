@@ -1,4 +1,5 @@
 import { openGlobalChatEventsSSE } from '@renderer/services/chatEventSource'
+import { ApiAuthenticationExpiredError } from '@renderer/types/common'
 import type {
   ChatDisplayTarget,
   ChatEventSource,
@@ -10,31 +11,94 @@ import {
   type ChatStreamEvent,
   type ChatStreamEventName
 } from '@renderer/types/chatStreamContract'
+import type { ChatStreamStatus } from '@shared/electronIpcContract'
 import { isLive2DEmotion } from '@shared/live2dModelContract'
 
-type ConnectionState = 'idle' | 'connecting' | 'open' | 'retrying' | 'closed'
+export type ChatStreamConnectionState = ChatStreamStatus
+export type ChatStreamAuthRecoveryResult = 'recovered' | 'expired' | 'transient'
+export type ChatStreamAuthRecoveryHandler = () => Promise<ChatStreamAuthRecoveryResult>
+
 type EventHandler = (event: ChatStreamEvent) => void
-type StateHandler = (state: ConnectionState) => void
+type StateChangeHandler = (state: ChatStreamConnectionState) => void
 type OpenWaiter = {
   resolve: () => void
   reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
 }
 
-const RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000, 30000]
+export interface ChatStreamEventSourceLike {
+  readonly readyState: number
+  onopen: ((ev: Event) => unknown) | null
+  onerror: ((ev: Event) => unknown) | null
+  addEventListener: (type: string, listener: (ev: Event) => void) => void
+  close: () => void
+}
+
+export interface ChatStreamManagerOptions {
+  openSource?: (lastEventId?: string | null) => ChatStreamEventSourceLike
+  openEventSource?: (lastEventId?: string | null) => ChatStreamEventSourceLike
+  reconnectDelaysMs?: readonly number[]
+  ensureConnectTimeoutMs?: number
+  authRecoveryHandler?: ChatStreamAuthRecoveryHandler | null
+  refreshAuth?: () => Promise<void>
+  onAuthExpired?: () => Promise<void> | void
+}
+
+const DEFAULT_RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000, 30000] as const
+const DEFAULT_ENSURE_CONNECT_TIMEOUT_MS = 8000
+const MAX_SEEN_EVENT_IDS = 500
+const EVENT_SOURCE_OPEN = 1
 
 export class ChatStreamManager {
-  private source: EventSource | null = null
+  private source: ChatStreamEventSourceLike | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectAttempts = 0
   private manualClose = false
-  private state: ConnectionState = 'idle'
+  private recoveringAuth = false
+  private state: ChatStreamConnectionState = 'idle'
   private listeners = new Set<EventHandler>()
-  private stateListeners = new Set<StateHandler>()
+  private stateListeners = new Set<StateChangeHandler>()
   private openWaiters = new Set<OpenWaiter>()
+  private seenEventIds = new Set<string>()
   private lastEventId: string | null = null
+  private readonly openEventSource: (lastEventId?: string | null) => ChatStreamEventSourceLike
+  private readonly reconnectDelaysMs: readonly number[]
+  private readonly ensureConnectTimeoutMs: number
+  private authRecoveryHandler: ChatStreamAuthRecoveryHandler | null
+
+  constructor(options: ChatStreamManagerOptions = {}) {
+    this.openEventSource = options.openEventSource ?? options.openSource ?? openGlobalChatEventsSSE
+    this.reconnectDelaysMs = options.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS
+    this.ensureConnectTimeoutMs =
+      options.ensureConnectTimeoutMs ?? DEFAULT_ENSURE_CONNECT_TIMEOUT_MS
+    if (options.authRecoveryHandler !== undefined) {
+      this.authRecoveryHandler = options.authRecoveryHandler
+    } else if (options.refreshAuth) {
+      const refreshAuth = options.refreshAuth
+      const onAuthExpired = options.onAuthExpired
+      this.authRecoveryHandler = async () => {
+        try {
+          await refreshAuth()
+          return 'recovered'
+        } catch (error) {
+          if (error instanceof ApiAuthenticationExpiredError) {
+            await onAuthExpired?.()
+            return 'expired'
+          }
+          return 'transient'
+        }
+      }
+    } else {
+      this.authRecoveryHandler = null
+    }
+  }
+
+  setAuthRecoveryHandler(handler: ChatStreamAuthRecoveryHandler | null): void {
+    this.authRecoveryHandler = handler
+  }
 
   connect(): void {
-    if (this.source || this.state === 'connecting') return
+    if (this.source || this.state === 'connecting' || this.recoveringAuth) return
     this.manualClose = false
     this.clearReconnectTimer()
     this.openSource()
@@ -42,23 +106,41 @@ export class ChatStreamManager {
 
   disconnect(): void {
     this.manualClose = true
+    this.recoveringAuth = false
+    this.reconnectAttempts = 0
     this.clearReconnectTimer()
     if (this.source) {
-      this.source.close()
+      const current = this.source
       this.source = null
+      current.close()
     }
-    this.setState('closed')
     this.lastEventId = null
-    this.rejectOpenWaiters(new Error('CHAT_STREAM_CLOSED'))
+    this.seenEventIds.clear()
+    this.setState('closed')
+    this.rejectOpenWaiters(new Error('实时消息通道已断开'))
   }
 
-  async ensureConnected(): Promise<void> {
-    if (this.source?.readyState === EventSource.OPEN && this.state === 'open') return
+  async ensureConnected(timeoutMs = this.ensureConnectTimeoutMs): Promise<void> {
+    if (this.source?.readyState === EVENT_SOURCE_OPEN && this.state === 'open') return
 
     this.connect()
 
     return new Promise((resolve, reject) => {
-      this.openWaiters.add({ resolve, reject })
+      const waiter: OpenWaiter = {
+        resolve: () => {
+          clearTimeout(waiter.timer)
+          resolve()
+        },
+        reject: (error) => {
+          clearTimeout(waiter.timer)
+          reject(error)
+        },
+        timer: setTimeout(() => {
+          this.openWaiters.delete(waiter)
+          reject(new Error('实时消息通道连接超时，请稍后重试'))
+        }, timeoutMs)
+      }
+      this.openWaiters.add(waiter)
     })
   }
 
@@ -70,73 +152,125 @@ export class ChatStreamManager {
     }
   }
 
-  subscribeState(handler: StateHandler): () => void {
+  onStateChange(handler: StateChangeHandler): () => void {
     this.stateListeners.add(handler)
-    handler(this.state)
     return () => {
       this.stateListeners.delete(handler)
     }
   }
 
-  getState(): ConnectionState {
+  subscribeState(handler: StateChangeHandler): () => void {
+    const unsubscribe = this.onStateChange(handler)
+    handler(this.state)
+    return unsubscribe
+  }
+
+  getState(): ChatStreamConnectionState {
     return this.state
   }
 
-  private setState(next: ConnectionState): void {
-    if (this.state === next) return
-    this.state = next
+  private setState(nextState: ChatStreamConnectionState): void {
+    if (this.state === nextState) return
+    this.state = nextState
     for (const listener of this.stateListeners) {
-      listener(next)
+      try {
+        listener(nextState)
+      } catch (error) {
+        console.error('[ChatStream] state listener failed', error)
+      }
     }
   }
 
   private openSource(): void {
     this.setState(this.reconnectAttempts > 0 ? 'retrying' : 'connecting')
 
-    const source = openGlobalChatEventsSSE(this.lastEventId)
+    const source = this.openEventSource(this.lastEventId)
     this.source = source
 
     source.onopen = () => {
-      this.setState('open')
+      if (this.source !== source) return
       this.reconnectAttempts = 0
+      this.setState('open')
       this.resolveOpenWaiters()
     }
 
     source.onerror = () => {
-      if (this.manualClose) return
+      if (this.source !== source || this.manualClose) return
       this.setState('retrying')
-      if (source.readyState === EventSource.CLOSED) {
-        this.rejectOpenWaiters(new Error('CHAT_STREAM_CONNECTION_FAILED'))
-        this.reconnect()
-      }
+      this.rejectOpenWaiters(new Error('实时消息通道连接中断，正在尝试重连'))
+      this.handleConnectionError(source)
     }
 
     for (const eventName of CHAT_STREAM_EVENT_NAMES) {
       source.addEventListener(eventName, (evt) => {
-        const messageEvent = evt as MessageEvent
-        if (messageEvent.lastEventId) {
-          this.lastEventId = messageEvent.lastEventId
+        if (this.source !== source) return
+        if (!isMessageEventWithStringData(evt)) return
+        if (evt.lastEventId) {
+          this.lastEventId = evt.lastEventId
         }
-        this.dispatchEvent(eventName, messageEvent.data)
+        this.dispatchEvent(eventName, evt.data)
       })
     }
   }
 
-  private reconnect(): void {
-    if (this.source) {
-      this.source.close()
+  private handleConnectionError(failedSource: ChatStreamEventSourceLike): void {
+    if (this.source === failedSource) {
       this.source = null
+      failedSource.close()
     }
     this.clearReconnectTimer()
 
-    const delay =
-      RECONNECT_DELAYS_MS[Math.min(this.reconnectAttempts, RECONNECT_DELAYS_MS.length - 1)]
+    if (this.manualClose) return
+    this.scheduleReconnect()
+  }
+
+  private async recoverAndReconnect(): Promise<void> {
+    if (this.recoveringAuth) return
+    this.recoveringAuth = true
+    try {
+      const outcome = await this.authRecoveryHandler?.()
+      if (this.manualClose) return
+
+      if (outcome === 'expired') {
+        this.setState('closed')
+        this.rejectOpenWaiters(new Error('登录状态已过期，请重新登录'))
+        return
+      }
+
+      if (outcome === 'recovered') {
+        this.reconnectAttempts = 0
+        if (!this.source) {
+          this.openSource()
+        }
+        return
+      }
+    } catch (error) {
+      console.warn('[ChatStream] auth recovery failed', error)
+    } finally {
+      this.recoveringAuth = false
+    }
+
+    if (!this.manualClose && !this.source) {
+      this.scheduleReconnect()
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.manualClose || this.source) return
+    this.clearReconnectTimer()
+
+    const delayIndex = Math.min(this.reconnectAttempts, this.reconnectDelaysMs.length - 1)
+    const delay = this.reconnectDelaysMs[delayIndex] ?? 1000
     this.reconnectAttempts += 1
     this.setState('retrying')
     this.reconnectTimer = setTimeout(() => {
-      if (!this.manualClose && !this.source) {
-        this.openSource()
+      this.reconnectTimer = null
+      if (this.manualClose || this.source || this.recoveringAuth) return
+      if (this.authRecoveryHandler) {
+        void this.recoverAndReconnect()
+        return
       }
+      this.openSource()
     }, delay)
   }
 
@@ -148,25 +282,57 @@ export class ChatStreamManager {
   }
 
   private resolveOpenWaiters(): void {
-    for (const waiter of this.openWaiters) {
+    const waiters = [...this.openWaiters]
+    this.openWaiters.clear()
+    for (const waiter of waiters) {
       waiter.resolve()
     }
-    this.openWaiters.clear()
   }
 
   private rejectOpenWaiters(error: Error): void {
-    for (const waiter of this.openWaiters) {
+    const waiters = [...this.openWaiters]
+    this.openWaiters.clear()
+    for (const waiter of waiters) {
       waiter.reject(error)
     }
-    this.openWaiters.clear()
+  }
+
+  private recordEventId(eventId: string): boolean {
+    if (this.seenEventIds.has(eventId)) return false
+    this.seenEventIds.add(eventId)
+    if (this.seenEventIds.size > MAX_SEEN_EVENT_IDS) {
+      const oldest = this.seenEventIds.values().next().value
+      if (typeof oldest === 'string') {
+        this.seenEventIds.delete(oldest)
+      }
+    }
+    return true
   }
 
   private dispatchEvent(event: ChatStreamEventName, rawData: string): void {
     const payload = parseChatStreamEvent(event, rawData)
+    if (
+      payload.event !== 'heartbeat' &&
+      payload.event !== 'connected' &&
+      !this.recordEventId(payload.data.event_id)
+    ) {
+      return
+    }
+
     for (const listener of this.listeners) {
-      listener(payload)
+      try {
+        listener(payload)
+      } catch (error) {
+        console.error('[ChatStream] event listener failed', error)
+      }
     }
   }
+}
+
+function isMessageEventWithStringData(
+  evt: Event
+): evt is MessageEvent & { data: string; lastEventId?: string } {
+  return typeof (evt as { data?: unknown }).data === 'string'
 }
 
 export function parseChatStreamEvent(event: ChatStreamEventName, rawData: string): ChatStreamEvent {

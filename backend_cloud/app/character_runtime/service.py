@@ -375,6 +375,9 @@ def _response_debug_info(
                 ("input_tokens", response.usage.input_tokens),
                 ("output_tokens", response.usage.output_tokens),
                 ("total_tokens", response.usage.total_tokens),
+                ("reasoning_tokens", response.usage.reasoning_tokens),
+                ("prompt_cache_hit_tokens", response.usage.prompt_cache_hit_tokens),
+                ("prompt_cache_miss_tokens", response.usage.prompt_cache_miss_tokens),
             )
             if value is not None
         }

@@ -1,6 +1,6 @@
 <template>
   <PixelPetStage
-    v-if="!shouldRenderLive2D && !(LIVE2D_UI_ENABLED && resolvedTarget.renderer === 'live2d')"
+    v-if="isRenderingPixel"
     ref="pixelStageRef"
     class="viewport-stage"
     :activity="props.activity"
@@ -28,6 +28,7 @@
     :show-overlay="props.showOverlay"
     :show-status-message="props.showStatusMessage"
     :variant="props.variant"
+    @load-failed="handleLive2DLoadFailed"
   />
   <section
     v-else-if="LIVE2D_UI_ENABLED && props.variant === 'preview'"
@@ -41,7 +42,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, type ComputedRef } from 'vue'
+import { computed, defineAsyncComponent, ref, watch, type ComputedRef } from 'vue'
 
 import { hitTestLive2DEllipse } from '@renderer/pet/live2d/Live2DRendererAdapter'
 import type {
@@ -57,7 +58,9 @@ import {
   type Live2DModelId,
   type Live2DMotionRequest
 } from '@renderer/services/live2dModelRegistry'
-import Live2DStage from '@renderer/views/Live2DPreview/components/Live2DStage.vue'
+const Live2DStage = defineAsyncComponent(
+  () => import('@renderer/views/Live2DPreview/components/Live2DStage.vue')
+)
 import {
   LIVE2D_UI_ENABLED,
   resolvePetRenderTarget,
@@ -108,6 +111,7 @@ const props = withDefaults(defineProps<PetViewportProps>(), {
 })
 
 const pixelStageRef = ref<PixelPetStageExposed | null>(null)
+const live2dLoadFailed = ref(false)
 
 const resolvedTarget = computed<ResolvedPetRenderTarget>(() =>
   resolvePetRenderTarget(props.modelId, {
@@ -122,7 +126,21 @@ const live2dModel = computed(() => {
   return tryResolveLive2DModelConfig(resolvedTarget.value.live2dModelId)
 })
 
+watch(
+  () => [props.modelId, live2dModel.value?.modelUrl],
+  () => {
+    live2dLoadFailed.value = false
+  }
+)
+
+function handleLive2DLoadFailed(): void {
+  if (props.variant === 'pet') {
+    live2dLoadFailed.value = true
+  }
+}
+
 const shouldRenderLive2D = computed(() => {
+  if (live2dLoadFailed.value) return false
   if (resolvedTarget.value.renderer !== 'live2d') return false
   if (!live2dModel.value) return false
   return LIVE2D_UI_ENABLED || resolvedTarget.value.resolutionSource === 'live2d-model-id'
@@ -130,7 +148,8 @@ const shouldRenderLive2D = computed(() => {
 
 const isRenderingPixel = computed(
   () =>
-    !shouldRenderLive2D.value && !(LIVE2D_UI_ENABLED && resolvedTarget.value.renderer === 'live2d')
+    !shouldRenderLive2D.value &&
+    (props.variant === 'pet' || !(LIVE2D_UI_ENABLED && resolvedTarget.value.renderer === 'live2d'))
 )
 
 const emptyTitle = computed(() => {
@@ -193,10 +212,11 @@ function getBubbleAnchor(): PetBubbleAnchor {
       }
     )
   }
+  const maxBubbleBottomPx = Math.max(124, Math.round(window.innerHeight * 0.28))
   return {
     centerXRatio: 0.5,
-    headTopPx: 10,
-    maxBubbleBottomPx: 110
+    headTopPx: Math.max(16, maxBubbleBottomPx - 8),
+    maxBubbleBottomPx
   }
 }
 

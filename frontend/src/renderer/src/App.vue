@@ -15,10 +15,27 @@
       </template>
     </div>
   </div>
-  <div v-else class="main-window-shell">
-    <AppTitleBar />
+  <div v-else class="main-window-shell" :class="{ 'is-maximized': windowMaximized }">
+    <AppTitleBar :maximized="windowMaximized" />
     <div class="main-window-content">
-      <RouterView v-slot="{ Component }">
+      <div v-if="appBootError" class="boot-error-overlay" role="alert">
+        <div class="boot-error-card">
+          <span class="boot-error-kicker">连接异常</span>
+          <h2>无法进入 EchoMate</h2>
+          <p>{{ appBootError }}</p>
+          <div class="boot-error-actions">
+            <button
+              type="button"
+              class="boot-retry-btn"
+              :disabled="bootRetrying"
+              @click="retryMainBoot"
+            >
+              {{ bootRetrying ? '正在重试...' : '重试连接' }}
+            </button>
+          </div>
+        </div>
+      </div>
+      <RouterView v-else v-slot="{ Component }">
         <Transition name="route-page" mode="out-in">
           <component :is="Component" />
         </Transition>
@@ -36,8 +53,11 @@ import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import AppTitleBar from '@renderer/components/AppTitleBar.vue'
 import MainWindowCloseDialog from '@renderer/components/MainWindowCloseDialog.vue'
+import { appBootError, clearAppBootError } from '@renderer/services/bootErrorState'
 import { resolveRendererPublicAssetUrl } from '@renderer/services/rendererPublicAssetUrl'
+import { expireSession } from '@renderer/services/sessionCoordinator'
 import { ensureBackendReady } from '@renderer/services/startupService'
+import { applyThemeToDocument, chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import type { MainWindowCloseDecision } from '@shared/electronIpcContract'
 
 type AppWindowMode = 'main' | 'startup' | 'live2d-pet'
@@ -49,10 +69,15 @@ const isLive2DPetWindow = appWindowMode === 'live2d-pet'
 const isMainWindow = appWindowMode === 'main'
 const Live2DPet = defineAsyncComponent(() => import('@renderer/views/Live2DPet/index.vue'))
 const closeDialogVisible = ref(false)
+const windowMaximized = ref(false)
 const startupFailed = ref(false)
 const startupLoading = ref(false)
+const bootRetrying = ref(false)
 const pendingCloseRequestId = ref<number | null>(null)
 let cleanupMainWindowCloseRequest: (() => void) | null = null
+let cleanupMainWindowStateChanged: (() => void) | null = null
+let cleanupAuthSessionEnded: (() => void) | null = null
+let cleanupThemeMediaListener: (() => void) | null = null
 
 onMounted(() => {
   document.documentElement.dataset.window = appWindowMode
@@ -63,16 +88,45 @@ onMounted(() => {
   }
 
   if (isMainWindow) {
+    applyThemeToDocument(chatWorkspaceStore.state.themeMode)
+    const mediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)')
+    if (mediaQuery) {
+      const handleSystemThemeChange = (): void => {
+        if (chatWorkspaceStore.state.themeMode === 'system') {
+          applyThemeToDocument('system')
+        }
+      }
+      mediaQuery.addEventListener('change', handleSystemThemeChange)
+      cleanupThemeMediaListener = () =>
+        mediaQuery.removeEventListener('change', handleSystemThemeChange)
+    }
+
+    void window.api.mainWindow
+      .getState()
+      .then((state) => {
+        windowMaximized.value = state.maximized
+      })
+      .catch(() => undefined)
+    cleanupMainWindowStateChanged = window.api.mainWindow.onStateChanged((state) => {
+      windowMaximized.value = state.maximized
+    })
     cleanupMainWindowCloseRequest = window.api.mainWindow.onCloseRequested((requestId) => {
       void window.api.mainWindow.ackCloseRequest(requestId)
       pendingCloseRequestId.value = requestId
       closeDialogVisible.value = true
     })
+    cleanupAuthSessionEnded =
+      window.api.auth?.onSessionEnded(() => {
+        void expireSession({ reason: 'expired', notifyMain: false })
+      }) ?? null
   }
 })
 
 onBeforeUnmount(() => {
   cleanupMainWindowCloseRequest?.()
+  cleanupMainWindowStateChanged?.()
+  cleanupAuthSessionEnded?.()
+  cleanupThemeMediaListener?.()
   delete document.documentElement.dataset.window
 })
 
@@ -100,6 +154,18 @@ function handleStartupExit(): void {
   window.close()
 }
 
+async function retryMainBoot(): Promise<void> {
+  if (bootRetrying.value) return
+  bootRetrying.value = true
+  try {
+    clearAppBootError()
+    const { default: router } = await import('@renderer/router')
+    await router.replace(router.currentRoute.value.fullPath || '/dashboard')
+  } finally {
+    bootRetrying.value = false
+  }
+}
+
 async function handleMainWindowCloseConfirm(payload: {
   decision: MainWindowCloseDecision
   remember: boolean
@@ -122,33 +188,6 @@ async function handleMainWindowCloseConfirm(payload: {
 </script>
 
 <style>
-:root {
-  --app-titlebar-height: 40px;
-  --app-window-radius: 12px;
-  --em-bg: #f6f8ff;
-  --em-panel: #ffffff;
-  --em-panel-soft: #f7f7ff;
-  --em-border: #dfe5f4;
-  --em-border-strong: #c5d0ea;
-  --em-text: #171a21;
-  --em-text-soft: #343b48;
-  --em-muted: #727b88;
-  --em-muted-2: #98a1aa;
-  --em-accent: #5277ff;
-  --em-accent-strong: #3156d8;
-  --em-accent-soft: #eaf0ff;
-  --em-pink: #ff6fae;
-  --em-pink-strong: #d94f92;
-  --em-pink-soft: #fff0f7;
-  --em-violet: #9477ff;
-  --em-cyan: #54c8ff;
-  --em-blue: #5277ff;
-  --em-danger: #c64242;
-  --em-danger-soft: #fff4f2;
-  --em-danger-border: #f1c9c4;
-  --em-shadow: 0 18px 44px rgba(31, 38, 54, 0.1);
-}
-
 html,
 body,
 #app {
@@ -189,8 +228,13 @@ html[data-window='main'] #app {
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.08), transparent 36%),
     linear-gradient(300deg, rgba(255, 111, 174, 0.1), transparent 46%), var(--em-bg);
-  box-shadow: inset 0 0 0 1px rgba(197, 208, 234, 0.72);
+  box-shadow: inset 0 0 0 1px var(--em-border);
   overflow: hidden;
+}
+
+.main-window-shell.is-maximized {
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .main-window-content {
@@ -202,6 +246,76 @@ html[data-window='main'] #app {
 
 .main-window-content > * {
   min-height: 100%;
+}
+
+.boot-error-overlay {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  box-sizing: border-box;
+}
+
+.boot-error-card {
+  width: min(420px, 100%);
+  padding: 24px;
+  border-radius: 12px;
+  border: 1px solid var(--em-danger-border);
+  background: var(--em-panel);
+  box-shadow: var(--em-shadow);
+  display: grid;
+  gap: 10px;
+}
+
+.boot-error-kicker {
+  color: var(--em-danger);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.boot-error-card h2,
+.boot-error-card p {
+  margin: 0;
+}
+
+.boot-error-card h2 {
+  font-size: 20px;
+  color: var(--em-text);
+}
+
+.boot-error-card p {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--em-muted);
+}
+
+.boot-error-actions {
+  margin-top: 6px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.boot-retry-btn {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--em-accent);
+  color: #ffffff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.boot-retry-btn:hover:not(:disabled) {
+  background: var(--em-accent-strong);
+}
+
+.boot-retry-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 html[data-window='startup'],

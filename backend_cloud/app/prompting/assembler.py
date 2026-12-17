@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
@@ -12,7 +13,11 @@ from app.contracts.prompting import (
 )
 from app.core.errors import ValidationError
 from app.llm_gateway.contracts import LLMImagePart, LLMMessage, LLMTextPart
-from app.prompting.token_counter import estimate_message_tokens, estimate_text_tokens
+from app.prompting.token_counter import (
+    estimate_message_tokens,
+    estimate_text_tokens,
+    trim_text_to_estimated_tokens,
+)
 
 if TYPE_CHECKING:
     from app.contracts.runtime import ContextPlan, ConversationHistoryItem
@@ -21,6 +26,27 @@ if TYPE_CHECKING:
 PROMPT_TIMEZONE = timezone(timedelta(hours=8), name="Asia/Shanghai")
 CONTACT_USER_TO_SELF_BOT = "CONTACT_USER -> SELF_BOT"
 SELF_BOT_TO_CONTACT_USER = "SELF_BOT -> CONTACT_USER"
+
+DEFAULT_MAX_INPUT_TOKENS = 16000
+DEFAULT_SAFETY_MARGIN_RATIO = 0.10
+MESSAGE_ENVELOPE_OVERHEAD_TOKENS = 4
+DEFAULT_BLOCK_TOKEN_BUDGETS: dict[str, int] = {
+    "character_identity": 3000,
+    "speaking_style": 1000,
+    "user_known_profile": 400,
+    "proactive_context": 1200,
+    "relevant_user_facts": 1600,
+    "triggered_lorebook_entries": 2000,
+    "conversation_summary": 1200,
+}
+DYNAMIC_TRIM_ORDER: tuple[str, ...] = (
+    "conversation_summary",
+    "triggered_lorebook_entries",
+    "relevant_user_facts",
+    "proactive_context",
+)
+
+
 @dataclass(slots=True)
 class PromptAssemblyResult:
     """最终传给模型的 messages 以及对应的审计报告。"""
@@ -29,12 +55,38 @@ class PromptAssemblyResult:
     report: PromptAssemblyReport
 
 
+@dataclass(slots=True)
+class _FittedBlock:
+    name: str
+    content: str
+    tokens: int
+    placement: str
+
+
 class PromptAssembler:
     """把 ContextPlan 转换成项目自有 LLM messages。
 
-    ContextPlanner 负责选择上下文块，Assembler 负责最近历史包装、当前消息包装，
-    以及生成可持久化的 prompt report。
+    ContextPlanner 负责选择上下文块，Assembler 负责块级与全局 token 预算控制、
+    最近历史包装与截断、当前消息包装，以及生成可持久化的 prompt report。
     """
+
+    def __init__(
+        self,
+        *,
+        max_input_tokens: int = DEFAULT_MAX_INPUT_TOKENS,
+        safety_margin_ratio: float = DEFAULT_SAFETY_MARGIN_RATIO,
+        block_token_budgets: Mapping[str, int] | None = None,
+    ) -> None:
+        if max_input_tokens <= 0:
+            raise ValueError("max_input_tokens must be positive")
+        if not 0.0 <= safety_margin_ratio < 1.0:
+            raise ValueError("safety_margin_ratio must be in [0.0, 1.0)")
+        self._max_input_tokens = int(max_input_tokens)
+        self._safety_margin_ratio = float(safety_margin_ratio)
+        self._block_token_budgets = {
+            **DEFAULT_BLOCK_TOKEN_BUDGETS,
+            **({key: int(value) for key, value in block_token_budgets.items()} if block_token_budgets else {}),
+        }
 
     def assemble(
         self,
@@ -43,43 +95,27 @@ class PromptAssembler:
         model_name: str | None = None,
     ) -> PromptAssemblyResult:
         """组装本轮模型输入，并同步生成 prompt 追踪报告。"""
-        included_blocks: list[IncludedPromptBlock] = []
-        post_history_included_blocks: list[IncludedPromptBlock] = []
+        effective_budget = max(1, int(self._max_input_tokens * (1.0 - self._safety_margin_ratio)))
 
-        system_parts: list[str] = []
-        post_history_system_parts: list[str] = []
+        system_blocks: list[_FittedBlock] = []
+        post_history_blocks: list[_FittedBlock] = []
         for block in context_plan.blocks:
             content = self._fit_block(block)
             if not content:
                 continue
-            tokens = estimate_text_tokens(content)
-            included_block = IncludedPromptBlock(name=block.name, tokens=tokens)
+            fitted = _FittedBlock(
+                name=block.name,
+                content=content,
+                tokens=estimate_text_tokens(content),
+                placement=block.placement,
+            )
             if block.placement == "post_history":
-                post_history_system_parts.append(content)
-                post_history_included_blocks.append(included_block)
+                post_history_blocks.append(fitted)
             else:
-                system_parts.append(content)
-                included_blocks.append(included_block)
+                system_blocks.append(fitted)
 
-        messages: list[LLMMessage] = [
-            LLMMessage(role="system", content="\n\n".join(system_parts))
-        ]
-        history_items, history_tokens = self._build_recent_history(context_plan.history_messages)
-        messages.extend(history_items)
-        if history_items:
-            included_blocks.append(
-                IncludedPromptBlock(name="recent_dialogue", tokens=history_tokens, role="history")
-            )
-
-        if post_history_system_parts:
-            messages.append(
-                LLMMessage(
-                    role="system",
-                    content="\n\n".join(post_history_system_parts),
-                )
-            )
-            included_blocks.extend(post_history_included_blocks)
-
+        current_user_content: str | None = None
+        current_user_tokens = 0
         if context_plan.state.turn_kind == "user":
             current_user_content = self._with_message_header(
                 scope="当前消息",
@@ -88,11 +124,63 @@ class PromptAssembler:
                 content=context_plan.state.current_user_message,
             )
             current_user_content = self._with_current_output_reminder(current_user_content)
+            current_user_tokens = estimate_text_tokens(current_user_content)
+
+        fixed_tokens = self._fixed_prompt_tokens(
+            system_blocks=system_blocks,
+            post_history_blocks=post_history_blocks,
+            current_user_tokens=current_user_tokens,
+            has_current_user=current_user_content is not None,
+        )
+        if fixed_tokens > effective_budget:
+            self._shrink_dynamic_blocks(
+                post_history_blocks=post_history_blocks,
+                overflow=fixed_tokens - effective_budget,
+            )
+            fixed_tokens = self._fixed_prompt_tokens(
+                system_blocks=system_blocks,
+                post_history_blocks=post_history_blocks,
+                current_user_tokens=current_user_tokens,
+                has_current_user=current_user_content is not None,
+            )
+
+        remaining_history_budget = max(0, effective_budget - fixed_tokens)
+        history_items, history_tokens = self._build_recent_history(
+            context_plan.history_messages,
+            max_tokens=remaining_history_budget,
+        )
+
+        included_blocks: list[IncludedPromptBlock] = [
+            IncludedPromptBlock(name=item.name, tokens=item.tokens)
+            for item in system_blocks
+        ]
+        messages: list[LLMMessage] = [
+            LLMMessage(role="system", content="\n\n".join(item.content for item in system_blocks))
+        ]
+        messages.extend(history_items)
+        if history_items:
+            included_blocks.append(
+                IncludedPromptBlock(name="recent_dialogue", tokens=history_tokens, role="history")
+            )
+
+        if post_history_blocks:
+            messages.append(
+                LLMMessage(
+                    role="system",
+                    content="\n\n".join(item.content for item in post_history_blocks),
+                )
+            )
+            included_blocks.extend(
+                IncludedPromptBlock(name=item.name, tokens=item.tokens)
+                for item in post_history_blocks
+            )
+
+        if current_user_content is not None:
             messages.append(LLMMessage(role="user", content=current_user_content))
             included_blocks.append(
                 IncludedPromptBlock(
                     name="current_user_message",
-                    tokens=estimate_text_tokens(current_user_content),
+                    tokens=current_user_tokens,
                     role="user",
                 )
             )
@@ -113,17 +201,69 @@ class PromptAssembler:
         return PromptAssemblyResult(messages=messages, report=report)
 
     def _fit_block(self, block: PromptBlock) -> str:
-        """返回 block 内容，不做长度截断。"""
-        return block.content.strip()
+        """按块级预算裁剪 block 内容，避免单个动态或配置块撑爆上下文窗口。"""
+        content = block.content.strip()
+        if not content:
+            return ""
+        budget = self._block_token_budgets.get(block.name)
+        if budget is not None and budget > 0 and estimate_text_tokens(content) > budget:
+            return trim_text_to_estimated_tokens(content, budget)
+        return content
+
+    @staticmethod
+    def _fixed_prompt_tokens(
+        *,
+        system_blocks: list[_FittedBlock],
+        post_history_blocks: list[_FittedBlock],
+        current_user_tokens: int,
+        has_current_user: bool,
+    ) -> int:
+        total = sum(item.tokens for item in system_blocks) + MESSAGE_ENVELOPE_OVERHEAD_TOKENS
+        if post_history_blocks:
+            total += sum(item.tokens for item in post_history_blocks) + MESSAGE_ENVELOPE_OVERHEAD_TOKENS
+        if has_current_user:
+            total += current_user_tokens + MESSAGE_ENVELOPE_OVERHEAD_TOKENS
+        return total
+
+    @staticmethod
+    def _shrink_dynamic_blocks(
+        *,
+        post_history_blocks: list[_FittedBlock],
+        overflow: int,
+    ) -> None:
+        """当固定块+动态块超出全局预算时，按既定优先级裁剪或丢弃低优先级动态块。"""
+        remaining_overflow = overflow
+        for target_name in DYNAMIC_TRIM_ORDER:
+            if remaining_overflow <= 0:
+                break
+            for index, block in enumerate(post_history_blocks):
+                if block.name != target_name:
+                    continue
+                if block.tokens <= remaining_overflow:
+                    remaining_overflow -= block.tokens
+                    post_history_blocks.pop(index)
+                else:
+                    new_budget = max(1, block.tokens - remaining_overflow)
+                    trimmed = trim_text_to_estimated_tokens(block.content, new_budget)
+                    if not trimmed:
+                        remaining_overflow -= block.tokens
+                        post_history_blocks.pop(index)
+                    else:
+                        new_tokens = estimate_text_tokens(trimmed)
+                        saved = max(0, block.tokens - new_tokens)
+                        block.content = trimmed
+                        block.tokens = new_tokens
+                        remaining_overflow = max(0, remaining_overflow - saved)
+                break
 
     def _build_recent_history(
         self,
         history_messages: list[ConversationHistoryItem],
+        *,
+        max_tokens: int | None = None,
     ) -> tuple[list[LLMMessage], int]:
-        """保留有效的 user/assistant 历史消息，并估算 token 数。"""
-        selected: list[LLMMessage] = []
-        selected_tokens = 0
-
+        """保留有效的 user/assistant 历史消息；超预算时优先保留最近消息并统一 token 统计口径。"""
+        prepared: list[tuple[LLMMessage, int]] = []
         for item in history_messages:
             content = item.content.strip()
             if not content:
@@ -133,24 +273,33 @@ class PromptAssembler:
                 )
 
             direction = SELF_BOT_TO_CONTACT_USER if item.sender_type == "assistant" else CONTACT_USER_TO_SELF_BOT
-            content = self._with_message_header(
+            headered = self._with_message_header(
                 scope="历史消息",
                 direction=direction,
                 value=item.created_at,
                 content=content,
             )
-            tokens = estimate_text_tokens(content)
-
+            wrapped = self._as_history_context(headered)
+            tokens = estimate_text_tokens(wrapped)
             role = "assistant" if item.sender_type == "assistant" else "user"
-            selected.append(
-                LLMMessage(
-                    role=role,
-                    content=self._as_history_context(content),
-                )
-            )
-            selected_tokens += tokens
+            prepared.append((LLMMessage(role=role, content=wrapped), tokens))
 
-        return selected, selected_tokens
+        if max_tokens is None:
+            return [msg for msg, _ in prepared], sum(tokens for _, tokens in prepared)
+
+        selected_reversed: list[tuple[LLMMessage, int]] = []
+        used_budget = 0
+        for message, tokens in reversed(prepared):
+            cost = tokens + MESSAGE_ENVELOPE_OVERHEAD_TOKENS
+            if used_budget + cost > max_tokens:
+                break
+            selected_reversed.append((message, tokens))
+            used_budget += cost
+
+        selected_reversed.reverse()
+        selected_messages = [msg for msg, _ in selected_reversed]
+        selected_tokens = sum(tokens for _, tokens in selected_reversed)
+        return selected_messages, selected_tokens
 
     @staticmethod
     def _as_history_context(content: str) -> str:

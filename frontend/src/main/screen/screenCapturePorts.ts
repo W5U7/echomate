@@ -11,7 +11,7 @@ export type ScreenCaptureThumbnail = {
   }): ScreenCaptureThumbnail
   toBitmap?(): Uint8Array
   toPNG?(): Uint8Array
-  toJPEG?(quality: number): Uint8Array
+  toJPEG?(quality: number): Buffer
 }
 
 export type ScreenCaptureSource = {

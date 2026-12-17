@@ -22,7 +22,11 @@ import { getErrorMessage } from '@renderer/utils'
 import {
   buildLorebookPayload,
   createLorebookForm,
+  estimateLorebookTokens,
+  isLorebookFormDirty,
+  normalizeLorebookKeys,
   sortLorebookEntries,
+  validateLorebookRegex,
   type LorebookForm
 } from './rules'
 
@@ -32,9 +36,13 @@ interface LorebookEditorOptions {
 }
 
 interface LorebookEditor {
+  addKeywordChip: (raw: string) => void
   editingId: Ref<number | null>
   errorMessage: Ref<string>
+  estimatedTokens: ComputedRef<number>
   form: LorebookForm
+  isDirty: ComputedRef<boolean>
+  keywordChips: ComputedRef<string[]>
   keysText: Ref<string>
   loadEntries: () => Promise<void>
   loading: Ref<boolean>
@@ -42,7 +50,9 @@ interface LorebookEditor {
   previewing: Ref<boolean>
   previewMessage: Ref<string>
   previewText: Ref<string>
+  regexError: ComputedRef<string>
   removeEntry: (entry: LorebookEntry) => Promise<void>
+  removeKeywordChip: (keyword: string) => void
   runPreview: () => Promise<void>
   saveEntry: () => Promise<void>
   saving: Ref<boolean>
@@ -69,8 +79,26 @@ export function useLorebookEditor(
   const previewMessage = ref('')
   const errorMessage = ref('')
   const form = reactive<LorebookForm>(createLorebookForm())
+  let loadEpoch = 0
 
   const sortedEntries = computed(() => sortLorebookEntries(entries.value))
+  const keywordChips = computed(() => normalizeLorebookKeys(keysText.value))
+  const regexError = computed(() =>
+    form.trigger_type === 'regex' ? validateLorebookRegex(form.regex_pattern) : ''
+  )
+  const estimatedTokens = computed(() => estimateLorebookTokens(form.content))
+  const isDirty = computed(() => isLorebookFormDirty(form, keysText.value, selectedEntry.value))
+
+  function addKeywordChip(raw: string): void {
+    const merged = normalizeLorebookKeys(`${keysText.value}, ${raw}`)
+    keysText.value = merged.join(', ')
+  }
+
+  function removeKeywordChip(keyword: string): void {
+    const lowered = keyword.toLowerCase()
+    const remaining = keywordChips.value.filter((item) => item.toLowerCase() !== lowered)
+    keysText.value = remaining.join(', ')
+  }
 
   async function loadEntries(): Promise<void> {
     const currentCharacterId = toValue(characterId)
@@ -79,10 +107,13 @@ export function useLorebookEditor(
       return
     }
 
+    const epoch = ++loadEpoch
     loading.value = true
     errorMessage.value = ''
     try {
-      entries.value = await getLorebookEntries(currentCharacterId)
+      const nextEntries = await getLorebookEntries(currentCharacterId)
+      if (epoch !== loadEpoch || currentCharacterId !== toValue(characterId)) return
+      entries.value = nextEntries
       if (editingId.value) {
         const refreshed = entries.value.find((entry) => entry.id === editingId.value)
         if (refreshed) {
@@ -92,9 +123,12 @@ export function useLorebookEditor(
         }
       }
     } catch (error) {
+      if (epoch !== loadEpoch) return
       errorMessage.value = getErrorMessage(error, '加载世界观失败')
     } finally {
-      loading.value = false
+      if (epoch === loadEpoch) {
+        loading.value = false
+      }
     }
   }
 
@@ -191,6 +225,7 @@ export function useLorebookEditor(
   }
 
   function resetForCharacter(): void {
+    loadEpoch += 1
     startCreate()
     previewText.value = ''
     previewEntries.value = []
@@ -210,9 +245,13 @@ export function useLorebookEditor(
   })
 
   return {
+    addKeywordChip,
     editingId,
     errorMessage,
+    estimatedTokens,
     form,
+    isDirty,
+    keywordChips,
     keysText,
     loadEntries,
     loading,
@@ -220,7 +259,9 @@ export function useLorebookEditor(
     previewing,
     previewMessage,
     previewText,
+    regexError,
     removeEntry,
+    removeKeywordChip,
     runPreview,
     saveEntry,
     saving,

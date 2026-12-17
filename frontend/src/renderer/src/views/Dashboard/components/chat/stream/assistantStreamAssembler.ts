@@ -65,7 +65,7 @@ export class AssistantStreamAssembler {
       content: payload.chunk_text,
       emotion: isLive2DEmotion(payload.emotion) ? payload.emotion : null,
       createdAt: payload.ts,
-      sourceTimestampMs: parseStreamTimestampMs(payload.ts),
+      sourceTimestampMs: parseStreamTimestampMs(payload.ts, this.now()),
       displayKey: buildAssistantStreamDisplayKey(payload.request_id, payload.chunk_index)
     })
     void this.drain(payload.request_id, state)
@@ -90,6 +90,14 @@ export class AssistantStreamAssembler {
 
     existing.pendingDone = { payload }
     void this.drain(requestId, existing)
+  }
+
+  discardRequest(requestId: string): number[] {
+    const existing = this.states.get(requestId)
+    if (!existing) return []
+    const temporaryIds = [...existing.temporaryMessageIds]
+    this.states.delete(requestId)
+    return temporaryIds
   }
 
   clear(): void {
@@ -172,7 +180,7 @@ export class AssistantStreamAssembler {
       content: message.content,
       emotion: isLive2DEmotion(message.emotion) ? message.emotion : null,
       createdAt: message.created_at,
-      sourceTimestampMs: parseStreamTimestampMs(message.created_at),
+      sourceTimestampMs: parseStreamTimestampMs(message.created_at, this.now()),
       displayKey: buildAssistantStreamDisplayKey(requestId, index + 1)
     }))
   }

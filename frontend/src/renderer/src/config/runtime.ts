@@ -5,7 +5,7 @@ export const API_BASE_URL = `${API_ORIGIN}/api`
 
 export function resolveApiUrl(path: string): string {
   const normalizedPath = path.trim().replace(/^\/+/, '')
-  return new URL(`${API_BASE_URL}/${normalizedPath}`, window.location.origin).toString()
+  return new URL(`${API_BASE_URL}/${normalizedPath}`).toString()
 }
 
 export function getApiOrigin(): string {

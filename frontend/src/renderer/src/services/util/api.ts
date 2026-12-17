@@ -1,6 +1,7 @@
 import axios, { type AxiosError, type AxiosRequestConfig, type Method } from 'axios'
 
 import { API_BASE_URL, resolveApiUrl } from '@renderer/config/runtime'
+import { cacheCurrentUser } from '@renderer/services/authSessionStateStore'
 import { expireSession } from '@renderer/services/sessionCoordinator'
 import {
   ApiAuthenticationExpiredError,
@@ -36,6 +37,12 @@ const AUTH_ENDPOINT_PATHS = new Set([
   '/system/ready'
 ])
 
+// 401 codes representing credential verification failures rather than an expired session token.
+const NON_SESSION_UNAUTHORIZED_CODES = new Set([
+  'INVALID_CURRENT_PASSWORD',
+  'INVALID_PASSWORD_RESET_ANSWER'
+])
+
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
   timeout: 15000,
@@ -43,36 +50,102 @@ const apiClient = axios.create({
 })
 
 let refreshPromise: Promise<void> | null = null
+let localAuthRefreshGeneration = 0
 
-async function refreshAccessToken(): Promise<void> {
+async function executeHttpRefresh(): Promise<void> {
+  try {
+    const response = await axios.post<unknown>(
+      resolveApiUrl('/auth/refresh'),
+      {},
+      {
+        withCredentials: true,
+        timeout: 15000
+      }
+    )
+    const session = readSuccessEnvelope<AuthSessionResponse>(response.data, {
+      status: response.status,
+      context: 'POST /auth/refresh'
+    })
+    if (session?.user) {
+      cacheCurrentUser(session.user)
+    }
+  } catch (error: unknown) {
+    throw toApiRequestError(error, {
+      context: 'POST /auth/refresh',
+      authenticationExpiredOnUnauthorized: true
+    })
+  }
+}
+
+async function runCoordinatedRefresh(): Promise<void> {
+  const authBridge = typeof window !== 'undefined' ? window.api?.auth : undefined
+  if (!authBridge?.beginRefresh || !authBridge?.finishRefresh) {
+    await executeHttpRefresh()
+    return
+  }
+
+  let turn: Awaited<ReturnType<typeof authBridge.beginRefresh>>
+  try {
+    turn = await authBridge.beginRefresh(localAuthRefreshGeneration)
+  } catch (error) {
+    console.warn('[API] auth refresh lock unavailable, falling back to local refresh', error)
+    await executeHttpRefresh()
+    return
+  }
+
+  if (turn.status === 'already-refreshed') {
+    localAuthRefreshGeneration = Math.max(localAuthRefreshGeneration, turn.generation)
+    return
+  }
+
+  if (turn.status === 'failed') {
+    localAuthRefreshGeneration = Math.max(localAuthRefreshGeneration, turn.generation)
+    throw new ApiAuthenticationExpiredError('登录状态已过期，请重新登录', {
+      code: 'AUTH_REFRESH_FAILED',
+      details: null,
+      traceId: null,
+      status: 401
+    })
+  }
+
+  const leaseId = turn.leaseId
+  let succeeded = false
+  try {
+    await executeHttpRefresh()
+    succeeded = true
+  } finally {
+    if (typeof leaseId === 'number') {
+      try {
+        const finished = await authBridge.finishRefresh({ leaseId, succeeded })
+        localAuthRefreshGeneration = Math.max(localAuthRefreshGeneration, finished.generation)
+      } catch (finishError) {
+        console.warn('[API] failed to release auth refresh lock', finishError)
+      }
+    }
+  }
+}
+
+export async function refreshAccessToken(): Promise<void> {
   if (!refreshPromise) {
-    refreshPromise = axios
-      .post<unknown>(
-        resolveApiUrl('/auth/refresh'),
-        {},
-        {
-          withCredentials: true,
-          timeout: 15000
-        }
-      )
-      .then((response) => {
-        readSuccessEnvelope<AuthSessionResponse>(response.data, {
-          status: response.status,
-          context: 'POST /auth/refresh'
-        })
-      })
-      .catch((error: unknown) => {
-        throw toApiRequestError(error, {
-          context: 'POST /auth/refresh',
-          authenticationExpiredOnUnauthorized: true
-        })
-      })
-      .finally(() => {
-        refreshPromise = null
-      })
+    refreshPromise = runCoordinatedRefresh().finally(() => {
+      refreshPromise = null
+    })
   }
 
   return refreshPromise
+}
+
+export function resetApiAuthRefreshStateForTests(): void {
+  refreshPromise = null
+  localAuthRefreshGeneration = 0
+}
+
+export function setApiClientAdapterForTests(
+  adapter: AxiosRequestConfig['adapter'] | undefined
+): AxiosRequestConfig['adapter'] {
+  const previous = apiClient.defaults.adapter
+  apiClient.defaults.adapter = adapter
+  return previous
 }
 
 apiClient.interceptors.response.use(
@@ -86,16 +159,28 @@ apiClient.interceptors.response.use(
     const status = error.response?.status
     const requestPath = resolveRequestPath(originalRequest)
     const isAuthEndpoint = AUTH_ENDPOINT_PATHS.has(requestPath)
+    const serverErrorCode = extractServerErrorCode(error.response?.data)
 
-    if (status === 401 && !originalRequest._retry && !isAuthEndpoint) {
+    if (
+      status === 401 &&
+      !originalRequest._retry &&
+      !isAuthEndpoint &&
+      !isNonSessionUnauthorizedCode(serverErrorCode)
+    ) {
       originalRequest._retry = true
       try {
         await refreshAccessToken()
         return await apiClient.request(originalRequest)
       } catch (refreshOrRetryError) {
+        const retryErrorCode = axios.isAxiosError(refreshOrRetryError)
+          ? extractServerErrorCode(refreshOrRetryError.response?.data)
+          : refreshOrRetryError instanceof ApiRequestError
+            ? refreshOrRetryError.code
+            : null
+        const treatUnauthorizedAsExpired = !isNonSessionUnauthorizedCode(retryErrorCode)
         const apiError = toApiRequestError(refreshOrRetryError, {
           context: `${originalRequest.method || 'GET'} ${requestPath}`,
-          authenticationExpiredOnUnauthorized: true
+          authenticationExpiredOnUnauthorized: treatUnauthorizedAsExpired
         })
         if (apiError instanceof ApiAuthenticationExpiredError) {
           await expireSession()
@@ -202,8 +287,12 @@ function axiosErrorToApiError(
   }
 
   const status = error.response.status
-  const serverError = readErrorEnvelope(error.response.data, status)
-  if (status === 401 && options.authenticationExpiredOnUnauthorized) {
+  const serverError = parseHttpErrorResponse(error.response.data, status)
+  if (
+    status === 401 &&
+    options.authenticationExpiredOnUnauthorized &&
+    !isNonSessionUnauthorizedCode(serverError.code)
+  ) {
     return new ApiAuthenticationExpiredError(serverError.message, {
       code: serverError.code,
       details: serverError.details,
@@ -213,6 +302,80 @@ function axiosErrorToApiError(
   }
 
   return serverError
+}
+
+function parseHttpErrorResponse(payload: unknown, status: number | null): ApiRequestError {
+  if (isStandardErrorEnvelope(payload)) {
+    return readErrorEnvelope(payload, status)
+  }
+
+  if (status === 422 && isRecord(payload) && Array.isArray(payload.detail)) {
+    return new ApiServerError(extractValidationDetailMessage(payload.detail), {
+      code: 'VALIDATION_ERROR',
+      details: payload.detail,
+      traceId: null,
+      status
+    })
+  }
+
+  if (isRecord(payload) && typeof payload.detail === 'string' && payload.detail.trim()) {
+    return new ApiServerError(payload.detail.trim(), {
+      code: status ? `HTTP_${status}` : 'HTTP_ERROR',
+      details: null,
+      traceId: null,
+      status
+    })
+  }
+
+  return new ApiServerError(fallbackHttpStatusMessage(status), {
+    code: status ? `HTTP_${status}` : 'HTTP_ERROR',
+    details: null,
+    traceId: null,
+    status
+  })
+}
+
+function isStandardErrorEnvelope(payload: unknown): payload is Record<string, unknown> {
+  return (
+    isRecord(payload) &&
+    payload.success === false &&
+    typeof payload.message === 'string' &&
+    isRecord(payload.error) &&
+    typeof payload.error.code === 'string' &&
+    payload.error.code.trim().length > 0 &&
+    hasOwn(payload.error, 'details') &&
+    isRecord(payload.meta) &&
+    hasOwn(payload.meta, 'trace_id')
+  )
+}
+
+function extractValidationDetailMessage(details: unknown[]): string {
+  for (const item of details) {
+    if (isRecord(item) && typeof item.msg === 'string' && item.msg.trim()) {
+      return item.msg.trim()
+    }
+  }
+  return '请求参数格式不正确，请检查输入内容'
+}
+
+function fallbackHttpStatusMessage(status: number | null): string {
+  if (status === 401) return '登录状态已过期，请重新登录'
+  if (status === 403) return '没有权限执行该操作'
+  if (status === 404) return '请求的资源不存在'
+  if (status === 413) return '上传内容过大'
+  if (status === 422) return '请求参数格式不正确'
+  if (status === 429) return '请求过于频繁，请稍后重试'
+  if (status && status >= 500) return '服务端暂时异常，请稍后重试'
+  return '请求失败，请稍后重试'
+}
+
+function extractServerErrorCode(payload: unknown): string | null {
+  if (!isRecord(payload) || !isRecord(payload.error)) return null
+  return typeof payload.error.code === 'string' ? payload.error.code : null
+}
+
+function isNonSessionUnauthorizedCode(code: string | null): boolean {
+  return code !== null && NON_SESSION_UNAUTHORIZED_CODES.has(code)
 }
 
 function readErrorEnvelope(payload: unknown, status: number | null): ApiRequestError {
@@ -287,7 +450,8 @@ function malformedResponse(
 function resolveRequestPath(config: AxiosRequestConfig): string {
   const rawUrl = typeof config.url === 'string' ? config.url : ''
   const pathname = extractPathname(rawUrl)
-  return pathname.startsWith('/api/') ? pathname.slice('/api'.length) : pathname
+  const normalized = pathname.startsWith('/') ? pathname : `/${pathname}`
+  return normalized.startsWith('/api/') ? normalized.slice('/api'.length) : normalized
 }
 
 function extractPathname(rawUrl: string): string {
@@ -295,7 +459,11 @@ function extractPathname(rawUrl: string): string {
   if (!trimmed) return ''
 
   if (/^https?:\/\//i.test(trimmed)) {
-    return new URL(trimmed).pathname
+    try {
+      return new URL(trimmed).pathname
+    } catch {
+      return trimmed.split(/[?#]/, 1)[0]
+    }
   }
 
   return trimmed.split(/[?#]/, 1)[0]

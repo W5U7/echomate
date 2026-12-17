@@ -381,3 +381,70 @@ async def test_delete_relationship_event_deletes_and_flushes() -> None:
 
     assert db.deleted == [event]
     assert db.flush_count == 1
+
+
+async def test_insert_on_conflict_do_nothing_emits_postgresql_upsert_sql() -> None:
+    from sqlalchemy.dialects import postgresql
+
+    import_models()
+    db = FakeDB(execute_result=FakeResult(value=None))
+    repo = MemoryRepository()
+
+    fact = await repo.insert_user_profile_fact_on_conflict_do_nothing(
+        db,  # type: ignore[arg-type]
+        user_id=1,
+        character_id=10,
+        fact_type="like",
+        content="CONTACT_USER 喜欢黑咖啡",
+        capture_key="user_profile_fact:key1",
+    )
+    event = await repo.insert_relationship_event_on_conflict_do_nothing(
+        db,  # type: ignore[arg-type]
+        user_id=1,
+        character_id=10,
+        event_type="important_share",
+        content="CONTACT_USER 分享了进展",
+        capture_key="relationship_event:key1",
+    )
+    note = await repo.insert_explicit_note_on_conflict_do_nothing(
+        db,  # type: ignore[arg-type]
+        user_id=1,
+        character_id=10,
+        note_type="memo",
+        content="CONTACT_USER 要求提醒交报告",
+        capture_key="explicit_note:key1",
+    )
+
+    assert fact is None and event is None and note is None
+    assert len(db.statements) == 3
+    for stmt in db.statements:
+        sql = str(stmt.compile(dialect=postgresql.dialect()))
+        assert "ON CONFLICT (capture_key) DO NOTHING" in sql
+        assert "RETURNING" in sql
+
+
+async def test_update_and_delete_user_profile_fact_and_explicit_note() -> None:
+    db = FakeDB()
+    repo = MemoryRepository()
+    fact = SimpleNamespace(id=1, fact_type="like", content="旧内容", normalized_value=None)
+    note = SimpleNamespace(id=2, note_type="memo", content="旧备忘")
+
+    await repo.update_user_profile_fact(
+        db,  # type: ignore[arg-type]
+        fact=fact,
+        updates={"content": "新内容", "fact_type": "preference"},
+    )
+    await repo.update_explicit_note(
+        db,  # type: ignore[arg-type]
+        note=note,
+        updates={"content": "新备忘", "note_type": "reminder"},
+    )
+    await repo.delete_user_profile_fact(db, fact=fact)  # type: ignore[arg-type]
+    await repo.delete_explicit_note(db, note=note)  # type: ignore[arg-type]
+
+    assert fact.content == "新内容"
+    assert fact.fact_type == "preference"
+    assert note.content == "新备忘"
+    assert note.note_type == "reminder"
+    assert db.deleted == [fact, note]
+    assert db.flush_count == 4

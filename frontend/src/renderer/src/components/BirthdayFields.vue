@@ -70,6 +70,7 @@ const props = withDefaults(defineProps<Props>(), {
 
 const emit = defineEmits<{
   (event: 'update:modelValue', value: string): void
+  (event: 'incompleteChange', incomplete: boolean): void
 }>()
 
 const today = new Date()
@@ -78,15 +79,22 @@ const draft = ref<BirthdayParts>(splitIsoDate(props.modelValue))
 const months = computed(() => birthMonthOptions(draft.value.year, today))
 const days = computed(() => birthDayOptions(draft.value.year, draft.value.month, today))
 
+function isDraftIncomplete(parts: BirthdayParts): boolean {
+  const filledCount = [parts.year, parts.month, parts.day].filter(Boolean).length
+  return filledCount > 0 && filledCount < 3
+}
+
 watch(
   () => props.modelValue,
   (value, previous) => {
     if (value) {
       draft.value = splitIsoDate(value)
+      emit('incompleteChange', false)
       return
     }
     if (previous) {
       draft.value = { year: '', month: '', day: '' }
+      emit('incompleteChange', false)
     }
   }
 )
@@ -96,7 +104,9 @@ function updatePart(part: keyof BirthdayParts, event: Event): void {
     ...draft.value,
     [part]: (event.target as HTMLSelectElement).value
   }
-  emit('update:modelValue', joinIsoDate(draft.value, today))
+  const joined = joinIsoDate(draft.value, today)
+  emit('incompleteChange', isDraftIncomplete(draft.value))
+  emit('update:modelValue', joined)
 }
 </script>
 

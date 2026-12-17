@@ -23,7 +23,10 @@
       </header>
 
       <p v-if="loading && !user" class="state-text">正在加载账号资料...</p>
-      <p v-else-if="errorMessage" class="error-text">{{ errorMessage }}</p>
+      <div v-else-if="errorMessage" class="error-text error-row">
+        <span>{{ errorMessage }}</span>
+        <button class="secondary-button" type="button" @click="loadMe(true)">重试</button>
+      </div>
 
       <template v-else-if="user">
         <div class="settings-layout">
@@ -35,6 +38,7 @@
               :nickname="profileForm.nickname"
               :gender="profileForm.gender"
               :birthday="profileForm.birthday"
+              :birthday-incomplete="birthdayIncomplete"
               :avatar-url="profileForm.avatar_url"
               :display-name="displayName"
               :saving="savingProfile"
@@ -42,6 +46,7 @@
               @update:nickname="profileForm.nickname = $event"
               @update:gender="profileForm.gender = $event"
               @update:birthday="profileForm.birthday = $event"
+              @birthday-incomplete-change="birthdayIncomplete = $event"
               @avatar-file-selected="handleAvatarFileSelected"
               @remove-avatar="clearAvatar"
               @reset="resetProfileForm"
@@ -69,6 +74,8 @@
               @clear-reset-security="clearResetSecurityForm"
               @submit-reset-security="submitResetSecurity"
             />
+
+            <DesktopSettingsPanel v-show="activeTab === 'desktop'" />
           </section>
         </div>
       </template>
@@ -78,6 +85,7 @@
       :model-value="avatarCropVisible"
       :file="avatarCropFile"
       :busy="avatarBusy"
+      :auto-close="false"
       title="裁剪用户头像"
       @update:model-value="handleAvatarCropVisibleChange"
       @confirm="handleAvatarCropConfirm"
@@ -86,10 +94,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
+import 'element-plus/es/components/message-box/style/css'
 
 import {
   changePassword,
@@ -110,22 +119,36 @@ import {
   passwordPolicyMessage,
   violatesPasswordPolicy
 } from '@renderer/utils/authPolicy'
+import DesktopSettingsPanel from '@renderer/views/Profile/components/DesktopSettingsPanel.vue'
 import ProfileSettingsPanel from '@renderer/views/Profile/components/ProfileSettingsPanel.vue'
 import SecuritySettingsPanel from '@renderer/views/Profile/components/SecuritySettingsPanel.vue'
-import SettingsSidebar from '@renderer/views/Profile/components/SettingsSidebar.vue'
+import SettingsSidebar, {
+  type SettingsTab
+} from '@renderer/views/Profile/components/SettingsSidebar.vue'
 
+const ALLOWED_TABS: readonly SettingsTab[] = ['profile', 'security', 'desktop']
+
+const route = useRoute()
 const router = useRouter()
+
+function resolveTab(value: unknown): SettingsTab {
+  if (typeof value === 'string' && ALLOWED_TABS.includes(value as SettingsTab)) {
+    return value as SettingsTab
+  }
+  return 'profile'
+}
 
 const loading = ref(false)
 const savingProfile = ref(false)
 const savingPassword = ref(false)
 const savingResetSecurity = ref(false)
 const errorMessage = ref('')
-const activeTab = ref<'profile' | 'security'>('profile')
+const activeTab = ref<SettingsTab>(resolveTab(route.query.tab))
 const user = ref<UserMeResponse | null>(getCachedCurrentUser())
 const avatarBusy = ref(false)
 const avatarCropVisible = ref(false)
 const avatarCropFile = ref<File | null>(null)
+const birthdayIncomplete = ref(false)
 
 const profileForm = reactive({
   nickname: '',
@@ -146,7 +169,47 @@ const resetSecurityForm = reactive({
   password_reset_answer: ''
 })
 
-const displayName = computed(() => user.value?.nickname || user.value?.account || '个人设置')
+const displayName = computed(() => user.value?.nickname || user.value?.account || '应用设置')
+
+const isProfileDirty = computed(() => {
+  if (!user.value) return false
+  return (
+    profileForm.nickname.trim() !== (user.value.nickname || '').trim() ||
+    profileForm.gender !== (user.value.gender || '') ||
+    profileForm.birthday !== (user.value.birthday || '') ||
+    birthdayIncomplete.value
+  )
+})
+
+watch(
+  () => route.query.tab,
+  (tab) => {
+    const resolved = resolveTab(tab)
+    if (activeTab.value !== resolved) {
+      activeTab.value = resolved
+    }
+  }
+)
+
+watch(activeTab, (tab) => {
+  if (route.query.tab !== tab) {
+    void router.replace({ query: { ...route.query, tab } })
+  }
+})
+
+onBeforeRouteLeave(async () => {
+  if (!isProfileDirty.value || savingProfile.value) return true
+  try {
+    await ElMessageBox.confirm('个人信息有尚未保存的修改，确定要离开当前页面吗？', '未保存的更改', {
+      confirmButtonText: '放弃更改',
+      cancelButtonText: '继续编辑',
+      type: 'warning'
+    })
+    return true
+  } catch {
+    return false
+  }
+})
 
 function goProfileHome(): void {
   void router.push({ name: 'profile-home' })
@@ -158,22 +221,29 @@ function rememberUser(nextUser: UserMeResponse): void {
   syncProfileForm(nextUser)
 }
 
+function rememberUserAvatarOnly(nextUser: UserMeResponse): void {
+  user.value = nextUser
+  cacheCurrentUser(nextUser)
+  profileForm.avatar_url = nextUser.avatar_url || ''
+}
+
 function syncProfileForm(nextUser: UserMeResponse): void {
   profileForm.nickname = nextUser.nickname || ''
   profileForm.gender = nextUser.gender || ''
   profileForm.birthday = nextUser.birthday || ''
   profileForm.avatar_url = nextUser.avatar_url || ''
+  birthdayIncomplete.value = false
 }
 
-async function loadMe(): Promise<void> {
-  if (user.value) {
+async function loadMe(force = false): Promise<void> {
+  if (user.value && !force) {
     syncProfileForm(user.value)
     return
   }
   loading.value = true
   errorMessage.value = ''
   try {
-    const data = await ensureCurrentUser()
+    const data = await ensureCurrentUser({ force })
     user.value = data
     syncProfileForm(data)
   } catch (error) {
@@ -205,7 +275,9 @@ async function handleAvatarCropConfirm(file: File): Promise<void> {
   avatarBusy.value = true
   try {
     const nextUser = await uploadCurrentUserAvatar(file)
-    rememberUser(nextUser)
+    rememberUserAvatarOnly(nextUser)
+    avatarCropVisible.value = false
+    avatarCropFile.value = null
     ElMessage.success('头像已上传')
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '上传头像失败'))
@@ -220,7 +292,7 @@ async function clearAvatar(): Promise<void> {
   avatarBusy.value = true
   try {
     const nextUser = await deleteCurrentUserAvatar()
-    rememberUser(nextUser)
+    rememberUserAvatarOnly(nextUser)
     ElMessage.success('头像已移除')
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '移除头像失败'))
@@ -231,6 +303,11 @@ async function clearAvatar(): Promise<void> {
 
 async function saveProfile(): Promise<void> {
   if (!user.value || savingProfile.value || avatarBusy.value) return
+
+  if (birthdayIncomplete.value) {
+    ElMessage.error('请完整选择生日的年、月、日，或将三项全部留空')
+    return
+  }
 
   const birthdayError = birthdayFieldError(profileForm.birthday)
   if (birthdayError) {
@@ -293,7 +370,7 @@ async function submitPassword(): Promise<void> {
     await changePassword({ ...passwordForm })
     clearPasswordForm()
     ElMessage.success('密码已更新，请重新登录')
-    await expireSession()
+    await expireSession({ reason: 'logout' })
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '修改密码失败'))
   } finally {
@@ -356,12 +433,12 @@ onMounted(() => {
   justify-content: space-between;
   gap: 18px;
   padding: 26px 28px;
-  border: 1px solid rgba(197, 208, 234, 0.84);
+  border: 1px solid var(--em-border);
   border-radius: 8px;
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.14), transparent 42%),
-    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), rgba(255, 255, 255, 0.9);
-  box-shadow: 0 16px 36px rgba(31, 38, 54, 0.08);
+    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), var(--em-panel);
+  box-shadow: var(--em-shadow);
   box-sizing: border-box;
 }
 
@@ -380,8 +457,8 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   border-radius: 8px;
-  background: #ffffff;
-  border: 1px solid rgba(197, 208, 234, 0.9);
+  background: var(--em-panel);
+  border: 1px solid var(--em-border);
   box-shadow: 0 16px 30px rgba(82, 119, 255, 0.14);
 }
 
@@ -448,8 +525,8 @@ h2 {
 .error-text {
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 12px 30px rgba(31, 38, 54, 0.07);
+  background: var(--em-panel);
+  box-shadow: var(--em-shadow);
 }
 
 .settings-panel {
@@ -480,7 +557,7 @@ h2 {
 
 .secondary-button {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
 }
 
@@ -507,7 +584,14 @@ h2 {
 
 .error-text {
   color: var(--em-danger);
-  background: #fff4f2;
+  background: var(--em-danger-soft);
+}
+
+.error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 @media (max-width: 900px) {

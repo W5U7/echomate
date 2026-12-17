@@ -1,7 +1,11 @@
 <template>
   <header
     class="app-titlebar"
-    :class="{ 'has-window-controls': showWindowControls }"
+    :class="{
+      'has-window-controls': showWindowControls,
+      'is-maximized': isMaximized,
+      'is-darwin': isMacPlatform
+    }"
     aria-label="窗口拖拽区"
   >
     <div class="titlebar-safe-area"></div>
@@ -18,11 +22,12 @@
       <button
         class="window-control"
         type="button"
-        :title="maximized ? '还原' : '最大化'"
-        :aria-label="maximized ? '还原' : '最大化'"
+        :title="isMaximized ? '还原' : '最大化'"
+        :aria-label="isMaximized ? '还原' : '最大化'"
         @click="toggleMaximizeWindow"
       >
-        <FullScreen />
+        <CopyDocument v-if="isMaximized" />
+        <FullScreen v-else />
       </button>
       <button
         class="window-control close-control"
@@ -38,21 +43,29 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { Close, FullScreen, Minus } from '@element-plus/icons-vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { Close, CopyDocument, FullScreen, Minus } from '@element-plus/icons-vue'
+
+const props = defineProps<{
+  maximized?: boolean
+}>()
 
 const showWindowControls = window.api.platform === 'win32'
-const maximized = ref(false)
+const isMacPlatform = window.api.platform === 'darwin'
+const localMaximized = ref(false)
+const isMaximized = computed(() =>
+  props.maximized !== undefined ? props.maximized : localMaximized.value
+)
 let cleanupWindowStateListener: (() => void) | null = null
 
 onMounted(() => {
-  if (!showWindowControls) return
+  if (!showWindowControls || props.maximized !== undefined) return
 
   void window.api.mainWindow.getState().then((state) => {
-    maximized.value = state.maximized
+    localMaximized.value = state.maximized
   })
   cleanupWindowStateListener = window.api.mainWindow.onStateChanged((state) => {
-    maximized.value = state.maximized
+    localMaximized.value = state.maximized
   })
 })
 
@@ -106,6 +119,12 @@ function closeWindow(): void {
   app-region: drag;
 }
 
+.app-titlebar.is-darwin .titlebar-safe-area {
+  width: 100%;
+  margin-left: 0;
+  padding-left: 78px;
+}
+
 .app-titlebar.has-window-controls .titlebar-safe-area {
   width: calc(100% - 138px);
   flex: 1 1 auto;
@@ -130,7 +149,7 @@ function closeWindow(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #182033;
+  color: var(--em-text);
   background: transparent;
   padding: 0;
   cursor: default;
@@ -140,21 +159,30 @@ function closeWindow(): void {
     color 0.12s ease;
 }
 
+.window-control:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: -2px;
+}
+
 .window-control svg {
   width: 13px;
   height: 13px;
 }
 
 .window-control:hover {
-  background: rgba(20, 27, 45, 0.08);
+  background: var(--em-accent-soft);
 }
 
 .window-control:active {
-  background: rgba(20, 27, 45, 0.14);
+  background: var(--em-border);
 }
 
 .close-control {
   border-top-right-radius: var(--app-window-radius);
+}
+
+.app-titlebar.is-maximized .close-control {
+  border-top-right-radius: 0;
 }
 
 .close-control:hover {

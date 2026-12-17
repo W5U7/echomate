@@ -31,6 +31,7 @@ import {
   type PixelPetFramePlan
 } from './pixelPetAnimation'
 import { renderPixelParticles, type PixelParticle } from './pixelPetParticles'
+import { isDocumentHidden, resolvePixelPetFrameIntervalMs } from './pixelPetFramePacing'
 import {
   PIXEL_HIT_MASK_DILATION_RADIUS,
   buildMaskFromRgbaAlpha,
@@ -353,6 +354,10 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       this.resizeObserver.observe(host)
     }
 
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange)
+    }
+
     this.renderCurrentFrame()
     this.scheduleNextFrame()
   }
@@ -479,10 +484,10 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
 
   unmount(): void {
     this.mounted = false
-    if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(this.rafId)
+    this.stopRenderLoop()
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange)
     }
-    this.rafId = null
     this.resizeObserver?.disconnect()
     this.resizeObserver = null
     this.canvas?.remove()
@@ -510,12 +515,50 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     this.resize(width, height, dpr)
   }
 
+  private readonly handleVisibilityChange = (): void => {
+    if (!this.mounted) return
+    if (isDocumentHidden()) {
+      this.stopRenderLoop()
+      return
+    }
+    this.lastTimestamp = null
+    this.renderCurrentFrame(0)
+    this.scheduleNextFrame()
+  }
+
+  private stopRenderLoop(): void {
+    if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(this.rafId)
+    }
+    this.rafId = null
+    this.lastTimestamp = null
+  }
+
   private scheduleNextFrame(): void {
-    if (!this.mounted || typeof requestAnimationFrame === 'undefined') return
+    if (
+      !this.mounted ||
+      this.rafId !== null ||
+      isDocumentHidden() ||
+      typeof requestAnimationFrame === 'undefined'
+    ) {
+      return
+    }
     this.rafId = requestAnimationFrame((timestamp) => {
       this.rafId = null
-      if (!this.mounted || !this.state) return
+      if (!this.mounted || !this.state || isDocumentHidden()) {
+        this.lastTimestamp = null
+        return
+      }
       const rawDt = this.lastTimestamp === null ? 16 : timestamp - this.lastTimestamp
+      const targetIntervalMs = resolvePixelPetFrameIntervalMs({
+        activity: this.state.activity,
+        idleState: this.idleDirector.getState(),
+        particleCount: this.idleDirector.getParticles().length
+      })
+      if (this.lastTimestamp !== null && rawDt < targetIntervalMs) {
+        this.scheduleNextFrame()
+        return
+      }
       this.lastTimestamp = timestamp
       const dt = Math.min(MAX_FRAME_DT_MS, Math.max(0, rawDt))
       this.elapsedMs += dt
@@ -590,7 +633,12 @@ function applyIdleOverlayToPlan(
   basePlan: PixelPetFramePlan,
   overlay: IdleBehaviorOverlay
 ): PixelPetFramePlan {
-  if (basePlan.activity !== 'idle' && overlay.state !== 'drag_dangle') {
+  const isPhysicalOverlay =
+    overlay.state === 'drag_dangle' ||
+    overlay.state === 'physics_fall' ||
+    overlay.state === 'physics_bounce' ||
+    overlay.state === 'physics_land'
+  if (basePlan.activity !== 'idle' && !isPhysicalOverlay) {
     return basePlan
   }
   const hasDynamicIdle =
@@ -606,6 +654,12 @@ function applyIdleOverlayToPlan(
     return basePlan
   }
 
+  const nextBodyOffsetY =
+    overlay.state === 'base' && basePlan.emotion === 'calm'
+      ? overlay.extraOffsetY
+      : basePlan.bodyOffsetY + overlay.extraOffsetY
+  const heightShrink = nextBodyOffsetY < 0 ? Math.max(0.45, 1 + nextBodyOffsetY * 0.025) : 1
+
   return {
     ...basePlan,
     bodyFrame: overlay.bodyFrameOverride ?? basePlan.bodyFrame,
@@ -614,10 +668,8 @@ function applyIdleOverlayToPlan(
     mouthStyle: overlay.mouthStyleOverride ?? basePlan.mouthStyle,
     showCheeks: overlay.showCheeksOverride ?? basePlan.showCheeks,
     bodyOffsetX: basePlan.bodyOffsetX + overlay.extraOffsetX,
-    bodyOffsetY:
-      overlay.state === 'base' && basePlan.emotion === 'calm'
-        ? overlay.extraOffsetY
-        : basePlan.bodyOffsetY + overlay.extraOffsetY,
+    bodyOffsetY: nextBodyOffsetY,
+    shadowScaleX: basePlan.shadowScaleX * heightShrink,
     primaryVfx: overlay.suppressAmbientVfx ? null : basePlan.primaryVfx
   }
 }

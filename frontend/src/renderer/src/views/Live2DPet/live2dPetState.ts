@@ -41,6 +41,7 @@ export type Live2DPetStreamEvent =
     }
   | { type: 'pet-reaction-end'; characterId: number }
   | { type: 'error'; characterId: number }
+  | { type: 'reset-phase'; characterId: number }
 
 export type Live2DPetEvent =
   | Live2DPetCommand
@@ -89,9 +90,32 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       return 'applied'
     }
 
+    if (event.type === 'character-deleted') {
+      if (mutableState.characterId !== event.characterId) return 'ignored'
+      mutableState.characterId = null
+      mutableState.modelId = DEFAULT_LIVE2D_MODEL_ID
+      mutableState.emotion = 'calm'
+      mutableState.phase = 'idle'
+      mutableState.talkingSequence = 0
+      mutableState.observing = false
+      mutableState.microAction = null
+      mutableState.reactionSequence = 0
+      return 'applied'
+    }
+
     if (event.type === 'set-renderer-preference') {
       mutableState.rendererPreferences = normalizePetRendererPreferences(event.preferences)
       return 'applied'
+    }
+
+    if (
+      event.type === 'set-gravity-enabled' ||
+      event.type === 'physics-event' ||
+      event.type === 'system-power-state' ||
+      event.type === 'trigger-manual-proactive' ||
+      event.type === 'toggle-quick-reply'
+    ) {
+      return 'ignored'
     }
 
     if (mutableState.characterId === null || mutableState.characterId !== event.characterId) {
@@ -145,6 +169,11 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     }
 
     mutableState.observing = false
+    if (event.type === 'reset-phase') {
+      mutableState.phase = 'idle'
+      return 'applied'
+    }
+
     mutableState.phase = 'error'
     return 'applied'
   }

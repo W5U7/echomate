@@ -1,8 +1,18 @@
 import { createApp } from 'vue'
+import './styles/tokens.css'
 import App from './App.vue'
-import router from './router'
 
-const app = createApp(App)
+async function bootstrap(): Promise<void> {
+  const app = createApp(App)
+  const windowMode = new URLSearchParams(window.location.search).get('window')
+  const isAuxiliaryWindow = windowMode === 'startup' || windowMode === 'live2d-pet'
 
-app.use(router)
-app.mount('#app')
+  if (!isAuxiliaryWindow) {
+    const { default: router } = await import('./router')
+    app.use(router)
+  }
+
+  app.mount('#app')
+}
+
+void bootstrap()

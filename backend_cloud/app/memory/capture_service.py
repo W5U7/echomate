@@ -167,7 +167,12 @@ class MemoryCaptureService:
                 review_result=review_result,
             )
 
-        record = await self._repository.create_relationship_event(
+        insert_event = getattr(
+            self._repository,
+            "insert_relationship_event_on_conflict_do_nothing",
+            self._repository.create_relationship_event,
+        )
+        record = await insert_event(
             db,
             user_id=batch.user_id,
             character_id=batch.character_id,
@@ -182,6 +187,8 @@ class MemoryCaptureService:
             status=MemoryRecordStatus.CANDIDATE,
             title=title,
         )
+        if record is None:
+            return MemoryCaptureResult(candidates=candidates, created_records=[], review_result=None)
         review_result = None
         if self._auto_review:
             review_result = await self._review_service.review_created_records(
@@ -278,6 +285,8 @@ class MemoryCaptureService:
                 source_message_ids=source_message_ids,
                 first_source_message_id=first_source_message_id,
             )
+            if record is None:
+                continue
             created_records.append(record)
             candidates_to_review.append(candidate)
 
@@ -303,10 +312,15 @@ class MemoryCaptureService:
         capture_key: str,
         source_message_ids: list[int],
         first_source_message_id: int | None,
-    ) -> MemoryRecord:
-        """根据候选类型写入对应的记忆表。"""
+    ) -> MemoryRecord | None:
+        """根据候选类型通过 ON CONFLICT DO NOTHING 幂等写入对应的记忆表。"""
         if candidate.kind == MemoryCandidateKind.USER_PROFILE_FACT:
-            return await self._repository.create_user_profile_fact(
+            writer = getattr(
+                self._repository,
+                "insert_user_profile_fact_on_conflict_do_nothing",
+                self._repository.create_user_profile_fact,
+            )
+            return await writer(
                 db,
                 user_id=batch.user_id,
                 character_id=batch.character_id,
@@ -319,7 +333,12 @@ class MemoryCaptureService:
                 status=MemoryRecordStatus.CANDIDATE,
             )
         if candidate.kind == MemoryCandidateKind.RELATIONSHIP_EVENT:
-            return await self._repository.create_relationship_event(
+            writer = getattr(
+                self._repository,
+                "insert_relationship_event_on_conflict_do_nothing",
+                self._repository.create_relationship_event,
+            )
+            return await writer(
                 db,
                 user_id=batch.user_id,
                 character_id=batch.character_id,
@@ -334,7 +353,12 @@ class MemoryCaptureService:
                 status=MemoryRecordStatus.CANDIDATE,
             )
         if candidate.kind == MemoryCandidateKind.EXPLICIT_NOTE:
-            return await self._repository.create_explicit_note(
+            writer = getattr(
+                self._repository,
+                "insert_explicit_note_on_conflict_do_nothing",
+                self._repository.create_explicit_note,
+            )
+            return await writer(
                 db,
                 user_id=batch.user_id,
                 character_id=batch.character_id,

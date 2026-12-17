@@ -9,23 +9,26 @@
       'is-interactive': interactive
     }"
     :style="bubbleStyle"
+    :title="interactive ? '点击气泡打开聊天' : undefined"
     @mouseenter="handleMouseEnter"
     @mouseleave="handleMouseLeave"
+    @pointerdown="emit('bubblePointerDown', $event)"
+    @contextmenu.prevent.stop="emit('bubbleContextMenu', $event)"
     @click="handleBubbleClick"
   >
     <button
       v-if="interactive"
       type="button"
       class="pet-bubble-close"
-      aria-label="忽略提示"
-      title="忽略"
+      aria-label="关闭气泡"
+      title="关闭"
       @pointerdown.stop
       @click.stop="emit('dismiss')"
     >
       ×
     </button>
     <p>{{ displayText }}</p>
-    <div v-if="interactive && !isCompact" class="pet-bubble-footer">
+    <div v-if="interactive && !isCompact && text !== '...'" class="pet-bubble-footer">
       <span class="pet-bubble-handoff-hint">聊两句 ↗</span>
     </div>
   </div>
@@ -60,6 +63,9 @@ const emit = defineEmits<{
   dismiss: []
   hoverStart: []
   hoverEnd: []
+  hoverChange: [hovered: boolean]
+  bubblePointerDown: [event: PointerEvent]
+  bubbleContextMenu: [event: MouseEvent]
 }>()
 
 const elementRef = ref<HTMLElement | null>(null)
@@ -75,11 +81,13 @@ const displayText = computed(() =>
 )
 
 function handleMouseEnter(): void {
+  emit('hoverChange', true)
   if (!props.interactive) return
   emit('hoverStart')
 }
 
 function handleMouseLeave(): void {
+  emit('hoverChange', false)
   if (!props.interactive) return
   emit('hoverEnd')
 }
@@ -162,17 +170,26 @@ defineExpose({
   z-index: 30;
   box-sizing: border-box;
   overflow: hidden;
-  padding: 10px 12px;
+  padding: 10px 26px 10px 12px;
   border: 1px solid rgba(126, 161, 205, 0.78);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.9);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 10px 26px rgba(34, 64, 104, 0.18);
   color: #17375f;
   font-size: 13px;
   line-height: 1.45;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.pet-bubble:hover {
+  border-color: rgba(82, 119, 255, 0.85);
+  box-shadow: 0 12px 30px rgba(34, 64, 104, 0.24);
 }
 
 .pet-bubble.is-interactive {
@@ -192,7 +209,7 @@ defineExpose({
 .pet-bubble.is-compact {
   left: 6px;
   right: 6px;
-  padding: 6px 8px;
+  padding: 6px 22px 6px 8px;
   border-radius: 9px;
   font-size: 11px;
   line-height: 1.35;
@@ -205,6 +222,35 @@ defineExpose({
 .pet-bubble.is-error {
   border-color: rgba(226, 105, 105, 0.8);
   color: #8c2929;
+}
+
+.bubble-close-btn {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(23, 55, 95, 0.08);
+  color: #466185;
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0.72;
+  transition:
+    opacity 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.pet-bubble:hover .bubble-close-btn,
+.bubble-close-btn:hover {
+  opacity: 1;
+  background: rgba(23, 55, 95, 0.15);
 }
 
 .pet-bubble p {
@@ -221,25 +267,31 @@ defineExpose({
 
 .pet-bubble-close {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 5px;
+  right: 5px;
   width: 18px;
   height: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: none;
+  border: 0;
   border-radius: 999px;
-  background: transparent;
-  color: rgba(23, 55, 95, 0.52);
+  background: rgba(23, 55, 95, 0.08);
+  color: #466185;
   font-size: 13px;
   line-height: 1;
   cursor: pointer;
+  opacity: 0.72;
+  transition:
+    opacity 0.12s ease,
+    background-color 0.12s ease;
 }
 
+.pet-bubble:hover .pet-bubble-close,
 .pet-bubble-close:hover {
-  background: rgba(23, 55, 95, 0.1);
+  opacity: 1;
+  background: rgba(23, 55, 95, 0.15);
   color: #17375f;
 }
 
@@ -251,8 +303,13 @@ defineExpose({
 
 .pet-bubble-handoff-hint {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   color: #2f6db8;
   opacity: 0.86;
+  transition: opacity 0.14s ease;
+}
+
+.pet-bubble:hover .pet-bubble-handoff-hint {
+  opacity: 1;
 }
 </style>

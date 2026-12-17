@@ -197,3 +197,62 @@ async def test_validate_access_session_returns_active_session(monkeypatch: pytes
     )
 
     assert result is session
+
+
+@pytest.mark.asyncio
+async def test_get_current_user_without_session_hold_releases_db_before_returning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = make_user()
+    lifecycle: list[str] = []
+
+    class TrackingSessionContext:
+        async def __aenter__(self) -> object:
+            lifecycle.append("enter")
+            return object()
+
+        async def __aexit__(self, *args: object) -> None:
+            lifecycle.append("exit")
+
+    async def fake_get_user_by_account(*, db, account):  # type: ignore[no-untyped-def]
+        lifecycle.append("query_user")
+        return user
+
+    async def fake_validate_access_session(*, db, user, session_id):  # type: ignore[no-untyped-def]
+        lifecycle.append("validate_session")
+        return make_session()
+
+    monkeypatch.setattr(dependencies, "AsyncSessionLocal", lambda: TrackingSessionContext())
+    monkeypatch.setattr(dependencies, "get_user_by_account", fake_get_user_by_account)
+    monkeypatch.setattr(dependencies, "validate_access_session", fake_validate_access_session)
+
+    token = await create_access_token(
+        {"sub": "alice", "uid": user.id, "role": "user", "sid": "session-sse"}
+    )
+
+    resolved = await dependencies.get_current_user_without_session_hold(
+        request=make_request(),  # type: ignore[arg-type]
+        authorization=f"Bearer {token}",
+    )
+
+    assert resolved is user
+    assert lifecycle == ["enter", "query_user", "validate_session", "exit"]
+
+
+def test_sse_stream_route_does_not_hold_get_async_db_dependency() -> None:
+    from app.db.database import get_async_db
+
+    sse_route = next(
+        route for route in api_router.routes if getattr(route, "path", None) == "/aichat/events/stream"
+    )
+    dependant = getattr(sse_route, "dependant")
+
+    def collect_calls(dep: object) -> set[object]:
+        calls = {getattr(dep, "call", None)}
+        for child in getattr(dep, "dependencies", ()):
+            calls.update(collect_calls(child))
+        return calls
+
+    all_calls = collect_calls(dependant)
+    assert dependencies.get_current_user_without_session_hold in all_calls
+    assert get_async_db not in all_calls

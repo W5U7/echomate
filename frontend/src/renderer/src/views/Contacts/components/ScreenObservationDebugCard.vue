@@ -248,7 +248,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Delete, Refresh, ZoomIn } from '@element-plus/icons-vue'
 import { ElImage, ElMessage, ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/image/style/css'
@@ -287,53 +287,67 @@ const selectedIds = ref<Set<string>>(new Set())
 const deleting = ref(false)
 const errorMessage = ref('')
 const PAGE_SIZE = 20
+let listEpoch = 0
+let disposed = false
 
 const previewUrl = computed(() =>
   selectedReport.value?.image_available ? resolveMediaUrl(selectedReport.value.file_url) : ''
 )
 
 async function loadReports(): Promise<void> {
-  if (!props.characterId || Number.isNaN(props.characterId)) {
+  const requestedCharacterId = props.characterId
+  if (!requestedCharacterId || Number.isNaN(requestedCharacterId)) {
     errorMessage.value = '无效的伙伴 ID'
     return
   }
 
+  const epoch = ++listEpoch
   loadingList.value = true
   errorMessage.value = ''
   try {
     const currentObservationId = selectedReport.value?.observation_id
-    const page = await getCharacterScreenObservationDebugReports(props.characterId, {
+    const page = await getCharacterScreenObservationDebugReports(requestedCharacterId, {
       limit: PAGE_SIZE
     })
+    if (disposed || epoch !== listEpoch || requestedCharacterId !== props.characterId) return
     reports.value = page
     hasMore.value = page.length === PAGE_SIZE
     selectedIds.value = new Set()
     selectedReport.value =
       page.find((report) => report.observation_id === currentObservationId) ?? page[0] ?? null
   } catch (error) {
+    if (disposed || epoch !== listEpoch) return
     errorMessage.value = getErrorMessage(error, '加载屏幕观察调试记录失败')
     ElMessage.error(errorMessage.value)
   } finally {
-    loadingList.value = false
+    if (!disposed && epoch === listEpoch) {
+      loadingList.value = false
+    }
   }
 }
 
 async function loadMoreReports(): Promise<void> {
+  const requestedCharacterId = props.characterId
   const beforeId = reports.value.at(-1)?.id
   if (!beforeId || loadingMore.value) return
 
+  const epoch = listEpoch
   loadingMore.value = true
   try {
-    const page = await getCharacterScreenObservationDebugReports(props.characterId, {
+    const page = await getCharacterScreenObservationDebugReports(requestedCharacterId, {
       limit: PAGE_SIZE,
       beforeId
     })
+    if (disposed || epoch !== listEpoch || requestedCharacterId !== props.characterId) return
     reports.value.push(...page)
     hasMore.value = page.length === PAGE_SIZE
   } catch (error) {
+    if (disposed || epoch !== listEpoch) return
     ElMessage.error(getErrorMessage(error, '加载更多屏幕观察记录失败'))
   } finally {
-    loadingMore.value = false
+    if (!disposed && epoch === listEpoch) {
+      loadingMore.value = false
+    }
   }
 }
 
@@ -433,15 +447,23 @@ function formatBoolean(value: boolean | null | undefined): string {
 watch(
   () => props.characterId,
   () => {
+    listEpoch += 1
     reports.value = []
     selectedReport.value = null
     selectedIds.value = new Set()
+    hasMore.value = false
+    loadingMore.value = false
     void loadReports()
   }
 )
 
 onMounted(() => {
   void loadReports()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  listEpoch += 1
 })
 </script>
 
@@ -489,7 +511,7 @@ onMounted(() => {
   margin: 0;
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.82);
+  background: var(--em-panel);
   color: var(--em-muted);
   padding: 9px 10px;
   font-size: 12px;
@@ -502,8 +524,8 @@ onMounted(() => {
 }
 
 .state.error {
-  background: #fff4f2;
-  border-color: #f1c9c4;
+  background: var(--em-danger-soft);
+  border-color: var(--em-danger-border);
 }
 
 .report-list > .state {
@@ -523,7 +545,7 @@ onMounted(() => {
   height: 34px;
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--em-panel);
   color: var(--em-accent-strong);
   display: inline-flex;
   align-items: center;
@@ -547,7 +569,7 @@ onMounted(() => {
   min-height: 34px;
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--em-panel);
   color: var(--em-text-soft);
   padding: 7px 10px;
   cursor: pointer;
@@ -595,7 +617,7 @@ onMounted(() => {
   align-items: center;
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--em-panel);
   color: var(--em-text);
   overflow: hidden;
 }
@@ -684,7 +706,7 @@ onMounted(() => {
 .meta-grid span {
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--em-panel);
   padding: 8px 10px;
 }
 
@@ -747,7 +769,7 @@ onMounted(() => {
 .panel {
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--em-panel);
   padding: 12px;
   min-width: 0;
 }

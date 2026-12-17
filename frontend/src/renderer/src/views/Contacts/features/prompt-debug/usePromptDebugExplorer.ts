@@ -1,5 +1,6 @@
 import {
   computed,
+  onBeforeUnmount,
   onMounted,
   ref,
   toValue,
@@ -18,8 +19,21 @@ import type { LLMRawOutputDebug, PromptDebugReport } from '@renderer/types/debug
 import { getErrorMessage } from '@renderer/utils'
 import { promptModelName } from './presentation'
 
+export interface PromptDebugGateway {
+  getCharacterPromptReports: typeof getCharacterPromptReports
+  getPromptReport: typeof getPromptReport
+  getLLMRawOutput: typeof getLLMRawOutput
+}
+
 interface PromptDebugExplorerOptions {
   notifyError: (message: string) => void
+  gateway?: PromptDebugGateway
+}
+
+const defaultGateway: PromptDebugGateway = {
+  getCharacterPromptReports,
+  getPromptReport,
+  getLLMRawOutput
 }
 
 interface PromptDebugExplorer {
@@ -45,6 +59,7 @@ export function usePromptDebugExplorer(
   characterId: MaybeRefOrGetter<number>,
   options: PromptDebugExplorerOptions
 ): PromptDebugExplorer {
+  const gateway = options.gateway ?? defaultGateway
   const reports = ref<PromptDebugReport[]>([])
   const selectedReport = ref<PromptDebugReport | null>(null)
   const llmOutput = ref<LLMRawOutputDebug | null>(null)
@@ -54,6 +69,11 @@ export function usePromptDebugExplorer(
   const loadingOutput = ref(false)
   const errorMessage = ref('')
   const outputMessage = ref('尚未加载输出')
+
+  let listRequestEpoch = 0
+  let detailRequestEpoch = 0
+  let outputRequestEpoch = 0
+  let disposed = false
 
   const selectedTraceId = computed(() => selectedReport.value?.trace_id || '')
   const lorebookRefs = computed(() => selectedReport.value?.included_lorebook_refs || [])
@@ -70,20 +90,28 @@ export function usePromptDebugExplorer(
       return
     }
 
+    const epoch = ++listRequestEpoch
     loadingList.value = true
     errorMessage.value = ''
     try {
-      reports.value = await getCharacterPromptReports(currentCharacterId, {
+      const nextReports = await gateway.getCharacterPromptReports(currentCharacterId, {
         limit: 20,
         channel: 'chat'
       })
+      if (disposed || epoch !== listRequestEpoch || currentCharacterId !== toValue(characterId)) {
+        return
+      }
+      reports.value = nextReports
       if (!selectedReport.value && reports.value.length) {
         await selectReport(reports.value[0])
       }
     } catch (error) {
+      if (disposed || epoch !== listRequestEpoch) return
       errorMessage.value = getErrorMessage(error, '加载调试记录失败')
     } finally {
-      loadingList.value = false
+      if (!disposed && epoch === listRequestEpoch) {
+        loadingList.value = false
+      }
     }
   }
 
@@ -91,55 +119,75 @@ export function usePromptDebugExplorer(
     selectedReport.value = report
     traceInput.value = report.trace_id || ''
     llmOutput.value = null
-    outputMessage.value = report.trace_id
-      ? '尚未加载输出'
-      : '这条调试记录没有 trace_id，无法关联 LLM Output；请发送一条新消息后再查看。'
     if (report.trace_id) {
       await loadOutput(report.trace_id)
+    } else {
+      outputRequestEpoch += 1
+      loadingOutput.value = false
+      outputMessage.value =
+        '这条调试记录没有 trace_id，无法关联 LLM Output；请发送一条新消息后再查看。'
     }
   }
 
   async function loadByTraceInput(): Promise<void> {
     const traceId = traceInput.value.trim()
-    if (!traceId || loadingDetail.value) return
+    if (!traceId) return
 
+    const epoch = ++detailRequestEpoch
     loadingDetail.value = true
     errorMessage.value = ''
     try {
-      selectedReport.value = await getPromptReport(traceId)
+      const report = await gateway.getPromptReport(traceId)
+      if (disposed || epoch !== detailRequestEpoch) return
+      selectedReport.value = report
       llmOutput.value = null
       await loadOutput(traceId)
     } catch (error) {
+      if (disposed || epoch !== detailRequestEpoch) return
       options.notifyError(getErrorMessage(error, '查询 trace 失败'))
     } finally {
-      loadingDetail.value = false
+      if (!disposed && epoch === detailRequestEpoch) {
+        loadingDetail.value = false
+      }
     }
   }
 
   async function loadOutput(traceId: string): Promise<void> {
-    if (!traceId || loadingOutput.value) return
+    if (!traceId) return
 
+    const epoch = ++outputRequestEpoch
     loadingOutput.value = true
     outputMessage.value = '加载中...'
     try {
-      llmOutput.value = await getLLMRawOutput(traceId)
+      const result = await gateway.getLLMRawOutput(traceId)
+      if (disposed || epoch !== outputRequestEpoch) return
+      llmOutput.value = result
       outputMessage.value = ''
     } catch (error) {
+      if (disposed || epoch !== outputRequestEpoch) return
       llmOutput.value = null
       outputMessage.value = getErrorMessage(
         error,
         '没有找到 LLM 输出记录；旧记录可能没有 trace_id，或该次调用保存输出失败。'
       )
     } finally {
-      loadingOutput.value = false
+      if (!disposed && epoch === outputRequestEpoch) {
+        loadingOutput.value = false
+      }
     }
   }
 
   function reset(): void {
+    listRequestEpoch += 1
+    detailRequestEpoch += 1
+    outputRequestEpoch += 1
     reports.value = []
     selectedReport.value = null
     llmOutput.value = null
     traceInput.value = ''
+    loadingList.value = false
+    loadingDetail.value = false
+    loadingOutput.value = false
     outputMessage.value = '尚未加载输出'
   }
 
@@ -153,6 +201,13 @@ export function usePromptDebugExplorer(
 
   onMounted(() => {
     void loadReports()
+  })
+
+  onBeforeUnmount(() => {
+    disposed = true
+    listRequestEpoch += 1
+    detailRequestEpoch += 1
+    outputRequestEpoch += 1
   })
 
   return {

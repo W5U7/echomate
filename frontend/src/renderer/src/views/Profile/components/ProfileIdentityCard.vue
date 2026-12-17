@@ -11,8 +11,8 @@
       <div class="identity-copy">
         <h1>{{ displayName }}</h1>
 
-        <div v-if="astro" class="badge-row">
-          <span class="badge">
+        <div v-if="astro || genderBadge" class="badge-row">
+          <span v-if="astro" class="badge">
             <WesternZodiacGlyph class="badge-glyph" :sign="astro.sun_sign" />
             {{ astro.sun_sign_label }}
           </span>

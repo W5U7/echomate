@@ -25,7 +25,19 @@ export type CaptureAllowedWindowDependencies = {
   getCaptureContext: () => CaptureSettingsContext
   getSelfSourceIds: () => readonly string[]
   getForegroundWindowHandle: () => Promise<string | null>
+  isPaused?: () => boolean
   now?: () => Date
+}
+
+async function safeGetForegroundWindowHandle(
+  getForegroundWindowHandle: () => Promise<string | null>
+): Promise<string | null> {
+  try {
+    return await getForegroundWindowHandle()
+  } catch (error) {
+    console.warn('[Screen observation] failed to resolve foreground window handle', error)
+    return null
+  }
 }
 
 export async function captureAllowedWindow({
@@ -33,11 +45,58 @@ export async function captureAllowedWindow({
   getCaptureContext,
   getSelfSourceIds,
   getForegroundWindowHandle,
+  isPaused,
   now = () => new Date()
 }: CaptureAllowedWindowDependencies): Promise<CaptureAllowedWindowResult> {
+  if (isPaused?.()) {
+    return { kind: 'skipped', reason: 'observation_paused' }
+  }
+
   const context = getCaptureContext()
   const { settings } = context
-  const selfSourceIds = getSelfSourceIds()
+  const initialSelfSourceIds = getSelfSourceIds()
+
+  // Pre-validate capture eligibility BEFORE invoking desktopCapturer.getSources() so we never
+  // capture bitmaps of unauthorized windows when rules already dictate skipping.
+  let foregroundWindowHandle: string | null = null
+  if (settings.mode === 'pinned_window') {
+    if (!settings.pinnedSourceId) {
+      return { kind: 'skipped', reason: 'pinned_window_not_selected' }
+    }
+    if (initialSelfSourceIds.includes(settings.pinnedSourceId)) {
+      return { kind: 'skipped', reason: 'pinned_window_unavailable' }
+    }
+  } else {
+    if (settings.foregroundScope === 'allowlist' && settings.allowlist.length === 0) {
+      return { kind: 'skipped', reason: 'active_window_not_allowed' }
+    }
+
+    foregroundWindowHandle = await safeGetForegroundWindowHandle(getForegroundWindowHandle)
+    if (captureContextChanged(context, getCaptureContext())) {
+      return { kind: 'skipped', reason: 'capture_settings_changed' }
+    }
+    if (!foregroundWindowHandle) {
+      return { kind: 'skipped', reason: 'no_active_window' }
+    }
+
+    const activeHandle = foregroundWindowHandle
+    if (
+      initialSelfSourceIds.some((sourceId) =>
+        desktopCaptureSourceMatchesWindowHandle(sourceId, activeHandle)
+      )
+    ) {
+      return { kind: 'skipped', reason: 'no_active_window' }
+    }
+
+    if (
+      settings.foregroundScope === 'allowlist' &&
+      !settings.allowlist.some((sourceId) =>
+        desktopCaptureSourceMatchesWindowHandle(sourceId, activeHandle)
+      )
+    ) {
+      return { kind: 'skipped', reason: 'active_window_not_allowed' }
+    }
+  }
 
   const sources = await desktopCapturer.getSources({
     types: ['window'],
@@ -45,19 +104,26 @@ export async function captureAllowedWindow({
     fetchWindowIcons: false
   })
 
+  if (isPaused?.()) {
+    return { kind: 'skipped', reason: 'observation_paused' }
+  }
+
   if (captureContextChanged(context, getCaptureContext())) {
     return { kind: 'skipped', reason: 'capture_settings_changed' }
   }
 
-  let foregroundWindowHandle: string | null = null
+  // Re-verify foreground handle after capture to eliminate TOCTOU window-switch races.
   if (settings.mode === 'follow_foreground') {
-    try {
-      foregroundWindowHandle = await getForegroundWindowHandle()
-    } catch {
-      foregroundWindowHandle = null
+    const postCaptureHandle = await safeGetForegroundWindowHandle(getForegroundWindowHandle)
+    if (captureContextChanged(context, getCaptureContext())) {
+      return { kind: 'skipped', reason: 'capture_settings_changed' }
+    }
+    if (!postCaptureHandle || postCaptureHandle !== foregroundWindowHandle) {
+      return { kind: 'skipped', reason: 'no_active_window' }
     }
   }
 
+  const selfSourceIds = [...new Set([...initialSelfSourceIds, ...getSelfSourceIds()])]
   const windows = sources.map((source) => ({
     id: source.id,
     hasUsableThumbnail: !source.thumbnail.isEmpty(),
@@ -66,10 +132,6 @@ export async function captureAllowedWindow({
       desktopCaptureSourceMatchesWindowHandle(source.id, foregroundWindowHandle),
     title: source.name
   }))
-
-  if (captureContextChanged(context, getCaptureContext())) {
-    return { kind: 'skipped', reason: 'capture_settings_changed' }
-  }
 
   const decision = resolveCaptureDecision({
     ...settings,

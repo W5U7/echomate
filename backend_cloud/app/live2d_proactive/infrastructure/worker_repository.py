@@ -142,6 +142,9 @@ async def claim_next_live2d_proactive_task(
     row.lease_expires_at = checked_at + timedelta(seconds=max(1.0, lease_seconds))
     row.last_error_type = None
     row.last_error_message = None
+    row.skip_reason = None
+    row.skip_similarity = None
+    row.skip_matched_merge_history_id = None
     row.updated_at = checked_at
 
     await db.flush()
@@ -225,6 +228,9 @@ async def complete_claimed_live2d_proactive_task(
     row.failed_at = None
     row.last_error_type = None
     row.last_error_message = None
+    row.skip_reason = None
+    row.skip_similarity = None
+    row.skip_matched_merge_history_id = None
     _release_lease(row, now=checked_at)
     await db.flush()
     return True
@@ -243,11 +249,15 @@ async def skip_claimed_live2d_proactive_task(
     row = await _get_claimed_task(db, claim=claim)
     if row is None:
         return False
+    normalized_reason = reason.strip()[:64] if isinstance(reason, str) else ""
     row.status = "skipped"
     row.completed_at = checked_at
     row.failed_at = None
     row.last_error_type = None
     row.last_error_message = None
+    row.skip_reason = normalized_reason or "duplicate_content"
+    row.skip_similarity = float(similarity)
+    row.skip_matched_merge_history_id = matched_merge_history_id
     _release_lease(row, now=checked_at)
     await db.flush()
     return True

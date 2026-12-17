@@ -6,6 +6,7 @@ from app.character_config.public import default_reply_strategy_for_persist
 from app.live2d_proactive.domain.policies import (
     DEFAULT_LIVE2D_MODEL_ID,
     default_live2d_proactive_frequency_for_persist,
+    default_live2d_proactive_quiet_hours_for_persist,
     default_live2d_proactive_screen_observation_for_persist,
 )
 
@@ -20,4 +21,5 @@ def test_character_reply_strategy_uses_live2d_proactive_defaults() -> None:
         "proactive_screen_observation": (
             default_live2d_proactive_screen_observation_for_persist()
         ),
+        "quiet_hours": default_live2d_proactive_quiet_hours_for_persist(),
     }

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import random
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Final
 
 from app.contracts.live2d import (
@@ -15,6 +16,7 @@ from app.contracts.live2d import (
     Live2DProactiveTriggerType,
     PRESET_LIVE2D_PROACTIVE_FREQUENCY,
     default_live2d_proactive_frequency_for_persist,
+    default_live2d_proactive_quiet_hours_for_persist,
     default_live2d_proactive_screen_observation_for_persist,
 )
 from app.live2d_proactive.contracts import (
@@ -100,6 +102,14 @@ class Live2DProactiveDecider:
         if trigger_type == "manual" and source != "proactive_screen_observation":
             return Live2DProactiveDecision(should_enqueue=True)
 
+        quiet_decision = self._decide_quiet_hours_gate(
+            trigger_type=trigger_type,
+            frequency_config=frequency_config,
+            checked_at=checked_at,
+        )
+        if not quiet_decision.should_enqueue:
+            return quiet_decision
+
         screen_decision = self._decide_screen_gate(
             trigger_type=trigger_type,
             source=source,
@@ -184,6 +194,64 @@ class Live2DProactiveDecider:
             return Live2DProactiveDecision(False, reason="probability_missed")
         return Live2DProactiveDecision(True)
 
+    def _decide_quiet_hours_gate(
+        self,
+        *,
+        trigger_type: Live2DProactiveTriggerType,
+        frequency_config: Live2DProactiveFrequencyConfig | None,
+        checked_at: datetime,
+    ) -> Live2DProactiveDecision:
+        if trigger_type == "manual" or frequency_config is None:
+            return Live2DProactiveDecision(True)
+        if not frequency_config.quiet_hours_enabled:
+            return Live2DProactiveDecision(True)
+        retry_after = self.remaining_quiet_hours_seconds(
+            now=checked_at,
+            start_hour=frequency_config.quiet_hours_start_hour,
+            end_hour=frequency_config.quiet_hours_end_hour,
+            timezone_offset_minutes=frequency_config.quiet_hours_timezone_offset_minutes,
+        )
+        if retry_after is not None:
+            return Live2DProactiveDecision(
+                False,
+                reason="quiet_hours",
+                retry_after_seconds=retry_after,
+            )
+        return Live2DProactiveDecision(True)
+
+    @staticmethod
+    def remaining_quiet_hours_seconds(
+        *,
+        now: datetime,
+        start_hour: int,
+        end_hour: int,
+        timezone_offset_minutes: int = 480,
+    ) -> int | None:
+        """若当前时间落在安静时段内，返回距离安静时段结束的剩余秒数；否则返回 None。"""
+        if start_hour == end_hour:
+            return None
+        normalized_now = as_aware_utc(now)
+        assert normalized_now is not None
+        local_tz = timezone(timedelta(minutes=timezone_offset_minutes))
+        local_now = normalized_now.astimezone(local_tz)
+        hour = local_now.hour
+
+        if start_hour < end_hour:
+            in_quiet = start_hour <= hour < end_hour
+            if not in_quiet:
+                return None
+            end_local = local_now.replace(hour=end_hour, minute=0, second=0, microsecond=0)
+        else:
+            in_quiet = hour >= start_hour or hour < end_hour
+            if not in_quiet:
+                return None
+            end_local = local_now.replace(hour=end_hour, minute=0, second=0, microsecond=0)
+            if hour >= start_hour:
+                end_local += timedelta(days=1)
+
+        remaining = math.ceil((end_local - local_now).total_seconds())
+        return max(1, int(remaining))
+
     @staticmethod
     def _random_percent() -> float:
         return round(random.random() * 100, 4)
@@ -217,6 +285,7 @@ __all__ = [
     "SCREEN_OBSERVATION_SOURCES",
     "as_aware_utc",
     "default_live2d_proactive_frequency_for_persist",
+    "default_live2d_proactive_quiet_hours_for_persist",
     "default_live2d_proactive_screen_observation_for_persist",
     "normalize_optional_text",
     "normalize_task_id",

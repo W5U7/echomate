@@ -102,6 +102,55 @@ class RelationshipEventDeleteResponse(BaseModel):
     event_id: int
 
 
+class UserProfileFactEditRequest(StrictRequestModel):
+    fact_type: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] | None = None
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
+    normalized_value: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
+
+    @model_validator(mode="after")
+    def require_update(self) -> "UserProfileFactEditRequest":
+        if not self.model_fields_set:
+            raise ValueError("at least one field must be supplied")
+        if "fact_type" in self.model_fields_set and self.fact_type is None:
+            raise ValueError("fact_type cannot be null")
+        if "content" in self.model_fields_set and self.content is None:
+            raise ValueError("content cannot be null")
+        return self
+
+
+class UserProfileFactResponse(BaseModel):
+    fact: UserProfileFactMemoryResponse
+
+
+class UserProfileFactDeleteResponse(BaseModel):
+    result: Literal["deleted"]
+    fact_id: int
+
+
+class ExplicitNoteEditRequest(StrictRequestModel):
+    note_type: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)] | None = None
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
+
+    @model_validator(mode="after")
+    def require_update(self) -> "ExplicitNoteEditRequest":
+        if not self.model_fields_set:
+            raise ValueError("at least one field must be supplied")
+        if "note_type" in self.model_fields_set and self.note_type is None:
+            raise ValueError("note_type cannot be null")
+        if "content" in self.model_fields_set and self.content is None:
+            raise ValueError("content cannot be null")
+        return self
+
+
+class ExplicitNoteResponse(BaseModel):
+    note: ExplicitNoteMemoryResponse
+
+
+class ExplicitNoteDeleteResponse(BaseModel):
+    result: Literal["deleted"]
+    note_id: int
+
+
 class ExplicitNoteMemoryResponse(BaseModel):
     id: int
     user_id: int

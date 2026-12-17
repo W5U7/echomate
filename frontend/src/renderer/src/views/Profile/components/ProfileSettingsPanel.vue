@@ -31,7 +31,11 @@
       <BirthdayFields
         :model-value="birthday"
         @update:model-value="emit('update:birthday', $event)"
+        @incomplete-change="emit('birthday-incomplete-change', $event)"
       />
+      <p v-if="birthdayIncomplete" class="field-hint error">
+        请完整选择年、月、日，或将三项全部留空
+      </p>
     </div>
 
     <div class="field avatar-field">
@@ -100,18 +104,22 @@ interface Props {
   nickname: string
   gender: UserGender | ''
   birthday: string
+  birthdayIncomplete?: boolean
   avatarUrl: string
   displayName: string
   saving: boolean
   avatarBusy: boolean
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  birthdayIncomplete: false
+})
 
 const emit = defineEmits<{
   (event: 'update:nickname', value: string): void
   (event: 'update:gender', value: UserGender | ''): void
   (event: 'update:birthday', value: string): void
+  (event: 'birthday-incomplete-change', value: boolean): void
   (event: 'avatar-file-selected', value: File): void
   (event: 'remove-avatar'): void
   (event: 'reset'): void
@@ -194,6 +202,16 @@ function handleAvatarFileChange(event: Event): void {
 .field > input:focus {
   border-color: var(--em-accent);
   box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--em-muted);
+}
+
+.field-hint.error {
+  color: var(--em-danger);
 }
 
 .avatar-upload-row {

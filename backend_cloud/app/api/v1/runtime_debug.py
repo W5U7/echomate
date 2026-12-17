@@ -194,20 +194,36 @@ def _without_keys(
 def _normalize_token_usage(
     response_metadata: dict[str, object],
 ) -> LLMTokenUsageResponse | None:
-    """从模型响应 metadata 中提取 token 用量。"""
+    """从模型响应 metadata 中提取 token 用量（兼容 token_usage 与 usage_metadata）。"""
     raw = response_metadata.get("token_usage")
+    if not isinstance(raw, dict) or not raw:
+        raw = response_metadata.get("usage_metadata")
     if not isinstance(raw, dict) or not raw:
         return None
 
     completion_details = raw.get("completion_tokens_details")
+    input_tokens = _read_first_int(raw, ("prompt_tokens", "input_tokens"))
+    output_tokens = _read_first_int(raw, ("completion_tokens", "output_tokens"))
+    total_tokens = _read_first_int(raw, ("total_tokens",))
+    reasoning_tokens = _read_int(completion_details, "reasoning_tokens")
+    if reasoning_tokens is None:
+        reasoning_tokens = _read_int(raw, "reasoning_tokens")
 
     return LLMTokenUsageResponse(
-        input_tokens=_read_int(raw, "prompt_tokens"),
-        output_tokens=_read_int(raw, "completion_tokens"),
-        total_tokens=_read_int(raw, "total_tokens"),
-        reasoning_tokens=_read_int(completion_details, "reasoning_tokens"),
-        raw=raw,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+        reasoning_tokens=reasoning_tokens,
+        raw=dict(raw),
     )
+
+
+def _read_first_int(value: dict[str, object], keys: tuple[str, ...]) -> int | None:
+    for key in keys:
+        parsed = _read_int(value, key)
+        if parsed is not None:
+            return parsed
+    return None
 
 
 def _read_int(value: object, key: str) -> int | None:

@@ -26,6 +26,7 @@ export type ScreenObservationPortDependencies = {
   displayLookup?: DisplayScaleLookup | null
   platform?: NodeJS.Platform
   availabilityMonitor?: CaptureAvailabilityMonitor
+  onPausedChanged?: (paused: boolean) => void
 }
 
 export type DisposableScreenObservationIpcPort = ScreenObservationIpcPort & {
@@ -46,6 +47,7 @@ export function createScreenObservationPort(
   const dwellTracker = new WindowDwellTracker()
   const anchorCache = new MemoryAnchorRingCache()
   let lastChatActivityAt: number | null = null
+  let paused = false
 
   return {
     captureAllowedWindow: () =>
@@ -53,10 +55,18 @@ export function createScreenObservationPort(
         desktopCapturer: dependencies.desktopCapturer,
         getCaptureContext: () => dependencies.settingsRepository.readContext(),
         getSelfSourceIds: dependencies.getSelfSourceIds,
-        getForegroundWindowHandle
+        getForegroundWindowHandle,
+        isPaused: () => paused
       }),
-    captureAndDiff: (options) =>
-      captureAndDiff(
+    captureAndDiff: (options) => {
+      if (paused) {
+        return {
+          kind: 'skipped',
+          reason: 'observation_paused',
+          fallbackToTextNudge: false
+        }
+      }
+      return captureAndDiff(
         {
           desktopCapturer: dependencies.desktopCapturer,
           getCaptureContext: () => dependencies.settingsRepository.readContext(),
@@ -72,7 +82,8 @@ export function createScreenObservationPort(
           ...options,
           lastChatActivityAtMs: options?.lastChatActivityAtMs ?? lastChatActivityAt
         }
-      ),
+      )
+    },
     getCapturePermissionStatus: () => availabilityMonitor.getPermissionStatus(),
     listCaptureWindows: () =>
       listCaptureWindows({
@@ -94,6 +105,13 @@ export function createScreenObservationPort(
         typeof timestampMs === 'number' && Number.isFinite(timestampMs) && timestampMs > 0
           ? timestampMs
           : Date.now()
+    },
+    getPaused: () => paused,
+    setPaused: (nextPaused) => {
+      if (paused === nextPaused) return paused
+      paused = nextPaused
+      dependencies.onPausedChanged?.(paused)
+      return paused
     },
     dispose: () => {
       anchorCache.clear()

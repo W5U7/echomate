@@ -70,7 +70,22 @@ class FakeMemoryRepository:
             created_at=created_at,
             updated_at=created_at,
         )
+        self.note = SimpleNamespace(
+            id=31,
+            user_id=record_user_id,
+            character_id=3,
+            conversation_id=None,
+            content="用户要求下周提醒交报告",
+            note_type="reminder",
+            source_message_id=503,
+            status=MemoryRecordStatus.ACTIVE,
+            created_at=created_at,
+            updated_at=created_at,
+        )
+        self.active_facts: list[object] = []
         self.deleted_events: list[object] = []
+        self.deleted_facts: list[object] = []
+        self.deleted_notes: list[object] = []
 
     async def get_conversation_summary(self, db, *, conversation_id):  # type: ignore[no-untyped-def]
         return SimpleNamespace(
@@ -118,8 +133,27 @@ class FakeMemoryRepository:
     async def delete_relationship_event(self, db, *, event):  # type: ignore[no-untyped-def]
         self.deleted_events.append(event)
 
+    async def list_active_user_profile_facts(self, db, *, user_id, character_id, limit=50):  # type: ignore[no-untyped-def]
+        return list(self.active_facts)
+
     async def get_explicit_note_by_id(self, db, *, note_id):  # type: ignore[no-untyped-def]
-        return None
+        return self.note if note_id == self.note.id else None
+
+    async def update_user_profile_fact(self, db, *, fact, updates):  # type: ignore[no-untyped-def]
+        for field, value in updates.items():
+            setattr(fact, field, value)
+        return fact
+
+    async def delete_user_profile_fact(self, db, *, fact):  # type: ignore[no-untyped-def]
+        self.deleted_facts.append(fact)
+
+    async def update_explicit_note(self, db, *, note, updates):  # type: ignore[no-untyped-def]
+        for field, value in updates.items():
+            setattr(note, field, value)
+        return note
+
+    async def delete_explicit_note(self, db, *, note):  # type: ignore[no-untyped-def]
+        self.deleted_notes.append(note)
 
     async def set_user_profile_fact_status(self, db, *, fact, status):  # type: ignore[no-untyped-def]
         fact.status = status
@@ -434,3 +468,86 @@ async def test_delete_relationship_event_rolls_back_on_commit_error() -> None:
         )
 
     assert db.rolled_back is True
+
+
+@pytest.mark.asyncio
+async def test_manual_activation_contradicts_old_single_value_fact_and_confirms_event() -> None:
+    db = FakeDb()
+    repository = FakeMemoryRepository(record_user_id=2)
+    old_name_fact = SimpleNamespace(
+        id=9,
+        user_id=2,
+        character_id=3,
+        fact_type="name",
+        content="CONTACT_USER 叫旧名字",
+        status=MemoryRecordStatus.ACTIVE,
+    )
+    repository.fact.fact_type = "name"
+    repository.fact.content = "CONTACT_USER 叫新名字"
+    repository.active_facts = [old_name_fact]
+
+    await memory_service.update_memory_status(
+        memory_type="user_profile_fact",
+        memory_id=11,
+        status=MemoryRecordStatus.ACTIVE,
+        user_id=2,
+        repository=repository,  # type: ignore[arg-type]
+        db=db,  # type: ignore[arg-type]
+    )
+
+    assert old_name_fact.status == MemoryRecordStatus.CONTRADICTED
+    assert repository.fact.status == MemoryRecordStatus.ACTIVE
+
+    event_response = await memory_service.update_memory_status(
+        memory_type="relationship_event",
+        memory_id=21,
+        status=MemoryRecordStatus.ACTIVE,
+        user_id=2,
+        repository=repository,  # type: ignore[arg-type]
+        db=FakeDb(),  # type: ignore[arg-type]
+    )
+
+    assert repository.event.status == MemoryRecordStatus.ACTIVE
+    assert repository.event.confirmed is True
+    assert repository.event.confirmed_at is not None
+    assert event_response.record.confirmed is True
+
+
+@pytest.mark.asyncio
+async def test_edit_and_delete_user_profile_fact_and_explicit_note() -> None:
+    db = FakeDb()
+    repository = FakeMemoryRepository(record_user_id=2)
+
+    fact_edit = await memory_service.update_user_profile_fact(
+        db=db,  # type: ignore[arg-type]
+        user_id=2,
+        fact_id=11,
+        updates={"content": "CONTACT_USER 喜欢拿铁", "fact_type": "like"},
+        repository=repository,  # type: ignore[arg-type]
+    )
+    note_edit = await memory_service.update_explicit_note(
+        db=FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        note_id=31,
+        updates={"content": "CONTACT_USER 要求周五提醒交周报"},
+        repository=repository,  # type: ignore[arg-type]
+    )
+    fact_del = await memory_service.delete_user_profile_fact(
+        db=FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        fact_id=11,
+        repository=repository,  # type: ignore[arg-type]
+    )
+    note_del = await memory_service.delete_explicit_note(
+        db=FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        note_id=31,
+        repository=repository,  # type: ignore[arg-type]
+    )
+
+    assert fact_edit.fact.content == "CONTACT_USER 喜欢拿铁"
+    assert note_edit.note.content == "CONTACT_USER 要求周五提醒交周报"
+    assert fact_del.result == "deleted" and fact_del.fact_id == 11
+    assert note_del.result == "deleted" and note_del.note_id == 31
+    assert repository.deleted_facts == [repository.fact]
+    assert repository.deleted_notes == [repository.note]

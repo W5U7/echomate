@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   desktopCapturer,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   powerMonitor,
@@ -18,7 +19,7 @@ import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import windowsIcon from '../../resources/icon.ico?asset'
 
-import { IPC_CHANNELS } from '../shared/electronIpcContract'
+import { IPC_CHANNELS, type ChatStreamStatus } from '../shared/electronIpcContract'
 import {
   DEFAULT_LIVE2D_MODEL_ID,
   isLive2DModelId,
@@ -26,10 +27,13 @@ import {
 } from '../shared/live2dModelContract'
 import { isPixelPetModelId } from '../shared/petRendererContract'
 
+import { AuthSessionCoordinator } from './ipc/authSessionCoordinator'
+import { registerAuthIpc } from './ipc/registerAuthIpc'
 import { registerChatStreamIpc } from './ipc/registerChatStreamIpc'
 import { registerLive2DIpc } from './ipc/registerLive2DIpc'
 import { registerMainWindowIpc } from './ipc/registerMainWindowIpc'
 import { registerScreenObservationIpc } from './ipc/registerScreenObservationIpc'
+import { sendToRenderer } from './ipc/typedIpc'
 import { createIpcAuthorizer, type WindowKind } from './ipc/windowIpcCapabilities'
 import { Live2DPetWindowStateStore } from './persistence/live2dPetWindowStateStore'
 import { MainWindowSettingsRepository } from './persistence/mainWindowSettingsRepository'
@@ -63,6 +67,7 @@ const appWindowIcon = process.platform === 'win32' ? windowsIcon : icon
 let isQuitting = false
 let live2DPetStateStore: Live2DPetWindowStateStore | null = null
 let activeScreenObservationPort: DisposableScreenObservationIpcPort | null = null
+let activeTrayController: AppTrayController | null = null
 let showPrimaryWindow: (() => void) | null = null
 
 function quitApplication(): void {
@@ -80,11 +85,19 @@ function bootstrapMainProcess(): void {
     rendererUrl: process.env['ELECTRON_RENDERER_URL']
   }
   const rendererSecurityPolicy = createRendererSecurityPolicy(rendererOptions)
+  const authSessionCoordinator = new AuthSessionCoordinator()
+  let chatStreamStatus: ChatStreamStatus = 'idle'
 
   app.on('browser-window-created', (_event, window) => {
+    const webContentsId = window.webContents.id
+    window.webContents.once('destroyed', () => {
+      authSessionCoordinator.releaseOwnerLeases(webContentsId)
+    })
     optimizer.watchWindowShortcuts(window)
     installWindowSecurityPolicy(window.webContents, rendererSecurityPolicy, (url) => {
-      void shell.openExternal(url)
+      void shell.openExternal(url).catch((error) => {
+        console.warn('[Window security] failed to open external url', error)
+      })
     })
   })
 
@@ -98,6 +111,7 @@ function bootstrapMainProcess(): void {
   live2DPetStateStore = petStateStore
 
   let closeBehavior: MainWindowCloseBehavior = DEFAULT_MAIN_WINDOW_CLOSE_BEHAVIOR
+  let broadcastPetStateSync = (): void => undefined
 
   const mainWindowController = new MainWindowController({
     platform: process.platform,
@@ -105,7 +119,9 @@ function bootstrapMainProcess(): void {
     preloadPath,
     createBrowserWindow: (options) => new BrowserWindow(options),
     loadRenderer: (window) => loadRendererWindow(window, 'main', rendererOptions),
-    handleClose: (event) => closeCoordinator.handleClose(event, isQuitting)
+    handleClose: (event) => closeCoordinator.handleClose(event, isQuitting),
+    getPrimaryWorkAreaSize: () => screen.getPrimaryDisplay().workAreaSize,
+    onRendererReset: () => closeCoordinator.cancelPendingRequest()
   })
 
   const startupWindowController = new StartupWindowController({
@@ -117,6 +133,23 @@ function bootstrapMainProcess(): void {
     abortApplication: quitApplication
   })
 
+  const screenObservationSettingsRepository = new ScreenObservationSettingsRepository({
+    userDataRoot
+  })
+  const screenObservationPort = createScreenObservationPort({
+    desktopCapturer,
+    settingsRepository: screenObservationSettingsRepository,
+    getSelfSourceIds: () =>
+      collectSelfMediaSourceIds(mainWindowController, live2DPetWindowController),
+    powerMonitor,
+    systemPreferences,
+    displayLookup: screen,
+    onPausedChanged: () => {
+      broadcastPetStateSync()
+    }
+  })
+  activeScreenObservationPort = screenObservationPort
+
   const live2DPetWindowController = new Live2DPetWindowController({
     icon: appWindowIcon,
     preloadPath,
@@ -126,8 +159,23 @@ function bootstrapMainProcess(): void {
     loadRenderer: (window) => loadRendererWindow(window, 'live2d-pet', rendererOptions),
     buildMenu: (template) => Menu.buildFromTemplate(template),
     listInstalledLive2DModelIds: () => discoverInstalledLive2DModelIds(__dirname, is.dev),
-    showMainWindow: () => mainWindowController.show(),
-    onVisibilityChanged: () => trayController.update()
+    showMainWindow: () => showPrimaryWindow?.(),
+    openChatForCharacter: (characterId) => {
+      if (!startupWindowController.isCompleted()) {
+        showPrimaryWindow?.()
+        return
+      }
+      mainWindowController.navigate({
+        path: '/dashboard',
+        characterId
+      })
+    },
+    isScreenObservationPaused: () => Boolean(screenObservationPort.getPaused()),
+    setScreenObservationPaused: (paused) => {
+      void screenObservationPort.setPaused(paused)
+    },
+    onVisibilityChanged: () => trayController.update(),
+    onStateChanged: () => broadcastPetStateSync()
   })
 
   const closeSettings = {
@@ -158,15 +206,36 @@ function bootstrapMainProcess(): void {
     icon: appWindowIcon,
     createTray: (trayIcon) => new Tray(trayIcon),
     buildMenu: (template) => Menu.buildFromTemplate(template),
-    showMainWindow: () => mainWindowController.show(),
+    showMainWindow: () => showPrimaryWindow?.(),
     toggleLive2DPetWindow: () => {
       live2DPetWindowController.toggle()
     },
+    resetLive2DPetPosition: () => {
+      live2DPetWindowController.resetPosition()
+    },
     isLive2DPetWindowVisible: () => live2DPetWindowController.result().visible,
+    isScreenObservationPaused: () => Boolean(screenObservationPort.getPaused()),
+    setScreenObservationPaused: (paused) => {
+      void screenObservationPort.setPaused(paused)
+    },
     getCloseBehavior: closeSettings.getCloseBehavior,
     setCloseBehavior: closeSettings.setCloseBehavior,
     quit: quitApplication
   })
+  activeTrayController = trayController
+
+  broadcastPetStateSync = () => {
+    trayController.update()
+    const snapshot = live2DPetWindowController.getSyncSnapshot()
+    for (const window of [
+      mainWindowController.getWindow(),
+      live2DPetWindowController.getWindow()
+    ]) {
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+        sendToRenderer(window.webContents, IPC_CHANNELS.live2dPet.stateSync, snapshot)
+      }
+    }
+  }
 
   const authorizeIpc = createIpcAuthorizer((sender): WindowKind | null => {
     if (mainWindowController.isCurrentSender(sender)) return 'main'
@@ -180,7 +249,15 @@ function bootstrapMainProcess(): void {
     authorizeIpc,
     () => {
       const window = live2DPetWindowController.getWindow()
-      return window && !window.isDestroyed() ? window.webContents : null
+      return window && !window.isDestroyed() && !window.webContents.isDestroyed()
+        ? window.webContents
+        : null
+    },
+    {
+      getStatus: () => chatStreamStatus,
+      setStatus: (status) => {
+        chatStreamStatus = status
+      }
     },
     () => mainWindowController.isRendererAvailable()
   )
@@ -203,6 +280,11 @@ function bootstrapMainProcess(): void {
       mainWindowController.getWindow()?.close()
     },
     getState: () => mainWindowController.getState(),
+    getCloseBehavior: () => closeSettings.getCloseBehavior(),
+    setCloseBehavior: (behavior) => {
+      closeSettings.setCloseBehavior(behavior)
+      return closeSettings.getCloseBehavior()
+    },
     resolveCloseRequest: (payload) => closeCoordinator.resolveRequest(payload),
     acknowledgeCloseRequest: (payload) => closeCoordinator.acknowledgeRequest(payload)
   })
@@ -211,11 +293,17 @@ function bootstrapMainProcess(): void {
     open: (context) => live2DPetWindowController.open(context),
     toggle: () => live2DPetWindowController.toggle(),
     getSettings: () => live2DPetWindowController.getSettings(),
+    setGravityEnabled: (enabled) => live2DPetWindowController.setGravityEnabled(enabled),
+    setScale: (scaleMultiplier) => live2DPetWindowController.setScale(scaleMultiplier),
+    setAlwaysOnTop: (alwaysOnTop) => live2DPetWindowController.setAlwaysOnTop(alwaysOnTop),
+    resetPosition: () => live2DPetWindowController.resetPosition(),
+    getSyncSnapshot: () => live2DPetWindowController.getSyncSnapshot(),
     getContext: () => live2DPetWindowController.getContext(),
     getRendererPreferences: () => live2DPetWindowController.getRendererPreferences(),
     setRendererPreferences: (patch) => live2DPetWindowController.setRendererPreferences(patch),
     setIgnoreMouseEvents: (ignored) => live2DPetWindowController.setIgnoreMouseEvents(ignored),
     showContextMenu: () => live2DPetWindowController.showContextMenu(),
+    openChat: () => live2DPetWindowController.openChat(),
     beginDrag: (point) => live2DPetWindowController.beginDrag(point),
     moveDrag: (point) => live2DPetWindowController.moveDrag(point),
     endDrag: () => live2DPetWindowController.endDrag(),
@@ -229,20 +317,31 @@ function bootstrapMainProcess(): void {
     }
   })
 
-  const screenObservationSettingsRepository = new ScreenObservationSettingsRepository({
-    userDataRoot
-  })
-  const screenObservationPort = createScreenObservationPort({
-    desktopCapturer,
-    settingsRepository: screenObservationSettingsRepository,
-    getSelfSourceIds: () =>
-      collectSelfMediaSourceIds(mainWindowController, live2DPetWindowController),
-    powerMonitor,
-    systemPreferences,
-    displayLookup: screen
-  })
-  activeScreenObservationPort = screenObservationPort
   registerScreenObservationIpc(ipcMain, authorizeIpc, screenObservationPort)
+
+  registerAuthIpc(ipcMain, authorizeIpc, {
+    beginRefresh: (seenGeneration, senderId) =>
+      authSessionCoordinator.beginRefresh(seenGeneration, senderId),
+    finishRefresh: ({ leaseId, succeeded }) =>
+      authSessionCoordinator.finishRefresh(leaseId, succeeded),
+    notifySessionEnded: (senderId) => {
+      authSessionCoordinator.resetForSessionEnd()
+      chatStreamStatus = 'closed'
+      screenObservationPort.clearSessionGrants()
+      void screenObservationPort.setPaused(false)
+      live2DPetWindowController.resetForSessionEnd()
+
+      const mainWindow = mainWindowController.getWindow()
+      if (
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        !mainWindow.webContents.isDestroyed() &&
+        mainWindow.webContents.id !== senderId
+      ) {
+        sendToRenderer(mainWindow.webContents, IPC_CHANNELS.auth.sessionEnded)
+      }
+    }
+  })
 
   closeBehavior =
     mainWindowSettingsRepository.read().closeBehavior ?? DEFAULT_MAIN_WINDOW_CLOSE_BEHAVIOR
@@ -252,6 +351,40 @@ function bootstrapMainProcess(): void {
     startupWindowController.isCompleted()
       ? mainWindowController.show()
       : startupWindowController.create()
+
+  screen.on('display-removed', () => {
+    live2DPetWindowController.ensureOnVisibleDisplay()
+  })
+  screen.on('display-metrics-changed', () => {
+    live2DPetWindowController.ensureOnVisibleDisplay()
+  })
+
+  powerMonitor.on('lock-screen', () => {
+    live2DPetWindowController.setSystemPowerPaused(true)
+  })
+  powerMonitor.on('suspend', () => {
+    live2DPetWindowController.setSystemPowerPaused(true)
+  })
+  powerMonitor.on('unlock-screen', () => {
+    live2DPetWindowController.setSystemPowerPaused(false)
+  })
+  powerMonitor.on('resume', () => {
+    live2DPetWindowController.setSystemPowerPaused(false)
+  })
+
+  try {
+    globalShortcut.register('Alt+Space', () => {
+      if (!startupWindowController.isCompleted()) {
+        showPrimaryWindow?.()
+        return
+      }
+      if (!live2DPetWindowController.toggleQuickReply()) {
+        mainWindowController.show()
+      }
+    })
+  } catch (error) {
+    console.warn('[Global shortcut] failed to register Alt+Space', error)
+  }
 
   app.on('activate', () => {
     if (startupWindowController.isCompleted()) {
@@ -273,9 +406,9 @@ async function showNativeMainWindowCloseDialog(
     title: '关闭 EchoMate',
     message: '要退出 EchoMate，还是最小化到托盘？',
     detail: '最小化到托盘后，EchoMate 会继续在后台运行。你可以从系统托盘恢复窗口或退出应用。',
-    buttons: ['最小化到托盘', '退出 EchoMate'],
+    buttons: ['最小化到托盘', '退出 EchoMate', '取消'],
     defaultId: 0,
-    cancelId: 0,
+    cancelId: 2,
     checkboxLabel: '记住我的选择',
     checkboxChecked: false,
     noLink: true
@@ -284,6 +417,13 @@ async function showNativeMainWindowCloseDialog(
   const result = window
     ? await dialog.showMessageBox(window, options)
     : await dialog.showMessageBox(options)
+
+  if (result.response === 2) {
+    return {
+      decision: 'cancel',
+      remember: false
+    }
+  }
 
   return {
     decision: result.response === 1 ? 'quit' : 'minimize-to-tray',
@@ -298,8 +438,18 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(bootstrapMainProcess)
 }
 
+app.on('will-quit', () => {
+  try {
+    globalShortcut.unregisterAll()
+  } catch {
+    // Ignore global shortcut cleanup errors during shutdown
+  }
+})
+
 app.on('before-quit', () => {
   isQuitting = true
+  activeTrayController?.destroy()
+  activeTrayController = null
   flushLive2DPetState()
   live2DPetStateStore?.dispose()
   activeScreenObservationPort?.dispose()
