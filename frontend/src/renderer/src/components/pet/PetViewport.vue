@@ -5,7 +5,10 @@
     class="viewport-stage"
     :activity="props.activity"
     :emotion="props.emotion"
+    :micro-action="props.microAction"
+    :observing="props.observing"
     :pixel-style="resolvedTarget.pixelStyle"
+    :reaction-sequence="props.reactionSequence"
     :scale-multiplier="props.scaleMultiplier"
     :show-overlay="props.showOverlay"
     :talking-signal="props.talkingSignal"
@@ -73,6 +76,9 @@ export interface PetViewportProps {
   variant: 'preview' | 'pet'
   rendererPreferences?: Partial<PetRendererPreferences>
   talkingSignal?: { sequence: number; energy: number }
+  observing?: boolean
+  microAction?: string | null
+  reactionSequence?: number
   scaleMultiplier?: number
   expression?: Live2DExpressionId | null
   motionRequest?: Live2DMotionRequest | null
@@ -91,6 +97,9 @@ export interface PetViewportExposed {
 
 const props = withDefaults(defineProps<PetViewportProps>(), {
   talkingSignal: () => ({ sequence: 0, energy: 0 }),
+  observing: false,
+  microAction: null,
+  reactionSequence: 0,
   scaleMultiplier: 1,
   expression: null,
   motionRequest: null,

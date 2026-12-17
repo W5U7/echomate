@@ -364,7 +364,12 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     if (!prev || prev.pixelStyle !== nextState.pixelStyle) {
       this.preloadAssets(nextState.pixelStyle)
       this.idleDirector.reset()
-    } else if (prev.activity !== nextState.activity || prev.emotion !== nextState.emotion) {
+    } else if (
+      prev.activity !== nextState.activity ||
+      prev.emotion !== nextState.emotion ||
+      Boolean(prev.observing) !== Boolean(nextState.observing) ||
+      (nextState.reactionSequence ?? 0) !== (prev.reactionSequence ?? 0)
+    ) {
       this.idleDirector.notifyInteraction()
     }
 
@@ -539,7 +544,9 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       emotion: this.state.emotion,
       activity: this.state.activity,
       elapsedMs: this.elapsedMs,
-      lipSyncRemainingMs: this.lipSyncRemainingMs
+      lipSyncRemainingMs: this.lipSyncRemainingMs,
+      observing: this.state.observing,
+      microAction: this.state.microAction
     })
 
     const idleOverlay = this.idleDirector.tick({

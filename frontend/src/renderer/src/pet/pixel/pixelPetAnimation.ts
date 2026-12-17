@@ -47,6 +47,8 @@ export interface PixelPetAnimationInput {
   activity: PetActivity
   elapsedMs: number
   lipSyncRemainingMs: number
+  observing?: boolean
+  microAction?: string | null
 }
 
 export interface PixelPetFramePlan {
@@ -95,7 +97,7 @@ export function advanceLipSyncWindow(
 }
 
 export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPetFramePlan {
-  const { style, emotion, activity, elapsedMs, lipSyncRemainingMs } = input
+  const { style, emotion, activity, elapsedMs, lipSyncRemainingMs, observing, microAction } = input
   const safeElapsed = Math.max(0, elapsedMs)
 
   const bodyFrame = resolveBodyFrame(style, emotion, activity, safeElapsed)
@@ -208,14 +210,15 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
     })
   }
 
-  // Idle activity
+  // Idle activity (with lightweight observing / pet_reaction micro-action overlays)
   const idleTick = Math.floor(safeElapsed / 300)
   const blinkPhase = safeElapsed % PIXEL_PET_BLINK_CYCLE_MS
   const isBlinking =
     emotion !== 'happy' && blinkPhase >= PIXEL_PET_BLINK_CYCLE_MS - PIXEL_PET_BLINK_DURATION_MS
-  const eyeStyle = resolveBaseEyeStyle(emotion, isBlinking)
+  let eyeStyle = resolveBaseEyeStyle(emotion, isBlinking)
   const mouthStyle = resolveIdleMouthStyle(style, emotion)
-  const bodyOffsetY =
+  let bodyOffsetX = 0
+  let bodyOffsetY =
     emotion === 'happy'
       ? idleTick % 2 === 0
         ? -2
@@ -225,6 +228,29 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
         : idleTick % 4 === 1
           ? -1
           : 0
+  let primaryVfx = resolveEmotionAmbientVfx(emotion)
+
+  if (observing) {
+    primaryVfx = 'thought_1'
+    if (emotion === 'calm' && !isBlinking) {
+      eyeStyle = 'glance-up'
+    }
+  } else if (microAction && microAction !== 'none') {
+    if (microAction === 'cheer') {
+      bodyOffsetY = idleTick % 2 === 0 ? -3 : 0
+      primaryVfx = 'happy_sparkle'
+    } else if (microAction === 'nod') {
+      bodyOffsetY = idleTick % 2 === 0 ? 1 : -1
+      primaryVfx = primaryVfx ?? 'happy_sparkle'
+    } else if (microAction === 'peek') {
+      bodyOffsetX = idleTick % 2 === 0 ? 1 : -1
+      eyeStyle = resolveThinkingEyeStyle(emotion)
+    } else if (microAction === 'sigh') {
+      bodyOffsetY = 1
+      primaryVfx = primaryVfx ?? 'disappointed_sweat'
+    }
+  }
+
   const shadowScaleX =
     bodyOffsetY < -1
       ? 0.88
@@ -239,7 +265,7 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
     emotion,
     activity,
     bodyFrame,
-    bodyOffsetX: 0,
+    bodyOffsetX,
     bodyOffsetY,
     shadowScaleX,
     eyeStyle,
@@ -247,7 +273,7 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
     mouthStyle,
     showCheeks,
     dangerTint: false,
-    primaryVfx: resolveEmotionAmbientVfx(emotion),
+    primaryVfx,
     secondaryVfx: null,
     vfxBobY: idleTick % 2 === 0 ? -1 : 0
   })

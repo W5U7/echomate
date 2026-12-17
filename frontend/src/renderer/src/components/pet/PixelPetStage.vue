@@ -30,6 +30,9 @@ export interface PixelPetStageProps {
   activity: PetActivity
   variant: 'preview' | 'pet'
   talkingSignal: { sequence: number; energy: number }
+  observing?: boolean
+  microAction?: string | null
+  reactionSequence?: number
   scaleMultiplier: number
   showOverlay: boolean
 }
@@ -67,6 +70,9 @@ function buildRenderState(): PetRenderState {
     emotion: props.emotion,
     activity: props.activity,
     talkingSignal: props.talkingSignal,
+    observing: Boolean(props.observing),
+    microAction: props.microAction ?? null,
+    reactionSequence: props.reactionSequence ?? 0,
     scaleMultiplier: props.scaleMultiplier,
     expression: null,
     motionRequest: null,
@@ -90,6 +96,9 @@ watch(
     props.variant,
     props.talkingSignal.sequence,
     props.talkingSignal.energy,
+    props.observing,
+    props.microAction,
+    props.reactionSequence,
     props.scaleMultiplier,
     props.showOverlay
   ],

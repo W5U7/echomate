@@ -114,4 +114,46 @@ describe('live2dPetState', () => {
 
     expect(machine.dispatch({ type: 'processing', characterId: 999 })).toBe('ignored')
   })
+
+  it('tracks observing, pet-reaction microAction lifecycle, and all 5 emotions cleanly', () => {
+    const machine = createLive2DPetStateMachine()
+    machine.dispatch({
+      type: 'select-character',
+      characterId: 5,
+      modelId: 'default',
+      emotion: 'calm'
+    })
+
+    expect(machine.dispatch({ type: 'observing', characterId: 5 })).toBe('applied')
+    expect(machine.state.observing).toBe(true)
+    expect(machine.state.phase).toBe('idle')
+
+    expect(
+      machine.dispatch({
+        type: 'pet-reaction',
+        characterId: 5,
+        emotion: 'happy',
+        microAction: 'nod'
+      })
+    ).toBe('applied')
+    expect(machine.state.observing).toBe(false)
+    expect(machine.state.emotion).toBe('happy')
+    expect(machine.state.microAction).toBe('nod')
+    expect(machine.state.reactionSequence).toBe(1)
+    expect(machine.state.phase).toBe('idle')
+
+    expect(machine.dispatch({ type: 'pet-reaction-end', characterId: 5 })).toBe('applied')
+    expect(machine.state.microAction).toBeNull()
+    expect(machine.state.phase).toBe('idle')
+
+    for (const emotion of ['calm', 'happy', 'sad', 'angry', 'disappointed'] as const) {
+      expect(machine.dispatch({ type: 'reply-chunk', characterId: 5, emotion })).toBe('applied')
+      expect(machine.state.emotion).toBe(emotion)
+      expect(machine.state.phase).toBe('talking')
+    }
+    expect(machine.dispatch({ type: 'reply-done', characterId: 5, emotion: 'calm' })).toBe(
+      'applied'
+    )
+    expect(machine.state.phase).toBe('idle')
+  })
 })

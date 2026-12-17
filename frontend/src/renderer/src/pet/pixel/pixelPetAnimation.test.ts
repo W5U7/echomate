@@ -129,4 +129,61 @@ describe('pixelPetAnimation', () => {
     expect(slime0.bodyFrame).toBe('normal_0')
     expect(slime1.bodyFrame).toBe('normal_1')
   })
+
+  it('renders lightweight observing thought_1 VFX and pet_reaction micro-actions during idle', () => {
+    const observingPlan = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 120,
+      lipSyncRemainingMs: 0,
+      observing: true
+    })
+    expect(observingPlan.primaryVfx).toBe('thought_1')
+    expect(observingPlan.eyeStyle).toBe('glance-up')
+
+    const cheerPlan = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'happy',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0,
+      microAction: 'cheer'
+    })
+    expect(cheerPlan.primaryVfx).toBe('happy_sparkle')
+    expect(cheerPlan.bodyOffsetY).toBe(-3)
+
+    const peekPlan = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0,
+      microAction: 'peek'
+    })
+    expect(peekPlan.bodyOffsetX).toBe(1)
+    expect(peekPlan.eyeStyle).toBe('glance-up')
+
+    const nodPlan = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0,
+      microAction: 'nod'
+    })
+    expect(nodPlan.bodyOffsetY).toBe(1)
+    expect(nodPlan.primaryVfx).toBe('happy_sparkle')
+
+    const sighPlan = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0,
+      microAction: 'sigh'
+    })
+    expect(sighPlan.bodyOffsetY).toBe(1)
+    expect(sighPlan.primaryVfx).toBe('disappointed_sweat')
+  })
 })

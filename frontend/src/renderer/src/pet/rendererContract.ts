@@ -51,6 +51,12 @@ export interface PetRenderState {
   activity: PetActivity
   /** Incrementing pulse or [0..1] energy updated on `reply_chunk` to drive talking sync */
   talkingSignal: { sequence: number; energy: number }
+  /** Lightweight silent screen-observation indicator (renders thought_1 VFX without text bubble) */
+  observing?: boolean
+  /** Lightweight pet_reaction micro-action (nod | peek | cheer | sigh | none) */
+  microAction?: string | null
+  /** Incrementing pulse when a new pet_reaction arrives */
+  reactionSequence?: number
   /** Optional scale multiplier from pet window settings (0.25..1.5) */
   scaleMultiplier: number
   /** Live2D-only passthrough props */
