@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.live2d_proactive.domain.policies import normalize_optional_text, normalize_task_id
 from app.models.live2d_proactive_task import Live2DProactiveTask
@@ -95,11 +96,39 @@ async def list_live2d_proactive_tasks(
 ) -> list[Live2DProactiveTask]:
     stmt = (
         select(Live2DProactiveTask)
+        .options(
+            load_only(
+                Live2DProactiveTask.id,
+                Live2DProactiveTask.task_id,
+                Live2DProactiveTask.candidate_id,
+                Live2DProactiveTask.user_id,
+                Live2DProactiveTask.character_id,
+                Live2DProactiveTask.conversation_id,
+                Live2DProactiveTask.status,
+                Live2DProactiveTask.source,
+                Live2DProactiveTask.trigger_type,
+                Live2DProactiveTask.observation_id,
+                Live2DProactiveTask.trace_id,
+                Live2DProactiveTask.merge_history_id,
+                Live2DProactiveTask.last_error_type,
+                Live2DProactiveTask.last_error_message,
+                Live2DProactiveTask.skip_reason,
+                Live2DProactiveTask.skip_similarity,
+                Live2DProactiveTask.skip_matched_merge_history_id,
+                Live2DProactiveTask.attempt_count,
+                Live2DProactiveTask.max_attempts,
+                Live2DProactiveTask.processing_started_at,
+                Live2DProactiveTask.completed_at,
+                Live2DProactiveTask.failed_at,
+                Live2DProactiveTask.created_at,
+                Live2DProactiveTask.updated_at,
+            )
+        )
         .where(
             Live2DProactiveTask.user_id == user_id,
             Live2DProactiveTask.character_id == character_id,
         )
-        .order_by(Live2DProactiveTask.updated_at.desc(), Live2DProactiveTask.id.desc())
+        .order_by(Live2DProactiveTask.created_at.desc(), Live2DProactiveTask.id.desc())
         .limit(min(max(1, int(limit)), 100))
     )
     return list((await db.execute(stmt)).scalars().all())

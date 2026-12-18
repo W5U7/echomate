@@ -316,7 +316,7 @@ class ProactiveObserveExecutor:
 
         # 1. 短事务前置鉴权、幂等、静默/免打扰、统一冷却、聊天活跃抑制与租约锁
         #    被拒绝的请求无需读取或解码任何图片字节
-        await get_owned_character(db=db, user_id=user_id, character_id=character_id)
+        character = await get_owned_character(db=db, user_id=user_id, character_id=character_id)
         candidate_key = (user_id, character_id, effective_candidate_id)
         if candidate_key in self._seen_candidates:
             existing_obs_id = self._seen_candidates[candidate_key]
@@ -327,7 +327,9 @@ class ProactiveObserveExecutor:
                 trace_id=effective_trace_id,
             )
 
-        profile = await get_profile_by_character_id(db=db, character_id=character_id)
+        profile = getattr(character, "profile", None)
+        if profile is None:
+            profile = await get_profile_by_character_id(db=db, character_id=character_id)
         frequency_config = resolve_live2d_proactive_frequency(
             profile.reply_strategy if profile is not None else None
         )
@@ -508,9 +510,12 @@ class ProactiveObserveExecutor:
             db=db,
             user_id=user_id,
             character_id=character_id,
+        )
+        profile = await get_profile_by_character_id(
+            db=db,
+            character_id=character_id,
             for_update=True,
         )
-        profile = await get_profile_by_character_id(db=db, character_id=character_id)
         frequency_config = resolve_live2d_proactive_frequency(
             profile.reply_strategy if profile is not None else None
         )
@@ -597,10 +602,12 @@ class ProactiveObserveExecutor:
                 user_id=job.user_id,
                 character_id=job.character_id,
             )
-            profile = await get_profile_by_character_id(
-                db=read_db,
-                character_id=job.character_id,
-            )
+            profile = getattr(character, "profile", None)
+            if profile is None:
+                profile = await get_profile_by_character_id(
+                    db=read_db,
+                    character_id=job.character_id,
+                )
             recent_histories = await list_completed_merge_histories_by_conversation(
                 db=read_db,
                 conversation_id=job.conversation_id,
@@ -744,12 +751,26 @@ class ProactiveObserveExecutor:
                         sanitized_compact = None
 
         interaction_id = f"int_{uuid4().hex[:16]}"
-        # 短事务 B：conversations 行锁复核主聊天活跃 + 落库调试记录与策略状态
+        sender = self._message_sender or MessageSender(SSEEventPublisher())
+        bubble_plan: ReplyChunkPlan | None = None
+        bubble_persisted: tuple[int, list[Message]] | None = None
+        bubble_extra_fields: dict[str, object] | None = None
+        use_legacy_send = "send_reply_plan" in getattr(sender, "__dict__", {}) or not (
+            callable(getattr(sender, "persist_reply_plan", None))
+            and callable(getattr(sender, "publish_reply_events", None))
+        )
+
+        # 短事务 B：统一锁 character_profiles FOR UPDATE（与反馈路径对齐防并发丢失更新）+ 落库后立即释放连接
         async with self._session_factory() as write_db:
             now = datetime.now(timezone.utc)
             await lock_conversation_for_update(
                 db=write_db,
                 conversation_id=job.conversation_id,
+            )
+            profile = await get_profile_by_character_id(
+                db=write_db,
+                character_id=job.character_id,
+                for_update=True,
             )
             if action != "silent" and await _is_main_chat_recently_active(
                 db=write_db,
@@ -799,10 +820,6 @@ class ProactiveObserveExecutor:
                 analysis_mode=runtime_result.analysis_mode,
                 latency_ms=_elapsed_ms(started_at),
             )
-            profile = await get_profile_by_character_id(
-                db=write_db,
-                character_id=job.character_id,
-            )
             if profile is not None:
                 profile.proactive_policy_state = record_screen_dispatch(
                     getattr(profile, "proactive_policy_state", None),
@@ -839,46 +856,13 @@ class ProactiveObserveExecutor:
                 )
             await write_db.commit()
 
-            # 无论 silent / react_only / bubble_comment 均写入 L1 工作记忆（4h TTL，不写画像）
-            await self._working_memory_store.append_node(
-                user_id=job.user_id,
-                character_id=job.character_id,
-                node=ScreenWorkingMemoryNode(
-                    ts=now.isoformat(),
-                    observation_id=job.observation_id,
-                    app_category=reply.app_category or "other",
-                    activity=reply.activity or "unknown",
-                    scene_summary=sanitized_summary or reply.activity or "屏幕观察",
-                    topic_tag=reply.topic_tag,
-                    action=action,
-                    workstream_pattern=reply.workstream_pattern or "unknown",
-                    visual_anchors=tuple(
-                        self._reply_sanitizer.sanitize_screen_proactive_text(a)[:64]
-                        for a in reply.visual_anchors
-                        if a and self._reply_sanitizer.sanitize_screen_proactive_text(a)
-                    ),
-                ),
-            )
-
-            sender = self._message_sender or MessageSender(SSEEventPublisher())
-            if action == "react_only":
-                await sender.send_pet_reaction(
-                    user_id=job.user_id,
-                    character_id=job.character_id,
-                    interaction_id=interaction_id,
-                    observation_id=job.observation_id,
-                    emotion=reply.emotion,
-                    micro_action=reply.micro_action,
-                    duration_ms=2400,
-                    trace_id=job.trace_id,
-                )
-            elif action == "bubble_comment" and sanitized_bubble:
+            if action == "bubble_comment" and sanitized_bubble:
                 conversation = await get_conversation_by_id(
                     db=write_db,
                     conversation_id=job.conversation_id,
                 )
                 if conversation is not None:
-                    plan = ReplyChunkPlan(
+                    bubble_plan = ReplyChunkPlan(
                         user_id=job.user_id,
                         character_id=job.character_id,
                         conversation_id=job.conversation_id,
@@ -899,25 +883,76 @@ class ProactiveObserveExecutor:
                         companion_mode=True,
                         turn_kind="proactive",
                     )
+                    bubble_extra_fields = {
+                        "interaction_id": interaction_id,
+                        "compact_text": sanitized_compact or sanitized_bubble[:28],
+                        "bubble_text": sanitized_bubble,
+                        "topic_tag": reply.topic_tag,
+                        "app_category": reply.app_category,
+                        "micro_action": reply.micro_action,
+                        "visual_evidence": sanitized_evidence,
+                    }
                     idempotency_key = build_live2d_proactive_idempotency_key(
                         task_id=f"obs_{job.observation_id}"
                     )
-                    await sender.send_reply_plan(
-                        db=write_db,
-                        conversation=conversation,
-                        plan=plan,
-                        source_user_message_ids=[],
-                        idempotency_key=idempotency_key,
-                        extra_event_fields={
-                            "interaction_id": interaction_id,
-                            "compact_text": sanitized_compact or sanitized_bubble[:28],
-                            "bubble_text": sanitized_bubble,
-                            "topic_tag": reply.topic_tag,
-                            "app_category": reply.app_category,
-                            "micro_action": reply.micro_action,
-                            "visual_evidence": sanitized_evidence,
-                        },
-                    )
+                    if use_legacy_send:
+                        await sender.send_reply_plan(
+                            db=write_db,
+                            conversation=conversation,
+                            plan=bubble_plan,
+                            source_user_message_ids=[],
+                            idempotency_key=idempotency_key,
+                            extra_event_fields=bubble_extra_fields,
+                        )
+                    else:
+                        bubble_persisted = await sender.persist_reply_plan(
+                            db=write_db,
+                            conversation=conversation,
+                            plan=bubble_plan,
+                            source_user_message_ids=[],
+                            idempotency_key=idempotency_key,
+                        )
+
+        # 纯异步后置阶段（已退出 write_db，0 DB 连接）：写入 L1 Redis 工作记忆并投递 SSE
+        await self._working_memory_store.append_node(
+            user_id=job.user_id,
+            character_id=job.character_id,
+            node=ScreenWorkingMemoryNode(
+                ts=now.isoformat(),
+                observation_id=job.observation_id,
+                app_category=reply.app_category or "other",
+                activity=reply.activity or "unknown",
+                scene_summary=sanitized_summary or reply.activity or "屏幕观察",
+                topic_tag=reply.topic_tag,
+                action=action,
+                workstream_pattern=reply.workstream_pattern or "unknown",
+                visual_anchors=tuple(
+                    self._reply_sanitizer.sanitize_screen_proactive_text(a)[:64]
+                    for a in reply.visual_anchors
+                    if a and self._reply_sanitizer.sanitize_screen_proactive_text(a)
+                ),
+            ),
+        )
+
+        if action == "react_only":
+            await sender.send_pet_reaction(
+                user_id=job.user_id,
+                character_id=job.character_id,
+                interaction_id=interaction_id,
+                observation_id=job.observation_id,
+                emotion=reply.emotion,
+                micro_action=reply.micro_action,
+                duration_ms=2400,
+                trace_id=job.trace_id,
+            )
+        elif bubble_plan is not None and bubble_persisted is not None:
+            merge_history_id, assistant_messages = bubble_persisted
+            await sender.publish_reply_events(
+                plan=bubble_plan,
+                merge_history_id=merge_history_id,
+                assistant_messages=assistant_messages,
+                extra_event_fields=bubble_extra_fields,
+            )
 
         # L2 屏幕记忆闭环：气泡互动必沉淀；非气泡仅在画面存在实质变化且高置信度时沉淀，
         # 避免 silent/unchanged 帧因默认 confidence=70 触发无意义的后台 DeepSeek 抽取

@@ -61,7 +61,7 @@ async def test_list_tasks_checks_character_ownership(monkeypatch: pytest.MonkeyP
         return []
 
     monkeypatch.setattr(_debug_access.settings, "ENV", "development")
-    monkeypatch.setattr(live2d_proactive_debug, "get_owned_character", fake_owned)
+    monkeypatch.setattr(live2d_proactive_debug, "assert_character_owned", fake_owned)
     monkeypatch.setattr(live2d_proactive_debug, "list_live2d_proactive_debug_tasks", fake_list)
     monkeypatch.setattr(live2d_proactive_debug, "list_screen_observation_analyses", fake_list_obs)
     response = await live2d_proactive_debug.list_character_live2d_proactive_tasks(
@@ -141,7 +141,7 @@ async def test_list_and_detail_support_direct_vlm_first_screen_observation_recor
         return None
 
     monkeypatch.setattr(_debug_access.settings, "ENV", "development")
-    monkeypatch.setattr(live2d_proactive_debug, "get_owned_character", fake_owned)
+    monkeypatch.setattr(live2d_proactive_debug, "assert_character_owned", fake_owned)
     monkeypatch.setattr(live2d_proactive_debug, "list_live2d_proactive_debug_tasks", fake_list_tasks)
     monkeypatch.setattr(live2d_proactive_debug, "list_screen_observation_analyses", fake_list_obs)
     monkeypatch.setattr(live2d_proactive_debug, "get_live2d_proactive_debug_task", fake_get_task)
@@ -186,7 +186,7 @@ async def test_task_detail_returns_not_found_without_an_event_fallback(
         return None
 
     monkeypatch.setattr(_debug_access.settings, "ENV", "development")
-    monkeypatch.setattr(live2d_proactive_debug, "get_owned_character", fake_owned)
+    monkeypatch.setattr(live2d_proactive_debug, "assert_character_owned", fake_owned)
     monkeypatch.setattr(live2d_proactive_debug, "get_live2d_proactive_debug_task", fake_get)
 
     with pytest.raises(NotFoundError, match="task not found"):

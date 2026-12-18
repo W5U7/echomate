@@ -134,7 +134,7 @@ async def test_insert_explicit_note_on_conflict_builds_insert_statement() -> Non
     assert "ON CONFLICT" in str(db.statements[0])
 
 
-async def test_upsert_conversation_summary_creates_when_missing() -> None:
+async def test_upsert_conversation_summary_uses_atomic_on_conflict_upsert() -> None:
     import_models()
     db = FakeDB(execute_result=FakeResult(value=None))
 
@@ -147,28 +147,30 @@ async def test_upsert_conversation_summary_creates_when_missing() -> None:
         summary_json={"items": [{"date": "2026-05-06", "event": "refactor"}]},
         open_threads=[{"topic": "项目重构", "status": "active"}],
         last_message_id=701,
-        covered_message_ids=[501, 701],
+        covered_message_ids=[501, 701, 501],
         token_estimate=-1,
     )
 
-    assert db.rows == [summary]
+    assert len(db.statements) == 1
+    sql = str(db.statements[0])
+    assert "ON CONFLICT" in sql
+    assert "uk_conversation_summaries_conversation_id" in sql
+    assert "jsonb_array_elements" in sql
     assert db.flush_count == 1
     assert summary.summary_json == {"items": [{"date": "2026-05-06", "event": "refactor"}]}
     assert summary.token_estimate == 0
     assert summary.covered_message_ids == [501, 701]
 
 
-async def test_upsert_conversation_summary_updates_existing() -> None:
+async def test_upsert_conversation_summary_returns_persisted_row() -> None:
     import_models()
-    existing = await MemoryRepository().upsert_conversation_summary(
-        FakeDB(execute_result=FakeResult(value=None)),  # type: ignore[arg-type]
+    returned = SimpleNamespace(
         conversation_id=100,
-        user_id=1,
-        character_id=10,
-        summary_text="旧摘要",
-        summary_json={"items": [{"date": "2026-05-05", "event": "old"}]},
+        summary_text="新摘要",
+        summary_json={"items": [{"date": "2026-05-06", "event": "new"}]},
+        token_estimate=12,
     )
-    db = FakeDB(execute_result=FakeResult(value=existing))
+    db = FakeDB(execute_result=FakeResult(value=returned))
 
     summary = await MemoryRepository().upsert_conversation_summary(
         db,  # type: ignore[arg-type]
@@ -180,11 +182,9 @@ async def test_upsert_conversation_summary_updates_existing() -> None:
         token_estimate=12,
     )
 
-    assert db.rows == []
-    assert summary is existing
-    assert summary.summary_text == "新摘要"
-    assert summary.summary_json == {"items": [{"date": "2026-05-06", "event": "new"}]}
-    assert summary.token_estimate == 12
+    assert summary is returned
+    assert len(db.statements) == 1
+    assert "ON CONFLICT" in str(db.statements[0])
 
 
 async def test_status_setters_update_records() -> None:

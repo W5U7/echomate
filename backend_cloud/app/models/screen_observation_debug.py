@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, desc, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column
@@ -13,19 +13,16 @@ from app.db.base import Base
 class ScreenObservationDebugRecord(Base):
     __tablename__ = "screen_observation_debug_records"
     __table_args__ = (
-        Index("idx_screen_observation_debug_observation_id", "observation_id"),
+        Index("uq_screen_observation_debug_observation_id", "observation_id", unique=True),
         Index("idx_screen_observation_debug_trace_id", "trace_id"),
-        Index("idx_screen_observation_debug_user_id", "user_id"),
         Index("idx_screen_observation_debug_character_id", "character_id"),
         Index("idx_screen_observation_debug_conversation_id", "conversation_id"),
         Index("idx_screen_observation_debug_created_at", "created_at"),
         Index(
-            "idx_screen_observation_debug_session_status_order",
+            "idx_screen_observation_debug_owner_id",
             "user_id",
             "character_id",
-            "capture_session_id",
-            "status",
-            "id",
+            desc("id"),
         ),
         CheckConstraint(
             "hash_similarity IS NULL OR (hash_similarity >= 0 AND hash_similarity <= 1)",

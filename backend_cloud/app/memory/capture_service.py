@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -47,6 +49,222 @@ class MemoryCaptureService:
         self._review_service = review_service or MemoryReviewService(repository=self._repository)
         self._auto_review = auto_review
 
+    async def capture_turn_with_short_transactions(
+        self,
+        *,
+        session_factory: Callable[[], AbstractAsyncContextManager[AsyncSession]],
+        batch: PendingMessageBatch,
+        runtime_result: RuntimeReplyResult,
+    ) -> MemoryCaptureResult:
+        """三段式短事务记忆捕获：确保 20s LLM 提取期间不持有任何数据库连接。"""
+        if batch.turn_kind == "proactive":
+            return await self._capture_screen_observation_turn_short_tx(
+                session_factory=session_factory,
+                batch=batch,
+                runtime_result=runtime_result,
+            )
+
+        # 普通聊天提取无需预读 DB，纯异步 LLM 提取完成后再开短事务落库
+        candidates = await self._llm_extractor.extract(
+            user_text=batch.merged_text,
+            assistant_text=runtime_result.visible_text,
+        )
+        if not candidates:
+            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+        async with session_factory() as write_db:
+            try:
+                result = await self._persist_candidates(
+                    db=write_db,
+                    batch=batch,
+                    candidates=candidates,
+                )
+                await write_db.commit()
+                return result
+            except Exception:
+                await write_db.rollback()
+                raise
+
+    async def _capture_screen_observation_turn_short_tx(
+        self,
+        *,
+        session_factory: Callable[[], AbstractAsyncContextManager[AsyncSession]],
+        batch: PendingMessageBatch,
+        runtime_result: RuntimeReplyResult,
+    ) -> MemoryCaptureResult:
+        observation_text = build_screen_observation_capture_text(batch)
+        if observation_text is None:
+            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+
+        day = screen_observation_digest_day(batch.window_closed_at)
+        async with session_factory() as read_db:
+            capture_key, existing_digest, blocked = await self._load_daily_screen_digest_state(
+                db=read_db,
+                user_id=batch.user_id,
+                character_id=batch.character_id,
+                day=day,
+            )
+        if blocked:
+            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+
+        # 纯异步调用 DeepSeek 提取每日屏幕纪要（0 DB 连接）
+        candidates = prepare_screen_observation_candidates(
+            await self._llm_extractor.extract_screen_observation(
+                observation_text=observation_text,
+                assistant_text=runtime_result.visible_text,
+                existing_digest=existing_digest,
+            )
+        )
+        if not candidates:
+            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+
+        async with session_factory() as write_db:
+            try:
+                # 写前复查当前行（避免期间已被用户编辑锁定或归档）
+                capture_key, _, blocked = await self._load_daily_screen_digest_state(
+                    db=write_db,
+                    user_id=batch.user_id,
+                    character_id=batch.character_id,
+                    day=day,
+                )
+                if blocked:
+                    return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+                existing = await self._repository.get_relationship_event_by_capture_key(
+                    write_db,
+                    capture_key=capture_key,
+                )
+                result = await self._persist_screen_observation_candidate(
+                    db=write_db,
+                    batch=batch,
+                    day=day,
+                    capture_key=capture_key,
+                    existing=existing,
+                    candidates=candidates,
+                )
+                await write_db.commit()
+                return result
+            except Exception:
+                await write_db.rollback()
+                raise
+
+    async def _load_daily_screen_digest_state(
+        self,
+        *,
+        db: AsyncSession,
+        user_id: int,
+        character_id: int,
+        day: object,
+    ) -> tuple[str, str | None, bool]:
+        capture_key = build_daily_screen_digest_capture_key(
+            user_id=user_id,
+            character_id=character_id,
+            day=day,  # type: ignore[arg-type]
+        )
+        existing = await self._repository.get_relationship_event_by_capture_key(
+            db,
+            capture_key=capture_key,
+        )
+        if existing is not None and (
+            existing.status == MemoryRecordStatus.ARCHIVED
+            or bool(getattr(existing, "locked_by_user", False))
+        ):
+            capture_key = f"{capture_key}:auto_ext"
+            existing = await self._repository.get_relationship_event_by_capture_key(
+                db,
+                capture_key=capture_key,
+            )
+            if existing is not None and (
+                existing.status == MemoryRecordStatus.ARCHIVED
+                or bool(getattr(existing, "locked_by_user", False))
+            ):
+                return capture_key, None, True
+        return capture_key, (existing.content if existing is not None else None), False
+
+    async def _persist_screen_observation_candidate(
+        self,
+        *,
+        db: AsyncSession,
+        batch: PendingMessageBatch,
+        day: object,
+        capture_key: str,
+        existing: object | None,
+        candidates: list[MemoryExtractionCandidate],
+    ) -> MemoryCaptureResult:
+        candidate = candidates[0]
+        title = build_daily_screen_digest_title(day)  # type: ignore[arg-type]
+        if existing is not None:
+            next_merge_count = int(getattr(existing, "merge_count", 1) or 1) + 1
+            consolidated_confidence = candidate.confidence
+            if next_merge_count >= SCREEN_OBSERVATION_CONSOLIDATION_MERGE_COUNT:
+                consolidated_confidence = max(
+                    int(getattr(existing, "confidence", 0) or 0),
+                    candidate.confidence,
+                    min(88, 70 + next_merge_count * 5),
+                )
+            if hasattr(existing, "merge_count"):
+                existing.merge_count = next_merge_count  # type: ignore[attr-defined]
+
+            if (
+                existing.content.strip() == candidate.content.strip()  # type: ignore[attr-defined]
+                and consolidated_confidence <= int(getattr(existing, "confidence", 0) or 0)
+            ):
+                return MemoryCaptureResult(
+                    candidates=candidates,
+                    created_records=[],
+                    review_result=None,
+                )
+
+            updated = await self._repository.replace_relationship_event_digest(
+                db,
+                event=existing,  # type: ignore[arg-type]
+                content=candidate.content,
+                title=title,
+                confidence=consolidated_confidence,
+                salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
+            )
+            review_result = None
+            if self._auto_review and updated.status == MemoryRecordStatus.CANDIDATE:
+                review_candidate = replace(candidate, confidence=consolidated_confidence)
+                review_result = await self._review_service.review_created_records(
+                    db=db,
+                    candidates=[review_candidate],
+                    records=[updated],
+                )
+            return MemoryCaptureResult(
+                candidates=candidates,
+                created_records=[updated],
+                review_result=review_result,
+            )
+
+        record = await self._repository.insert_relationship_event_on_conflict_do_nothing(
+            db,
+            user_id=batch.user_id,
+            character_id=batch.character_id,
+            conversation_id=batch.conversation_id,
+            event_type=candidate.event_type or SCREEN_OBSERVATION_EVENT_TYPE,
+            content=candidate.content,
+            event_date=digest_event_datetime(day),  # type: ignore[arg-type]
+            source_message_ids=[],
+            capture_key=capture_key,
+            confidence=candidate.confidence,
+            salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
+            status=MemoryRecordStatus.CANDIDATE,
+            title=title,
+        )
+        if record is None:
+            return MemoryCaptureResult(candidates=candidates, created_records=[], review_result=None)
+        review_result = None
+        if self._auto_review:
+            review_result = await self._review_service.review_created_records(
+                db=db,
+                candidates=[candidate],
+                records=[record],
+            )
+        return MemoryCaptureResult(
+            candidates=candidates,
+            created_records=[record],
+            review_result=review_result,
+        )
+
     async def capture_turn(
         self,
         *,
@@ -85,32 +303,15 @@ class MemoryCaptureService:
             return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
 
         day = screen_observation_digest_day(batch.window_closed_at)
-        capture_key = build_daily_screen_digest_capture_key(
+        capture_key, existing_digest, blocked = await self._load_daily_screen_digest_state(
+            db=db,
             user_id=batch.user_id,
             character_id=batch.character_id,
             day=day,
         )
-        existing = await self._repository.get_relationship_event_by_capture_key(
-            db,
-            capture_key=capture_key,
-        )
-        # 用户已人工编辑锁定或归档的纪要绝不允许被覆盖：转入当天扩展分段键
-        if existing is not None and (
-            existing.status == MemoryRecordStatus.ARCHIVED
-            or bool(getattr(existing, "locked_by_user", False))
-        ):
-            capture_key = f"{capture_key}:auto_ext"
-            existing = await self._repository.get_relationship_event_by_capture_key(
-                db,
-                capture_key=capture_key,
-            )
-            if existing is not None and (
-                existing.status == MemoryRecordStatus.ARCHIVED
-                or bool(getattr(existing, "locked_by_user", False))
-            ):
-                return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+        if blocked:
+            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
 
-        existing_digest = existing.content if existing is not None else None
         candidates = prepare_screen_observation_candidates(
             await self._llm_extractor.extract_screen_observation(
                 observation_text=observation_text,
@@ -121,80 +322,17 @@ class MemoryCaptureService:
         if not candidates:
             return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
 
-        candidate = candidates[0]
-        title = build_daily_screen_digest_title(day)
-        if existing is not None:
-            next_merge_count = int(getattr(existing, "merge_count", 1) or 1) + 1
-            consolidated_confidence = candidate.confidence
-            if next_merge_count >= SCREEN_OBSERVATION_CONSOLIDATION_MERGE_COUNT:
-                consolidated_confidence = max(
-                    int(getattr(existing, "confidence", 0) or 0),
-                    candidate.confidence,
-                    min(88, 70 + next_merge_count * 5),
-                )
-            if hasattr(existing, "merge_count"):
-                existing.merge_count = next_merge_count
-
-            if (
-                existing.content.strip() == candidate.content.strip()
-                and consolidated_confidence <= int(getattr(existing, "confidence", 0) or 0)
-            ):
-                return MemoryCaptureResult(
-                    candidates=candidates,
-                    created_records=[],
-                    review_result=None,
-                )
-
-            updated = await self._repository.replace_relationship_event_digest(
-                db,
-                event=existing,
-                content=candidate.content,
-                title=title,
-                confidence=consolidated_confidence,
-                salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
-            )
-            review_result = None
-            if self._auto_review and updated.status == MemoryRecordStatus.CANDIDATE:
-                review_candidate = replace(candidate, confidence=consolidated_confidence)
-                review_result = await self._review_service.review_created_records(
-                    db=db,
-                    candidates=[review_candidate],
-                    records=[updated],
-                )
-            return MemoryCaptureResult(
-                candidates=candidates,
-                created_records=[updated],
-                review_result=review_result,
-            )
-
-        record = await self._repository.insert_relationship_event_on_conflict_do_nothing(
+        existing = await self._repository.get_relationship_event_by_capture_key(
             db,
-            user_id=batch.user_id,
-            character_id=batch.character_id,
-            conversation_id=batch.conversation_id,
-            event_type=candidate.event_type or SCREEN_OBSERVATION_EVENT_TYPE,
-            content=candidate.content,
-            event_date=digest_event_datetime(day),
-            source_message_ids=[],
             capture_key=capture_key,
-            confidence=candidate.confidence,
-            salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
-            status=MemoryRecordStatus.CANDIDATE,
-            title=title,
         )
-        if record is None:
-            return MemoryCaptureResult(candidates=candidates, created_records=[], review_result=None)
-        review_result = None
-        if self._auto_review:
-            review_result = await self._review_service.review_created_records(
-                db=db,
-                candidates=[candidate],
-                records=[record],
-            )
-        return MemoryCaptureResult(
+        return await self._persist_screen_observation_candidate(
+            db=db,
+            batch=batch,
+            day=day,
+            capture_key=capture_key,
+            existing=existing,
             candidates=candidates,
-            created_records=[record],
-            review_result=review_result,
         )
 
     async def promote_daily_screen_observation_on_feedback(

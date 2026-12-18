@@ -258,7 +258,7 @@ async def test_send_reply_plan_reuses_existing_merge_history_without_creating_me
 
 
 @pytest.mark.asyncio
-async def test_send_reply_plan_rejects_missing_conversation_after_commit(
+async def test_send_reply_plan_does_not_requery_conversation_after_commit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db = FakeDb()
@@ -294,8 +294,8 @@ async def test_send_reply_plan_rejects_missing_conversation_after_commit(
             created_at=datetime.now(timezone.utc),
         )
 
-    async def fake_get_conversation_by_id(*, db: object, conversation_id: int) -> object | None:
-        return None
+    async def unexpected_get_conversation_by_id(*, db: object, conversation_id: int) -> object | None:
+        raise AssertionError("MessageSender must not re-query DB after commit")
 
     monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_get_next_turn_index)
     monkeypatch.setattr(
@@ -305,7 +305,12 @@ async def test_send_reply_plan_rejects_missing_conversation_after_commit(
     )
     monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_merge_history)
     monkeypatch.setattr(message_sender_module, "create_message", fake_create_message)
-    monkeypatch.setattr(message_sender_module, "get_conversation_by_id", fake_get_conversation_by_id)
+    monkeypatch.setattr(
+        message_sender_module,
+        "get_conversation_by_id",
+        unexpected_get_conversation_by_id,
+        raising=False,
+    )
 
     plan = ReplyChunkPlan(
         user_id=1,
@@ -327,16 +332,15 @@ async def test_send_reply_plan_rejects_missing_conversation_after_commit(
         trace_id="trace-sender",
     )
 
-    with pytest.raises(AppError, match="Conversation missing after commit"):
-        await sender.send_reply_plan(
-            db=db,  # type: ignore[arg-type]
-            conversation=conversation,
-            plan=plan,
-            source_user_message_ids=[501],
-        )
+    await sender.send_reply_plan(
+        db=db,  # type: ignore[arg-type]
+        conversation=conversation,
+        plan=plan,
+        source_user_message_ids=[501],
+    )
 
     assert db.commit_count == 1
-    assert publisher.published == []
+    assert [event for _, event, _ in publisher.published] == ["processing", "reply_chunk", "reply_done"]
 
 
 @pytest.mark.asyncio

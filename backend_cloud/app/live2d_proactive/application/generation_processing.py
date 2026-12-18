@@ -52,49 +52,74 @@ async def generate_claimed_live2d_proactive_reply(
     lease_guard: Callable[[], Awaitable[None]],
     memory_capture_dispatcher: MemoryCaptureDispatcherPort | None = None,
 ) -> ProactiveProcessingResult:
-    """Generate or recover one reply while leaving task transitions to the worker."""
+    """Generate or recover one reply using strict short transactions (never nesting lease_guard)."""
     idempotency_key = build_live2d_proactive_idempotency_key(task_id=task_id)
-    async with session_factory() as session:
+    supports_short_processor = callable(getattr(processor, "prepare_turn", None)) and callable(
+        getattr(processor, "generate_turn", None)
+    )
+    supports_short_sender = callable(getattr(sender, "persist_reply_plan", None)) and callable(
+        getattr(sender, "publish_reply_events", None)
+    )
+
+    # 1) 短事务 A：读取策略、检查幂等与准备 Prompt 后立即释放数据库连接
+    existing_recovery: tuple[int, list[object]] | None = None
+    prepared_prompt: object | None = None
+    async with session_factory() as read_session:
         profile = await get_profile_by_character_id(
-            db=session,
+            db=read_session,
             character_id=batch.character_id,
         )
         reply_strategy = profile.reply_strategy if profile is not None else None
         timing = chunk_timing_resolver(reply_strategy)
         existing = await get_completed_merge_history_by_idempotency_key(
-            db=session,
+            db=read_session,
             conversation_id=batch.conversation_id,
             idempotency_key=idempotency_key,
         )
         if existing is not None:
             assistant_messages = await list_assistant_messages_by_merge_history_id(
-                db=session,
+                db=read_session,
                 merge_history_id=existing.id,
             )
-            await lease_guard()
-            await sender.send_existing_reply(
-                user_id=batch.user_id,
-                character_id=batch.character_id,
-                conversation_id=batch.conversation_id,
-                request_ids=batch.request_ids,
-                trace_id=batch.trace_id,
-                merge_history_id=existing.id,
-                assistant_messages=assistant_messages,
-                timing=timing,
-                source=batch.source,
-                display_target=batch.display_target,
-                trigger_type=batch.trigger_type,
-                observation_id=batch.observation_id,
-                companion_mode=batch.companion_mode,
-            )
-            return ProactiveProcessingResult(
-                status="completed",
-                merge_history_id=existing.id,
-            )
+            existing_recovery = (existing.id, assistant_messages)
+        elif supports_short_processor:
+            prepared_prompt = await processor.prepare_turn(batch, db=read_session)  # type: ignore[attr-defined]
 
-        processed = await processor.process(batch, db=session)
+    if existing_recovery is not None:
+        existing_id, existing_messages = existing_recovery
+        await lease_guard()
+        await sender.send_existing_reply(
+            user_id=batch.user_id,
+            character_id=batch.character_id,
+            conversation_id=batch.conversation_id,
+            request_ids=batch.request_ids,
+            trace_id=batch.trace_id,
+            merge_history_id=existing_id,
+            assistant_messages=existing_messages,  # type: ignore[arg-type]
+            timing=timing,
+            source=batch.source,
+            display_target=batch.display_target,
+            trigger_type=batch.trigger_type,
+            observation_id=batch.observation_id,
+            companion_mode=batch.companion_mode,
+        )
+        return ProactiveProcessingResult(status="completed", merge_history_id=existing_id)
+
+    # 2) 纯异步 LLM 生成（不持有任何 DB 连接）
+    if supports_short_processor:
+        processed = await processor.generate_turn(batch, prompt_assembly=prepared_prompt)  # type: ignore[attr-defined]
+    else:
+        async with session_factory() as proc_session:
+            processed = await processor.process(batch, db=proc_session)
+
+    # 3) 租约校验（不嵌套在任何活跃 DB session 内，根除连接池借锁死锁）
+    await lease_guard()
+
+    # 4) 短事务 B：防重校验、落库 prompt report 与回复分片后提交并释放连接
+    plan = chunker.build_plan(processed, timing=timing)
+    async with session_factory() as write_session:
         recent_histories = await list_completed_merge_histories_by_conversation(
-            db=session,
+            db=write_session,
             conversation_id=batch.conversation_id,
             limit=10,
         )
@@ -114,9 +139,13 @@ async def generate_claimed_live2d_proactive_reply(
                 matched_merge_history_id=suppression.matched_merge_history_id,
             )
 
-        plan = chunker.build_plan(processed, timing=timing)
+        if supports_short_processor:
+            save_report = getattr(processor, "save_prompt_report", None)
+            if callable(save_report):
+                await save_report(batch, processed=processed, db=write_session)
+
         conversation = await get_conversation_by_id(
-            db=session,
+            db=write_session,
             conversation_id=batch.conversation_id,
         )
         if conversation is None:
@@ -124,23 +153,39 @@ async def generate_claimed_live2d_proactive_reply(
                 "Conversation not found",
                 code="CONVERSATION_NOT_FOUND",
             )
-        await lease_guard()
-        merge_history_id, assistant_messages = await sender.send_reply_plan(
-            db=session,
-            conversation=conversation,
+        if supports_short_sender:
+            merge_history_id, assistant_messages = await sender.persist_reply_plan(  # type: ignore[attr-defined]
+                db=write_session,
+                conversation=conversation,
+                plan=plan,
+                source_user_message_ids=[],
+                idempotency_key=idempotency_key,
+            )
+        else:
+            merge_history_id, assistant_messages = await sender.send_reply_plan(
+                db=write_session,
+                conversation=conversation,
+                plan=plan,
+                source_user_message_ids=[],
+                idempotency_key=idempotency_key,
+            )
+
+    # 5) 纯异步 SSE 投递（0 DB 连接）
+    if supports_short_sender:
+        await sender.publish_reply_events(  # type: ignore[attr-defined]
             plan=plan,
-            source_user_message_ids=[],
-            idempotency_key=idempotency_key,
-        )
-        dispatch_proactive_memory_capture(
-            batch=batch,
-            processed=processed,
-            dispatcher=memory_capture_dispatcher,
-        )
-        return ProactiveProcessingResult(
-            status="completed",
             merge_history_id=merge_history_id,
+            assistant_messages=assistant_messages,
         )
+    dispatch_proactive_memory_capture(
+        batch=batch,
+        processed=processed,
+        dispatcher=memory_capture_dispatcher,
+    )
+    return ProactiveProcessingResult(
+        status="completed",
+        merge_history_id=merge_history_id,
+    )
 
 
 def dispatch_proactive_memory_capture(

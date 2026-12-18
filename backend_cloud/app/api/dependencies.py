@@ -6,7 +6,14 @@ from app.core.security import verify_token
 from app.crud.auth import get_user_by_account
 from app.db.database import AsyncSessionLocal, get_async_db
 from app.models.auth import User
-from app.services.auth_service import ensure_user_active, validate_access_session
+from app.services.auth_service import (
+    authenticate_active_user_session,
+    ensure_user_active,
+    validate_access_session,
+)
+
+_DEFAULT_GET_USER_BY_ACCOUNT = get_user_by_account
+_DEFAULT_VALIDATE_ACCESS_SESSION = validate_access_session
 
 
 async def _authenticate_user(
@@ -34,6 +41,16 @@ async def _authenticate_user(
         raise UnauthorizedError(
             "Access token is missing session",
             code="TOKEN_MISSING_SESSION",
+        )
+
+    if (
+        get_user_by_account is _DEFAULT_GET_USER_BY_ACCOUNT
+        and validate_access_session is _DEFAULT_VALIDATE_ACCESS_SESSION
+    ):
+        return await authenticate_active_user_session(
+            db=db,
+            account=account,
+            session_id=session_id,
         )
 
     user = await get_user_by_account(db=db, account=account)

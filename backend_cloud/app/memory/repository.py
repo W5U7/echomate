@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -239,6 +239,52 @@ class MemoryRepository:
         result = await db.execute(stmt)
         return result.scalars().first()
 
+    async def list_grouped_by_status(
+        self,
+        db: AsyncSession,
+        *,
+        model: type[UserProfileFact] | type[RelationshipEvent] | type[ExplicitNote],
+        user_id: int,
+        character_id: int,
+        limit_per_status: int,
+    ) -> dict[MemoryRecordStatus, list[object]]:
+        """用一次窗口函数查询拉取单张记忆表全部 4 个状态的 Top-N，替代 4 次串行 SQL。"""
+        safe_limit = self._safe_limit(limit_per_status)
+        if model is UserProfileFact:
+            order_cols = (
+                UserProfileFact.salience.desc(),
+                UserProfileFact.updated_at.desc(),
+                UserProfileFact.id.desc(),
+            )
+        elif model is RelationshipEvent:
+            order_cols = (
+                RelationshipEvent.salience.desc(),
+                RelationshipEvent.event_date.desc(),
+                RelationshipEvent.id.desc(),
+            )
+        else:
+            order_cols = (ExplicitNote.updated_at.desc(), ExplicitNote.id.desc())
+
+        row_num = func.row_number().over(partition_by=model.status, order_by=order_cols).label("rn")
+        ranked = (
+            select(model.id.label("record_id"), row_num)
+            .where(model.user_id == user_id, model.character_id == character_id)
+            .subquery()
+        )
+        stmt = (
+            select(model)
+            .join(ranked, model.id == ranked.c.record_id)
+            .where(ranked.c.rn <= safe_limit)
+            .order_by(model.status, *order_cols)
+        )
+        rows = list((await db.execute(stmt)).scalars().all())
+        grouped: dict[MemoryRecordStatus, list[object]] = {
+            status: [] for status in MemoryRecordStatus
+        }
+        for row in rows:
+            grouped[row.status].append(row)
+        return grouped
+
     async def upsert_conversation_summary(
         self,
         db: AsyncSession,
@@ -253,31 +299,58 @@ class MemoryRepository:
         covered_message_ids: list[int] | None = None,
         token_estimate: int = 0,
     ) -> ConversationSummary:
-        """创建或更新会话摘要记录，用于运行时上下文压缩结果复用。"""
+        """原子 upsert 会话摘要（ON CONFLICT DO UPDATE），并集保留历史 covered_message_ids。"""
         character_id = self._require_character_id(character_id)
-        existing = await self.get_conversation_summary(db, conversation_id=conversation_id)
-        if existing is None:
-            existing = ConversationSummary(
-                conversation_id=conversation_id,
-                user_id=user_id,
-                character_id=character_id,
-                summary_text=summary_text,
-                summary_json=summary_json,
-                open_threads=open_threads or [],
-                last_message_id=last_message_id,
-                covered_message_ids=covered_message_ids or [],
-                token_estimate=max(0, int(token_estimate)),
-            )
-            db.add(existing)
-        else:
-            existing.summary_text = summary_text
-            existing.summary_json = summary_json
-            existing.open_threads = open_threads or []
-            existing.last_message_id = last_message_id
-            existing.covered_message_ids = covered_message_ids or []
-            existing.token_estimate = max(0, int(token_estimate))
+        safe_token_estimate = max(0, int(token_estimate))
+        deduped_covered = list(dict.fromkeys(int(mid) for mid in (covered_message_ids or [])))
+        insert_stmt = pg_insert(ConversationSummary).values(
+            conversation_id=conversation_id,
+            user_id=user_id,
+            character_id=character_id,
+            summary_text=summary_text,
+            summary_json=summary_json,
+            open_threads=open_threads or [],
+            last_message_id=last_message_id,
+            covered_message_ids=deduped_covered,
+            token_estimate=safe_token_estimate,
+        )
+        merged_covered_expr = text(
+            "(SELECT COALESCE(jsonb_agg(DISTINCT val), '[]'::jsonb) "
+            "FROM jsonb_array_elements("
+            "COALESCE(conversation_summaries.covered_message_ids, '[]'::jsonb) || "
+            "COALESCE(excluded.covered_message_ids, '[]'::jsonb)) AS val)"
+        )
+        stmt = insert_stmt.on_conflict_do_update(
+            constraint="uk_conversation_summaries_conversation_id",
+            set_={
+                "summary_text": insert_stmt.excluded.summary_text,
+                "summary_json": insert_stmt.excluded.summary_json,
+                "open_threads": insert_stmt.excluded.open_threads,
+                "last_message_id": func.coalesce(
+                    insert_stmt.excluded.last_message_id,
+                    ConversationSummary.last_message_id,
+                ),
+                "covered_message_ids": merged_covered_expr,
+                "token_estimate": insert_stmt.excluded.token_estimate,
+                "updated_at": func.now(),
+            },
+        ).returning(ConversationSummary).execution_options(populate_existing=True)
+        result = await db.execute(stmt)
         await db.flush()
-        return existing
+        row = result.scalars().first()
+        if row is not None:
+            return row
+        return ConversationSummary(
+            conversation_id=conversation_id,
+            user_id=user_id,
+            character_id=character_id,
+            summary_text=summary_text,
+            summary_json=summary_json,
+            open_threads=open_threads or [],
+            last_message_id=last_message_id,
+            covered_message_ids=deduped_covered,
+            token_estimate=safe_token_estimate,
+        )
 
     async def get_conversation_summary(
         self,

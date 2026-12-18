@@ -79,8 +79,16 @@ class MemoryCaptureDispatcher:
         batch: PendingMessageBatch,
         runtime_result: RuntimeReplyResult,
     ) -> None:
-        """在独立数据库 session 中执行记忆捕获并提交事务。"""
+        """优先通过短事务模式执行记忆捕获（LLM 期间不持连接），兼容自定义 FakeCaptureService。"""
         try:
+            short_tx = getattr(self._capture_service, "capture_turn_with_short_transactions", None)
+            if callable(short_tx):
+                await short_tx(
+                    session_factory=self._session_factory,
+                    batch=batch,
+                    runtime_result=runtime_result,
+                )
+                return
             async with self._session_factory() as session:
                 try:
                     await self._capture_service.capture_turn(

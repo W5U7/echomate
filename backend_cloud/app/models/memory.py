@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Enum as SQLEnum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, Boolean, DateTime, Enum as SQLEnum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, desc, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict, MutableList
 from sqlalchemy.orm import Mapped, mapped_column
@@ -14,9 +14,15 @@ from app.models.enums import MemoryRecordStatus
 class UserProfileFact(Base):
     __tablename__ = "user_profile_facts"
     __table_args__ = (
-        Index("idx_user_profile_facts_user_status", "user_id", "status"),
-        Index("idx_user_profile_facts_user_character_status", "user_id", "character_id", "status"),
-        Index("idx_user_profile_facts_fact_type_status", "fact_type", "status"),
+        Index(
+            "idx_user_profile_facts_user_char_status_rank",
+            "user_id",
+            "character_id",
+            "status",
+            desc("salience"),
+            desc("updated_at"),
+        ),
+        Index("idx_user_profile_facts_character_id", "character_id"),
         UniqueConstraint("capture_key", name="uk_user_profile_facts_capture_key"),
         {"comment": "长期用户画像事实表"},
     )
@@ -90,9 +96,16 @@ class UserProfileFact(Base):
 class RelationshipEvent(Base):
     __tablename__ = "relationship_events"
     __table_args__ = (
-        Index("idx_relationship_events_user_character_status", "user_id", "character_id", "status"),
+        Index(
+            "idx_relationship_events_user_char_status_rank",
+            "user_id",
+            "character_id",
+            "status",
+            desc("salience"),
+            desc("event_date"),
+        ),
+        Index("idx_relationship_events_character_id", "character_id"),
         Index("idx_relationship_events_conversation_id", "conversation_id"),
-        Index("idx_relationship_events_event_date", "event_date"),
         UniqueConstraint("capture_key", name="uk_relationship_events_capture_key"),
         {"comment": "用户与角色长期关系事件表"},
     )
@@ -220,6 +233,7 @@ class ConversationSummary(Base):
     __table_args__ = (
         UniqueConstraint("conversation_id", name="uk_conversation_summaries_conversation_id"),
         Index("idx_conversation_summaries_user_character", "user_id", "character_id"),
+        Index("idx_conversation_summaries_character_id", "character_id"),
         {"comment": "当前会话滚动摘要表"},
     )
 
@@ -287,7 +301,14 @@ class ConversationSummary(Base):
 class ExplicitNote(Base):
     __tablename__ = "explicit_notes"
     __table_args__ = (
-        Index("idx_explicit_notes_user_character_status", "user_id", "character_id", "status"),
+        Index(
+            "idx_explicit_notes_user_char_status_rank",
+            "user_id",
+            "character_id",
+            "status",
+            desc("updated_at"),
+        ),
+        Index("idx_explicit_notes_character_id", "character_id"),
         Index("idx_explicit_notes_conversation_id", "conversation_id"),
         UniqueConstraint("capture_key", name="uk_explicit_notes_capture_key"),
         {"comment": "用户显式要求记录的备忘表"},

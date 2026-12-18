@@ -99,19 +99,35 @@ async def create_character_entity(
     return character
 
 
+async def assert_character_owned(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    character_id: int,
+    for_update: bool = False,
+) -> int:
+    """轻量校验角色归属（仅查主键，不触发 selectinload(profile)），不存在时抛出 404。"""
+    stmt = select(Character.id).where(Character.id == character_id, Character.user_id == user_id)
+    if for_update:
+        stmt = stmt.with_for_update()
+    owned_id = (await db.execute(stmt)).scalar_one_or_none()
+    if owned_id is None:
+        raise NotFoundError("角色不存在", code="CHARACTER_NOT_FOUND")
+    return int(owned_id)
+
+
 async def get_owned_character(
     db: AsyncSession,
     *,
     user_id: int,
     character_id: int,
     for_update: bool = False,
+    include_profile: bool = True,
 ) -> Character:
     """按用户归属读取角色，不存在或不属于当前用户时抛出 404。"""
-    stmt = (
-        select(Character)
-        .options(selectinload(Character.profile))
-        .where(Character.id == character_id, Character.user_id == user_id)
-    )
+    stmt = select(Character).where(Character.id == character_id, Character.user_id == user_id)
+    if include_profile:
+        stmt = stmt.options(selectinload(Character.profile))
     if for_update:
         stmt = stmt.with_for_update()
     result = await db.execute(stmt)
@@ -156,9 +172,12 @@ async def get_profile_by_character_id(
     db: AsyncSession,
     *,
     character_id: int,
+    for_update: bool = False,
 ) -> CharacterProfile | None:
-    """按角色 ID 读取角色资料。"""
+    """按角色 ID 读取角色资料，可选加行级 FOR UPDATE 锁避免策略状态并发覆写。"""
     stmt = select(CharacterProfile).where(CharacterProfile.character_id == character_id)
+    if for_update:
+        stmt = stmt.with_for_update()
     result = await db.execute(stmt)
     return result.scalars().first()
 

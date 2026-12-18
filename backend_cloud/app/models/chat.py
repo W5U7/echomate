@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum as SQLEnum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum as SQLEnum, ForeignKey, Index, Integer, String, Text, UniqueConstraint, desc, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -16,9 +16,7 @@ class Conversation(Base):
     __table_args__ = (
         UniqueConstraint("user_id", "character_id", "channel", name="uk_user_char_channel"),
         CheckConstraint("channel in ('chat', 'live2d')", name="ck_conversations_channel"),
-        Index("idx_conversations_user_id", "user_id"),
         Index("idx_conversations_character_id", "character_id"),
-        Index("idx_conversations_channel", "channel"),
         {"comment": "用户与角色的一对一会话表"},
     )
 
@@ -91,7 +89,14 @@ class Conversation(Base):
 class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
-        Index("idx_messages_conversation_id", "conversation_id"),
+        Index("idx_messages_conversation_id_id", "conversation_id", desc("id")),
+        Index(
+            "idx_messages_conv_user_recent",
+            "conversation_id",
+            desc("created_at"),
+            desc("id"),
+            postgresql_where=text("sender_type = 'user'"),
+        ),
         Index("idx_messages_merge_history_id", "merge_history_id"),
         {"comment": "会话消息分片表"},
     )
@@ -165,9 +170,13 @@ class MergeHistory(Base):
         UniqueConstraint("conversation_id", "turn_index", name="uk_merge_history_conversation_turn"),
         UniqueConstraint("conversation_id", "idempotency_key", name="uk_merge_history_conversation_idempotency_key"),
         CheckConstraint("turn_kind in ('user', 'proactive')", name="ck_merge_history_turn_kind"),
-        Index("idx_merge_history_conversation_id", "conversation_id"),
         Index("idx_merge_history_character_id", "character_id"),
-        Index("idx_merge_history_compressed_at", "compressed_at"),
+        Index(
+            "idx_merge_history_uncompressed_turn",
+            "conversation_id",
+            desc("turn_index"),
+            postgresql_where=text("status = 'completed' AND compressed_at IS NULL"),
+        ),
         {"comment": "合并窗口处理后的对话轮次表"},
     )
 
@@ -280,6 +289,7 @@ class MessageDeadLetter(Base):
     __tablename__ = "message_dead_letters"
     __table_args__ = (
         Index("idx_message_dead_letters_conversation_id", "conversation_id"),
+        Index("idx_message_dead_letters_character_id", "character_id"),
         Index("idx_message_dead_letters_user_id", "user_id"),
         Index("idx_message_dead_letters_status", "status"),
         Index("idx_message_dead_letters_failed_at", "failed_at"),

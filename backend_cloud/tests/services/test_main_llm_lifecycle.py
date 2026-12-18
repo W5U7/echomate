@@ -95,6 +95,17 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         async def shutdown(self) -> None:
             events.append("chat:shutdown")
 
+    class FakeRetentionWorker:
+        async def startup(self) -> None:
+            events.append("retention:start")
+
+        async def shutdown(self) -> None:
+            events.append("retention:shutdown")
+
+    class FakeEngine:
+        async def dispose(self) -> None:
+            events.append("db:dispose")
+
     async def fake_prepare_database(*, auto_upgrade: bool) -> None:
         assert auto_upgrade is (main_module.settings.ENV == "development")
         events.append("db:prepare")
@@ -123,6 +134,8 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
     monkeypatch.setattr(main_module, "proactive_observe_executor", FakeProactiveObserveExecutor())
     monkeypatch.setattr(main_module, "redis_from_url", lambda *_args, **_kwargs: fake_redis)
     monkeypatch.setattr(main_module, "prepare_database", fake_prepare_database)
+    monkeypatch.setattr(main_module, "DiagnosticRetentionWorker", FakeRetentionWorker)
+    monkeypatch.setattr(main_module, "engine", FakeEngine())
     monkeypatch.setattr(main_module, "get_upload_root", lambda: tmp_path)
 
     async with main_module.lifespan(main_module.app):
@@ -141,11 +154,14 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         "chat:start",
         "observe:start",
         "worker:start",
+        "retention:start",
         "serve",
+        "retention:shutdown",
         "worker:shutdown",
         "observe:shutdown",
         "memory_capture:shutdown",
         "observe_redis:close",
         "chat:shutdown",
         "runtime:shutdown",
+        "db:dispose",
     ]

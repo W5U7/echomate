@@ -5,6 +5,7 @@ import logging
 
 from app.character_runtime.service import CharacterRuntimeService
 from app.core.config import settings
+from app.db.database import engine
 from app.db.migrations import prepare_database
 from app.llm_gateway.public import build_llm_runtime
 from app.memory.capture_dispatcher import MemoryCaptureDispatcher
@@ -42,7 +43,10 @@ async def main() -> None:
         try:
             await worker.shutdown()
         finally:
-            await llm_runtime.shutdown()
+            try:
+                await llm_runtime.shutdown()
+            finally:
+                await engine.dispose()
 
 
 if __name__ == "__main__":

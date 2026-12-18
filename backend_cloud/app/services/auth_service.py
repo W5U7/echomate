@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
 
 from fastapi import Request, Response
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -409,6 +409,34 @@ async def refresh_auth_session(
 
     set_auth_cookies(response, access_token=access_token, refresh_token=new_refresh_token)
     return user, AuthTokens(access_token=access_token, refresh_token=new_refresh_token)
+
+
+async def authenticate_active_user_session(
+    *,
+    db: AsyncSession,
+    account: str,
+    session_id: str,
+) -> User:
+    """一次 LEFT OUTER JOIN 校验账号存在、启用且会话有效，消灭每请求 2 次串行认证查询。"""
+    stmt = (
+        select(User, UserSession)
+        .outerjoin(
+            UserSession,
+            and_(
+                UserSession.user_id == User.id,
+                UserSession.session_id == session_id,
+            ),
+        )
+        .where(User.account == account)
+        .limit(1)
+    )
+    row = (await db.execute(stmt)).first()
+    if row is None:
+        raise UnauthorizedError("Could not validate credentials")
+    user, session = row[0], row[1]
+    ensure_user_active(user)
+    _validate_active_session_state(session)
+    return user
 
 
 async def validate_access_session(

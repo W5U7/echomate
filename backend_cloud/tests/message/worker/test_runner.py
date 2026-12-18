@@ -75,6 +75,10 @@ async def test_runner_owns_runtime_and_closes_it_after_worker(
         )
         return runtime
 
+    class FakeEngine:
+        async def dispose(self) -> None:
+            events.append("db:dispose")
+
     async def fake_prepare_database(*, auto_upgrade: bool) -> None:
         assert auto_upgrade is (runner_module.settings.ENV == "development")
         events.append("db:prepare")
@@ -117,6 +121,7 @@ async def test_runner_owns_runtime_and_closes_it_after_worker(
         "MessageWindowWorker",
         FakeMessageWindowWorker,
     )
+    monkeypatch.setattr(runner_module, "engine", FakeEngine())
 
     await runner_module.main()
 
@@ -133,4 +138,5 @@ async def test_runner_owns_runtime_and_closes_it_after_worker(
         "worker:run",
         "worker:shutdown",
         "runtime:shutdown",
+        "db:dispose",
     ]

@@ -37,37 +37,74 @@ async def build_memory_snapshot(
     relationship_events: dict[str, list[dict[str, object]]] = {}
     explicit_notes: dict[str, list[dict[str, object]]] = {}
 
-    for status in MEMORY_STATUSES:
-        user_profile_facts[status.value] = [
-            serialize_user_profile_fact(row)
-            for row in await repository.list_user_profile_facts_by_status(
-                db,
-                user_id=user_id,
-                character_id=character_id,
-                status=status,
-                limit=safe_limit,
-            )
-        ]
-        relationship_events[status.value] = [
-            serialize_relationship_event(row)
-            for row in await repository.list_relationship_events_by_status(
-                db,
-                user_id=user_id,
-                character_id=character_id,
-                status=status,
-                limit=safe_limit,
-            )
-        ]
-        explicit_notes[status.value] = [
-            serialize_explicit_note(row)
-            for row in await repository.list_explicit_notes_by_status(
-                db,
-                user_id=user_id,
-                character_id=character_id,
-                status=status,
-                limit=safe_limit,
-            )
-        ]
+    grouped_loader = getattr(repository, "list_grouped_by_status", None)
+    if callable(grouped_loader) and hasattr(db, "execute"):
+        fact_groups = await grouped_loader(
+            db,
+            model=UserProfileFact,
+            user_id=user_id,
+            character_id=character_id,
+            limit_per_status=safe_limit,
+        )
+        event_groups = await grouped_loader(
+            db,
+            model=RelationshipEvent,
+            user_id=user_id,
+            character_id=character_id,
+            limit_per_status=safe_limit,
+        )
+        note_groups = await grouped_loader(
+            db,
+            model=ExplicitNote,
+            user_id=user_id,
+            character_id=character_id,
+            limit_per_status=safe_limit,
+        )
+        for status in MEMORY_STATUSES:
+            user_profile_facts[status.value] = [
+                serialize_user_profile_fact(cast(UserProfileFact, row))
+                for row in fact_groups.get(status, [])
+            ]
+            relationship_events[status.value] = [
+                serialize_relationship_event(cast(RelationshipEvent, row))
+                for row in event_groups.get(status, [])
+            ]
+            explicit_notes[status.value] = [
+                serialize_explicit_note(cast(ExplicitNote, row))
+                for row in note_groups.get(status, [])
+            ]
+    else:
+        for status in MEMORY_STATUSES:
+            user_profile_facts[status.value] = [
+                serialize_user_profile_fact(row)
+                for row in await repository.list_user_profile_facts_by_status(
+                    db,
+                    user_id=user_id,
+                    character_id=character_id,
+                    status=status,
+                    limit=safe_limit,
+                )
+            ]
+            relationship_events[status.value] = [
+                serialize_relationship_event(row)
+                for row in await repository.list_relationship_events_by_status(
+                    db,
+                    user_id=user_id,
+                    character_id=character_id,
+                    status=status,
+                    limit=safe_limit,
+                )
+            ]
+            explicit_notes[status.value] = [
+                serialize_explicit_note(row)
+                for row in await repository.list_explicit_notes_by_status(
+                    db,
+                    user_id=user_id,
+                    character_id=character_id,
+                    status=status,
+                    limit=safe_limit,
+                )
+            ]
 
     return {
         "user_id": user_id,

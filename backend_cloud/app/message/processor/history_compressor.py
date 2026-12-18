@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import cast
@@ -51,6 +53,53 @@ class ConversationHistoryCompressor:
         self._threshold_turns = max(1, int(threshold_turns))
         self._compress_turns = max(1, int(compress_turns))
 
+    async def compress_if_needed_with_short_transactions(
+        self,
+        *,
+        session_factory: Callable[[], AbstractAsyncContextManager[AsyncSession]],
+        conversation_id: int,
+        character_id: int,
+        user_id: int | None = None,
+        trace_id: str | None = None,
+    ) -> ConversationCompressionResult:
+        """三段式短事务压缩：短读 → 0 DB 连接调用摘要 LLM → 短写并提交。"""
+        async with session_factory() as read_db:
+            prepared = await self._load_compression_input(
+                db=read_db,
+                conversation_id=conversation_id,
+                character_id=character_id,
+                user_id=user_id,
+                trace_id=trace_id,
+            )
+        if prepared is None:
+            return ConversationCompressionResult(compressed=False)
+
+        summary = await self._summary_runner.run(prepared.summary_input)
+        if summary is None:
+            return ConversationCompressionResult(compressed=False)
+        summary_doc = conversation_summary_doc_from_payload(summary.get("json"))
+        if summary_doc is None:
+            return ConversationCompressionResult(compressed=False)
+
+        async with session_factory() as write_db:
+            try:
+                result = await self._persist_compression_result(
+                    db=write_db,
+                    conversation_id=conversation_id,
+                    character_id=character_id,
+                    effective_user_id=prepared.effective_user_id,
+                    history_ids=prepared.history_ids,
+                    covered_message_ids=prepared.covered_message_ids,
+                    summary=summary,
+                    summary_doc=summary_doc,
+                )
+                if result.compressed:
+                    await write_db.commit()
+                return result
+            except Exception:
+                await write_db.rollback()
+                raise
+
     async def compress_if_needed(
         self,
         *,
@@ -61,20 +110,58 @@ class ConversationHistoryCompressor:
         trace_id: str | None = None,
     ) -> ConversationCompressionResult:
         """在未压缩历史轮次超过阈值时生成会话摘要。"""
+        prepared = await self._load_compression_input(
+            db=db,
+            conversation_id=conversation_id,
+            character_id=character_id,
+            user_id=user_id,
+            trace_id=trace_id,
+        )
+        if prepared is None:
+            return ConversationCompressionResult(compressed=False)
+
+        summary = await self._summary_runner.run(prepared.summary_input)
+        if summary is None:
+            return ConversationCompressionResult(compressed=False)
+        summary_doc = conversation_summary_doc_from_payload(summary.get("json"))
+        if summary_doc is None:
+            return ConversationCompressionResult(compressed=False)
+
+        return await self._persist_compression_result(
+            db=db,
+            conversation_id=conversation_id,
+            character_id=character_id,
+            effective_user_id=prepared.effective_user_id,
+            history_ids=prepared.history_ids,
+            covered_message_ids=prepared.covered_message_ids,
+            summary=summary,
+            summary_doc=summary_doc,
+            conversation=prepared.conversation,
+        )
+
+    async def _load_compression_input(
+        self,
+        *,
+        db: AsyncSession,
+        conversation_id: int,
+        character_id: int,
+        user_id: int | None,
+        trace_id: str | None,
+    ) -> _PreparedCompression | None:
         uncompressed_count = await count_uncompressed_completed_merge_histories_by_conversation(
             db=db,
             conversation_id=conversation_id,
         )
         if uncompressed_count <= self._threshold_turns:
-            return ConversationCompressionResult(compressed=False)
+            return None
 
         conversation = await get_conversation_by_id(db=db, conversation_id=conversation_id)
         if conversation is None or conversation.character_id != character_id:
-            return ConversationCompressionResult(compressed=False)
+            return None
 
         profile = await get_profile_by_character_id(db=db, character_id=character_id)
         if profile is None:
-            return ConversationCompressionResult(compressed=False)
+            return None
 
         histories = await list_oldest_uncompressed_completed_merge_histories_by_conversation(
             db=db,
@@ -82,57 +169,81 @@ class ConversationHistoryCompressor:
             limit=self._compress_turns,
         )
         if not histories:
-            return ConversationCompressionResult(compressed=False)
+            return None
 
         existing_conversation_summary = await self._memory_repository.get_conversation_summary(
             db,
             conversation_id=conversation_id,
         )
-        summary = await self._summary_runner.run(
-            SummaryInput(
+        return _PreparedCompression(
+            conversation=conversation,
+            effective_user_id=(
+                user_id if user_id is not None else int(getattr(conversation, "user_id", 0) or 0)
+            ),
+            history_ids=[item.id for item in histories],
+            covered_message_ids=_covered_message_ids(histories),
+            summary_input=SummaryInput(
                 conversation_summary=_summary_payload(existing_conversation_summary),
                 histories=[_build_summary_turn(item) for item in histories],
-                metadata={
-                    "user_id": user_id,
-                    "trace_id": trace_id,
-                },
-            )
+                metadata={"user_id": user_id, "trace_id": trace_id},
+            ),
         )
-        if summary is None:
-            return ConversationCompressionResult(compressed=False)
 
-        summary_doc = conversation_summary_doc_from_payload(summary.get("json"))
-        if summary_doc is None:
-            return ConversationCompressionResult(compressed=False)
-
+    async def _persist_compression_result(
+        self,
+        *,
+        db: AsyncSession,
+        conversation_id: int,
+        character_id: int,
+        effective_user_id: int,
+        history_ids: list[int],
+        covered_message_ids: list[int],
+        summary: SummaryJSONObject,
+        summary_doc: object,
+        conversation: object | None = None,
+    ) -> ConversationCompressionResult:
         summary_text = _summary_text(summary)
         compressed_at = datetime.now(timezone.utc)
         compressed_count = await mark_merge_histories_compressed(
             db=db,
-            merge_history_ids=[item.id for item in histories],
+            merge_history_ids=history_ids,
             compressed_at=compressed_at,
         )
         if compressed_count <= 0:
             return ConversationCompressionResult(compressed=False)
 
         if summary_text:
-            summary_json = cast(dict[str, object], summary_doc.model_dump(mode="json"))
+            summary_json = cast(dict[str, object], summary_doc.model_dump(mode="json"))  # type: ignore[attr-defined]
             await self._memory_repository.upsert_conversation_summary(
                 db,
                 conversation_id=conversation_id,
-                user_id=user_id if user_id is not None else int(getattr(conversation, "user_id", 0) or 0),
+                user_id=effective_user_id,
                 character_id=character_id,
                 summary_text=summary_text,
                 summary_json=summary_json,
-                covered_message_ids=_covered_message_ids(histories),
+                covered_message_ids=covered_message_ids,
                 token_estimate=max(1, len(summary_text) // 4),
             )
-        conversation.context_compressed_at = compressed_at
+        target_conversation = conversation or await get_conversation_by_id(
+            db=db,
+            conversation_id=conversation_id,
+        )
+        if target_conversation is not None:
+            target_conversation.context_compressed_at = compressed_at
         await db.flush()
         return ConversationCompressionResult(
             compressed=compressed_count > 0,
             compressed_turn_count=compressed_count,
         )
+
+
+@dataclass(slots=True)
+class _PreparedCompression:
+    conversation: object
+    effective_user_id: int
+    history_ids: list[int]
+    covered_message_ids: list[int]
+    summary_input: SummaryInput
 
 
 def _build_summary_turn(item: MergeHistory) -> SummaryHistoryTurn:

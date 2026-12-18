@@ -172,22 +172,16 @@ async def get_completed_merge_history_by_source_user_message_ids(
     conversation_id: int,
     source_user_message_ids: list[int],
 ) -> MergeHistory | None:
-    """按源用户消息 ID 查询已完成合并历史，用于避免重复处理同一批输入。"""
-    if not source_user_message_ids:
-        return None
-
-    stmt = (
-        select(MergeHistory)
-        .where(
-            MergeHistory.conversation_id == conversation_id,
-            MergeHistory.status == MergeHistoryStatus.COMPLETED,
-            MergeHistory.source_user_message_ids == source_user_message_ids,
-        )
-        .order_by(MergeHistory.id.desc())
-        .limit(1)
+    """通过唯一 B-tree 索引 idempotency_key 查询已完成合并历史，避免无索引 JSONB 全表扫描。"""
+    idempotency_key = build_merge_history_idempotency_key(
+        conversation_id=conversation_id,
+        source_user_message_ids=source_user_message_ids,
     )
-    result = await db.execute(stmt)
-    return result.scalars().first()
+    return await get_completed_merge_history_by_idempotency_key(
+        db=db,
+        conversation_id=conversation_id,
+        idempotency_key=idempotency_key,
+    )
 
 
 async def get_completed_merge_history_by_idempotency_key(

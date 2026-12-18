@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, String, Text, desc, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict, MutableList
 from sqlalchemy.orm import Mapped, mapped_column
@@ -15,7 +15,13 @@ class PromptAssemblyReportRecord(Base):
     __table_args__ = (
         Index("idx_prompt_assembly_reports_trace_id", "trace_id"),
         Index("idx_prompt_assembly_reports_user_id", "user_id"),
-        Index("idx_prompt_assembly_reports_conversation_id", "conversation_id"),
+        Index("idx_prompt_assembly_reports_character_id", "character_id"),
+        Index(
+            "idx_prompt_assembly_reports_conv_created",
+            "conversation_id",
+            desc("created_at"),
+            desc("id"),
+        ),
         Index("idx_prompt_assembly_reports_created_at", "created_at"),
         {"comment": "AI 回复 prompt 组装审计报告表"},
     )
@@ -93,6 +99,7 @@ class LLMRawOutput(Base):
     __table_args__ = (
         Index("idx_llm_raw_outputs_trace_id", "trace_id"),
         Index("idx_llm_raw_outputs_user_id", "user_id"),
+        Index("idx_llm_raw_outputs_character_id", "character_id"),
         Index("idx_llm_raw_outputs_conversation_id", "conversation_id"),
         Index("idx_llm_raw_outputs_created_at", "created_at"),
         {"comment": "LLM 原始输出与结构化解析结果表"},

@@ -14,7 +14,7 @@ from app.api.v1._debug_serialization import _isoformat
 from app.api.v1.runtime_debug import _serialize_llm_output, _serialize_prompt_report
 from app.api.v1.screen_observation_debug import _serialize_screen_observation_debug
 from app.core.errors import NotFoundError
-from app.crud.character import get_owned_character
+from app.crud.character import assert_character_owned
 from app.db.database import get_async_db
 from app.live2d_proactive.public import (
     get_live2d_proactive_debug_task,
@@ -56,7 +56,7 @@ async def list_character_live2d_proactive_tasks(
     current_user: User = Depends(get_current_user),
 ):
     _ensure_debug_enabled()
-    await get_owned_character(db=db, user_id=current_user.id, character_id=character_id)
+    await assert_character_owned(db=db, user_id=current_user.id, character_id=character_id)
     tasks = await list_live2d_proactive_debug_tasks(
         db,
         user_id=current_user.id,
@@ -100,7 +100,7 @@ async def get_character_live2d_proactive_task(
     current_user: User = Depends(get_current_user),
 ):
     _ensure_debug_enabled()
-    await get_owned_character(db=db, user_id=current_user.id, character_id=character_id)
+    await assert_character_owned(db=db, user_id=current_user.id, character_id=character_id)
     task = await get_live2d_proactive_debug_task(
         db,
         user_id=current_user.id,

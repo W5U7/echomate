@@ -26,7 +26,6 @@ async def list_screen_observation_debug_records(
     if before_id is not None:
         stmt = stmt.where(ScreenObservationDebugRecord.id < before_id)
     stmt = stmt.order_by(
-        ScreenObservationDebugRecord.created_at.desc(),
         ScreenObservationDebugRecord.id.desc(),
     ).limit(min(max(1, int(limit)), 100))
     result = await db.execute(stmt)

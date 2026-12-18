@@ -28,6 +28,10 @@ from app.live2d_proactive.application.execution_payload import (
 from app.live2d_proactive.application.generation_processing import (
     generate_claimed_live2d_proactive_reply,
 )
+from app.live2d_proactive.application.wakeup import (
+    register_proactive_wakeup,
+    unregister_proactive_wakeup,
+)
 from app.live2d_proactive.domain.reply_guard import ProactiveReplyGuard
 from app.live2d_proactive.domain.retry_policy import (
     ProactiveLeaseLostError,
@@ -55,6 +59,7 @@ from app.message.public import (
 logger = logging.getLogger(__name__)
 
 POLL_INTERVAL_SECONDS = 0.5
+MAX_POLL_INTERVAL_SECONDS = 15.0
 LEASE_SECONDS = 60.0
 HEARTBEAT_SECONDS = 15.0
 MAX_CONCURRENCY = 4
@@ -79,6 +84,7 @@ class ProactiveWorker:
         model_initializer: Callable[[], object | None] = import_models,
         worker_id: str | None = None,
         poll_interval_seconds: float | None = None,
+        max_poll_interval_seconds: float | None = None,
         lease_seconds: float | None = None,
         heartbeat_seconds: float | None = None,
         max_concurrency: int | None = None,
@@ -102,6 +108,15 @@ class ProactiveWorker:
         self._poll_interval_seconds = float(
             POLL_INTERVAL_SECONDS if poll_interval_seconds is None else poll_interval_seconds
         )
+        self._max_poll_interval_seconds = max(
+            self._poll_interval_seconds,
+            float(
+                MAX_POLL_INTERVAL_SECONDS
+                if max_poll_interval_seconds is None
+                else max_poll_interval_seconds
+            ),
+        )
+        self._wake_event = asyncio.Event()
         self._lease_seconds = float(
             LEASE_SECONDS if lease_seconds is None else lease_seconds
         )
@@ -134,6 +149,8 @@ class ProactiveWorker:
         self._model_initializer()
         self._shutting_down = False
         self._running = True
+        self._wake_event.clear()
+        register_proactive_wakeup(self._wake_event)
         self._loop_task = asyncio.create_task(
             self.run_forever(),
             name="live2d-proactive-worker-loop",
@@ -142,6 +159,8 @@ class ProactiveWorker:
     async def shutdown(self) -> None:
         self._running = False
         self._shutting_down = True
+        unregister_proactive_wakeup(self._wake_event)
+        self._wake_event.set()
         if self._loop_task is not None:
             self._loop_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -168,7 +187,9 @@ class ProactiveWorker:
                 await shutdown()
 
     async def run_forever(self) -> None:
+        idle_delay = self._poll_interval_seconds
         while self._running:
+            self._wake_event.clear()
             try:
                 claimed_count = await self.poll_once()
             except asyncio.CancelledError:
@@ -176,8 +197,14 @@ class ProactiveWorker:
             except Exception:
                 claimed_count = 0
                 logger.exception("failed to poll Live2D proactive tasks")
-            if claimed_count == 0:
-                await asyncio.sleep(self._poll_interval_seconds)
+            if claimed_count > 0:
+                idle_delay = self._poll_interval_seconds
+                continue
+            try:
+                await asyncio.wait_for(self._wake_event.wait(), timeout=idle_delay)
+                idle_delay = self._poll_interval_seconds
+            except TimeoutError:
+                idle_delay = min(self._max_poll_interval_seconds, idle_delay * 2.0)
 
     async def poll_once(self) -> int:
         async with self._poll_lock:
@@ -208,7 +235,10 @@ class ProactiveWorker:
                     lease_owner=self._worker_id,
                     lease_seconds=self._lease_seconds,
                 )
-                await session.commit()
+                if claim is None:
+                    await session.rollback()
+                else:
+                    await session.commit()
                 return claim
             except Exception:
                 await session.rollback()

@@ -44,7 +44,7 @@ class MessageSender:
         """返回发送回复事件时使用的 publisher，供组合根校验资源 identity。"""
         return self._publisher
 
-    async def send_reply_plan(
+    async def persist_reply_plan(
         self,
         *,
         db: AsyncSession,
@@ -52,13 +52,8 @@ class MessageSender:
         plan: ReplyChunkPlan,
         source_user_message_ids: list[int],
         idempotency_key: str | None = None,
-        extra_event_fields: dict[str, object] | None = None,
     ) -> tuple[int, list[Message]]:
-        """保存新的 assistant 分片消息，并向前端推送 processing/chunk/done。
-
-        写入前先对 conversations 行加 FOR UPDATE 锁并在并发 turn_index 冲突时自动重试，
-        避免并发写入 MergeHistory(conversation_id, turn_index) 触发 500。
-        """
+        """仅在短事务内落库 assistant 分片消息并提交，不执行 SSE 推送与 sleep。"""
         effective_idempotency_key = idempotency_key or build_merge_history_idempotency_key(
             conversation_id=plan.conversation_id,
             source_user_message_ids=source_user_message_ids,
@@ -81,22 +76,7 @@ class MessageSender:
                 db=db,
                 merge_history_id=existing_merge_history.id,
             )
-            return await self.send_existing_reply(
-                user_id=plan.user_id,
-                character_id=plan.character_id,
-                conversation_id=plan.conversation_id,
-                request_ids=plan.request_ids,
-                trace_id=plan.trace_id,
-                merge_history_id=existing_merge_history.id,
-                assistant_messages=assistant_messages,
-                timing=plan.timing,
-                source=plan.source,
-                display_target=plan.display_target,
-                trigger_type=plan.trigger_type,
-                observation_id=plan.observation_id,
-                companion_mode=plan.companion_mode,
-                extra_event_fields=extra_event_fields,
-            )
+            return existing_merge_history.id, assistant_messages
 
         max_turn_alloc_attempts = 3
         merge_history = None
@@ -174,22 +154,7 @@ class MessageSender:
                         db=db,
                         merge_history_id=existing_merge_history.id,
                     )
-                    return await self.send_existing_reply(
-                        user_id=plan.user_id,
-                        character_id=plan.character_id,
-                        conversation_id=plan.conversation_id,
-                        request_ids=plan.request_ids,
-                        trace_id=plan.trace_id,
-                        merge_history_id=existing_merge_history.id,
-                        assistant_messages=assistant_messages,
-                        timing=plan.timing,
-                        source=plan.source,
-                        display_target=plan.display_target,
-                        trigger_type=plan.trigger_type,
-                        observation_id=plan.observation_id,
-                        companion_mode=plan.companion_mode,
-                        extra_event_fields=extra_event_fields,
-                    )
+                    return existing_merge_history.id, assistant_messages
                 if attempt + 1 >= max_turn_alloc_attempts:
                     raise
                 active_conversation = await _reload_conversation_or_raise(
@@ -198,14 +163,24 @@ class MessageSender:
                 )
 
         assert merge_history is not None
-        conversation = await _reload_conversation_or_raise(db=db, conversation_id=conversation.id)
+        return merge_history.id, assistant_messages
+
+    async def publish_reply_events(
+        self,
+        *,
+        plan: ReplyChunkPlan,
+        merge_history_id: int,
+        assistant_messages: list[Message],
+        extra_event_fields: dict[str, object] | None = None,
+    ) -> None:
+        """纯异步发布 processing/reply_chunk/reply_done，不持有任何 DB 连接。"""
         await self._publish_reply_events(
             user_id=plan.user_id,
             character_id=plan.character_id,
-            conversation_id=conversation.id,
+            conversation_id=plan.conversation_id,
             request_ids=plan.request_ids,
             trace_id=plan.trace_id,
-            merge_history_id=merge_history.id,
+            merge_history_id=merge_history_id,
             assistant_messages=assistant_messages,
             timing=plan.timing,
             source=plan.source,
@@ -215,7 +190,32 @@ class MessageSender:
             companion_mode=plan.companion_mode,
             extra_event_fields=extra_event_fields,
         )
-        return merge_history.id, assistant_messages
+
+    async def send_reply_plan(
+        self,
+        *,
+        db: AsyncSession,
+        conversation: Conversation,
+        plan: ReplyChunkPlan,
+        source_user_message_ids: list[int],
+        idempotency_key: str | None = None,
+        extra_event_fields: dict[str, object] | None = None,
+    ) -> tuple[int, list[Message]]:
+        """保存新的 assistant 分片消息，并向前端推送 processing/chunk/done（提交后不再二次开事务）。"""
+        merge_history_id, assistant_messages = await self.persist_reply_plan(
+            db=db,
+            conversation=conversation,
+            plan=plan,
+            source_user_message_ids=source_user_message_ids,
+            idempotency_key=idempotency_key,
+        )
+        await self.publish_reply_events(
+            plan=plan,
+            merge_history_id=merge_history_id,
+            assistant_messages=assistant_messages,
+            extra_event_fields=extra_event_fields,
+        )
+        return merge_history_id, assistant_messages
 
     async def send_pet_reaction(
         self,

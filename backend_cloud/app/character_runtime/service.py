@@ -32,7 +32,7 @@ from app.llm_gateway.public import LLMClientError
 from app.llm_output.schemas import ScreenProactiveReply, StructuredReply
 from app.lorebook.matcher import LorebookMatcher
 from app.memory.retriever import MemoryRetriever
-from app.prompting.assembler import PromptAssembler
+from app.prompting.assembler import PromptAssembler, PromptAssemblyResult
 from app.prompting.token_counter import (
     estimate_message_tokens,
     estimate_text_tokens,
@@ -104,15 +104,15 @@ class CharacterRuntimeService:
         self._memory_retriever = memory_retriever or MemoryRetriever()
         self._lorebook_matcher = lorebook_matcher or LorebookMatcher()
 
-    async def reply(
+    async def prepare_prompt(
         self,
         batch: PendingMessageBatch,
         *,
         character_context: CharacterReplyContext | None = None,
         history_messages: list[ConversationHistoryItem] | None = None,
         db: AsyncSession | None = None,
-    ) -> RuntimeReplyResult:
-        """把消息批次转换为角色回复结果，是聊天和主动消息共用的 runtime 主入口。"""
+    ) -> PromptAssemblyResult:
+        """短事务读取阶段：解析状态、召回记忆与世界书并完成 Prompt 组装（不发起外部 LLM 调用）。"""
         runtime_state = self._state_resolver.resolve(
             batch=batch,
             character_context=character_context,
@@ -135,7 +135,15 @@ class CharacterRuntimeService:
             )
 
         context_plan = self._context_planner.plan(state=runtime_state, intent=intent)
-        prompt_assembly = self._prompt_assembler.assemble(context_plan=context_plan)
+        return self._prompt_assembler.assemble(context_plan=context_plan)
+
+    async def complete_prepared_prompt(
+        self,
+        batch: PendingMessageBatch,
+        *,
+        prompt_assembly: PromptAssemblyResult,
+    ) -> RuntimeReplyResult:
+        """纯异步 LLM 推理阶段：不持有任何数据库连接。"""
         structured_result = await self._invoke_structured_reply(
             messages=prompt_assembly.messages,
             batch=batch,
@@ -151,6 +159,23 @@ class CharacterRuntimeService:
             response_metadata=structured_result.response_metadata,
             additional_kwargs=structured_result.additional_kwargs,
         )
+
+    async def reply(
+        self,
+        batch: PendingMessageBatch,
+        *,
+        character_context: CharacterReplyContext | None = None,
+        history_messages: list[ConversationHistoryItem] | None = None,
+        db: AsyncSession | None = None,
+    ) -> RuntimeReplyResult:
+        """把消息批次转换为角色回复结果，是聊天和主动消息共用的 runtime 主入口。"""
+        prompt_assembly = await self.prepare_prompt(
+            batch,
+            character_context=character_context,
+            history_messages=history_messages,
+            db=db,
+        )
+        return await self.complete_prepared_prompt(batch, prompt_assembly=prompt_assembly)
 
     async def observe_screen(
         self,

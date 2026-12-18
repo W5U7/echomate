@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 import logging
 
 import uvicorn
@@ -21,7 +21,9 @@ from app.core.config import settings
 from app.core.errors import AppError
 from app.core.storage_paths import get_upload_root
 from app.core.trace_ids import normalize_trace_id
+from app.db.database import engine
 from app.db.migrations import prepare_database
+from app.db.retention import DiagnosticRetentionWorker
 from app.llm_gateway.public import build_llm_runtime
 from app.live2d_proactive.worker.proactive_worker import ProactiveWorker
 from app.memory.capture_dispatcher import MemoryCaptureDispatcher
@@ -57,34 +59,25 @@ async def lifespan(app: FastAPI):
         memory_capture_dispatcher=memory_capture_dispatcher,
         redis_client=observe_redis_client,
     )
+    retention_worker = DiagnosticRetentionWorker()
     get_upload_root().mkdir(parents=True, exist_ok=True)
     await prepare_database(auto_upgrade=settings.ENV == "development")
-    await llm_runtime.startup()
-    try:
+    async with AsyncExitStack() as stack:
+        stack.push_async_callback(engine.dispose)
+        await llm_runtime.startup()
+        stack.push_async_callback(llm_runtime.shutdown)
         await chat_flow_service.startup()
+        stack.push_async_callback(chat_flow_service.shutdown)
+        stack.push_async_callback(observe_redis_client.aclose)
+        stack.push_async_callback(observe_publisher.shutdown)
+        stack.push_async_callback(memory_capture_dispatcher.shutdown)
         await proactive_observe_executor.startup()
+        stack.push_async_callback(proactive_observe_executor.shutdown)
         await proactive_worker.startup()
+        stack.push_async_callback(proactive_worker.shutdown)
+        await retention_worker.startup()
+        stack.push_async_callback(retention_worker.shutdown)
         yield
-    finally:
-        try:
-            await proactive_worker.shutdown()
-        finally:
-            try:
-                await proactive_observe_executor.shutdown()
-            finally:
-                try:
-                    await memory_capture_dispatcher.shutdown()
-                finally:
-                    try:
-                        await observe_publisher.shutdown()
-                    finally:
-                        try:
-                            await observe_redis_client.aclose()
-                        finally:
-                            try:
-                                await chat_flow_service.shutdown()
-                            finally:
-                                await llm_runtime.shutdown()
 
 
 app = FastAPI(title="Chat", lifespan=lifespan)

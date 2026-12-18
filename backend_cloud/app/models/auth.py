@@ -107,7 +107,12 @@ class UserSession(Base):
         UniqueConstraint("session_id", name="uk_user_sessions_session_id"),
         UniqueConstraint("refresh_token_hash", name="uk_user_sessions_refresh_token_hash"),
         Index("idx_user_sessions_user_id", "user_id"),
-        Index("idx_user_sessions_refresh_jti", "refresh_jti"),
+        Index("idx_user_sessions_expires_at", "expires_at"),
+        Index(
+            "idx_user_sessions_revoked_at",
+            "revoked_at",
+            postgresql_where=text("revoked_at IS NOT NULL"),
+        ),
         {"comment": "用户登录会话表"},
     )
 

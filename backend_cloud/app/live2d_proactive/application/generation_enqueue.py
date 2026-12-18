@@ -23,6 +23,7 @@ from app.live2d_proactive.application.runtime_context import (
     build_proactive_runtime_context,
     resolve_interaction_type,
 )
+from app.live2d_proactive.application.wakeup import notify_proactive_task_enqueued
 from app.live2d_proactive.contracts import DecisionResolver, FrequencyResolver, TraceIdNormalizer
 from app.live2d_proactive.domain.policies import resolve_next_check_after_seconds
 from app.live2d_proactive.infrastructure.task_repository import (
@@ -61,6 +62,7 @@ async def enqueue_live2d_proactive_message(
         candidate_id=effective_candidate_id,
     )
     if existing_task is not None:
+        await _release_row_lock(db)
         return _build_replayed_attempt_result(task=existing_task)
 
     profile = await get_profile_by_character_id(db=db, character_id=character_id)
@@ -90,6 +92,7 @@ async def enqueue_live2d_proactive_message(
         source=source,
     )
     if not decision.should_enqueue:
+        await _release_row_lock(db)
         return ProactiveMessageAttemptResult(
             status="skipped",
             skip_reason=decision.reason,
@@ -152,11 +155,19 @@ async def enqueue_live2d_proactive_message(
         next_retry_at=now,
     )
     await commit_or_rollback(db)
+    notify_proactive_task_enqueued()
     return ProactiveMessageAttemptResult(
         task_id=request_id,
         status="queued",
         next_check_after_seconds=next_check_after_seconds,
     )
+
+
+async def _release_row_lock(db: AsyncSession) -> None:
+    """在持有 Character FOR UPDATE 早退时立即回滚事务释放行锁。"""
+    rollback = getattr(db, "rollback", None)
+    if callable(rollback):
+        await rollback()
 
 
 def _build_replayed_attempt_result(

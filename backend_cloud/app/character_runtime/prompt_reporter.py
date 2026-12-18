@@ -11,6 +11,7 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.runtime import RuntimeReplyResult
+from app.core.config import settings
 from app.prompting.token_counter import estimate_text_tokens
 from app.runtime_observability.public import create_llm_raw_output, create_prompt_assembly_report
 
@@ -26,6 +27,9 @@ class PromptReporter:
     结构化结果以及模型返回元数据。
     """
 
+    def __init__(self, *, persist_in_production: bool = False) -> None:
+        self._persist_in_production = persist_in_production
+
     async def save(
         self,
         *,
@@ -33,11 +37,9 @@ class PromptReporter:
         result: RuntimeReplyResult,
         input_message_id: int | None = None,
     ) -> None:
-        """把本轮 prompt report 与 raw output 写入调试表。
-
-        如果 result.prompt_report 为空，说明当前运行路径没有生成可审计的 prompt 组装报告，
-        此时直接跳过，不影响主回复链路继续发送。
-        """
+        """把本轮 prompt report 与 raw output 写入调试表（生产环境默认关闭，避免磁盘无限膨胀）。"""
+        if settings.ENV == "production" and not self._persist_in_production:
+            return
         report = result.prompt_report
         if report is None:
             return

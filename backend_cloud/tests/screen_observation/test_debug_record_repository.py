@@ -216,5 +216,5 @@ async def test_list_screen_observation_debug_records_filters_owner_orders_and_cl
         values={2, 3, 100},
     )
     statement_sql = str(db.statements[0])
-    assert "screen_observation_debug_records.created_at DESC" in statement_sql
+    assert "screen_observation_debug_records.created_at DESC" not in statement_sql
     assert "screen_observation_debug_records.id DESC" in statement_sql
