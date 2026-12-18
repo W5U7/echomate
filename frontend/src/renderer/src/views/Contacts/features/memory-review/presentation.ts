@@ -15,6 +15,9 @@ export interface MemoryReviewRecord {
   status: MemoryRecordStatus
   content: string
   detail: string
+  factType?: string
+  normalizedValue?: string | null
+  noteType?: string
   title?: string | null
   eventDate?: string | null
   conversationId?: number | null
@@ -42,8 +45,17 @@ export const MEMORY_TYPE_LABELS: Record<MemoryType, string> = {
 
 const USER_FACT_TYPE_LABELS: Record<string, string> = {
   fact: '基础事实',
+  general: '一般信息',
+  like: '喜好',
+  dislike: '厌恶',
   preference: '个人偏好',
   identity: '身份信息',
+  name: '姓名',
+  nickname: '昵称',
+  birthday: '生日',
+  occupation: '职业',
+  location: '常驻地',
+  address: '住址',
   routine: '日常习惯',
   goal: '长期目标',
   interest: '兴趣爱好',
@@ -52,6 +64,7 @@ const USER_FACT_TYPE_LABELS: Record<string, string> = {
 }
 
 const EXPLICIT_NOTE_TYPE_LABELS: Record<string, string> = {
+  memo: '备忘',
   note: '备注',
   rule: '约定规则',
   preference: '表达偏好',
@@ -159,6 +172,8 @@ function flattenUserFacts(records: UserProfileFactMemoryRecord[]): MemoryReviewR
   return records.map((record) => ({
     ...toBaseReviewRecord('user_profile_fact', record),
     detail: userFactTypeLabel(record.fact_type),
+    factType: record.fact_type,
+    normalizedValue: record.normalized_value ?? null,
     confidence: record.confidence,
     salience: record.salience
   }))
@@ -182,7 +197,9 @@ function flattenRelationshipEvents(records: RelationshipEventMemoryRecord[]): Me
 function flattenExplicitNotes(records: ExplicitNoteMemoryRecord[]): MemoryReviewRecord[] {
   return records.map((record) => ({
     ...toBaseReviewRecord('explicit_note', record),
-    detail: explicitNoteTypeLabel(record.note_type)
+    detail: explicitNoteTypeLabel(record.note_type),
+    noteType: record.note_type,
+    conversationId: record.conversation_id
   }))
 }
 

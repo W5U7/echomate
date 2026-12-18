@@ -58,7 +58,7 @@ class ContextPlanner:
                     reason=item.reason,
                 )
                 for item in state.retrieved_memories or []
-                if intent.needs_memory and item.memory_id > 0
+                if intent.needs_memory and item.memory_id > 0 and item.content.strip()
             ],
             included_lorebook_refs=[
                 LorebookReference(

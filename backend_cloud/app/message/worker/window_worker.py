@@ -161,8 +161,9 @@ class MessageWindowWorker:
         """
         self._running = False
         self._shutting_down = True
-        active_tasks = list(self._tasks)
-        active_states = {task: self._task_states.get(task) for task in active_tasks}
+        async with self._poll_lock:
+            active_tasks = list(self._tasks)
+            active_states = {task: self._task_states.get(task) for task in active_tasks}
         if active_tasks:
             _, pending_tasks = await asyncio.wait(
                 active_tasks,
@@ -225,7 +226,13 @@ class MessageWindowWorker:
                 return 0
 
             claim_limit = min(self._batch_limit, available_slots)
-            batches = await self._window_cache.pop_due_batches(limit=claim_limit)
+            if isinstance(self._window_cache, RedisMessageWindowCache):
+                batches = await self._window_cache.pop_due_batches(
+                    limit=claim_limit,
+                    quarantine_invalid=True,
+                )
+            else:
+                batches = await self._window_cache.pop_due_batches(limit=claim_limit)
             for batch in batches:
                 state = BatchTaskState(batch=batch)
                 task = asyncio.create_task(self._run_due_batch(state))

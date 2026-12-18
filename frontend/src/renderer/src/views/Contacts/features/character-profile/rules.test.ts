@@ -63,4 +63,33 @@ describe('character-profile rules', () => {
       expect(payload.profile?.reply_strategy?.live2d.model_id).toBe(modelId)
     }
   })
+
+  it('round-trips quiet_hours settings without wiping enabled schedule', () => {
+    const detail = createCharacterDetail('pixel-cat')
+    detail.profile!.reply_strategy.live2d.quiet_hours = {
+      enabled: true,
+      start_hour: 22,
+      end_hour: 7,
+      timezone_offset_minutes: 480
+    }
+
+    const { character, profile } = characterEditorFormsFromDetail(detail)
+    expect(profile.live2d_quiet_hours_enabled).toBe(true)
+    expect(profile.live2d_quiet_hours_start_hour).toBe(22)
+    expect(profile.live2d_quiet_hours_end_hour).toBe(7)
+    expect(profile.live2d_quiet_hours_timezone_offset_minutes).toBe(480)
+
+    const payload = buildCharacterUpdatePayload(character, profile)
+    expect(payload.profile?.reply_strategy?.live2d.quiet_hours).toEqual({
+      enabled: true,
+      start_hour: 22,
+      end_hour: 7,
+      timezone_offset_minutes: 480
+    })
+
+    profile.live2d_quiet_hours_end_hour = 22
+    expect(() => buildCharacterUpdatePayload(character, profile)).toThrow(
+      /开始时间与结束时间不能相同/
+    )
+  })
 })

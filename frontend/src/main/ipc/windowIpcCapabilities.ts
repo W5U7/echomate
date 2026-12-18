@@ -13,6 +13,7 @@ export type IncomingIpcChannel = keyof IpcInvokeContract | keyof RendererToMainE
 export const WINDOW_IPC_CAPABILITIES = {
   startup: [IPC_CHANNELS.mainWindow.completeStartup],
   main: [
+    IPC_CHANNELS.auth.getGeneration,
     IPC_CHANNELS.auth.beginRefresh,
     IPC_CHANNELS.auth.finishRefresh,
     IPC_CHANNELS.auth.notifySessionEnded,
@@ -46,6 +47,7 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.screenObservation.setPaused
   ],
   'live2d-pet': [
+    IPC_CHANNELS.auth.getGeneration,
     IPC_CHANNELS.auth.beginRefresh,
     IPC_CHANNELS.auth.finishRefresh,
     IPC_CHANNELS.auth.notifySessionEnded,
@@ -61,6 +63,7 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.live2dPet.dragEnd,
     IPC_CHANNELS.live2dPet.openMainChat,
     IPC_CHANNELS.screenObservation.captureAndDiff,
+    IPC_CHANNELS.screenObservation.commitAnchor,
     IPC_CHANNELS.screenObservation.clearSessionGrants
   ]
 } as const satisfies Record<WindowKind, readonly IncomingIpcChannel[]>

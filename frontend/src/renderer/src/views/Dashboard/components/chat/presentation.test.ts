@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { compareMessageTime, promoteStreamingMessages, type ChatMessageItem } from './presentation'
+import {
+  buildChatStreamRenderItems,
+  compareMessageTime,
+  formatDateDividerLabel,
+  parseUserQuotedMessage,
+  promoteStreamingMessages,
+  resolveCurrentMood,
+  type ChatMessageItem
+} from './presentation'
 import { useChatComposer } from './composables/useChatComposer'
 import { ref } from 'vue'
 import type { ConversationSummary } from '@renderer/types/conversationContract'
@@ -146,6 +154,64 @@ describe('chat presentation ordering and promotion', () => {
     expect(promoted).toHaveLength(1)
     expect(promoted[0].id).toBe(101)
     expect(promoted[0].streamDisplayKey).toBe('assistant-stream:req-1:1')
+  })
+
+  it('groups consecutive same-sender bursts and emits day dividers cleanly', () => {
+    const now = new Date(2026, 11, 18, 12, 0, 0)
+    const messages: ChatMessageItem[] = [
+      {
+        id: 1,
+        conversation_id: 1,
+        sender_type: 2,
+        content: '昨晚早点睡呀',
+        created_at: new Date(2026, 11, 17, 23, 30, 0).toISOString()
+      },
+      {
+        id: 2,
+        conversation_id: 1,
+        sender_type: 2,
+        content: '早上好！',
+        created_at: new Date(2026, 11, 18, 9, 0, 0).toISOString()
+      },
+      {
+        id: 3,
+        conversation_id: 1,
+        sender_type: 2,
+        content: '今天也要加油哦',
+        created_at: new Date(2026, 11, 18, 9, 0, 40).toISOString()
+      },
+      {
+        id: 4,
+        conversation_id: 1,
+        sender_type: 1,
+        content: '嗯嗯！',
+        created_at: new Date(2026, 11, 18, 9, 1, 0).toISOString()
+      }
+    ]
+
+    const rendered = buildChatStreamRenderItems(messages, now)
+    expect(rendered.map((item) => item.dateDivider)).toEqual(['昨天', '今天', null, null])
+    expect(rendered.map((item) => [item.isGroupStart, item.isGroupEnd])).toEqual([
+      [true, true],
+      [true, false],
+      [false, true],
+      [true, true]
+    ])
+    expect(formatDateDividerLabel(new Date(2025, 4, 3, 10, 0).toISOString(), now)).toBe(
+      '2025年5月3日'
+    )
+    expect(resolveCurrentMood(messages).tone).toBe('calm')
+  })
+
+  it('parses leading quote lines out of user replies without mangling regular text', () => {
+    expect(parseUserQuotedMessage('> 今天天气真好\n确实很适合散步')).toEqual({
+      quoteLines: ['今天天气真好'],
+      body: '确实很适合散步'
+    })
+    expect(parseUserQuotedMessage('普通消息 > 中间符号保留')).toEqual({
+      quoteLines: [],
+      body: '普通消息 > 中间符号保留'
+    })
   })
 })
 

@@ -192,9 +192,10 @@ function handleAvatarFileChange(event: Event): void {
   height: 40px;
   box-sizing: border-box;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: #ffffff;
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   color: var(--em-text);
+  font-size: 14px;
   padding: 0 12px;
   outline: none;
 }
@@ -311,7 +312,7 @@ function handleAvatarFileChange(event: Event): void {
 
 .secondary-button {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel-soft);
   color: var(--em-text-soft);
 }
 

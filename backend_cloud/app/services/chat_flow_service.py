@@ -12,7 +12,7 @@ from app.conversation.public import (
     QueueMessageResult,
 )
 from app.core.trace_ids import normalize_trace_id
-from app.crud.conversation import DEFAULT_CONVERSATION_CHANNEL
+from app.crud.conversation import DEFAULT_CONVERSATION_CHANNEL, LIVE2D_CONVERSATION_CHANNEL
 from app.live2d_proactive import public as live2d_proactive
 from app.contracts.live2d import Live2DProactiveSource, Live2DProactiveTriggerType
 from app.live2d_proactive.contracts import Live2DProactiveFrequencyConfig
@@ -156,13 +156,33 @@ class ChatFlowService:
         character_id: int,
         channel: str = DEFAULT_CONVERSATION_CHANNEL,
     ) -> ClearConversationMessagesResult:
-        """通过会话模块清空消息和合并历史。"""
-        return await self._conversation_facade.clear_conversation_messages(
+        """通过会话模块清空消息、合并历史、Redis 突发窗口及 L1 屏幕工作记忆。"""
+        result = await self._conversation_facade.clear_conversation_messages(
             db=db,
             user_id=current_user.id,
             character_id=character_id,
             channel=channel,
         )
+        if result.conversation is not None:
+            clear_window = getattr(self._window_cache, "clear_conversation_window", None)
+            if callable(clear_window):
+                try:
+                    await clear_window(result.conversation.id)
+                except Exception:
+                    pass
+        if channel == LIVE2D_CONVERSATION_CHANNEL:
+            try:
+                from app.services.screen_proactive_observe_service import (
+                    proactive_observe_executor,
+                )
+
+                await proactive_observe_executor.working_memory_store.clear(
+                    user_id=current_user.id,
+                    character_id=character_id,
+                )
+            except Exception:
+                pass
+        return result
 
     async def enqueue_user_message(
         self,

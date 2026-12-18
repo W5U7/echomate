@@ -2,6 +2,17 @@
   --app-titlebar-height: 40px;
   --app-window-radius: 12px;
 
+  /* Geometry & motion scales */
+  --em-radius-xs: 6px;
+  --em-radius-sm: 8px;
+  --em-radius-md: 12px;
+  --em-radius-lg: 16px;
+  --em-radius-pill: 999px;
+  --em-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --em-duration-fast: 0.14s;
+  --em-duration-normal: 0.2s;
+
+  /* Light surfaces & inks */
   --em-bg: #f6f8ff;
   --em-panel: #ffffff;
   --em-panel-soft: #f7f7ff;
@@ -19,13 +30,28 @@
   --em-pink-soft: #fff0f7;
   --em-violet: #9477ff;
   --em-cyan: #54c8ff;
+  --em-success: #2f9e44;
+  --em-success-soft: rgba(47, 158, 68, 0.11);
+  --em-success-border: rgba(47, 158, 68, 0.28);
+  --em-warning: #c2701c;
+  --em-warning-soft: rgba(217, 130, 43, 0.12);
+  --em-warning-border: rgba(217, 130, 43, 0.32);
   --em-danger: #c64242;
   --em-danger-soft: #fff4f2;
   --em-danger-border: #f1c9c4;
-  --em-shadow: 0 18px 44px rgba(31, 38, 54, 0.1);
+
+  /* Elevation & scrollbars */
+  --em-shadow-xs: 0 2px 6px rgba(24, 34, 62, 0.05);
+  --em-shadow-sm: 0 6px 18px rgba(24, 34, 62, 0.08);
+  --em-shadow-md: 0 16px 38px rgba(31, 38, 54, 0.1);
+  --em-shadow-lg: 0 24px 60px rgba(20, 28, 48, 0.18);
+  --em-shadow: var(--em-shadow-md);
+  --em-scrollbar-thumb: rgba(114, 123, 136, 0.28);
+  --em-scrollbar-thumb-hover: rgba(82, 119, 255, 0.44);
 
   /* Element Plus light surface alignment */
   --el-color-primary: var(--em-accent);
+  --el-color-primary-light-9: var(--em-accent-soft);
   --el-color-danger: var(--em-danger);
   --el-bg-color: var(--em-panel);
   --el-bg-color-overlay: var(--em-panel);
@@ -36,6 +62,9 @@
   --el-text-color-secondary: var(--em-muted);
   --el-border-color: var(--em-border);
   --el-border-color-light: var(--em-border);
+  --el-border-color-lighter: var(--em-border);
+  --el-border-radius-base: var(--em-radius-sm);
+  --el-popover-border-radius: var(--em-radius-md);
 }
 
 html[data-theme='dark'] {
@@ -56,11 +85,25 @@ html[data-theme='dark'] {
   --em-pink-soft: rgba(255, 126, 184, 0.16);
   --em-violet: #a78bfa;
   --em-cyan: #67d4ff;
+  --em-success: #4ade80;
+  --em-success-soft: rgba(74, 222, 128, 0.14);
+  --em-success-border: rgba(74, 222, 128, 0.3);
+  --em-warning: #fbbf24;
+  --em-warning-soft: rgba(251, 191, 36, 0.14);
+  --em-warning-border: rgba(251, 191, 36, 0.32);
   --em-danger: #f06d6d;
   --em-danger-soft: rgba(240, 109, 109, 0.15);
   --em-danger-border: rgba(240, 109, 109, 0.38);
-  --em-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
 
+  --em-shadow-xs: 0 2px 8px rgba(0, 0, 0, 0.28);
+  --em-shadow-sm: 0 8px 22px rgba(0, 0, 0, 0.36);
+  --em-shadow-md: 0 18px 44px rgba(0, 0, 0, 0.45);
+  --em-shadow-lg: 0 28px 72px rgba(0, 0, 0, 0.58);
+  --em-shadow: var(--em-shadow-md);
+  --em-scrollbar-thumb: rgba(146, 160, 192, 0.24);
+  --em-scrollbar-thumb-hover: rgba(108, 142, 255, 0.46);
+
+  --el-color-primary-light-9: rgba(108, 142, 255, 0.16);
   --el-bg-color: var(--em-panel);
   --el-bg-color-overlay: #1a2134;
   --el-fill-color-blank: var(--em-panel);
@@ -70,7 +113,8 @@ html[data-theme='dark'] {
   --el-text-color-secondary: var(--em-muted);
   --el-border-color: var(--em-border);
   --el-border-color-light: var(--em-border);
-  --el-box-shadow-light: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --el-border-color-lighter: var(--em-border);
+  --el-box-shadow-light: 0 14px 36px rgba(0, 0, 0, 0.48);
 }
 
 button,
@@ -78,6 +122,30 @@ input,
 select,
 textarea {
   font-family: inherit;
+  font-size: inherit;
+}
+
+/* Global subtle thin scrollbars */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--em-scrollbar-thumb);
+  border-radius: var(--em-radius-pill);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--em-scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 :focus-visible {
@@ -85,7 +153,7 @@ textarea {
   outline-offset: 2px;
 }
 
-input:focus-visible,
+input:not([type='checkbox']):not([type='radio']):not([type='range']):focus-visible,
 textarea:focus-visible,
 select:focus-visible {
   outline: none;

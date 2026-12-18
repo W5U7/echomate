@@ -3,10 +3,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import re
 from typing import TYPE_CHECKING
 
 from app.contracts.prompting import (
     IncludedPromptBlock,
+    LorebookReference,
+    MemoryReference,
     PromptAssemblyReport,
     PromptBlock,
     PromptMessageJSON,
@@ -185,6 +188,17 @@ class PromptAssembler:
                 )
             )
 
+        synced_memory_refs = self._sync_memory_refs(
+            context_plan.included_memory_refs,
+            original_blocks=context_plan.blocks,
+            surviving_blocks=system_blocks + post_history_blocks,
+        )
+        synced_lorebook_refs = self._sync_lorebook_refs(
+            context_plan.included_lorebook_refs,
+            original_blocks=context_plan.blocks,
+            surviving_blocks=system_blocks + post_history_blocks,
+        )
+
         report = PromptAssemblyReport(
             trace_id=context_plan.state.trace_id,
             user_id=context_plan.state.user_id,
@@ -194,11 +208,55 @@ class PromptAssembler:
             total_input_tokens=estimate_message_tokens(messages),
             prompt_messages=self._serialize_messages(messages),
             included_blocks=included_blocks,
-            included_memory_refs=context_plan.included_memory_refs,
-            included_lorebook_refs=context_plan.included_lorebook_refs,
+            included_memory_refs=synced_memory_refs,
+            included_lorebook_refs=synced_lorebook_refs,
             recent_history_count=len(history_items),
         )
         return PromptAssemblyResult(messages=messages, report=report)
+
+    @staticmethod
+    def _sync_memory_refs(
+        refs: list[MemoryReference],
+        *,
+        original_blocks: list[PromptBlock],
+        surviving_blocks: list[_FittedBlock],
+    ) -> list[MemoryReference]:
+        if not refs:
+            return []
+        block_contents = [
+            item.content for item in surviving_blocks if item.name == "relevant_user_facts"
+        ]
+        if not block_contents:
+            return []
+        original_joined = "\n".join(
+            block.content for block in original_blocks if block.name == "relevant_user_facts"
+        )
+        joined = "\n".join(block_contents)
+        if not re.search(r":\d+\]", original_joined):
+            return list(refs)
+        return [ref for ref in refs if f":{ref.memory_id}]" in joined]
+
+    @staticmethod
+    def _sync_lorebook_refs(
+        refs: list[LorebookReference],
+        *,
+        original_blocks: list[PromptBlock],
+        surviving_blocks: list[_FittedBlock],
+    ) -> list[LorebookReference]:
+        if not refs:
+            return []
+        block_contents = [
+            item.content for item in surviving_blocks if item.name == "triggered_lorebook_entries"
+        ]
+        if not block_contents:
+            return []
+        original_joined = "\n".join(
+            block.content for block in original_blocks if block.name == "triggered_lorebook_entries"
+        )
+        joined = "\n".join(block_contents)
+        if not re.search(r"- \[\d+\]", original_joined):
+            return list(refs)
+        return [ref for ref in refs if f"- [{ref.entry_id}]" in joined]
 
     def _fit_block(self, block: PromptBlock) -> str:
         """按块级预算裁剪 block 内容，避免单个动态或配置块撑爆上下文窗口。"""

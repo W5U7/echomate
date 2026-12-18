@@ -169,7 +169,7 @@ function confirm(decision: MainWindowCloseDecision): void {
 }
 
 .dialog-dismiss-btn:hover {
-  background: rgba(20, 27, 45, 0.08);
+  background: var(--em-panel-soft);
   color: var(--em-text);
 }
 

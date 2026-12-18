@@ -27,73 +27,129 @@
         <span v-else class="history-end-tip">已加载全部消息</span>
       </div>
 
-      <article
-        v-for="message in messages"
-        :key="messageRenderKey(message)"
-        class="msg-row"
-        :class="message.sender_type === 1 ? 'user' : 'assistant'"
-      >
-        <AvatarImage
-          class="message-avatar"
-          :src="messageAvatarUrl(message)"
-          :name="messageAvatarName(message)"
-          :fallback="message.sender_type === 1 ? 'U' : 'AI'"
-        />
-        <div class="bubble" :class="{ 'is-failed': message.deliveryStatus === 'failed' }">
-          <p v-if="message.sender_type === 1" class="bubble-plain">{{ message.content }}</p>
-          <ChatMarkdownContent v-else :content="message.content" />
-          <div class="bubble-meta">
-            <span>{{ formatTime(message.created_at) }}</span>
-            <span v-if="message.deliveryStatus === 'sending'" class="status-tag">发送中...</span>
-            <div
-              v-if="message.deliveryStatus !== 'sending' && message.deliveryStatus !== 'failed'"
-              class="bubble-actions"
-            >
-              <button type="button" class="bubble-action-btn" @click="copyMessage(message)">
-                {{ copiedMessageKey === messageRenderKey(message) ? '已复制' : '复制' }}
-              </button>
-              <button
-                v-if="!isLive2DHistory"
-                type="button"
-                class="bubble-action-btn"
-                @click="emit('quoteMessage', message.content)"
-              >
-                引用
-              </button>
-            </div>
-          </div>
-          <div v-if="message.deliveryStatus === 'failed'" class="failed-bar" role="alert">
-            <span class="failed-reason">{{ message.deliveryError || '发送失败' }}</span>
-            <div class="failed-actions">
-              <button
-                type="button"
-                class="failed-action-btn primary"
-                @click="emit('retryMessage', message.id)"
-              >
-                重试
-              </button>
-              <button
-                type="button"
-                class="failed-action-btn"
-                @click="emit('restoreMessage', message.id)"
-              >
-                编辑
-              </button>
-              <button
-                type="button"
-                class="failed-action-btn"
-                @click="emit('dismissMessage', message.id)"
-              >
-                删除
-              </button>
-            </div>
-          </div>
+      <template v-for="entry in renderedMessages" :key="messageRenderKey(entry.message)">
+        <div v-if="entry.dateDivider" class="date-divider" role="separator">
+          <span>{{ entry.dateDivider }}</span>
         </div>
-      </article>
+
+        <article
+          class="msg-row"
+          :class="[
+            entry.message.sender_type === 1 ? 'user' : 'assistant',
+            {
+              'is-group-start': entry.isGroupStart,
+              'is-group-end': entry.isGroupEnd
+            }
+          ]"
+        >
+          <AvatarImage
+            v-if="entry.isGroupEnd"
+            class="message-avatar"
+            :src="messageAvatarUrl(entry.message)"
+            :name="messageAvatarName(entry.message)"
+            :fallback="entry.message.sender_type === 1 ? 'U' : 'AI'"
+          />
+          <div v-else class="message-avatar-spacer" aria-hidden="true"></div>
+
+          <div class="msg-stack">
+            <div class="bubble-line">
+              <div
+                class="bubble"
+                :class="{ 'is-failed': entry.message.deliveryStatus === 'failed' }"
+              >
+                <template v-if="entry.parsedUser">
+                  <div v-if="entry.parsedUser.quoteLines.length" class="user-quote-block">
+                    <span v-for="(line, quoteIdx) in entry.parsedUser.quoteLines" :key="quoteIdx">
+                      {{ line }}
+                    </span>
+                  </div>
+                  <p v-if="entry.parsedUser.body" class="bubble-plain">
+                    {{ entry.parsedUser.body }}
+                  </p>
+                </template>
+                <ChatMarkdownContent v-else :content="entry.message.content" />
+
+                <div
+                  v-if="entry.message.deliveryStatus === 'failed'"
+                  class="failed-bar"
+                  role="alert"
+                >
+                  <span class="failed-reason">{{ entry.message.deliveryError || '发送失败' }}</span>
+                  <div class="failed-actions">
+                    <button
+                      type="button"
+                      class="failed-action-btn primary"
+                      @click="emit('retryMessage', entry.message.id)"
+                    >
+                      重试
+                    </button>
+                    <button
+                      type="button"
+                      class="failed-action-btn"
+                      @click="emit('restoreMessage', entry.message.id)"
+                    >
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      class="failed-action-btn"
+                      @click="emit('dismissMessage', entry.message.id)"
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                v-if="
+                  entry.message.deliveryStatus !== 'sending' &&
+                  entry.message.deliveryStatus !== 'failed'
+                "
+                class="bubble-hover-tools"
+              >
+                <button
+                  type="button"
+                  class="hover-tool-btn"
+                  :class="{ copied: copiedMessageKey === messageRenderKey(entry.message) }"
+                  :title="copiedMessageKey === messageRenderKey(entry.message) ? '已复制' : '复制'"
+                  :aria-label="
+                    copiedMessageKey === messageRenderKey(entry.message) ? '已复制' : '复制消息'
+                  "
+                  @click="copyMessage(entry.message)"
+                >
+                  <Check v-if="copiedMessageKey === messageRenderKey(entry.message)" />
+                  <CopyDocument v-else />
+                </button>
+                <button
+                  v-if="!isLive2DHistory"
+                  type="button"
+                  class="hover-tool-btn"
+                  title="引用回复"
+                  aria-label="引用消息"
+                  @click="emit('quoteMessage', entry.message.content)"
+                >
+                  <ChatLineSquare />
+                </button>
+              </div>
+            </div>
+
+            <div
+              v-if="entry.isGroupEnd || entry.message.deliveryStatus === 'sending'"
+              class="bubble-meta"
+            >
+              <span class="bubble-time">{{ formatTime(entry.message.created_at) }}</span>
+              <span v-if="entry.message.deliveryStatus === 'sending'" class="status-tag">
+                发送中...
+              </span>
+            </div>
+          </div>
+        </article>
+      </template>
 
       <article
         v-if="isThinking && !isLive2DHistory"
-        class="msg-row assistant thinking-row"
+        class="msg-row assistant is-group-start is-group-end thinking-row"
         role="status"
         aria-live="polite"
       >
@@ -123,7 +179,8 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { ChatLineSquare, Check, CopyDocument } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
 
@@ -133,7 +190,13 @@ import type { UserMeResponse } from '@renderer/types/authServiceType'
 import type { CharacterItem } from '@renderer/types/characterServiceType'
 
 import ChatMarkdownContent from './ChatMarkdownContent.vue'
-import { formatTime, messageRenderKey, type ChatMessageItem } from '../presentation'
+import {
+  buildChatStreamRenderItems,
+  formatTime,
+  messageRenderKey,
+  parseUserQuotedMessage,
+  type ChatMessageItem
+} from '../presentation'
 
 const props = withDefaults(
   defineProps<{
@@ -166,6 +229,14 @@ const emit = defineEmits<{
 const bodyRef = ref<HTMLElement | null>(null)
 const copiedMessageKey = ref<string | null>(null)
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null
+
+const renderedMessages = computed(() =>
+  buildChatStreamRenderItems(props.messages).map((entry) => ({
+    ...entry,
+    parsedUser:
+      entry.message.sender_type === 1 ? parseUserQuotedMessage(entry.message.content) : null
+  }))
+)
 
 function getScrollElement(): HTMLElement | null {
   return bodyRef.value
@@ -216,37 +287,24 @@ defineExpose({ getScrollElement })
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 18px;
-  display: grid;
-  gap: 12px;
-  align-content: start;
+  padding: 16px 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   background: var(--em-panel-soft);
-}
-
-.chat-body::-webkit-scrollbar {
-  width: 8px;
-}
-
-.chat-body::-webkit-scrollbar-thumb {
-  background: #c5d0ea;
-  border-radius: 999px;
-}
-
-.chat-body::-webkit-scrollbar-track {
-  background: transparent;
 }
 
 .history-top-bar {
   display: flex;
   justify-content: center;
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .load-older-btn {
   height: 28px;
-  padding: 0 12px;
+  padding: 0 13px;
   border: 1px solid var(--em-border);
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   background: var(--em-panel);
   color: var(--em-accent-strong);
   font: inherit;
@@ -254,13 +312,18 @@ defineExpose({ getScrollElement })
   font-weight: 700;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    transform 0.12s ease;
 }
 
 .load-older-btn:hover {
   background: var(--em-accent-soft);
   border-color: rgba(82, 119, 255, 0.35);
+}
+
+.load-older-btn:active {
+  transform: scale(0.97);
 }
 
 .history-end-tip {
@@ -269,10 +332,37 @@ defineExpose({ getScrollElement })
   padding: 2px 10px;
 }
 
+.date-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 10px 0 4px;
+}
+
+.date-divider span {
+  padding: 3px 11px;
+  border-radius: var(--em-radius-pill);
+  border: 1px solid var(--em-border);
+  background: color-mix(in srgb, var(--em-panel) 84%, transparent);
+  color: var(--em-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
 .msg-row {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: 9px;
+  animation: bubble-appear 0.18s var(--em-ease-out);
+}
+
+.msg-row.is-group-start {
+  margin-top: 10px;
+}
+
+.date-divider + .msg-row.is-group-start {
+  margin-top: 4px;
 }
 
 .msg-row.user {
@@ -283,12 +373,16 @@ defineExpose({ getScrollElement })
   justify-content: flex-start;
 }
 
-.message-avatar {
+.message-avatar,
+.message-avatar-spacer {
   width: 34px;
   height: 34px;
   flex: 0 0 34px;
+}
+
+.message-avatar {
   border: 1px solid var(--em-border);
-  border-radius: 9px;
+  border-radius: 10px;
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
   display: grid;
@@ -296,30 +390,206 @@ defineExpose({ getScrollElement })
   overflow: hidden;
   font-size: 12px;
   font-weight: 800;
+  margin-bottom: 18px;
+}
+
+.thinking-row .message-avatar {
+  margin-bottom: 0;
+}
+
+.msg-stack {
+  min-width: 0;
+  max-width: min(78%, 680px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+
+.msg-row.user .msg-stack {
+  align-items: flex-end;
+}
+
+.bubble-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.msg-row.user .bubble-line {
+  flex-direction: row-reverse;
 }
 
 .bubble {
-  max-width: min(78%, 700px);
-  border-radius: 10px;
-  padding: 10px 12px;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 16px;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+/* Directional organic bubble corners */
+.msg-row.assistant.is-group-start.is-group-end .bubble {
+  border-radius: 16px 16px 16px 5px;
+}
+
+.msg-row.assistant.is-group-start:not(.is-group-end) .bubble {
+  border-radius: 16px 16px 16px 6px;
+}
+
+.msg-row.assistant:not(.is-group-start):not(.is-group-end) .bubble {
+  border-radius: 6px 16px 16px 6px;
+}
+
+.msg-row.assistant:not(.is-group-start).is-group-end .bubble {
+  border-radius: 6px 16px 16px 5px;
+}
+
+.msg-row.user.is-group-start.is-group-end .bubble {
+  border-radius: 16px 16px 5px 16px;
+}
+
+.msg-row.user.is-group-start:not(.is-group-end) .bubble {
+  border-radius: 16px 16px 6px 16px;
+}
+
+.msg-row.user:not(.is-group-start):not(.is-group-end) .bubble {
+  border-radius: 16px 6px 6px 16px;
+}
+
+.msg-row.user:not(.is-group-start).is-group-end .bubble {
+  border-radius: 16px 6px 5px 16px;
 }
 
 .msg-row.user .bubble {
-  background: linear-gradient(135deg, var(--em-accent-soft), var(--em-pink-soft));
+  background: linear-gradient(135deg, rgba(82, 119, 255, 0.14), rgba(255, 111, 174, 0.12));
+  border: 1px solid rgba(82, 119, 255, 0.2);
   color: var(--em-text);
+  box-shadow: var(--em-shadow-xs);
+}
+
+:global(html[data-theme='dark']) .msg-row.user .bubble {
+  background: linear-gradient(135deg, rgba(108, 142, 255, 0.24), rgba(167, 139, 250, 0.2));
+  border-color: rgba(146, 173, 255, 0.3);
 }
 
 .msg-row.assistant .bubble {
   background: var(--em-panel);
   border: 1px solid var(--em-border);
   color: var(--em-text-soft);
+  box-shadow: var(--em-shadow-xs);
+}
+
+.user-quote-block {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 6px;
+  padding: 5px 9px;
+  border-left: 3px solid var(--em-accent);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--em-panel) 62%, transparent);
+  color: var(--em-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.bubble-plain {
+  margin: 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.58;
+}
+
+.bubble-hover-tools {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--em-border);
+  background: color-mix(in srgb, var(--em-panel) 90%, transparent);
+  box-shadow: var(--em-shadow-xs);
+  opacity: 0;
+  transform: translateY(2px);
+  pointer-events: none;
+  transition:
+    opacity var(--em-duration-fast) ease,
+    transform var(--em-duration-fast) ease;
+}
+
+.msg-row:hover .bubble-hover-tools,
+.msg-row:focus-within .bubble-hover-tools {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.hover-tool-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--em-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    transform 0.1s ease;
+}
+
+.hover-tool-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.hover-tool-btn:hover {
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+}
+
+.hover-tool-btn:active {
+  transform: scale(0.92);
+}
+
+.hover-tool-btn.copied {
+  color: var(--em-success);
+}
+
+.bubble-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  min-height: 16px;
+}
+
+.bubble-meta .bubble-time {
+  color: var(--em-muted-2);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.bubble-meta .status-tag {
+  color: var(--em-accent-strong);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
 .thinking-bubble {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 9px 12px;
+  padding: 10px 14px;
 }
 
 .typing-dots {
@@ -346,77 +616,7 @@ defineExpose({ getScrollElement })
 
 .thinking-label {
   color: var(--em-muted);
-  font-size: 12px;
-}
-
-@keyframes typing-dot-bounce {
-  0%,
-  80%,
-  100% {
-    opacity: 0.35;
-    transform: translateY(0);
-  }
-
-  40% {
-    opacity: 1;
-    transform: translateY(-3px);
-  }
-}
-
-.bubble-plain {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  line-height: 1.55;
-}
-
-.bubble-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.bubble-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  opacity: 0;
-  transition: opacity 0.14s ease;
-}
-
-.msg-row:hover .bubble-actions,
-.msg-row:focus-within .bubble-actions {
-  opacity: 1;
-}
-
-.bubble-action-btn {
-  border: 1px solid var(--em-border);
-  border-radius: 5px;
-  background: var(--em-panel);
-  color: var(--em-muted);
-  padding: 1px 6px;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.bubble-action-btn:hover {
-  border-color: rgba(82, 119, 255, 0.34);
-  color: var(--em-accent-strong);
-  background: var(--em-accent-soft);
-}
-
-.bubble-meta span {
-  display: inline-block;
-  color: var(--em-muted-2);
-  font-size: 11px;
-}
-
-.status-tag {
-  color: var(--em-accent-strong);
+  font-size: 12.5px;
 }
 
 .bubble.is-failed {
@@ -468,11 +668,38 @@ defineExpose({ getScrollElement })
 }
 
 .chat-state {
-  align-self: start;
+  margin: auto;
+  max-width: 360px;
 }
 
 .history-loading-tip {
   max-width: 240px;
   margin-bottom: 4px;
+}
+
+@keyframes bubble-appear {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes typing-dot-bounce {
+  0%,
+  80%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
 }
 </style>

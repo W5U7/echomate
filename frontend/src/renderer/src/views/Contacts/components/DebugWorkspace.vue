@@ -71,9 +71,9 @@ const sections: Array<{
 .debug-workspace {
   min-width: 0;
   border: 1px solid var(--em-border);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.72);
-  box-shadow: 0 18px 48px rgba(31, 38, 54, 0.08);
+  border-radius: var(--em-radius-md);
+  background: color-mix(in srgb, var(--em-panel) 90%, transparent);
+  box-shadow: var(--em-shadow-md);
   overflow: hidden;
 }
 
@@ -85,7 +85,8 @@ const sections: Array<{
   justify-content: space-between;
   gap: 20px;
   border-bottom: 1px solid var(--em-border);
-  background: radial-gradient(circle at 92% 0%, rgba(82, 119, 255, 0.12), transparent 34%), #ffffff;
+  background:
+    radial-gradient(circle at 92% 0%, rgba(82, 119, 255, 0.12), transparent 34%), var(--em-panel);
 }
 
 .workspace-kicker {
@@ -152,7 +153,7 @@ const sections: Array<{
 }
 
 .workspace-nav-item:hover {
-  background: rgba(255, 255, 255, 0.72);
+  background: color-mix(in srgb, var(--em-panel) 72%, transparent);
 }
 
 .workspace-nav-item:focus-visible {
@@ -162,8 +163,8 @@ const sections: Array<{
 
 .workspace-nav-item.active {
   border-color: rgba(82, 119, 255, 0.24);
-  background: #ffffff;
-  box-shadow: 0 5px 16px rgba(31, 38, 54, 0.07);
+  background: var(--em-panel);
+  box-shadow: var(--em-shadow-xs);
 }
 
 .nav-index {
@@ -204,7 +205,7 @@ const sections: Array<{
 .workspace-content {
   min-width: 0;
   padding: 18px;
-  background: rgba(248, 250, 255, 0.58);
+  background: color-mix(in srgb, var(--em-panel-soft) 68%, transparent);
 }
 
 @media (max-width: 760px) {

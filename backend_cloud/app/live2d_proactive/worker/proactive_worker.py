@@ -75,6 +75,7 @@ class ProactiveWorker:
         publisher: SSEEventPublisherPort | None = None,
         chunk_timing_resolver: ChunkTimingResolver = resolve_chunk_timing,
         memory_capture_dispatcher: MemoryCaptureDispatcherPort | None = None,
+        owns_memory_capture_dispatcher: bool = True,
         model_initializer: Callable[[], object | None] = import_models,
         worker_id: str | None = None,
         poll_interval_seconds: float | None = None,
@@ -93,6 +94,7 @@ class ProactiveWorker:
         self._sender = sender or MessageSender(self._publisher)  # type: ignore[arg-type]
         self._chunk_timing_resolver = chunk_timing_resolver
         self._memory_capture_dispatcher = memory_capture_dispatcher
+        self._owns_memory_capture_dispatcher = owns_memory_capture_dispatcher
         self._model_initializer = model_initializer
         self._worker_id = (worker_id or _default_worker_id()).strip()[:128]
         if not self._worker_id:
@@ -156,7 +158,7 @@ class ProactiveWorker:
                 task.cancel()
             await asyncio.gather(*active_tasks, return_exceptions=True)
         self._tasks.clear()
-        if self._memory_capture_dispatcher is not None:
+        if self._owns_memory_capture_dispatcher and self._memory_capture_dispatcher is not None:
             shutdown_capture = getattr(self._memory_capture_dispatcher, "shutdown", None)
             if callable(shutdown_capture):
                 await shutdown_capture()

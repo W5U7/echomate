@@ -43,16 +43,50 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         def __init__(self, *, capture_service: object) -> None:
             created["memory_capture_service"] = capture_service
 
+        async def shutdown(self) -> None:
+            events.append("memory_capture:shutdown")
+
     class FakeProactiveWorker:
-        def __init__(self, *, processor: object, memory_capture_dispatcher: object | None = None) -> None:
+        def __init__(
+            self,
+            *,
+            processor: object,
+            memory_capture_dispatcher: object | None = None,
+            owns_memory_capture_dispatcher: bool = True,
+        ) -> None:
             created["processor"] = processor
             created["memory_capture_dispatcher"] = memory_capture_dispatcher
+            created["owns_memory_capture_dispatcher"] = owns_memory_capture_dispatcher
 
         async def startup(self) -> None:
             events.append("worker:start")
 
         async def shutdown(self) -> None:
             events.append("worker:shutdown")
+
+    class FakeObserveRedisClient:
+        async def aclose(self) -> None:
+            events.append("observe_redis:close")
+
+    class FakeProactiveObserveExecutor:
+        def configure(
+            self,
+            *,
+            runtime_service: object,
+            message_sender: object,
+            memory_capture_dispatcher: object,
+            redis_client: object | None = None,
+        ) -> None:
+            created["observe_runtime_service"] = runtime_service
+            created["observe_message_sender"] = message_sender
+            created["observe_memory_capture_dispatcher"] = memory_capture_dispatcher
+            created["observe_redis_client"] = redis_client
+
+        async def startup(self) -> None:
+            events.append("observe:start")
+
+        async def shutdown(self) -> None:
+            events.append("observe:shutdown")
 
     class FakeChatFlowService:
         async def startup(self) -> None:
@@ -66,6 +100,7 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         events.append("db:prepare")
 
     runtime = FakeRuntime()
+    fake_redis = FakeObserveRedisClient()
 
     def build_runtime() -> FakeRuntime:
         created["runtime_build_count"] = (
@@ -85,6 +120,8 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
     monkeypatch.setattr(main_module, "MemoryCaptureService", FakeMemoryCaptureService)
     monkeypatch.setattr(main_module, "MemoryLLMExtractor", FakeMemoryLLMExtractor)
     monkeypatch.setattr(main_module, "chat_flow_service", FakeChatFlowService())
+    monkeypatch.setattr(main_module, "proactive_observe_executor", FakeProactiveObserveExecutor())
+    monkeypatch.setattr(main_module, "redis_from_url", lambda *_args, **_kwargs: fake_redis)
     monkeypatch.setattr(main_module, "prepare_database", fake_prepare_database)
     monkeypatch.setattr(main_module, "get_upload_root", lambda: tmp_path)
 
@@ -96,13 +133,19 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
     assert created["processor"] is not None
     assert created["memory_llm_client"] is runtime.client
     assert created["memory_capture_dispatcher"] is not None
+    assert created["owns_memory_capture_dispatcher"] is False
+    assert created["observe_redis_client"] is fake_redis
     assert events == [
         "db:prepare",
         "runtime:start",
         "chat:start",
+        "observe:start",
         "worker:start",
         "serve",
         "worker:shutdown",
+        "observe:shutdown",
+        "memory_capture:shutdown",
+        "observe_redis:close",
         "chat:shutdown",
         "runtime:shutdown",
     ]

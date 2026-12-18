@@ -385,3 +385,59 @@ async def test_memory_llm_extractor_includes_existing_daily_digest() -> None:
 def test_memory_llm_extractor_requires_composition_root_injection() -> None:
     with pytest.raises(TypeError, match="llm_client"):
         MemoryLLMExtractor()  # type: ignore[call-arg]
+
+
+async def test_memory_llm_extractor_allows_numeric_age_and_filters_digest_candidates_per_item() -> None:
+    client = FakeStructuredLLMClient(
+        [
+            {
+                "candidates": [
+                    {
+                        "type": "user_profile_fact",
+                        "fact_type": "general",
+                        "content": "CONTACT_USER 今年 23 岁",
+                        "confidence": 90,
+                        "salience": 70,
+                    }
+                ]
+            },
+            {
+                "candidates": [
+                    {
+                        "type": "relationship_event",
+                        "event_type": "screen_observation",
+                        "content": "可能不确定吧？",
+                        "confidence": 70,
+                        "salience": 55,
+                    },
+                    {
+                        "type": "relationship_event",
+                        "event_type": "screen_observation",
+                        "content": "CONTACT_USER 正在阅读几何教材并在看贴吧。",
+                        "confidence": 70,
+                        "salience": 55,
+                    },
+                ]
+            },
+        ]
+    )
+    extractor = MemoryLLMExtractor(llm_client=client)
+
+    age_result = await extractor.extract(user_text="23", assistant_text="你今年几岁？")
+    assert len(age_result) == 1
+    assert age_result[0].content == "CONTACT_USER 今年 23 岁"
+
+    digest_result = await extractor.extract_screen_observation(
+        observation_text="屏幕观察事实：正在阅读几何教材并在看贴吧"
+    )
+    assert len(digest_result) == 1
+    assert "几何" in digest_result[0].content
+    assert "贴吧" in digest_result[0].content
+
+    from app.memory.llm_extractor import _is_unusable_memory_text
+
+    assert _is_unusable_memory_text("CONTACT_USER 喜欢研究几何与几乎所有数学分支") is False
+    assert _is_unusable_memory_text("CONTACT_USER 哪怕下雨也会去贴吧发帖") is False
+    assert _is_unusable_memory_text("CONTACT_USER 今年几岁") is True
+    assert _is_unusable_memory_text("CONTACT_USER 住在哪里") is True
+    assert _is_unusable_memory_text("CONTACT_USER 去吧") is True

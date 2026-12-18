@@ -412,3 +412,56 @@ async def test_whitespace_only_response_records_length_detail_and_retries() -> N
 
     assert captured.value.retryable is True
     assert captured.value.details["whitespace_only_length"] == 8
+
+
+@pytest.mark.asyncio
+async def test_structured_repair_preserves_multimodal_parts_and_accumulates_usage() -> None:
+    from app.llm_gateway.contracts import LLMImagePart, LLMTextPart
+
+    provider = FakeProvider(
+        [
+            LLMResponse(
+                content='{"wrong": "field"}',
+                finish_reason="stop",
+                usage=LLMUsage(input_tokens=100, output_tokens=20, total_tokens=120),
+            ),
+            LLMResponse(
+                content='{"answer": "repaired"}',
+                finish_reason="stop",
+                usage=LLMUsage(input_tokens=150, output_tokens=30, total_tokens=180),
+            ),
+        ]
+    )
+    policy = LLMPurposePolicy(
+        model="qwen3-vl-flash",
+        timeout_seconds=0.2,
+        max_retries=0,
+        structured_repair_retries=1,
+    )
+    client = ResilientLLMClient(provider=provider, default_policy=policy)
+
+    result = await client.complete_structured(
+        [
+            LLMMessage(role="system", content="Return JSON"),
+            LLMMessage(
+                role="user",
+                content=(
+                    LLMTextPart(text="Analyze screenshot"),
+                    LLMImagePart(url="data:image/webp;base64,AAAA", detail="high"),
+                ),
+            ),
+        ],
+        schema=AnswerPayload,
+        context=LLMCallContext(purpose="screen_proactive_runtime"),
+    )
+
+    assert result.parsed == AnswerPayload(answer="repaired")
+    assert result.usage is not None
+    assert result.usage.input_tokens == 250
+    assert result.usage.output_tokens == 50
+    assert result.usage.total_tokens == 300
+    retried_user_content = provider.requests[1].messages[-1].content
+    assert isinstance(retried_user_content, tuple)
+    assert isinstance(retried_user_content[1], LLMImagePart)
+    assert isinstance(retried_user_content[2], LLMTextPart)
+    assert "[格式修正要求]" in retried_user_content[2].text

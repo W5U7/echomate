@@ -361,7 +361,8 @@ onBeforeUnmount(() => {
 }
 
 .friends-header {
-  padding: calc(var(--app-titlebar-height) + 14px) 14px 10px;
+  padding: calc(var(--app-titlebar-height) + 8px) 14px 12px;
+  border-bottom: 1px solid var(--em-border);
   display: grid;
   gap: 10px;
   box-sizing: border-box;
@@ -387,18 +388,25 @@ onBeforeUnmount(() => {
   position: relative;
   display: flex;
   align-items: center;
-  height: 34px;
-  padding: 0 10px;
+  height: 36px;
+  padding: 0 11px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--em-panel);
   gap: 7px;
   box-sizing: border-box;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.search-box:hover {
+  border-color: var(--em-border-strong);
 }
 
 .search-box:focus-within {
   border-color: var(--em-accent);
-  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.12);
+  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
 }
 
 .search-icon {
@@ -415,7 +423,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--em-text);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   outline: none;
 }
 
@@ -436,6 +444,14 @@ onBeforeUnmount(() => {
   cursor: pointer;
   padding: 0;
   flex: 0 0 auto;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
+}
+
+.search-clear:hover {
+  background: var(--em-border);
+  color: var(--em-text);
 }
 
 .search-clear svg {
@@ -449,17 +465,17 @@ onBeforeUnmount(() => {
   overflow-x: hidden;
   padding: 10px;
   display: grid;
-  gap: 8px;
+  gap: 6px;
   align-content: start;
 }
 
 .friend-item {
   border: 1px solid transparent;
   width: 100%;
-  min-height: 74px;
+  min-height: 64px;
   text-align: left;
-  padding: 10px 11px;
-  border-radius: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) auto;
   gap: 10px;
@@ -468,17 +484,28 @@ onBeforeUnmount(() => {
   cursor: pointer;
   box-sizing: border-box;
   overflow: hidden;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease,
+    transform 0.12s ease;
 }
 
 .friend-item:hover {
   border-color: var(--em-border);
-  background: var(--em-panel);
+  background: color-mix(in srgb, var(--em-panel) 88%, transparent);
+}
+
+.friend-item:active {
+  transform: scale(0.99);
 }
 
 .friend-item.active {
-  border-color: rgba(82, 119, 255, 0.28);
+  border-color: rgba(82, 119, 255, 0.3);
   background: var(--em-accent-soft);
-  box-shadow: inset 3px 0 0 var(--em-accent);
+  box-shadow:
+    inset 3px 0 0 var(--em-accent),
+    var(--em-shadow-xs);
 }
 
 .avatar {
@@ -594,19 +621,6 @@ onBeforeUnmount(() => {
 
 .state-action-btn:hover {
   filter: brightness(0.97);
-}
-
-.friends-list::-webkit-scrollbar {
-  width: 8px;
-}
-
-.friends-list::-webkit-scrollbar-thumb {
-  background: var(--em-border-strong);
-  border-radius: 999px;
-}
-
-.friends-list::-webkit-scrollbar-track {
-  background: transparent;
 }
 
 @media (max-width: 960px) {

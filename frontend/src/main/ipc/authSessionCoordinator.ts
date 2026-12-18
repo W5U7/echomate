@@ -2,6 +2,7 @@ export interface AuthRefreshTurnResult {
   status: 'run' | 'already-refreshed' | 'failed'
   generation: number
   leaseId?: number
+  expired?: boolean
 }
 
 interface PendingRefreshWaiter {
@@ -41,6 +42,10 @@ export class AuthSessionCoordinator {
     this.clearTimeoutFn = options.clearTimeoutFn ?? ((timer) => clearTimeout(timer))
   }
 
+  getGeneration(): number {
+    return this.generation
+  }
+
   beginRefresh(seenGeneration: number, ownerId: number): Promise<AuthRefreshTurnResult> {
     if (seenGeneration < this.generation) {
       return Promise.resolve({
@@ -70,7 +75,7 @@ export class AuthSessionCoordinator {
     })
   }
 
-  finishRefresh(leaseId: number, succeeded: boolean): { generation: number } {
+  finishRefresh(leaseId: number, succeeded: boolean, expired = false): { generation: number } {
     if (!this.activeLease || this.activeLease.leaseId !== leaseId) {
       return { generation: this.generation }
     }
@@ -82,17 +87,23 @@ export class AuthSessionCoordinator {
       this.generation += 1
     }
 
-    const waiterResult: AuthRefreshTurnResult = {
-      status: succeeded ? 'already-refreshed' : 'failed',
-      generation: this.generation
-    }
+    const waiterResult: AuthRefreshTurnResult = succeeded
+      ? {
+          status: 'already-refreshed',
+          generation: this.generation
+        }
+      : {
+          status: 'failed',
+          generation: this.generation,
+          expired: Boolean(expired)
+        }
     this.drainWaiters(waiterResult)
     return { generation: this.generation }
   }
 
   releaseOwnerLeases(ownerId: number): void {
     if (this.activeLease?.ownerId === ownerId) {
-      this.finishRefresh(this.activeLease.leaseId, false)
+      this.finishRefresh(this.activeLease.leaseId, false, false)
     }
   }
 
@@ -104,7 +115,8 @@ export class AuthSessionCoordinator {
     this.generation += 1
     this.drainWaiters({
       status: 'failed',
-      generation: this.generation
+      generation: this.generation,
+      expired: true
     })
   }
 

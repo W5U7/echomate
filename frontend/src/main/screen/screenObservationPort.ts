@@ -72,6 +72,12 @@ export function createScreenObservationPort(
         }
       )
     },
+    commitCapturedAnchor: (captureSessionId: string) => {
+      const committed = anchorCache.commitPending(captureSessionId)
+      if (committed?.foregroundHandle) {
+        dwellTracker.markCaptured(committed.foregroundHandle)
+      }
+    },
     listCaptureWindows: () =>
       listCaptureWindows({
         desktopCapturer: dependencies.desktopCapturer,

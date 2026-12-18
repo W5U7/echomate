@@ -151,4 +151,39 @@ describe('ChatStreamManager auth refresh on reconnect', () => {
 
     manager.disconnect()
   })
+
+  it('keeps exponential backoff when auth recovery succeeds but EventSource fails before opening', async () => {
+    const opened: FakeEventSource[] = []
+    const authRecoveryHandler = vi.fn(async () => 'recovered' as const)
+
+    const manager = new ChatStreamManager({
+      openEventSource: () => {
+        const source = new FakeEventSource()
+        opened.push(source)
+        return source as unknown as EventSource
+      },
+      authRecoveryHandler
+    })
+
+    manager.connect()
+    expect(opened).toHaveLength(1)
+
+    // Failure #1 -> schedules 1000ms reconnect
+    opened[0].triggerClosedError()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(authRecoveryHandler).toHaveBeenCalledTimes(1)
+    expect(opened).toHaveLength(2)
+
+    // Failure #2 before onopen -> MUST back off to 2000ms, not reset to 1000ms
+    opened[1].triggerClosedError()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(authRecoveryHandler).toHaveBeenCalledTimes(1)
+    expect(opened).toHaveLength(2)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(authRecoveryHandler).toHaveBeenCalledTimes(2)
+    expect(opened).toHaveLength(3)
+
+    manager.disconnect()
+  })
 })

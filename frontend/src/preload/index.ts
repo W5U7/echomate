@@ -73,6 +73,7 @@ function subscribeToMain<TChannel extends keyof MainToRendererEventContract>(
 const api = {
   platform: process.platform,
   auth: {
+    getGeneration: () => invokeMain(IPC_CHANNELS.auth.getGeneration),
     beginRefresh: (seenGeneration: number) => {
       if (
         typeof seenGeneration !== 'number' ||
@@ -87,7 +88,8 @@ const api = {
       if (
         !isRecord(payload) ||
         !isPositiveInteger(payload.leaseId) ||
-        typeof payload.succeeded !== 'boolean'
+        typeof payload.succeeded !== 'boolean' ||
+        (payload.expired !== undefined && typeof payload.expired !== 'boolean')
       ) {
         throw new Error('INVALID_AUTH_REFRESH_FINISH')
       }
@@ -266,6 +268,12 @@ const api = {
   screenObservation: {
     captureAndDiff: (options?: CaptureAndDiffOptions) =>
       invokeMain(IPC_CHANNELS.screenObservation.captureAndDiff, options),
+    commitCapturedAnchor: (captureSessionId: string) => {
+      if (typeof captureSessionId !== 'string' || !captureSessionId.trim()) {
+        throw new Error('INVALID_CAPTURE_SESSION_ID')
+      }
+      return invokeMain(IPC_CHANNELS.screenObservation.commitAnchor, captureSessionId)
+    },
     listCaptureWindows: () => invokeMain(IPC_CHANNELS.screenObservation.listCaptureWindows),
     getCaptureSettings: () => invokeMain(IPC_CHANNELS.screenObservation.getCaptureSettings),
     setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) =>

@@ -10,6 +10,7 @@ import type { Live2DProactiveObserveAcceptedResponse } from '@renderer/types/scr
 
 interface ScreenObservationWorkflowDependencies {
   captureAndDiff: typeof window.api.screenObservation.captureAndDiff
+  commitCapturedAnchor?: (captureSessionId: string) => Promise<void> | void
   encodeFrame: typeof encodeCapturedRawFrame
   observe: typeof observeScreenProactiveByCharacter
   trigger: typeof triggerLive2DProactiveMessageByCharacter
@@ -23,6 +24,8 @@ export interface ScreenObservationWorkflowRequest {
 
 const defaultDependencies: ScreenObservationWorkflowDependencies = {
   captureAndDiff: () => window.api.screenObservation.captureAndDiff(),
+  commitCapturedAnchor: (captureSessionId: string) =>
+    window.api?.screenObservation?.commitCapturedAnchor?.(captureSessionId),
   encodeFrame: encodeCapturedRawFrame,
   observe: observeScreenProactiveByCharacter,
   trigger: triggerLive2DProactiveMessageByCharacter
@@ -102,6 +105,13 @@ export function createScreenObservationWorkflow(
       localDiff: capture.diffMetrics
     })
     assertCurrent(isCurrent)
+    if (accepted.status === 'accepted') {
+      try {
+        await dependencies.commitCapturedAnchor?.(capture.captureSessionId)
+      } catch (error) {
+        console.warn('[Screen observation] failed to commit accepted anchor', error)
+      }
+    }
     return mapObserveAcceptedToAttemptResult(accepted)
   }
 

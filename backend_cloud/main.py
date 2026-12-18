@@ -7,6 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from redis.asyncio import from_url as redis_from_url
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.middleware.screen_observation_upload_limit import (
@@ -46,12 +47,15 @@ async def lifespan(app: FastAPI):
     proactive_worker = ProactiveWorker(
         processor=processor,
         memory_capture_dispatcher=memory_capture_dispatcher,
+        owns_memory_capture_dispatcher=False,
     )
     observe_publisher = SSEEventPublisher()
+    observe_redis_client = redis_from_url(settings.REDIS_URL, decode_responses=True)
     proactive_observe_executor.configure(
         runtime_service=runtime_service,
         message_sender=MessageSender(observe_publisher),
         memory_capture_dispatcher=memory_capture_dispatcher,
+        redis_client=observe_redis_client,
     )
     get_upload_root().mkdir(parents=True, exist_ok=True)
     await prepare_database(auto_upgrade=settings.ENV == "development")
@@ -69,12 +73,18 @@ async def lifespan(app: FastAPI):
                 await proactive_observe_executor.shutdown()
             finally:
                 try:
-                    await observe_publisher.shutdown()
+                    await memory_capture_dispatcher.shutdown()
                 finally:
                     try:
-                        await chat_flow_service.shutdown()
+                        await observe_publisher.shutdown()
                     finally:
-                        await llm_runtime.shutdown()
+                        try:
+                            await observe_redis_client.aclose()
+                        finally:
+                            try:
+                                await chat_flow_service.shutdown()
+                            finally:
+                                await llm_runtime.shutdown()
 
 
 app = FastAPI(title="Chat", lifespan=lifespan)

@@ -18,6 +18,8 @@ from app.llm_gateway.contracts import (
     LLMProviderRequest,
     LLMPurposePolicy,
     LLMResponse,
+    LLMTextPart,
+    LLMUsage,
     StructuredLLMResponse,
 )
 from app.llm_gateway.errors import (
@@ -95,6 +97,7 @@ class ResilientLLMClient:
         base_messages = tuple(messages)
         attempt_messages: Sequence[LLMMessage] = base_messages
         max_repair_retries = policy.structured_repair_retries
+        accumulated_usage: LLMUsage | None = None
 
         for repair_attempt in range(max_repair_retries + 1):
             request = self._build_request(
@@ -108,6 +111,7 @@ class ResilientLLMClient:
                 context=context,
                 policy=policy,
             )
+            accumulated_usage = _merge_usage(accumulated_usage, response.usage)
 
             error: LLMClientError | None = None
             repaired = False
@@ -147,6 +151,16 @@ class ResilientLLMClient:
                     metadata["json_repaired"] = True
                 if repair_attempt > 0:
                     metadata["structured_repair_attempts"] = repair_attempt
+                    if accumulated_usage is not None:
+                        merged_usage_meta = _usage_to_metadata(accumulated_usage)
+                        if merged_usage_meta:
+                            metadata["usage_metadata"] = merged_usage_meta
+                            existing_resp_meta = metadata.get("response_metadata")
+                            if isinstance(existing_resp_meta, dict):
+                                metadata["response_metadata"] = {
+                                    **existing_resp_meta,
+                                    "usage_metadata": merged_usage_meta,
+                                }
                 return StructuredLLMResponse(
                     parsed=parsed,
                     raw_content=response.content,
@@ -154,7 +168,7 @@ class ResilientLLMClient:
                     model=response.model,
                     response_id=response.response_id,
                     finish_reason=response.finish_reason,
-                    usage=response.usage,
+                    usage=accumulated_usage if repair_attempt > 0 else response.usage,
                     metadata=metadata,
                 )
 
@@ -315,12 +329,57 @@ def _with_structured_repair_feedback(
         "请修复上述问题，只输出严格符合要求的单个 JSON 对象，不要附加 Markdown 代码块或任何解释。"
     )
     if messages and messages[-1].role == "user":
-        updated_last = LLMMessage(
-            role="user",
-            content=f"{messages[-1].content}\n\n{feedback}",
-        )
+        last_content = messages[-1].content
+        if isinstance(last_content, tuple):
+            updated_last = LLMMessage(
+                role="user",
+                content=(*last_content, LLMTextPart(text=feedback)),
+            )
+        else:
+            updated_last = LLMMessage(
+                role="user",
+                content=f"{last_content}\n\n{feedback}",
+            )
         return (*messages[:-1], updated_last)
     return (*messages, LLMMessage(role="user", content=feedback))
+
+
+def _merge_usage(left: LLMUsage | None, right: LLMUsage | None) -> LLMUsage | None:
+    if left is None:
+        return right
+    if right is None:
+        return left
+
+    def _sum_opt(a: int | None, b: int | None) -> int | None:
+        if a is None and b is None:
+            return None
+        return (a or 0) + (b or 0)
+
+    return LLMUsage(
+        input_tokens=_sum_opt(left.input_tokens, right.input_tokens),
+        output_tokens=_sum_opt(left.output_tokens, right.output_tokens),
+        total_tokens=_sum_opt(left.total_tokens, right.total_tokens),
+        reasoning_tokens=_sum_opt(left.reasoning_tokens, right.reasoning_tokens),
+        prompt_cache_hit_tokens=_sum_opt(left.prompt_cache_hit_tokens, right.prompt_cache_hit_tokens),
+        prompt_cache_miss_tokens=_sum_opt(
+            left.prompt_cache_miss_tokens, right.prompt_cache_miss_tokens
+        ),
+    )
+
+
+def _usage_to_metadata(usage: LLMUsage) -> dict[str, int]:
+    return {
+        key: value
+        for key, value in (
+            ("input_tokens", usage.input_tokens),
+            ("output_tokens", usage.output_tokens),
+            ("total_tokens", usage.total_tokens),
+            ("reasoning_tokens", usage.reasoning_tokens),
+            ("prompt_cache_hit_tokens", usage.prompt_cache_hit_tokens),
+            ("prompt_cache_miss_tokens", usage.prompt_cache_miss_tokens),
+        )
+        if value is not None
+    }
 
 
 def _format_structured_error_summary(error: LLMClientError) -> str:

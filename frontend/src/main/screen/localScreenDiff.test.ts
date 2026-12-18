@@ -156,6 +156,35 @@ describe('localScreenDiff', () => {
     expect(identicalEval.shouldPass).toBe(false)
     expect(identicalEval.classification).toBe('unchanged')
 
+    // Context switch forces pass even for visually similar dark windows
+    const switchedEval = evaluateFrameAgainstAnchor({
+      current: base,
+      anchor: cache.get('sess-1'),
+      nowMs: 10_000,
+      dwellMs: 9_000,
+      contextSwitched: true
+    })
+    expect(switchedEval.shouldPass).toBe(true)
+    expect(switchedEval.metrics.localChangeLevel).toBe('candidate_major')
+
+    // Pending anchor does not overwrite committed anchor until commitPending is called
+    cache.stagePending('sess-1', {
+      sourceKey: 'window:2:0',
+      features: base,
+      frame: {
+        pixelFormat: 'png',
+        bytes: new Uint8Array([9, 9]),
+        width: 640,
+        height: 360,
+        capturedAt: new Date(2000).toISOString()
+      },
+      createdAtMs: 2000,
+      suppressedCount: 0
+    })
+    expect(cache.get('sess-1')?.sourceKey).toBe('window:1:0')
+    cache.commitPending('sess-1')
+    expect(cache.get('sess-1')?.sourceKey).toBe('window:2:0')
+
     // Session switch isolates cache completely
     expect(cache.get('sess-2')).toBeNull()
     cache.clear()

@@ -418,17 +418,18 @@ async function persist(
 .window-picker-summary {
   width: 100%;
   border: 1px solid var(--em-border);
-  border-radius: 9px;
+  border-radius: var(--em-radius-sm);
   padding: 9px 11px;
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 10px;
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--em-panel);
   color: var(--em-text-soft);
   font: inherit;
   cursor: pointer;
   text-align: left;
+  transition: border-color 0.14s ease;
 }
 
 .window-picker-summary:hover {
@@ -456,9 +457,9 @@ async function persist(
   display: grid;
   gap: 10px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-md);
   padding: 11px;
-  background: rgba(248, 250, 255, 0.8);
+  background: var(--em-panel-soft);
 }
 
 .mode-row {
@@ -472,9 +473,9 @@ async function persist(
   align-items: flex-start;
   gap: 8px;
   border: 1px solid var(--em-border);
-  border-radius: 9px;
+  border-radius: var(--em-radius-sm);
   padding: 9px 10px;
-  background: #fff;
+  background: var(--em-panel);
   cursor: pointer;
 }
 
@@ -526,15 +527,15 @@ async function persist(
   align-items: flex-start;
   gap: 8px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   padding: 8px 9px;
-  background: rgba(255, 255, 255, 0.82);
+  background: var(--em-panel);
   cursor: pointer;
 }
 
 .scope-option.active {
   border-color: rgba(82, 119, 255, 0.36);
-  background: rgba(82, 119, 255, 0.06);
+  background: var(--em-accent-soft);
 }
 
 .scope-option input {
@@ -566,17 +567,17 @@ async function persist(
 .pinned-disclosure {
   display: grid;
   gap: 3px;
-  border: 1px solid rgba(224, 146, 62, 0.32);
-  border-radius: 8px;
+  border: 1px solid var(--em-warning-border);
+  border-radius: var(--em-radius-sm);
   padding: 9px 10px;
-  background: rgba(255, 246, 232, 0.82);
+  background: var(--em-warning-soft);
   color: var(--em-text-soft);
   font-size: 11px;
   line-height: 1.5;
 }
 
 .pinned-disclosure strong {
-  color: #9b5a17;
+  color: var(--em-warning);
   font-size: 12px;
 }
 
@@ -612,8 +613,8 @@ async function persist(
 
 .mini-btn {
   border: 1px solid var(--em-border);
-  border-radius: 7px;
-  background: #fff;
+  border-radius: var(--em-radius-xs);
+  background: var(--em-panel);
   color: var(--em-accent-strong);
   padding: 4px 9px;
   font: inherit;
@@ -650,7 +651,7 @@ async function persist(
 }
 
 .allowlist-state.saved {
-  color: #2e9e5b;
+  color: var(--em-success);
 }
 
 .allowlist-list {
@@ -669,9 +670,9 @@ async function persist(
   align-items: center;
   gap: 9px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   padding: 6px 9px;
-  background: #fff;
+  background: var(--em-panel);
   cursor: pointer;
 }
 

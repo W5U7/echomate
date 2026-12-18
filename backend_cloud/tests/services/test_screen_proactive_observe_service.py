@@ -574,3 +574,78 @@ async def test_character_runtime_observe_screen_downgrades_bubble_when_daily_bud
     dumped_report = json.dumps(result.prompt_report.prompt_messages, ensure_ascii=False)
     assert "A" * 120 not in dumped_report
     assert "image_summary" in dumped_report
+
+
+@pytest.mark.asyncio
+async def test_accept_proactive_observe_enforces_quiet_hours_and_crud_preserves_omitted_quiet_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.crud.character import _apply_profile_update
+    from app.schemas.character_model import CharacterProfileUpsertRequest
+
+    strategy = default_reply_strategy_for_persist()
+    strategy["live2d"]["quiet_hours"] = {
+        "enabled": True,
+        "start_hour": 0,
+        "end_hour": 23,
+        "timezone_offset_minutes": 480,
+    }
+    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state=None)
+
+    # First verify CRUD preserves quiet_hours when an update omits the quiet_hours key
+    patch_without_quiet = CharacterProfileUpsertRequest.model_validate(
+        {
+            "reply_strategy": {
+                "merge": {"window_seconds": 8},
+                "chunk_timing": {
+                    "seconds_per_char": 0.2,
+                    "min_delay_seconds": 0.2,
+                    "max_delay_seconds": 3.0,
+                },
+                "live2d": {
+                    "model_id": "default",
+                    "proactive_frequency": {
+                        "mode": "medium",
+                        "interval_minutes": 30,
+                        "probability": 80,
+                    },
+                    "proactive_screen_observation": {"enabled": True},
+                },
+            }
+        }
+    )
+    _apply_profile_update(profile, patch_without_quiet)  # type: ignore[arg-type]
+    assert profile.reply_strategy["live2d"]["quiet_hours"]["enabled"] is True
+    assert profile.reply_strategy["live2d"]["quiet_hours"]["start_hour"] == 0
+    assert profile.reply_strategy["live2d"]["quiet_hours"]["end_hour"] == 23
+
+    # Now verify accept_proactive_observe blocks inside quiet hours
+    async def fake_get_owned_character(*, db, user_id, character_id):  # type: ignore[no-untyped-def]
+        return SimpleNamespace(id=character_id, user_id=user_id, name="星见")
+
+    async def fake_get_profile(*, db, character_id):  # type: ignore[no-untyped-def]
+        return profile
+
+    monkeypatch.setattr(observe_module, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(observe_module, "get_profile_by_character_id", fake_get_profile)
+    monkeypatch.setattr(
+        observe_module.Live2DProactiveDecider,
+        "remaining_quiet_hours_seconds",
+        staticmethod(lambda **_kwargs: 1800),
+    )
+
+    executor = ProactiveObserveExecutor()
+    response = await executor.accept_proactive_observe(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-quiet-v2",
+        source_name="Display 1",
+        captured_at=datetime.now(timezone.utc),
+        current_image=_BytesUpload(_webp_bytes()),
+    )
+
+    assert response.status == "skipped_cooldown"
+    assert response.skip_reason == "quiet_hours"
+    assert response.retry_after_seconds == 1800
+    assert response.next_check_after_seconds == 1800

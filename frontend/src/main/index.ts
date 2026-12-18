@@ -312,10 +312,11 @@ function bootstrapMainProcess(): void {
   registerScreenObservationIpc(ipcMain, authorizeIpc, screenObservationPort)
 
   registerAuthIpc(ipcMain, authorizeIpc, {
+    getGeneration: () => authSessionCoordinator.getGeneration(),
     beginRefresh: (seenGeneration, senderId) =>
       authSessionCoordinator.beginRefresh(seenGeneration, senderId),
-    finishRefresh: ({ leaseId, succeeded }) =>
-      authSessionCoordinator.finishRefresh(leaseId, succeeded),
+    finishRefresh: ({ leaseId, succeeded, expired }) =>
+      authSessionCoordinator.finishRefresh(leaseId, succeeded, Boolean(expired)),
     notifySessionEnded: (senderId) => {
       authSessionCoordinator.resetForSessionEnd()
       chatStreamStatus = 'closed'

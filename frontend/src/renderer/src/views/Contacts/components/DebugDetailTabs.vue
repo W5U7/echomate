@@ -74,9 +74,9 @@ const emit = defineEmits<{
 }
 
 .detail-tab.active {
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-accent-strong);
-  box-shadow: 0 2px 8px rgba(31, 38, 54, 0.08);
+  box-shadow: var(--em-shadow-xs);
 }
 
 .detail-tab small {

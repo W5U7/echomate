@@ -19,6 +19,25 @@
       />
 
       <template v-else-if="task">
+        <section v-if="task.skip_reason || task.last_error_message" class="panel audit-panel">
+          <div class="section-title">
+            <strong>{{ task.skip_reason ? '抑制 / 跳过审计' : '失败信息' }}</strong>
+            <span>{{ task.status }}</span>
+          </div>
+          <p v-if="task.skip_reason" class="visible-text">
+            skip_reason: <code>{{ task.skip_reason }}</code>
+            <template v-if="typeof task.skip_similarity === 'number'">
+              · 相似度: <strong>{{ (task.skip_similarity * 100).toFixed(1) }}%</strong>
+            </template>
+            <template v-if="task.skip_matched_merge_history_id != null">
+              · 匹配历史 ID: <code>#{{ task.skip_matched_merge_history_id }}</code>
+            </template>
+          </p>
+          <p v-if="task.last_error_message" class="visible-text">
+            {{ task.last_error_type || 'ERROR' }}: {{ task.last_error_message }}
+          </p>
+        </section>
+
         <section v-if="activeDetail === 'model'" class="panel model-panel">
           <div class="model-column">
             <div class="section-title">

@@ -4,6 +4,7 @@ import type {
   CharacterUpdatePayload,
   Live2DProactiveFrequencyConfig,
   Live2DProactiveFrequencyMode,
+  Live2DProactiveQuietHoursConfig,
   ReplyStrategyConfig
 } from '@renderer/types/characterServiceType'
 
@@ -28,6 +29,10 @@ export interface CharacterProfileEditorForm {
   live2d_proactive_custom_interval_minutes: number
   live2d_proactive_custom_probability: number
   live2d_proactive_screen_observation_enabled: boolean
+  live2d_quiet_hours_enabled: boolean
+  live2d_quiet_hours_start_hour: number
+  live2d_quiet_hours_end_hour: number
+  live2d_quiet_hours_timezone_offset_minutes: number
 }
 
 type PresetFrequencyMode = Exclude<Live2DProactiveFrequencyMode, 'custom'>
@@ -69,7 +74,11 @@ export function createCharacterProfileEditorForm(): CharacterProfileEditorForm {
     live2d_proactive_frequency_mode: 'medium',
     live2d_proactive_custom_interval_minutes: 30,
     live2d_proactive_custom_probability: 80,
-    live2d_proactive_screen_observation_enabled: false
+    live2d_proactive_screen_observation_enabled: false,
+    live2d_quiet_hours_enabled: false,
+    live2d_quiet_hours_start_hour: 23,
+    live2d_quiet_hours_end_hour: 8,
+    live2d_quiet_hours_timezone_offset_minutes: 480
   }
 }
 
@@ -100,7 +109,13 @@ export function characterEditorFormsFromDetail(detail: CharacterResponse): {
       live2d_proactive_frequency_mode: live2DConfig.proactive_frequency.mode,
       live2d_proactive_custom_interval_minutes: live2DConfig.proactive_frequency.interval_minutes,
       live2d_proactive_custom_probability: live2DConfig.proactive_frequency.probability,
-      live2d_proactive_screen_observation_enabled: live2DConfig.proactive_screen_observation.enabled
+      live2d_proactive_screen_observation_enabled:
+        live2DConfig.proactive_screen_observation.enabled,
+      live2d_quiet_hours_enabled: live2DConfig.quiet_hours?.enabled ?? false,
+      live2d_quiet_hours_start_hour: live2DConfig.quiet_hours?.start_hour ?? 23,
+      live2d_quiet_hours_end_hour: live2DConfig.quiet_hours?.end_hour ?? 8,
+      live2d_quiet_hours_timezone_offset_minutes:
+        live2DConfig.quiet_hours?.timezone_offset_minutes ?? 480
     })
   }
 
@@ -145,8 +160,41 @@ export function buildReplyStrategy(profile: CharacterProfileEditorForm): ReplySt
       proactive_frequency: buildLive2DProactiveFrequencyConfig(profile),
       proactive_screen_observation: {
         enabled: profile.live2d_proactive_screen_observation_enabled
-      }
+      },
+      quiet_hours: buildLive2DQuietHoursConfig(profile)
     }
+  }
+}
+
+function buildLive2DQuietHoursConfig(
+  profile: CharacterProfileEditorForm
+): Live2DProactiveQuietHoursConfig {
+  const startHour = requireIntegerInRange(
+    profile.live2d_quiet_hours_start_hour,
+    '安静时段开始小时',
+    0,
+    23
+  )
+  const endHour = requireIntegerInRange(
+    profile.live2d_quiet_hours_end_hour,
+    '安静时段结束小时',
+    0,
+    23
+  )
+  const timezoneOffsetMinutes = requireIntegerInRange(
+    profile.live2d_quiet_hours_timezone_offset_minutes,
+    '安静时段时区偏移',
+    -720,
+    840
+  )
+  if (profile.live2d_quiet_hours_enabled && startHour === endHour) {
+    throw new Error('开启安静时段时，开始时间与结束时间不能相同')
+  }
+  return {
+    enabled: Boolean(profile.live2d_quiet_hours_enabled),
+    start_hour: startHour,
+    end_hour: endHour,
+    timezone_offset_minutes: timezoneOffsetMinutes
   }
 }
 

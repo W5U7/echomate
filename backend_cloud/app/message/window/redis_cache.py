@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 
@@ -17,9 +18,12 @@ from app.contracts.message import (
 )
 
 
+DEFAULT_QUARANTINE_TTL_SECONDS = 7 * 24 * 3600
 DEFAULT_MAX_BATCH_MESSAGES = 10
 DEFAULT_MAX_WAIT_MULTIPLIER = 3
 DEFAULT_MAX_WAIT_CEILING_SECONDS = 120
+
+logger = logging.getLogger(__name__)
 
 
 ENQUEUE_WINDOW_SCRIPT = """
@@ -143,6 +147,11 @@ if max_batch_messages > 0 and queued_count >= max_batch_messages then
     end
 end
 
+local existing_retry_count = redis.call('HGET', meta_key, 'retry_count')
+if not existing_retry_count or existing_retry_count == '' then
+    existing_retry_count = '0'
+end
+
 redis.call(
     'HSET',
     meta_key,
@@ -153,7 +162,7 @@ redis.call(
     'last_message_at', ARGV[5],
     'deadline_at', deadline_iso,
     'trace_id', ARGV[7],
-    'retry_count', '0'
+    'retry_count', existing_retry_count
 )
 redis.call('HINCRBY', meta_key, 'version', 1)
 redis.call('ZADD', due_key, string.format('%.6f', deadline_score), ARGV[4])
@@ -414,11 +423,18 @@ class RedisMessageWindowCache(MessageWindowCache):
             min(DEFAULT_MAX_WAIT_CEILING_SECONDS, window_seconds * DEFAULT_MAX_WAIT_MULTIPLIER),
         )
 
-    async def pop_due_batches(self, *, limit: int = 20) -> list[PendingMessageBatch]:
+    async def pop_due_batches(
+        self,
+        *,
+        limit: int = 20,
+        quarantine_invalid: bool = False,
+    ) -> list[PendingMessageBatch]:
         """领取已经到期的 conversation batch。
 
         每个候选先读取原子快照并在 Python 侧校验，再通过版本号 CAS 原子删除窗口。
         如果快照和提交之间有新消息入队，版本号会变化，本轮领取自动放弃，不会误删新消息。
+        当 quarantine_invalid=True（供后台 Worker 调用）时，损坏的毒丸条目会被转存至
+        隔离键后从 due 集合摘除，防止单条坏数据阻断其他会话或引起全局崩溃循环。
         """
         now_score = datetime.now(timezone.utc).timestamp()
         conversation_ids = await self._redis.zrangebyscore(
@@ -432,22 +448,82 @@ class RedisMessageWindowCache(MessageWindowCache):
 
         for conversation_id_raw in conversation_ids:
             try:
-                conversation_id = int(conversation_id_raw)
-            except (TypeError, ValueError) as exc:
-                raise ValidationError(
-                    "Redis message window conversation_id is invalid",
-                    code="INVALID_MESSAGE_WINDOW_META",
-                ) from exc
-            if conversation_id <= 0:
-                raise ValidationError(
-                    "Redis message window conversation_id must be positive",
-                    code="INVALID_MESSAGE_WINDOW_META",
+                try:
+                    conversation_id = int(conversation_id_raw)
+                except (TypeError, ValueError) as exc:
+                    raise ValidationError(
+                        "Redis message window conversation_id is invalid",
+                        code="INVALID_MESSAGE_WINDOW_META",
+                    ) from exc
+                if conversation_id <= 0:
+                    raise ValidationError(
+                        "Redis message window conversation_id must be positive",
+                        code="INVALID_MESSAGE_WINDOW_META",
+                    )
+                batch = await self._claim_batch(conversation_id, now_score=now_score)
+                if batch is not None:
+                    batches.append(batch)
+            except ValidationError as exc:
+                if not quarantine_invalid:
+                    raise
+                await self._quarantine_poison_entry(
+                    conversation_id_raw=str(conversation_id_raw),
+                    error=exc,
                 )
-            batch = await self._claim_batch(conversation_id, now_score=now_score)
-            if batch is not None:
-                batches.append(batch)
 
         return batches
+
+    async def clear_conversation_window(self, conversation_id: int) -> None:
+        """清空指定会话尚未出队的 Redis 合并窗口，避免清空历史后产生幽灵回复。"""
+        await self._redis.delete(
+            self._window_key(conversation_id),
+            self._meta_key(conversation_id),
+        )
+        await self._redis.zrem(self._due_key(), str(conversation_id))
+
+    async def _quarantine_poison_entry(
+        self,
+        *,
+        conversation_id_raw: str,
+        error: ValidationError,
+    ) -> None:
+        """隔离损坏的 Redis 窗口数据以保留取证快照，并从 mw:due 摘除防崩溃循环。"""
+        logger.error(
+            "Quarantining malformed Redis message window conversation_id=%s code=%s message=%s",
+            conversation_id_raw,
+            error.code,
+            error.message,
+        )
+        raw_commands: list[str] = []
+        raw_meta: dict[str, str] = {}
+        try:
+            parsed_id = int(conversation_id_raw)
+        except (TypeError, ValueError):
+            parsed_id = None
+
+        if parsed_id is not None and parsed_id > 0:
+            raw_commands = list(await self._redis.lrange(self._window_key(parsed_id), 0, -1))
+            raw_meta = dict(await self._redis.hgetall(self._meta_key(parsed_id)))
+            await self._redis.delete(
+                self._window_key(parsed_id),
+                self._meta_key(parsed_id),
+            )
+
+        quarantine_key = f"{self._prefix}:quarantine:{conversation_id_raw}"
+        quarantine_payload = json.dumps(
+            {
+                "conversation_id_raw": conversation_id_raw,
+                "error_code": error.code,
+                "error_message": error.message,
+                "quarantined_at": datetime.now(timezone.utc).isoformat(),
+                "commands": raw_commands,
+                "meta": raw_meta,
+            },
+            ensure_ascii=False,
+        )
+        await self._redis.rpush(quarantine_key, quarantine_payload)
+        await self._redis.expire(quarantine_key, DEFAULT_QUARANTINE_TTL_SECONDS)
+        await self._redis.zrem(self._due_key(), conversation_id_raw)
 
     async def requeue_batch(
         self,

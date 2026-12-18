@@ -54,6 +54,7 @@ from app.db.database import AsyncSessionLocal
 from app.contracts.live2d import ProactiveFeedbackSignal
 from app.live2d_proactive.public import (
     CHAT_ACTIVE_SUPPRESS_SECONDS,
+    Live2DProactiveDecider,
     ProactiveReplyGuard,
     apply_feedback_signal,
     as_aware_utc,
@@ -353,6 +354,23 @@ class ProactiveObserveExecutor:
                 trace_id=effective_trace_id,
                 skip_reason="proactive_silent",
             )
+
+        if frequency_config.quiet_hours_enabled:
+            quiet_retry_after = Live2DProactiveDecider.remaining_quiet_hours_seconds(
+                now=now,
+                start_hour=frequency_config.quiet_hours_start_hour,
+                end_hour=frequency_config.quiet_hours_end_hour,
+                timezone_offset_minutes=frequency_config.quiet_hours_timezone_offset_minutes,
+            )
+            if quiet_retry_after is not None:
+                return Live2DProactiveObserveAcceptedResponse(
+                    status="skipped_cooldown",
+                    candidate_id=effective_candidate_id,
+                    trace_id=effective_trace_id,
+                    skip_reason="quiet_hours",
+                    retry_after_seconds=quiet_retry_after,
+                    next_check_after_seconds=quiet_retry_after,
+                )
 
         policy_state = normalize_policy_state(
             getattr(profile, "proactive_policy_state", None),
@@ -688,6 +706,7 @@ class ProactiveObserveExecutor:
             else normalize_screen_observation_statement(sanitized_summary)
         )
 
+        effective_skip_reason: str | None = reply.skip_reason
         if action == "bubble_comment":
             # 场景亲和度 <= -0.6 时自动降级为 react_only，减少负向场景打扰
             affinity_score = _resolve_topic_affinity_score(
@@ -697,6 +716,7 @@ class ProactiveObserveExecutor:
             )
             if affinity_score <= -0.6:
                 action = "react_only"
+                effective_skip_reason = "low_topic_affinity"
                 sanitized_bubble = None
                 sanitized_compact = None
             elif is_semantic_topic_duplicate(
@@ -706,6 +726,7 @@ class ProactiveObserveExecutor:
                 recent_nodes=working_memory_nodes,
             ):
                 action = "react_only"
+                effective_skip_reason = "semantic_topic_duplicate"
                 sanitized_bubble = None
                 sanitized_compact = None
             else:
@@ -715,6 +736,7 @@ class ProactiveObserveExecutor:
                     sanitized_compact = sanitized_bubble[:28]
                 if not sanitized_bubble:
                     action = "silent"
+                    effective_skip_reason = "sanitized_empty"
                 else:
                     guard_decision = self._reply_guard.evaluate(
                         candidate_text=sanitized_bubble,
@@ -722,6 +744,7 @@ class ProactiveObserveExecutor:
                     )
                     if guard_decision.suppressed:
                         action = "silent"
+                        effective_skip_reason = "duplicate_content"
                         sanitized_bubble = None
                         sanitized_compact = None
 
@@ -741,10 +764,16 @@ class ProactiveObserveExecutor:
                 client_last_chat_at=None,
             ):
                 action = "silent"
+                effective_skip_reason = "chat_active_suppressed"
                 sanitized_bubble = None
                 sanitized_compact = None
 
             retain_diagnostics = settings.ENV != "production"
+            debug_response_json = (
+                dict(runtime_result.response_metadata) if retain_diagnostics else {}
+            )
+            if retain_diagnostics and effective_skip_reason:
+                debug_response_json["skip_reason"] = effective_skip_reason
             await complete_direct_screen_observation_analysis(
                 write_db,
                 observation_id=job.observation_id,
@@ -757,9 +786,7 @@ class ProactiveObserveExecutor:
                     if retain_diagnostics
                     else {}
                 ),
-                response_json=(
-                    dict(runtime_result.response_metadata) if retain_diagnostics else {}
-                ),
+                response_json=debug_response_json,
                 raw_text=runtime_result.raw_output_text if retain_diagnostics else "",
                 parsed_json=runtime_result.parsed_json if retain_diagnostics else None,
                 summary=sanitized_summary or None,
@@ -789,9 +816,18 @@ class ProactiveObserveExecutor:
                     now=now,
                 )
             if retain_diagnostics:
+                usage_meta = runtime_result.response_metadata.get("usage_metadata")
+                output_tokens = (
+                    usage_meta.get("output_tokens")
+                    if isinstance(usage_meta, dict)
+                    and isinstance(usage_meta.get("output_tokens"), int)
+                    and not isinstance(usage_meta.get("output_tokens"), bool)
+                    else None
+                )
                 await create_prompt_assembly_report(
                     write_db,
                     report=runtime_result.prompt_report,
+                    total_output_tokens=output_tokens,
                 )
                 await create_llm_raw_output(
                     write_db,

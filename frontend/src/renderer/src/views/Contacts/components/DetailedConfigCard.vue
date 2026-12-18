@@ -126,6 +126,54 @@
         </div>
       </div>
 
+      <div class="screen-observation-card" :class="{ enabled: live2DQuietHoursEnabled }">
+        <div class="screen-observation-main">
+          <div class="screen-observation-copy">
+            <div class="screen-observation-title-row">
+              <strong>安静时段免打扰</strong>
+              <span class="status-badge">
+                {{ live2DQuietHoursEnabled ? '已开启' : '未开启' }}
+              </span>
+            </div>
+            <p>开启后，在设定的小时区间内自动暂停定时主动消息与屏幕观察打扰（支持跨夜）。</p>
+          </div>
+
+          <button
+            class="screen-observation-toggle"
+            :class="{ active: live2DQuietHoursEnabled }"
+            type="button"
+            role="switch"
+            :aria-checked="live2DQuietHoursEnabled"
+            :aria-label="live2DQuietHoursEnabled ? '关闭安静时段免打扰' : '开启安静时段免打扰'"
+            @click="live2DQuietHoursEnabledModel = !live2DQuietHoursEnabledModel"
+          >
+            <span class="toggle-track" aria-hidden="true">
+              <span class="toggle-thumb"></span>
+            </span>
+            <span>{{ live2DQuietHoursEnabled ? '开启' : '关闭' }}</span>
+          </button>
+        </div>
+
+        <div v-if="live2DQuietHoursEnabled" class="number-grid compact-number-grid">
+          <div class="field number-field">
+            <label>开始时间</label>
+            <select v-model.number="live2DQuietHoursStartHourModel">
+              <option v-for="hour in hourOptions" :key="`start-${hour}`" :value="hour">
+                {{ formatHour(hour) }}
+              </option>
+            </select>
+          </div>
+          <div class="field number-field">
+            <label>结束时间</label>
+            <select v-model.number="live2DQuietHoursEndHourModel">
+              <option v-for="hour in hourOptions" :key="`end-${hour}`" :value="hour">
+                {{ formatHour(hour) }}
+              </option>
+            </select>
+          </div>
+        </div>
+      </div>
+
       <div
         class="screen-observation-card"
         :class="{ enabled: live2DProactiveScreenObservationEnabled }"
@@ -215,6 +263,9 @@ interface Props {
   live2DProactiveCustomIntervalMinutes: number
   live2DProactiveCustomProbability: number
   live2DProactiveScreenObservationEnabled: boolean
+  live2DQuietHoursEnabled: boolean
+  live2DQuietHoursStartHour: number
+  live2DQuietHoursEndHour: number
 }
 
 const props = defineProps<Props>()
@@ -235,6 +286,9 @@ const emit = defineEmits<{
   (event: 'update:live2DProactiveCustomIntervalMinutes', value: number): void
   (event: 'update:live2DProactiveCustomProbability', value: number): void
   (event: 'update:live2DProactiveScreenObservationEnabled', value: boolean): void
+  (event: 'update:live2DQuietHoursEnabled', value: boolean): void
+  (event: 'update:live2DQuietHoursStartHour', value: number): void
+  (event: 'update:live2DQuietHoursEndHour', value: number): void
 }>()
 
 const personalityTraitsModel = computed({
@@ -305,6 +359,27 @@ const live2DProactiveCustomProbabilityModel = computed({
   get: () => props.live2DProactiveCustomProbability,
   set: (value: number) => emit('update:live2DProactiveCustomProbability', value)
 })
+
+const live2DQuietHoursEnabledModel = computed({
+  get: () => props.live2DQuietHoursEnabled,
+  set: (value: boolean) => emit('update:live2DQuietHoursEnabled', value)
+})
+
+const live2DQuietHoursStartHourModel = computed({
+  get: () => props.live2DQuietHoursStartHour,
+  set: (value: number) => emit('update:live2DQuietHoursStartHour', value)
+})
+
+const live2DQuietHoursEndHourModel = computed({
+  get: () => props.live2DQuietHoursEndHour,
+  set: (value: number) => emit('update:live2DQuietHoursEndHour', value)
+})
+
+const hourOptions = Array.from({ length: 24 }, (_, hour) => hour)
+
+function formatHour(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`
+}
 
 const activeFrequencyDescription = computed(() => {
   return (

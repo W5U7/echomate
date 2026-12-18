@@ -42,7 +42,11 @@
           ></span>
         </button>
       </div>
-      <div class="mood-chip" :title="`当前心情：${currentMood.label}`">
+      <div
+        class="mood-chip"
+        :data-mood="currentMood.tone"
+        :title="`当前心情：${currentMood.label}`"
+      >
         <span>{{ currentMood.emoji }}</span>
         <strong>{{ currentMood.label }}</strong>
       </div>
@@ -138,14 +142,17 @@ function handleCommand(command: string | number | object): void {
 <style scoped>
 .chat-header {
   flex-shrink: 0;
-  min-height: calc(var(--app-titlebar-height) + 76px);
+  min-height: calc(var(--app-titlebar-height) + 56px);
   border-bottom: 1px solid var(--em-border);
-  padding: calc(var(--app-titlebar-height) + 12px) 16px 12px;
+  padding: calc(var(--app-titlebar-height) + 8px) 18px 12px;
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  background: color-mix(in srgb, var(--em-panel) 84%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   user-select: none;
 }
 
@@ -217,21 +224,23 @@ function handleCommand(command: string | number | object): void {
 }
 
 .history-switch {
-  height: 34px;
+  height: 36px;
+  padding: 3px;
   display: inline-grid;
-  grid-template-columns: repeat(2, minmax(72px, auto));
+  grid-template-columns: repeat(2, minmax(74px, auto));
   align-items: center;
+  gap: 2px;
   border: 1px solid var(--em-border);
-  border-radius: 7px;
+  border-radius: 10px;
   background: var(--em-panel-soft);
-  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .history-switch-btn {
-  height: 32px;
+  height: 28px;
   border: 0;
-  border-radius: 0;
-  padding: 0 10px;
+  border-radius: 7px;
+  padding: 0 11px;
   background: transparent;
   color: var(--em-muted);
   font-size: 12px;
@@ -242,6 +251,14 @@ function handleCommand(command: string | number | object): void {
   align-items: center;
   justify-content: center;
   gap: 5px;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.history-switch-btn:hover:not(.active):not(:disabled) {
+  color: var(--em-text);
 }
 
 .history-switch-btn:disabled {
@@ -250,8 +267,9 @@ function handleCommand(command: string | number | object): void {
 }
 
 .history-switch-btn.active {
-  background: var(--em-accent);
-  color: #ffffff;
+  background: var(--em-panel);
+  color: var(--em-accent-strong);
+  box-shadow: var(--em-shadow-xs);
 }
 
 .channel-unread-dot {
@@ -267,14 +285,37 @@ function handleCommand(command: string | number | object): void {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid rgba(255, 111, 174, 0.28);
-  border-radius: 7px;
-  background: var(--em-pink-soft);
-  color: var(--em-pink-strong);
-  padding: 0 10px;
+  border: 1px solid rgba(82, 119, 255, 0.24);
+  border-radius: var(--em-radius-pill);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+  padding: 0 12px;
   box-sizing: border-box;
   font-size: 13px;
   white-space: nowrap;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.mood-chip[data-mood='happy'] {
+  border-color: rgba(255, 111, 174, 0.3);
+  background: var(--em-pink-soft);
+  color: var(--em-pink-strong);
+}
+
+.mood-chip[data-mood='sad'],
+.mood-chip[data-mood='disappointed'] {
+  border-color: var(--em-border);
+  background: var(--em-panel-soft);
+  color: var(--em-muted);
+}
+
+.mood-chip[data-mood='angry'] {
+  border-color: var(--em-danger-border);
+  background: var(--em-danger-soft);
+  color: var(--em-danger);
 }
 
 .mood-chip span {
@@ -312,7 +353,7 @@ function handleCommand(command: string | number | object): void {
   height: 34px;
   flex: 0 0 auto;
   border: 1px solid var(--em-border);
-  border-radius: 7px;
+  border-radius: 9px;
   background: var(--em-panel);
   color: var(--em-text-soft);
   display: inline-flex;
@@ -320,14 +361,20 @@ function handleCommand(command: string | number | object): void {
   justify-content: center;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    transform 0.12s ease;
 }
 
 .header-action-btn:hover {
   background: var(--em-panel-soft);
   border-color: var(--em-border-strong);
+  color: var(--em-text);
+}
+
+.header-action-btn:active:not(:disabled) {
+  transform: scale(0.95);
 }
 
 .header-action-btn.is-pet-active {
@@ -339,9 +386,5 @@ function handleCommand(command: string | number | object): void {
 .header-action-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
-}
-
-:deep(.danger-menu-item) {
-  color: #c43737;
 }
 </style>

@@ -106,7 +106,8 @@ _PHATIC_FILLER_WORDS: frozenset[str] = frozenset(
         "wow",
     }
 )
-_REPEATED_LAUGHTER_PATTERN = re.compile(r"^(?:[哈呵嘿嘻呜嗯哦啊噢h23]+)$", re.IGNORECASE)
+_REPEATED_LAUGHTER_PATTERN = re.compile(r"^(?:[哈呵嘿嘻呜嗯哦啊噢h]+|233+|666+)$", re.IGNORECASE)
+_BAR_NOUN_SUFFIXES = ("贴吧", "酒吧", "网吧", "清吧", "水吧", "餐吧", "书吧", "氧吧")
 _SELF_DISCLOSURE_CUES: frozenset[str] = frozenset(
     {"我", "叫", "姓", "爱", "喜", "厌", "住", "岁", "猫", "狗", "喝", "吃", "病"}
 )
@@ -213,7 +214,7 @@ class MemoryDigestCandidatePayload(BaseModel):
 
     type: Literal["relationship_event"]
     event_type: Literal["screen_observation"] = "screen_observation"
-    content: str = Field(min_length=1)
+    content: str = ""
     confidence: int = Field(ge=0, le=100)
     salience: int = Field(ge=0, le=100)
 
@@ -231,15 +232,6 @@ class MemoryDigestCandidatePayload(BaseModel):
         if isinstance(value, str):
             return normalize_screen_observation_statement(value)
         return value
-
-    @model_validator(mode="after")
-    def validate_digest_contract(self) -> "MemoryDigestCandidatePayload":
-        """每日纪要允许较长陈述，但仍拒绝疑问和明显猜测。"""
-        if _is_unusable_digest_text(self.content):
-            raise ValueError("memory digest must be a confirmed statement")
-        if "CONTACT_USER" not in self.content:
-            raise ValueError("screen observation digest must include CONTACT_USER")
-        return self
 
 class MemoryDigestPayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -459,13 +451,20 @@ def _parse_digest_candidates(payload: MemoryDigestPayload) -> list[MemoryExtract
     """把每日纪要 payload 转成领域候选，过滤语义不合格条目并只保留第一条。"""
     parsed: list[MemoryExtractionCandidate] = []
     for item in payload.candidates:
-        if _is_unusable_digest_text(item.content) or "CONTACT_USER" not in item.content:
+        content = item.content.strip()
+        remaining_body = content.replace("CONTACT_USER", "").strip("，,、。.;； ")
+        if (
+            not content
+            or not remaining_body
+            or _is_unusable_digest_text(content)
+            or "CONTACT_USER" not in content
+        ):
             logger.debug("Skipping unusable screen observation digest candidate")
             continue
         parsed.append(
             MemoryExtractionCandidate(
                 kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-                content=item.content,
+                content=content,
                 confidence=item.confidence,
                 salience=item.salience,
                 reason="llm_extraction",
@@ -504,9 +503,17 @@ def _normalize_text(text: str) -> str:
     return " ".join(text.split()).strip()
 
 
+def _ends_with_question_or_hedge_particle(text: str) -> bool:
+    if text.endswith(("?", "？", "吗", "嘛", "么", "呢")):
+        return True
+    if text.endswith("吧") and not text.endswith(_BAR_NOUN_SUFFIXES):
+        return True
+    return False
+
+
 def _is_unusable_memory_text(text: str) -> bool:
     """过滤疑问、猜测和不确定表达，避免写入伪事实记忆。"""
-    if text.endswith(("?", "？", "吗", "嘛", "么", "呢", "吧")):
+    if _ends_with_question_or_hedge_particle(text):
         return True
     blocked_markers = (
         "是不是",
@@ -514,11 +521,28 @@ def _is_unusable_memory_text(text: str) -> bool:
         "有没有",
         "什么",
         "啥",
-        "哪",
         "哪里",
         "哪儿",
-        "谁",
-        "几",
+        "哪个",
+        "哪些",
+        "哪位",
+        "哪天",
+        "哪年",
+        "哪家",
+        "谁的",
+        "是谁",
+        "找谁",
+        "跟谁",
+        "和谁",
+        "几个",
+        "几点",
+        "几岁",
+        "几次",
+        "几号",
+        "几天",
+        "几年",
+        "几月",
+        "几时",
         "多少",
         "怎么",
         "怎样",
@@ -538,7 +562,7 @@ def _is_unusable_memory_text(text: str) -> bool:
 
 def _is_unusable_digest_text(text: str) -> bool:
     """每日纪要允许概括性长句，只拦截疑问和明显不确定措辞。"""
-    if text.endswith(("?", "？", "吗", "嘛", "么", "呢", "吧")):
+    if _ends_with_question_or_hedge_particle(text):
         return True
     blocked_markers = (
         "是不是",

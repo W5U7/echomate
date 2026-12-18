@@ -124,8 +124,8 @@ const {
   width: 34px;
   height: 34px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   color: var(--em-accent-strong);
   display: inline-flex;
   align-items: center;

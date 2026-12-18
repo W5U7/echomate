@@ -220,13 +220,10 @@ export async function captureAndDiff(
   const currentFrame = buildRawPngFrame(source, capturedAt)
   const previousAnchorFrame = existingAnchor?.frame ?? null
 
-  if (foreground) {
-    dwellTracker.markCaptured(foreground.handle)
-  }
-
-  // Update in-memory anchor cache with the newly accepted frame (zero disk I/O)
-  anchorCache.set(context.observationSessionId, {
+  // Stage anchor in RAM; promote to committed anchor only after backend accepts upload
+  anchorCache.stagePending(context.observationSessionId, {
     sourceKey: decision.sourceId,
+    foregroundHandle: foreground?.handle ?? null,
     features,
     frame: buildAnchorRawPngFrame(source, currentFrame, capturedAt),
     createdAtMs: nowMs,

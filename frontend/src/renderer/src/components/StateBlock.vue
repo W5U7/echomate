@@ -34,8 +34,8 @@ withDefaults(
   width: 100%;
   min-width: 0;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  border-radius: var(--em-radius-md);
+  background: color-mix(in srgb, var(--em-panel) 94%, transparent);
   color: var(--em-text-soft);
   padding: 14px;
   box-sizing: border-box;
@@ -43,7 +43,7 @@ withDefaults(
   grid-template-columns: 28px minmax(0, 1fr);
   gap: 10px;
   align-items: start;
-  box-shadow: 0 10px 24px rgba(31, 38, 54, 0.06);
+  box-shadow: var(--em-shadow-xs);
 }
 
 .state-block.compact {
@@ -81,17 +81,17 @@ withDefaults(
 }
 
 .tone-danger {
-  border-color: #f1c9c4;
-  background: #fff4f2;
+  border-color: var(--em-danger-border);
+  background: var(--em-danger-soft);
 }
 
 .tone-danger .state-mark {
-  background: #fff1f1;
+  background: color-mix(in srgb, var(--em-danger) 14%, transparent);
 }
 
 .tone-danger .state-mark span {
   background: var(--em-danger);
-  box-shadow: 0 0 0 4px rgba(198, 66, 66, 0.12);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--em-danger) 16%, transparent);
 }
 
 .state-copy {

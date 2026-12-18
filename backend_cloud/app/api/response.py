@@ -61,7 +61,7 @@ def error_response(
             "details": details,
         },
         "meta": {
-            "trace_id": trace_id,
+            "trace_id": trace_id if trace_id is not None else _response_trace_id.get(),
         },
     }
 

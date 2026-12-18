@@ -1,7 +1,7 @@
 import axios from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiServerError } from '@renderer/types/common'
+import { ApiNetworkError, ApiServerError } from '@renderer/types/common'
 import { isSafeAppPath } from '@renderer/utils/authRedirect'
 
 const expireSessionMock = vi.fn<() => Promise<void>>(async () => undefined)
@@ -69,6 +69,196 @@ describe('apiRequest error handling and auth 401 classification', () => {
 
     expect(postSpy).not.toHaveBeenCalled()
     expect(expireSessionMock).not.toHaveBeenCalled()
+  })
+
+  it('syncs main auth generation before first request so re-login or late window still refreshes on 401', async () => {
+    const beginRefresh = vi.fn(async (seenGeneration: number) => ({
+      status: seenGeneration < 2 ? ('already-refreshed' as const) : ('run' as const),
+      generation: 2,
+      leaseId: seenGeneration < 2 ? undefined : 9
+    }))
+    const finishRefresh = vi.fn(async () => ({ generation: 3 }))
+    const getGeneration = vi.fn(async () => 2)
+    vi.stubGlobal('window', {
+      api: {
+        auth: {
+          getGeneration,
+          beginRefresh,
+          finishRefresh
+        }
+      }
+    })
+
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
+      status: 200,
+      data: {
+        success: true,
+        message: 'ok',
+        data: { user: { id: 1, account: 'tester', nickname: 'T' } },
+        meta: { trace_id: 't-refresh' }
+      }
+    })
+
+    let calls = 0
+    setApiClientAdapterForTests(async (config) => {
+      calls += 1
+      if (calls === 1) {
+        throw new axios.AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: {},
+          config,
+          data: {
+            success: false,
+            message: 'expired',
+            error: { code: 'TOKEN_EXPIRED', details: null },
+            meta: { trace_id: 't-1' }
+          }
+        })
+      }
+      return {
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+        data: {
+          success: true,
+          message: 'ok',
+          data: { ok: true },
+          meta: { trace_id: 't-2' }
+        }
+      }
+    })
+
+    const result = await apiRequest<{ ok: boolean }>('/aichat/characters')
+    expect(result).toEqual({ ok: true })
+    expect(getGeneration).toHaveBeenCalledTimes(1)
+    expect(beginRefresh).toHaveBeenCalledWith(2)
+    expect(postSpy).toHaveBeenCalledTimes(1)
+    expect(finishRefresh).toHaveBeenCalledWith({ leaseId: 9, succeeded: true, expired: false })
+    expect(expireSessionMock).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
+  it('does not log out waiting window when coordinated refresh reports transient failure', async () => {
+    vi.stubGlobal('window', {
+      api: {
+        auth: {
+          getGeneration: vi.fn(async () => 1),
+          beginRefresh: vi.fn(async () => ({
+            status: 'failed' as const,
+            generation: 1,
+            expired: false
+          })),
+          finishRefresh: vi.fn(async () => ({ generation: 1 }))
+        }
+      }
+    })
+
+    setApiClientAdapterForTests(async (config) => {
+      throw new axios.AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
+        status: 401,
+        statusText: 'Unauthorized',
+        headers: {},
+        config,
+        data: {
+          success: false,
+          message: 'expired',
+          error: { code: 'TOKEN_EXPIRED', details: null },
+          meta: { trace_id: 't-1' }
+        }
+      })
+    })
+
+    await expect(apiRequest('/aichat/characters')).rejects.toBeInstanceOf(ApiNetworkError)
+    expect(expireSessionMock).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
+  })
+
+  it('reads latest main auth generation for subsequent requests after another window refreshes', async () => {
+    let mainGeneration = 0
+    const getGeneration = vi.fn(async () => mainGeneration)
+    const beginRefresh = vi.fn(async (seenGeneration: number) => {
+      if (seenGeneration < mainGeneration) {
+        return {
+          status: 'already-refreshed' as const,
+          generation: mainGeneration
+        }
+      }
+      return {
+        status: 'run' as const,
+        generation: mainGeneration,
+        leaseId: 12
+      }
+    })
+    const finishRefresh = vi.fn(async ({ succeeded }: { succeeded: boolean }) => {
+      if (succeeded) mainGeneration += 1
+      return { generation: mainGeneration }
+    })
+
+    vi.stubGlobal('window', {
+      api: {
+        auth: {
+          getGeneration,
+          beginRefresh,
+          finishRefresh
+        }
+      }
+    })
+
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
+      status: 200,
+      data: {
+        success: true,
+        message: 'ok',
+        data: { user: { id: 1, account: 'tester', nickname: 'T' } },
+        meta: { trace_id: 't-refresh-2' }
+      }
+    })
+
+    let calls = 0
+    setApiClientAdapterForTests(async (config) => {
+      calls += 1
+      // Call 1 succeeds at gen 0; Call 2 fails with 401 after another window refreshed to gen 1; Call 3 succeeds after gen 2 refresh
+      if (calls === 2) {
+        throw new axios.AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: {},
+          config,
+          data: {
+            success: false,
+            message: 'expired',
+            error: { code: 'TOKEN_EXPIRED', details: null },
+            meta: { trace_id: 't-exp-2' }
+          }
+        })
+      }
+      return {
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config,
+        data: {
+          success: true,
+          message: 'ok',
+          data: { call: calls },
+          meta: { trace_id: `t-ok-${calls}` }
+        }
+      }
+    })
+
+    await expect(apiRequest<{ call: number }>('/aichat/characters')).resolves.toEqual({ call: 1 })
+    // Another window refreshes the session in the background
+    mainGeneration = 1
+
+    // Later, the refreshed access token expires; this window must see generation 1 (not stale 0) and truly refresh
+    await expect(apiRequest<{ call: number }>('/aichat/characters')).resolves.toEqual({ call: 3 })
+    expect(beginRefresh).toHaveBeenCalledWith(1)
+    expect(postSpy).toHaveBeenCalledTimes(1)
+    expect(finishRefresh).toHaveBeenCalledWith({ leaseId: 12, succeeded: true, expired: false })
+    expect(expireSessionMock).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 
   it('parses FastAPI native 422 validation responses without crashing as malformed envelope', async () => {

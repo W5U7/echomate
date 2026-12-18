@@ -21,7 +21,7 @@ describe('AuthSessionCoordinator', () => {
     expect(thirdTurn).toEqual({ status: 'already-refreshed', generation: 1 })
   })
 
-  it('resolves queued waiters as failed when the active refresh fails or owner dies', async () => {
+  it('resolves queued waiters as non-expired transient failed when active refresh owner dies or errors', async () => {
     const coordinator = new AuthSessionCoordinator()
 
     const firstTurn = await coordinator.beginRefresh(0, 101)
@@ -30,6 +30,24 @@ describe('AuthSessionCoordinator', () => {
     const waiterPromise = coordinator.beginRefresh(0, 202)
     coordinator.releaseOwnerLeases(101)
 
-    await expect(waiterPromise).resolves.toEqual({ status: 'failed', generation: 0 })
+    await expect(waiterPromise).resolves.toEqual({
+      status: 'failed',
+      generation: 0,
+      expired: false
+    })
+  })
+
+  it('distinguishes expired refresh failure from transient failure for queued waiters', async () => {
+    const coordinator = new AuthSessionCoordinator()
+
+    const firstTurn = await coordinator.beginRefresh(0, 101)
+    const waiterPromise = coordinator.beginRefresh(0, 202)
+    coordinator.finishRefresh(firstTurn.leaseId!, false, true)
+
+    await expect(waiterPromise).resolves.toEqual({
+      status: 'failed',
+      generation: 0,
+      expired: true
+    })
   })
 })

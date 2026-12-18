@@ -12,6 +12,7 @@ from app.contracts.runtime import (
     RetrievedConversationSummary,
     RetrievedMemory,
     RuntimeIntent,
+    TriggeredLorebookEntry,
 )
 from app.contracts.message import (
     InboundUserMessageCommand,
@@ -342,3 +343,61 @@ def test_prompt_assembler_enforces_block_and_global_token_budgets() -> None:
     history_contents = [msg.content for msg in tight_result.messages[1:-2]]
     assert any("最新一条助手回复" in text for text in history_contents)
     assert all("旧消息一" not in text for text in history_contents)
+
+
+def test_prompt_assembler_syncs_memory_and_lorebook_refs_when_dynamic_blocks_dropped() -> None:
+    batch = PendingMessageBatch(
+        user_id=1,
+        character_id=10,
+        conversation_id=100,
+        request_ids=["req-sync"],
+        messages=[],
+        merged_text="测试预算裁剪引用同步",
+        window_started_at=datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc),
+        window_closed_at=datetime(2026, 7, 10, 12, 0, 5, tzinfo=timezone.utc),
+        trace_id="trace-sync",
+    )
+    state = RuntimeStateResolver().resolve(batch=batch, character_context=make_context())
+    state.retrieved_memories = [
+        RetrievedMemory(
+            memory_type="user_profile_fact",
+            memory_id=11,
+            content="CONTACT_USER " + ("非常长的一段记忆内容" * 60),
+            score=0.9,
+            salience=80,
+            source=object(),
+        )
+    ]
+    state.triggered_lorebook_entries = [
+        TriggeredLorebookEntry(
+            entry_id=21,
+            title="世界观条目",
+            content="非常长的世界观设定" * 80,
+            trigger_type="always",
+            priority=90,
+            token_budget=1000,
+            matched_keys=["always"],
+        )
+    ]
+    context_plan = ContextPlanner().plan(state=state, intent=RuntimeIntent())
+    assert len(context_plan.included_memory_refs) == 1
+    assert len(context_plan.included_lorebook_refs) == 1
+
+    # Force tight budget so dynamic lorebook & memory blocks are dropped
+    tight = PromptAssembler(max_input_tokens=600, safety_margin_ratio=0.10).assemble(
+        context_plan=context_plan
+    )
+    block_names = {block.name for block in tight.report.included_blocks}
+    if "triggered_lorebook_entries" not in block_names:
+        assert tight.report.included_lorebook_refs == []
+    if "relevant_user_facts" not in block_names:
+        assert tight.report.included_memory_refs == []
+
+    # Even when relevant_user_facts survives with header-only truncation (0 memory items remain),
+    # included_memory_refs must NOT report ghost refs.
+    header_only = PromptAssembler(block_token_budgets={"relevant_user_facts": 8}).assemble(
+        context_plan=context_plan
+    )
+    post_text = "\n".join(str(msg.content) for msg in header_only.messages[1:])
+    assert ":11]" not in post_text
+    assert header_only.report.included_memory_refs == []

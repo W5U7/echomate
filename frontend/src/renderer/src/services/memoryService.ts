@@ -1,12 +1,18 @@
 import { apiRequest } from '@renderer/services/util/api'
 import type {
+  ExplicitNoteDeleteResponse,
+  ExplicitNoteEditRequest,
+  ExplicitNoteResponse,
   MemoryRecordStatus,
   MemorySnapshot,
   MemoryStatusUpdateResponse,
   MemoryType,
   RelationshipEventDeleteResponse,
   RelationshipEventEditRequest,
-  RelationshipEventResponse
+  RelationshipEventResponse,
+  UserProfileFactDeleteResponse,
+  UserProfileFactEditRequest,
+  UserProfileFactResponse
 } from '@renderer/types/memoryServiceType'
 
 export async function getMemorySnapshot(
@@ -41,6 +47,40 @@ export async function deleteRelationshipEvent(
   eventId: number
 ): Promise<RelationshipEventDeleteResponse> {
   return apiRequest<RelationshipEventDeleteResponse>(`/memory/relationship_events/${eventId}`, {
+    method: 'DELETE'
+  })
+}
+
+export async function updateUserProfileFact(
+  factId: number,
+  updates: UserProfileFactEditRequest
+): Promise<UserProfileFactResponse> {
+  return apiRequest<UserProfileFactResponse>(`/memory/user_profile_facts/${factId}`, {
+    method: 'PATCH',
+    body: updates
+  })
+}
+
+export async function deleteUserProfileFact(
+  factId: number
+): Promise<UserProfileFactDeleteResponse> {
+  return apiRequest<UserProfileFactDeleteResponse>(`/memory/user_profile_facts/${factId}`, {
+    method: 'DELETE'
+  })
+}
+
+export async function updateExplicitNote(
+  noteId: number,
+  updates: ExplicitNoteEditRequest
+): Promise<ExplicitNoteResponse> {
+  return apiRequest<ExplicitNoteResponse>(`/memory/explicit_notes/${noteId}`, {
+    method: 'PATCH',
+    body: updates
+  })
+}
+
+export async function deleteExplicitNote(noteId: number): Promise<ExplicitNoteDeleteResponse> {
+  return apiRequest<ExplicitNoteDeleteResponse>(`/memory/explicit_notes/${noteId}`, {
     method: 'DELETE'
   })
 }

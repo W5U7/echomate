@@ -8,6 +8,7 @@ import { registerInvokeHandler, type IpcMainRegistrar, type MaybePromise } from 
 import type { IpcAuthorizer } from './windowIpcCapabilities'
 
 export interface AuthIpcPort {
+  getGeneration(): MaybePromise<number>
   beginRefresh(seenGeneration: number, senderId: number): MaybePromise<AuthRefreshTurnResult>
   finishRefresh(payload: AuthRefreshFinishPayload): MaybePromise<{ generation: number }>
   notifySessionEnded(senderId: number): MaybePromise<void>
@@ -18,6 +19,10 @@ export function registerAuthIpc(
   authorizer: IpcAuthorizer,
   port: AuthIpcPort
 ): void {
+  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.auth.getGeneration, () =>
+    port.getGeneration()
+  )
+
   registerInvokeHandler(
     ipcMain,
     authorizer,
@@ -39,7 +44,8 @@ export function registerAuthIpc(
       !payload ||
       typeof payload !== 'object' ||
       !isPositiveInteger(payload.leaseId) ||
-      typeof payload.succeeded !== 'boolean'
+      typeof payload.succeeded !== 'boolean' ||
+      (payload.expired !== undefined && typeof payload.expired !== 'boolean')
     ) {
       throw new Error('INVALID_AUTH_REFRESH_FINISH')
     }

@@ -74,6 +74,9 @@
           v-model:live2-d-proactive-screen-observation-enabled="
             profileForm.live2d_proactive_screen_observation_enabled
           "
+          v-model:live2-d-quiet-hours-enabled="profileForm.live2d_quiet_hours_enabled"
+          v-model:live2-d-quiet-hours-start-hour="profileForm.live2d_quiet_hours_start_hour"
+          v-model:live2-d-quiet-hours-end-hour="profileForm.live2d_quiet_hours_end_hour"
         />
 
         <BasicConfigCard
@@ -168,9 +171,15 @@ const debugEnabled = computed(
 void ensureBackendReady()
   .then((ready) => {
     backendDebugEnabled.value = ready.debug_enabled
+    if (!debugEnabled.value && activeTab.value === 'debug') {
+      activeTab.value = 'detail'
+    }
   })
   .catch(() => {
     backendDebugEnabled.value = false
+    if (activeTab.value === 'debug') {
+      activeTab.value = 'detail'
+    }
   })
 
 function resolveInitialTab(value: unknown): CharacterConfigTab {

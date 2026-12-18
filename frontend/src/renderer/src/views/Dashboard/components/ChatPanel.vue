@@ -47,31 +47,38 @@
 
         <Transition name="scroll-fab-fade">
           <button
-            v-if="!isAtBottom && (newMessagesBelowCount > 0 || messages.length > 6)"
+            v-if="!isAtBottom && (newMessagesBelowCount > 0 || messages.length > 0)"
             type="button"
             class="scroll-latest-fab"
             @click="jumpToLatest"
           >
-            {{ newMessagesBelowCount > 0 ? `↓ ${newMessagesBelowCount} 条新消息` : '↓ 回到最新' }}
+            <ArrowDown class="scroll-fab-icon" aria-hidden="true" />
+            <span>{{
+              newMessagesBelowCount > 0 ? `${newMessagesBelowCount} 条新消息` : '回到最新'
+            }}</span>
           </button>
         </Transition>
       </div>
 
-      <div v-if="!isLive2DHistory && activeProactiveAnchor" class="proactive-anchor-strip">
-        <div class="proactive-anchor-content">
-          <span class="proactive-anchor-badge">桌宠屏幕提示</span>
-          <span class="proactive-anchor-text">{{ activeProactiveAnchor.bubbleText }}</span>
+      <Transition name="proactive-strip-fade">
+        <div v-if="!isLive2DHistory && activeProactiveAnchor" class="proactive-anchor-wrap">
+          <div class="proactive-anchor-strip">
+            <div class="proactive-anchor-content">
+              <span class="proactive-anchor-badge">桌宠屏幕提示</span>
+              <span class="proactive-anchor-text">{{ activeProactiveAnchor.bubbleText }}</span>
+            </div>
+            <button
+              type="button"
+              class="proactive-anchor-dismiss"
+              aria-label="取消引用"
+              title="取消引用"
+              @click="dismissProactiveAnchor"
+            >
+              <Close />
+            </button>
+          </div>
         </div>
-        <button
-          type="button"
-          class="proactive-anchor-dismiss"
-          aria-label="取消引用"
-          title="取消引用"
-          @click="dismissProactiveAnchor"
-        >
-          ×
-        </button>
-      </div>
+      </Transition>
 
       <ChatComposer
         v-if="!isLive2DHistory"
@@ -81,7 +88,12 @@
         :pending="pendingRequests > 0"
         @send="sendMessage"
       />
-      <footer v-else class="history-readonly">桌宠记录由桌宠主动互动事件生成。</footer>
+      <footer v-else class="history-readonly">
+        <span>桌宠记录由桌宠主动互动事件自动生成，仅供浏览。</span>
+        <button type="button" class="back-chat-btn" @click="activeHistoryChannel = 'chat'">
+          返回伙伴对话
+        </button>
+      </footer>
     </template>
 
     <div v-else class="chat-empty">
@@ -110,6 +122,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { ArrowDown, Close } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
@@ -657,20 +670,32 @@ onBeforeUnmount(() => {
   right: 20px;
   bottom: 14px;
   z-index: 12;
-  height: 32px;
-  padding: 0 13px;
+  height: 34px;
+  padding: 0 14px;
   border: 1px solid rgba(82, 119, 255, 0.34);
-  border-radius: 999px;
-  background: var(--em-panel);
+  border-radius: var(--em-radius-pill);
+  background: color-mix(in srgb, var(--em-panel) 92%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: var(--em-accent-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font: inherit;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 8px 22px rgba(24, 34, 62, 0.14);
+  box-shadow: var(--em-shadow-md);
   transition:
-    transform 0.14s ease,
-    background-color 0.14s ease;
+    transform var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
+}
+
+.scroll-fab-icon {
+  width: 13px;
+  height: 13px;
 }
 
 .scroll-latest-fab:hover {
@@ -680,15 +705,23 @@ onBeforeUnmount(() => {
   transform: translateY(-1px);
 }
 
+.scroll-latest-fab:active {
+  transform: translateY(0) scale(0.96);
+}
+
 .scroll-fab-fade-enter-active,
-.scroll-fab-fade-leave-active {
+.scroll-fab-fade-leave-active,
+.proactive-strip-fade-enter-active,
+.proactive-strip-fade-leave-active {
   transition:
     opacity 0.16s ease,
-    transform 0.16s ease;
+    transform 0.16s var(--em-ease-out);
 }
 
 .scroll-fab-fade-enter-from,
-.scroll-fab-fade-leave-to {
+.scroll-fab-fade-leave-to,
+.proactive-strip-fade-enter-from,
+.proactive-strip-fade-leave-to {
   opacity: 0;
   transform: translateY(6px);
 }
@@ -696,10 +729,41 @@ onBeforeUnmount(() => {
 .history-readonly {
   flex-shrink: 0;
   border-top: 1px solid var(--em-border);
-  padding: 12px;
+  padding: 11px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   color: var(--em-muted);
   font-size: 13px;
   background: var(--em-panel);
+}
+
+.back-chat-btn {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel-soft);
+  color: var(--em-accent-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    transform 0.12s ease;
+}
+
+.back-chat-btn:hover {
+  border-color: rgba(82, 119, 255, 0.36);
+  background: var(--em-accent-soft);
+}
+
+.back-chat-btn:active {
+  transform: scale(0.97);
 }
 
 .chat-state-strip {
@@ -707,14 +771,20 @@ onBeforeUnmount(() => {
   margin: 10px 10px 0;
 }
 
-.proactive-anchor-strip {
+.proactive-anchor-wrap {
   flex-shrink: 0;
+  padding: 4px 18px 2px;
+  background: var(--em-panel-soft);
+}
+
+.proactive-anchor-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  border-top: 1px solid var(--em-border);
+  border: 1px solid rgba(82, 119, 255, 0.24);
+  border-radius: 12px;
   background: var(--em-accent-soft);
   color: var(--em-text);
   font-size: 12px;
@@ -729,8 +799,8 @@ onBeforeUnmount(() => {
 
 .proactive-anchor-badge {
   flex-shrink: 0;
-  padding: 2px 6px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: var(--em-radius-pill);
   background: rgba(82, 119, 255, 0.16);
   color: var(--em-accent-strong);
   font-size: 11px;
@@ -745,18 +815,25 @@ onBeforeUnmount(() => {
 
 .proactive-anchor-dismiss {
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   background: transparent;
   color: var(--em-muted);
-  font-size: 14px;
   cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
+}
+
+.proactive-anchor-dismiss svg {
+  width: 13px;
+  height: 13px;
 }
 
 .proactive-anchor-dismiss:hover {

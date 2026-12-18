@@ -1,7 +1,11 @@
 import axios, { type AxiosError, type AxiosRequestConfig, type Method } from 'axios'
 
 import { API_BASE_URL, resolveApiUrl } from '@renderer/config/runtime'
-import { cacheCurrentUser } from '@renderer/services/authSessionStateStore'
+import {
+  cacheCurrentUser,
+  getLocalAuthRefreshGeneration,
+  setLocalAuthRefreshGeneration
+} from '@renderer/services/authSessionStateStore'
 import { expireSession } from '@renderer/services/sessionCoordinator'
 import {
   ApiAuthenticationExpiredError,
@@ -26,6 +30,7 @@ interface RequestOptions<TBody = RequestBody> {
 
 interface RetryableAxiosRequestConfig extends AxiosRequestConfig {
   _retry?: boolean
+  _authGeneration?: number
 }
 
 const AUTH_ENDPOINT_PATHS = new Set([
@@ -51,7 +56,37 @@ const apiClient = axios.create({
 })
 
 let refreshPromise: Promise<void> | null = null
-let localAuthRefreshGeneration = 0
+
+async function readLatestAuthRefreshGeneration(): Promise<number> {
+  const authBridge = typeof window !== 'undefined' ? window.api?.auth : undefined
+  if (!authBridge?.getGeneration) {
+    const existing = getLocalAuthRefreshGeneration()
+    if (existing !== null) return existing
+    setLocalAuthRefreshGeneration(0)
+    return 0
+  }
+
+  try {
+    const generation = await authBridge.getGeneration()
+    const normalized =
+      typeof generation === 'number' && Number.isInteger(generation) && generation >= 0
+        ? generation
+        : 0
+    const current = getLocalAuthRefreshGeneration()
+    const resolved = current === null ? normalized : Math.max(current, normalized)
+    setLocalAuthRefreshGeneration(resolved)
+    return resolved
+  } catch (error) {
+    console.warn('[API] failed to sync auth refresh generation', error)
+    return getLocalAuthRefreshGeneration() ?? 0
+  }
+}
+
+async function syncAuthRefreshGeneration(): Promise<number> {
+  const existing = getLocalAuthRefreshGeneration()
+  if (existing !== null) return existing
+  return readLatestAuthRefreshGeneration()
+}
 
 async function executeHttpRefresh(): Promise<void> {
   try {
@@ -78,47 +113,66 @@ async function executeHttpRefresh(): Promise<void> {
   }
 }
 
-async function runCoordinatedRefresh(): Promise<void> {
+async function runCoordinatedRefresh(requestSeenGeneration?: number): Promise<void> {
   const authBridge = typeof window !== 'undefined' ? window.api?.auth : undefined
   if (!authBridge?.beginRefresh || !authBridge?.finishRefresh) {
     await executeHttpRefresh()
     return
   }
 
+  const seenGeneration =
+    typeof requestSeenGeneration === 'number'
+      ? requestSeenGeneration
+      : await syncAuthRefreshGeneration()
+
   let turn: Awaited<ReturnType<typeof authBridge.beginRefresh>>
   try {
-    turn = await authBridge.beginRefresh(localAuthRefreshGeneration)
+    turn = await authBridge.beginRefresh(seenGeneration)
   } catch (error) {
     console.warn('[API] auth refresh lock unavailable, falling back to local refresh', error)
     await executeHttpRefresh()
     return
   }
 
+  const currentLocal = getLocalAuthRefreshGeneration() ?? 0
   if (turn.status === 'already-refreshed') {
-    localAuthRefreshGeneration = Math.max(localAuthRefreshGeneration, turn.generation)
+    setLocalAuthRefreshGeneration(Math.max(currentLocal, turn.generation))
     return
   }
 
   if (turn.status === 'failed') {
-    localAuthRefreshGeneration = Math.max(localAuthRefreshGeneration, turn.generation)
-    throw new ApiAuthenticationExpiredError('登录状态已过期，请重新登录', {
-      code: 'AUTH_REFRESH_FAILED',
+    setLocalAuthRefreshGeneration(Math.max(currentLocal, turn.generation))
+    if (turn.expired) {
+      throw new ApiAuthenticationExpiredError('登录状态已过期，请重新登录', {
+        code: 'AUTH_REFRESH_FAILED',
+        details: null,
+        traceId: null,
+        status: 401
+      })
+    }
+    throw new ApiNetworkError('登录状态刷新暂时失败，请稍后重试', {
       details: null,
-      traceId: null,
-      status: 401
+      traceId: null
     })
   }
 
   const leaseId = turn.leaseId
   let succeeded = false
+  let expired = false
   try {
     await executeHttpRefresh()
     succeeded = true
+  } catch (error) {
+    if (error instanceof ApiAuthenticationExpiredError) {
+      expired = true
+    }
+    throw error
   } finally {
     if (typeof leaseId === 'number') {
       try {
-        const finished = await authBridge.finishRefresh({ leaseId, succeeded })
-        localAuthRefreshGeneration = Math.max(localAuthRefreshGeneration, finished.generation)
+        const finished = await authBridge.finishRefresh({ leaseId, succeeded, expired })
+        const latestLocal = getLocalAuthRefreshGeneration() ?? 0
+        setLocalAuthRefreshGeneration(Math.max(latestLocal, finished.generation))
       } catch (finishError) {
         console.warn('[API] failed to release auth refresh lock', finishError)
       }
@@ -126,9 +180,9 @@ async function runCoordinatedRefresh(): Promise<void> {
   }
 }
 
-export async function refreshAccessToken(): Promise<void> {
+export async function refreshAccessToken(seenGeneration?: number): Promise<void> {
   if (!refreshPromise) {
-    refreshPromise = runCoordinatedRefresh().finally(() => {
+    refreshPromise = runCoordinatedRefresh(seenGeneration).finally(() => {
       refreshPromise = null
     })
   }
@@ -138,7 +192,7 @@ export async function refreshAccessToken(): Promise<void> {
 
 export function resetApiAuthRefreshStateForTests(): void {
   refreshPromise = null
-  localAuthRefreshGeneration = 0
+  setLocalAuthRefreshGeneration(null)
 }
 
 export function setApiClientAdapterForTests(
@@ -148,6 +202,15 @@ export function setApiClientAdapterForTests(
   apiClient.defaults.adapter = adapter
   return previous
 }
+
+apiClient.interceptors.request.use(async (config) => {
+  const retryableConfig = config as RetryableAxiosRequestConfig
+  const requestPath = resolveRequestPath(retryableConfig)
+  if (!AUTH_ENDPOINT_PATHS.has(requestPath) && retryableConfig._authGeneration === undefined) {
+    retryableConfig._authGeneration = await readLatestAuthRefreshGeneration()
+  }
+  return config
+})
 
 apiClient.interceptors.response.use(
   (response) => response,
@@ -170,7 +233,7 @@ apiClient.interceptors.response.use(
     ) {
       originalRequest._retry = true
       try {
-        await refreshAccessToken()
+        await refreshAccessToken(originalRequest._authGeneration)
         return await apiClient.request(originalRequest)
       } catch (refreshOrRetryError) {
         const retryErrorCode = axios.isAxiosError(refreshOrRetryError)

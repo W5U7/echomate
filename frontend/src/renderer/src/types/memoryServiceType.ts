@@ -92,3 +92,32 @@ export interface RelationshipEventDeleteResponse {
   result: 'deleted'
   event_id: number
 }
+
+export interface UserProfileFactEditRequest {
+  fact_type?: string
+  content?: string
+  normalized_value?: string | null
+}
+
+export interface UserProfileFactResponse {
+  fact: UserProfileFactMemoryRecord
+}
+
+export interface UserProfileFactDeleteResponse {
+  result: 'deleted'
+  fact_id: number
+}
+
+export interface ExplicitNoteEditRequest {
+  note_type?: string
+  content?: string
+}
+
+export interface ExplicitNoteResponse {
+  note: ExplicitNoteMemoryRecord
+}
+
+export interface ExplicitNoteDeleteResponse {
+  result: 'deleted'
+  note_id: number
+}

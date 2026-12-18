@@ -10,12 +10,17 @@ import {
 } from 'vue'
 
 import {
+  deleteExplicitNote as deleteExplicitNoteRequest,
   deleteRelationshipEvent as deleteRelationshipEventRequest,
+  deleteUserProfileFact as deleteUserProfileFactRequest,
   getMemorySnapshot,
+  updateExplicitNote as updateExplicitNoteRequest,
   updateMemoryStatus,
-  updateRelationshipEvent as updateRelationshipEventRequest
+  updateRelationshipEvent as updateRelationshipEventRequest,
+  updateUserProfileFact as updateUserProfileFactRequest
 } from '@renderer/services/memoryService'
 import type {
+  ExplicitNoteEditRequest,
   ExplicitNoteMemoryRecord,
   MemoryRecordGroups,
   MemoryRecordStatus,
@@ -23,6 +28,7 @@ import type {
   MemoryType,
   RelationshipEventEditRequest,
   RelationshipEventMemoryRecord,
+  UserProfileFactEditRequest,
   UserProfileFactMemoryRecord
 } from '@renderer/types/memoryServiceType'
 import { getErrorMessage } from '@renderer/utils'
@@ -39,6 +45,10 @@ export interface MemoryReviewGateway {
   updateStatus: typeof updateMemoryStatus
   updateRelationshipEvent: typeof updateRelationshipEventRequest
   deleteRelationshipEvent: typeof deleteRelationshipEventRequest
+  updateUserProfileFact?: typeof updateUserProfileFactRequest
+  deleteUserProfileFact?: typeof deleteUserProfileFactRequest
+  updateExplicitNote?: typeof updateExplicitNoteRequest
+  deleteExplicitNote?: typeof deleteExplicitNoteRequest
 }
 
 interface MemoryReviewOptions {
@@ -49,7 +59,9 @@ interface MemoryReviewOptions {
 
 interface MemoryReview {
   changeStatus: (record: MemoryReviewRecord, status: MemoryRecordStatus) => Promise<void>
+  deleteExplicitNote: (record: MemoryReviewRecord) => Promise<boolean>
   deleteRelationshipEvent: (record: MemoryReviewRecord) => Promise<boolean>
+  deleteUserProfileFact: (record: MemoryReviewRecord) => Promise<boolean>
   displayedRecords: ComputedRef<MemoryReviewRecord[]>
   emptyText: ComputedRef<string>
   errorMessage: Ref<string>
@@ -62,14 +74,31 @@ interface MemoryReview {
   searchQuery: Ref<string>
   selectedStatus: Ref<MemoryRecordStatus>
   selectedType: Ref<MemoryType | 'all'>
+  saveExplicitNote: (
+    record: MemoryReviewRecord,
+    updates: ExplicitNoteEditRequest
+  ) => Promise<boolean>
   saveRelationshipEvent: (
     record: MemoryReviewRecord,
     updates: RelationshipEventEditRequest
+  ) => Promise<boolean>
+  saveUserProfileFact: (
+    record: MemoryReviewRecord,
+    updates: UserProfileFactEditRequest
   ) => Promise<boolean>
   snapshot: Ref<MemorySnapshot | null>
 }
 
 type MutationAction = 'status' | 'edit' | 'delete'
+
+const SINGLE_VALUE_PROFILE_FACT_TYPES = new Set([
+  'name',
+  'nickname',
+  'birthday',
+  'occupation',
+  'location',
+  'address'
+])
 
 const ALL_STATUSES: readonly MemoryRecordStatus[] = [
   'candidate',
@@ -82,7 +111,11 @@ const defaultGateway: MemoryReviewGateway = {
   getSnapshot: getMemorySnapshot,
   updateStatus: updateMemoryStatus,
   updateRelationshipEvent: updateRelationshipEventRequest,
-  deleteRelationshipEvent: deleteRelationshipEventRequest
+  deleteRelationshipEvent: deleteRelationshipEventRequest,
+  updateUserProfileFact: updateUserProfileFactRequest,
+  deleteUserProfileFact: deleteUserProfileFactRequest,
+  updateExplicitNote: updateExplicitNoteRequest,
+  deleteExplicitNote: deleteExplicitNoteRequest
 }
 
 function upsertGroupRecord<T extends { id: number; status: MemoryRecordStatus }>(
@@ -182,6 +215,15 @@ export function useMemoryReview(
     }
   }
 
+  function hasConflictingActiveSingleValueFact(fact: UserProfileFactMemoryRecord): boolean {
+    if (fact.status !== 'active' || !snapshot.value) return false
+    const normalizedType = fact.fact_type.trim().toLowerCase()
+    if (!SINGLE_VALUE_PROFILE_FACT_TYPES.has(normalizedType)) return false
+    return snapshot.value.user_profile_facts.active.some(
+      (item) => item.id !== fact.id && item.fact_type.trim().toLowerCase() === normalizedType
+    )
+  }
+
   async function changeStatus(
     record: MemoryReviewRecord,
     status: MemoryRecordStatus
@@ -190,14 +232,14 @@ export function useMemoryReview(
     mutation.value = { key: record.key, action: 'status' }
     try {
       const response = await gateway.updateStatus(record.memory_type, record.id, status)
+      let shouldReloadForContradictions = false
       if (snapshot.value) {
         if (response.memory_type === 'user_profile_fact') {
+          const updatedFact = response.record as UserProfileFactMemoryRecord
+          shouldReloadForContradictions = hasConflictingActiveSingleValueFact(updatedFact)
           snapshot.value = {
             ...snapshot.value,
-            user_profile_facts: upsertGroupRecord(
-              snapshot.value.user_profile_facts,
-              response.record as UserProfileFactMemoryRecord
-            )
+            user_profile_facts: upsertGroupRecord(snapshot.value.user_profile_facts, updatedFact)
           }
         } else if (response.memory_type === 'relationship_event') {
           snapshot.value = {
@@ -217,9 +259,111 @@ export function useMemoryReview(
           }
         }
       }
+      if (shouldReloadForContradictions) {
+        await loadSnapshot()
+      }
       options.notifySuccess('记忆状态已更新')
     } catch (error) {
       options.notifyError(getErrorMessage(error, '更新记忆状态失败'))
+    } finally {
+      mutation.value = null
+    }
+  }
+
+  async function saveUserProfileFact(
+    record: MemoryReviewRecord,
+    updates: UserProfileFactEditRequest
+  ): Promise<boolean> {
+    if (mutation.value) return false
+    mutation.value = { key: record.key, action: 'edit' }
+    try {
+      const updater = gateway.updateUserProfileFact ?? updateUserProfileFactRequest
+      const response = await updater(record.id, updates)
+      let shouldReloadForContradictions = false
+      if (snapshot.value) {
+        shouldReloadForContradictions = hasConflictingActiveSingleValueFact(response.fact)
+        snapshot.value = {
+          ...snapshot.value,
+          user_profile_facts: upsertGroupRecord(snapshot.value.user_profile_facts, response.fact)
+        }
+      }
+      if (shouldReloadForContradictions) {
+        await loadSnapshot()
+      }
+      options.notifySuccess('用户事实已更新')
+      return true
+    } catch (error) {
+      options.notifyError(getErrorMessage(error, '更新用户事实失败'))
+      return false
+    } finally {
+      mutation.value = null
+    }
+  }
+
+  async function deleteUserProfileFact(record: MemoryReviewRecord): Promise<boolean> {
+    if (mutation.value) return false
+    mutation.value = { key: record.key, action: 'delete' }
+    try {
+      const deleter = gateway.deleteUserProfileFact ?? deleteUserProfileFactRequest
+      await deleter(record.id)
+      if (snapshot.value) {
+        snapshot.value = {
+          ...snapshot.value,
+          user_profile_facts: removeGroupRecord(snapshot.value.user_profile_facts, record.id)
+        }
+      }
+      options.notifySuccess('用户事实已删除')
+      return true
+    } catch (error) {
+      options.notifyError(getErrorMessage(error, '删除用户事实失败'))
+      return false
+    } finally {
+      mutation.value = null
+    }
+  }
+
+  async function saveExplicitNote(
+    record: MemoryReviewRecord,
+    updates: ExplicitNoteEditRequest
+  ): Promise<boolean> {
+    if (mutation.value) return false
+    mutation.value = { key: record.key, action: 'edit' }
+    try {
+      const updater = gateway.updateExplicitNote ?? updateExplicitNoteRequest
+      const response = await updater(record.id, updates)
+      if (snapshot.value) {
+        snapshot.value = {
+          ...snapshot.value,
+          explicit_notes: upsertGroupRecord(snapshot.value.explicit_notes, response.note)
+        }
+      }
+      options.notifySuccess('显式备注已更新')
+      return true
+    } catch (error) {
+      options.notifyError(getErrorMessage(error, '更新显式备注失败'))
+      return false
+    } finally {
+      mutation.value = null
+    }
+  }
+
+  async function deleteExplicitNote(record: MemoryReviewRecord): Promise<boolean> {
+    if (mutation.value) return false
+    mutation.value = { key: record.key, action: 'delete' }
+    try {
+      const deleter = gateway.deleteExplicitNote ?? deleteExplicitNoteRequest
+      await deleter(record.id)
+      if (snapshot.value) {
+        snapshot.value = {
+          ...snapshot.value,
+          explicit_notes: removeGroupRecord(snapshot.value.explicit_notes, record.id)
+        }
+      }
+      options.notifySuccess('显式备注已删除')
+      return true
+    } catch (error) {
+      options.notifyError(getErrorMessage(error, '删除显式备注失败'))
+      return false
     } finally {
       mutation.value = null
     }
@@ -289,7 +433,9 @@ export function useMemoryReview(
 
   return {
     changeStatus,
+    deleteExplicitNote,
     deleteRelationshipEvent,
+    deleteUserProfileFact,
     displayedRecords,
     emptyText,
     errorMessage,
@@ -302,7 +448,9 @@ export function useMemoryReview(
     searchQuery,
     selectedStatus,
     selectedType,
+    saveExplicitNote,
     saveRelationshipEvent,
+    saveUserProfileFact,
     snapshot
   }
 }

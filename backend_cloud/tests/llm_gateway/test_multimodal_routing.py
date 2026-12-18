@@ -218,3 +218,103 @@ async def test_deepseek_provider_rejects_image_parts_explicitly() -> None:
             )
     finally:
         await async_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_multimodal_provider_does_not_retry_content_filter_empty_and_preserves_cache_usage() -> None:
+    from app.llm_gateway.errors import LLMIncompleteResponseError
+
+    call_count = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        return httpx.Response(
+            200,
+            json={
+                "id": "vl-cf",
+                "object": "chat.completion",
+                "model": "qwen3-vl-flash",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": ""},
+                        "finish_reason": "content_filter",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 200,
+                    "completion_tokens": 0,
+                    "total_tokens": 200,
+                    "prompt_tokens_details": {"cached_tokens": 120},
+                },
+            },
+        )
+
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    runtime = build_llm_runtime(
+        api_key="sk-deepseek",
+        vision_api_key="sk-qwen",
+        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        vision_model="qwen3-vl-flash",
+        http_async_client=async_client,
+    )
+    await runtime.startup()
+    try:
+        with pytest.raises(LLMIncompleteResponseError) as exc_info:
+            await runtime.client.complete(
+                [LLMMessage(role="user", content=(LLMTextPart(text="看图"),))],
+                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+            )
+        assert exc_info.value.retryable is False
+        assert call_count == 1
+    finally:
+        await runtime.shutdown()
+        await async_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_multimodal_provider_treats_null_content_with_content_filter_as_incomplete_not_retryable() -> None:
+    from app.llm_gateway.errors import LLMIncompleteResponseError
+
+    call_count = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        return httpx.Response(
+            200,
+            json={
+                "id": "vl-null-cf",
+                "object": "chat.completion",
+                "model": "qwen3-vl-flash",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": None},
+                        "finish_reason": "content_filter",
+                    }
+                ],
+            },
+        )
+
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    runtime = build_llm_runtime(
+        api_key="sk-deepseek",
+        vision_api_key="sk-qwen",
+        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        vision_model="qwen3-vl-flash",
+        http_async_client=async_client,
+    )
+    await runtime.startup()
+    try:
+        with pytest.raises(LLMIncompleteResponseError) as exc_info:
+            await runtime.client.complete(
+                [LLMMessage(role="user", content=(LLMTextPart(text="看图"),))],
+                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+            )
+        assert exc_info.value.retryable is False
+        assert call_count == 1
+    finally:
+        await runtime.shutdown()
+        await async_client.aclose()

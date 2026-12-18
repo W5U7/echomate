@@ -14,6 +14,12 @@
     >
       <strong>{{ statusLabel(task.status) }}</strong>
       <span>{{ task.source }} / {{ task.trigger_type }}</span>
+      <small v-if="task.skip_reason"
+        >原因: {{ task.skip_reason
+        }}<template v-if="typeof task.skip_similarity === 'number'">
+          ({{ Math.round(task.skip_similarity * 100) }}%)</template
+        ></small
+      >
       <small>{{ formatDate(task.updated_at || task.created_at) }}</small>
     </button>
     <StateBlock

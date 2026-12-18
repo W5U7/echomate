@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
-from app.api.response import success_response
+from app.api.response import error_response, success_response
 from app.core.errors import AppError
 from app.core.security import clear_auth_session
 from app.db.database import get_async_db
@@ -132,9 +133,18 @@ async def refresh_access_token(
             refresh_token=refresh_token,
             request=request,
         )
-    except AppError:
-        clear_auth_session(response)
-        raise
+    except AppError as exc:
+        error_resp = JSONResponse(
+            status_code=exc.status_code,
+            content=error_response(
+                exc.message,
+                code=exc.code,
+                details=exc.details,
+                trace_id=getattr(request.state, "trace_id", None),
+            ),
+        )
+        clear_auth_session(error_resp)
+        return error_resp
 
     return success_response(_auth_session_response(user))
 

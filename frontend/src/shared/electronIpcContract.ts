@@ -15,6 +15,7 @@ import {
 
 export const IPC_CHANNELS = {
   auth: {
+    getGeneration: 'auth:get-generation',
     beginRefresh: 'auth:begin-refresh',
     finishRefresh: 'auth:finish-refresh',
     notifySessionEnded: 'auth:notify-session-ended',
@@ -63,6 +64,7 @@ export const IPC_CHANNELS = {
   },
   screenObservation: {
     captureAndDiff: 'screen-observation:capture-and-diff',
+    commitAnchor: 'screen-observation:commit-anchor',
     listCaptureWindows: 'screen-observation:list-capture-windows',
     getCaptureSettings: 'screen-observation:get-capture-settings',
     setCaptureSettings: 'screen-observation:set-capture-settings',
@@ -115,11 +117,13 @@ export type AuthRefreshTurnResult = {
   status: 'run' | 'already-refreshed' | 'failed'
   generation: number
   leaseId?: number
+  expired?: boolean
 }
 
 export type AuthRefreshFinishPayload = {
   leaseId: number
   succeeded: boolean
+  expired?: boolean
 }
 
 export type MainWindowState = {
@@ -306,6 +310,10 @@ export type ProactiveContextAnchor = {
 }
 
 export type IpcInvokeContract = {
+  [IPC_CHANNELS.auth.getGeneration]: {
+    args: []
+    result: number
+  }
   [IPC_CHANNELS.auth.beginRefresh]: {
     args: [seenGeneration: number]
     result: AuthRefreshTurnResult
@@ -370,6 +378,10 @@ export type IpcInvokeContract = {
     args: [options?: CaptureAndDiffOptions]
     result: CaptureAndDiffResult
   }
+  [IPC_CHANNELS.screenObservation.commitAnchor]: {
+    args: [captureSessionId: string]
+    result: void
+  }
   [IPC_CHANNELS.screenObservation.listCaptureWindows]: {
     args: []
     result: CaptureWindowInfo[]
@@ -420,6 +432,7 @@ export type MainToRendererEventContract = {
 export type EchoMatePreloadApi = {
   platform: string
   auth: {
+    getGeneration: () => Promise<number>
     beginRefresh: (seenGeneration: number) => Promise<AuthRefreshTurnResult>
     finishRefresh: (payload: AuthRefreshFinishPayload) => Promise<{ generation: number }>
     notifySessionEnded: () => Promise<void>
@@ -471,6 +484,7 @@ export type EchoMatePreloadApi = {
   }
   screenObservation: {
     captureAndDiff: (options?: CaptureAndDiffOptions) => Promise<CaptureAndDiffResult>
+    commitCapturedAnchor: (captureSessionId: string) => Promise<void>
     listCaptureWindows: () => Promise<CaptureWindowInfo[]>
     getCaptureSettings: () => Promise<ScreenObservationCaptureSettings>
     setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) => Promise<void>

@@ -85,7 +85,7 @@
             <span v-if="record.conversationId">来源会话 #{{ record.conversationId }}</span>
           </div>
           <template v-if="editing?.key === record.key">
-            <div class="edit-form">
+            <div v-if="record.memory_type === 'relationship_event'" class="edit-form">
               <label>
                 <span>标题</span>
                 <input v-model="editing.title" maxlength="255" placeholder="共同经历标题（可选）" />
@@ -101,6 +101,42 @@
               <label>
                 <span>标签</span>
                 <input v-model="editing.tags" placeholder="使用逗号分隔" />
+              </label>
+            </div>
+            <div v-else-if="record.memory_type === 'user_profile_fact'" class="edit-form">
+              <label>
+                <span>事实类别</span>
+                <input
+                  v-model="editing.factType"
+                  maxlength="64"
+                  placeholder="例如：preference / occupation"
+                />
+              </label>
+              <label>
+                <span>标准值（可选）</span>
+                <input
+                  v-model="editing.normalizedValue"
+                  maxlength="255"
+                  placeholder="例如：冰美式"
+                />
+              </label>
+              <label class="wide">
+                <span>事实内容</span>
+                <textarea v-model="editing.content" rows="3" required></textarea>
+              </label>
+            </div>
+            <div v-else class="edit-form">
+              <label>
+                <span>备注类别</span>
+                <input
+                  v-model="editing.noteType"
+                  maxlength="64"
+                  placeholder="例如：memo / reminder / boundary"
+                />
+              </label>
+              <label class="wide">
+                <span>备注内容</span>
+                <textarea v-model="editing.content" rows="3" required></textarea>
               </label>
             </div>
             <div class="edit-actions">
@@ -139,10 +175,9 @@
 
         <div class="memory-actions">
           <button
-            v-if="record.memory_type === 'relationship_event'"
             class="action-btn"
             type="button"
-            title="编辑关系事件"
+            title="编辑记忆"
             :disabled="mutationPending"
             @click="startEdit(record)"
           >
@@ -150,10 +185,9 @@
             <span>编辑</span>
           </button>
           <button
-            v-if="record.memory_type === 'relationship_event'"
             class="action-btn delete"
             type="button"
-            title="永久删除关系事件"
+            title="永久删除记忆"
             :disabled="mutationPending"
             @click="confirmDelete(record)"
           >
@@ -220,18 +254,22 @@ const statusActions = [
 
 const {
   changeStatus,
+  deleteExplicitNote,
+  deleteRelationshipEvent,
+  deleteUserProfileFact,
   displayedRecords,
   emptyText,
   errorMessage,
   getStatusCount,
-  deleteRelationshipEvent,
   isRunning,
   loading,
   loadSnapshot,
   mutationPending,
   openThreads,
   searchQuery,
+  saveExplicitNote,
   saveRelationshipEvent,
+  saveUserProfileFact,
   selectedStatus,
   selectedType,
   snapshot
@@ -246,6 +284,9 @@ interface EditDraft {
   content: string
   impactScope: string
   tags: string
+  factType: string
+  normalizedValue: string
+  noteType: string
 }
 
 const editing = ref<EditDraft | null>(null)
@@ -256,7 +297,10 @@ function startEdit(record: MemoryReviewRecord): void {
     title: record.title || '',
     content: record.content,
     impactScope: record.impactScope || '',
-    tags: record.topicTags?.join('，') || ''
+    tags: record.topicTags?.join('，') || '',
+    factType: record.factType || 'general',
+    normalizedValue: record.normalizedValue || '',
+    noteType: record.noteType || 'memo'
   }
 }
 
@@ -267,21 +311,36 @@ function cancelEdit(): void {
 async function saveEdit(record: MemoryReviewRecord): Promise<void> {
   const draft = editing.value
   if (!draft || draft.key !== record.key || !draft.content.trim()) return
-  const saved = await saveRelationshipEvent(record, {
-    title: draft.title.trim() || null,
-    content: draft.content.trim(),
-    impact_scope: draft.impactScope.trim() || null,
-    topic_tags: draft.tags
-      .split(/[,，]/)
-      .map((tag) => tag.trim())
-      .filter(Boolean)
-  })
+  let saved = false
+  if (record.memory_type === 'relationship_event') {
+    saved = await saveRelationshipEvent(record, {
+      title: draft.title.trim() || null,
+      content: draft.content.trim(),
+      impact_scope: draft.impactScope.trim() || null,
+      topic_tags: draft.tags
+        .split(/[,，]/)
+        .map((tag) => tag.trim())
+        .filter(Boolean)
+    })
+  } else if (record.memory_type === 'user_profile_fact') {
+    saved = await saveUserProfileFact(record, {
+      fact_type: draft.factType.trim() || undefined,
+      content: draft.content.trim(),
+      normalized_value: draft.normalizedValue.trim() || null
+    })
+  } else {
+    saved = await saveExplicitNote(record, {
+      note_type: draft.noteType.trim() || undefined,
+      content: draft.content.trim()
+    })
+  }
   if (saved) cancelEdit()
 }
 
 async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
+  const label = memoryTypeLabels[record.memory_type]
   try {
-    await ElMessageBox.confirm('删除后无法恢复，是否继续？', '删除经历', {
+    await ElMessageBox.confirm('删除后无法恢复，是否继续？', `删除${label}`, {
       confirmButtonText: '删除',
       cancelButtonText: '取消',
       type: 'warning'
@@ -292,7 +351,15 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
     }
     return
   }
-  if ((await deleteRelationshipEvent(record)) && editing.value?.key === record.key) cancelEdit()
+  let deleted = false
+  if (record.memory_type === 'relationship_event') {
+    deleted = await deleteRelationshipEvent(record)
+  } else if (record.memory_type === 'user_profile_fact') {
+    deleted = await deleteUserProfileFact(record)
+  } else {
+    deleted = await deleteExplicitNote(record)
+  }
+  if (deleted && editing.value?.key === record.key) cancelEdit()
 }
 </script>
 

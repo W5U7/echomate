@@ -1,6 +1,6 @@
 <template>
   <footer class="chat-input">
-    <div class="input-box">
+    <div class="composer-shell" :class="{ 'is-disabled': disabled }">
       <textarea
         ref="textareaRef"
         :value="modelValue"
@@ -8,28 +8,41 @@
         :maxlength="maxLength"
         :disabled="disabled"
         aria-label="输入消息"
-        placeholder="输入消息（Enter 发送，Shift + Enter 换行）"
+        placeholder="说点什么吧…"
         @input="handleInput"
         @compositionstart="composing = true"
         @compositionend="composing = false"
         @keydown="handleKeydown"
       ></textarea>
-      <span
-        v-if="showCounter"
-        class="char-counter"
-        :class="{ limit: modelValue.length >= maxLength }"
-      >
-        {{ modelValue.length }}/{{ maxLength }}
-      </span>
+      <div class="composer-bar">
+        <div class="composer-hints">
+          <span class="shortcut-hint">Enter 发送 · Shift+Enter 换行</span>
+          <span
+            v-if="showCounter"
+            class="char-counter"
+            :class="{ limit: modelValue.length >= maxLength }"
+          >
+            {{ modelValue.length }}/{{ maxLength }}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="send-btn"
+          :class="{ ready: !disabled && canSend }"
+          :disabled="disabled || !canSend"
+          @click="emit('send')"
+        >
+          <Promotion class="send-icon" aria-hidden="true" />
+          <span>{{ pending ? '发送中' : '发送' }}</span>
+        </button>
+      </div>
     </div>
-    <button type="button" class="send-btn" :disabled="disabled || !canSend" @click="emit('send')">
-      {{ pending ? '发送中' : '发送' }}
-    </button>
   </footer>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { Promotion } from '@element-plus/icons-vue'
 
 import { MAX_CHAT_MESSAGE_LENGTH } from '../composables/useChatComposer'
 
@@ -60,7 +73,7 @@ function syncTextareaHeight(): void {
   const el = textareaRef.value
   if (!el) return
   el.style.height = 'auto'
-  const nextHeight = Math.min(Math.max(el.scrollHeight, 42), 144)
+  const nextHeight = Math.min(Math.max(el.scrollHeight, 40), 148)
   el.style.height = `${nextHeight}px`
 }
 
@@ -100,79 +113,150 @@ defineExpose({ focus })
 <style scoped>
 .chat-input {
   flex-shrink: 0;
-  border-top: 1px solid var(--em-border);
-  padding: 12px;
-  display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: end;
-  gap: 8px;
+  padding: 6px 18px 16px;
+  background: var(--em-panel-soft);
+}
+
+.composer-shell {
+  border: 1px solid var(--em-border);
+  border-radius: 16px;
   background: var(--em-panel);
+  box-shadow: var(--em-shadow-sm);
+  display: flex;
+  flex-direction: column;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-normal) ease;
 }
 
-.input-box {
-  position: relative;
-  min-width: 0;
+.composer-shell:hover:not(.is-disabled) {
+  border-color: var(--em-border-strong);
 }
 
-.chat-input textarea {
+.composer-shell:focus-within:not(.is-disabled) {
+  border-color: rgba(82, 119, 255, 0.56);
+  box-shadow:
+    0 0 0 3px rgba(82, 119, 255, 0.14),
+    var(--em-shadow-sm);
+}
+
+.composer-shell.is-disabled {
+  opacity: 0.72;
+}
+
+.composer-shell textarea {
   display: block;
   width: 100%;
-  min-height: 42px;
-  max-height: 144px;
+  min-height: 40px;
+  max-height: 148px;
   resize: none;
   overflow-y: auto;
-  border: 1px solid var(--em-border);
-  border-radius: 8px;
-  padding: 10px 12px;
+  border: 0;
+  padding: 12px 15px 4px;
   outline: none;
   font-size: 14px;
-  line-height: 1.45;
+  line-height: 1.55;
   font-family: inherit;
   color: var(--em-text);
-  background: var(--em-panel);
+  background: transparent;
   box-sizing: border-box;
 }
 
-.chat-input textarea:focus {
-  border-color: var(--em-accent);
-  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+.composer-shell textarea::placeholder {
+  color: var(--em-muted-2);
+}
+
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px 9px 15px;
+}
+
+.composer-hints {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shortcut-hint {
+  color: var(--em-muted-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .char-counter {
-  position: absolute;
-  right: 10px;
-  bottom: 6px;
   font-size: 11px;
   color: var(--em-muted);
-  background: var(--em-panel);
-  padding: 0 4px;
-  border-radius: 4px;
-  pointer-events: none;
+  background: var(--em-panel-soft);
+  border: 1px solid var(--em-border);
+  padding: 1px 6px;
+  border-radius: var(--em-radius-pill);
 }
 
 .char-counter.limit {
   color: var(--em-danger);
+  border-color: var(--em-danger-border);
+  background: var(--em-danger-soft);
   font-weight: 700;
 }
 
 .send-btn {
+  flex: 0 0 auto;
   border: 0;
-  width: 76px;
-  height: 42px;
-  border-radius: 8px;
-  background: var(--em-accent);
-  color: #ffffff;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--em-panel-soft);
+  color: var(--em-muted-2);
+  font-size: 13px;
   font-weight: 700;
-  cursor: pointer;
-}
-
-.send-btn:hover:not(:disabled) {
-  background: var(--em-accent-strong);
-}
-
-.send-btn:disabled,
-.chat-input textarea:disabled {
-  opacity: 0.65;
   cursor: not-allowed;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease,
+    transform 0.12s ease,
+    filter var(--em-duration-fast) ease;
+}
+
+.send-btn.ready {
+  background: linear-gradient(135deg, var(--em-accent), var(--em-violet));
+  color: #ffffff;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(82, 119, 255, 0.26);
+}
+
+.send-btn.ready:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: 0 9px 20px rgba(82, 119, 255, 0.34);
+}
+
+.send-btn.ready:active:not(:disabled) {
+  transform: translateY(0) scale(0.97);
+}
+
+.send-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.composer-shell textarea:disabled {
+  cursor: not-allowed;
+}
+
+@media (max-width: 560px) {
+  .shortcut-hint {
+    display: none;
+  }
 }
 </style>

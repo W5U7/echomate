@@ -165,6 +165,8 @@ def _normalize_response(
     raw_content = message.get("content")
     if isinstance(raw_content, str):
         content = raw_content
+    elif raw_content is None:
+        content = ""
     elif isinstance(raw_content, list):
         text_parts = [
             item["text"]
@@ -173,20 +175,14 @@ def _normalize_response(
         ]
         content = "\n".join(text_parts)
     else:
-        raise LLMEmptyResponseError(
-            f"{provider_name} returned empty message content",
-            details={"provider": provider_name},
-        )
-
-    if not content.strip():
-        raise LLMEmptyResponseError(
-            f"{provider_name} returned empty message content",
-            details={"provider": provider_name},
+        raise LLMResponseShapeError(
+            f"{provider_name} choices[0].message.content must be a string, list, or null",
+            details={"provider": provider_name, "field": "choices[0].message.content"},
         )
 
     finish_reason_raw = choice.get("finish_reason")
     finish_reason = (
-        finish_reason_raw if isinstance(finish_reason_raw, str) and finish_reason_raw else "stop"
+        finish_reason_raw if isinstance(finish_reason_raw, str) and finish_reason_raw.strip() else None
     )
     model_raw = payload.get("model")
     model = model_raw if isinstance(model_raw, str) and model_raw else requested_model
@@ -204,8 +200,9 @@ def _normalize_response(
 
     response_metadata: dict[str, JSONValue] = {
         "model_name": model,
-        "finish_reason": finish_reason,
     }
+    if finish_reason is not None:
+        response_metadata["finish_reason"] = finish_reason
     if response_id is not None:
         response_metadata["response_id"] = response_id
     if usage_metadata:
@@ -234,12 +231,38 @@ def _normalize_usage(value: object) -> LLMUsage | None:
     input_tokens = _opt_int(value.get("prompt_tokens"))
     output_tokens = _opt_int(value.get("completion_tokens"))
     total_tokens = _opt_int(value.get("total_tokens"))
-    if input_tokens is None and output_tokens is None and total_tokens is None:
+    completion_details = value.get("completion_tokens_details")
+    reasoning_tokens = (
+        _opt_int(completion_details.get("reasoning_tokens"))
+        if isinstance(completion_details, Mapping)
+        else None
+    )
+    if reasoning_tokens is None:
+        reasoning_tokens = _opt_int(value.get("reasoning_tokens"))
+
+    prompt_cache_hit_tokens = _opt_int(value.get("prompt_cache_hit_tokens"))
+    if prompt_cache_hit_tokens is None:
+        prompt_details = value.get("prompt_tokens_details")
+        if isinstance(prompt_details, Mapping):
+            prompt_cache_hit_tokens = _opt_int(prompt_details.get("cached_tokens"))
+    prompt_cache_miss_tokens = _opt_int(value.get("prompt_cache_miss_tokens"))
+
+    if (
+        input_tokens is None
+        and output_tokens is None
+        and total_tokens is None
+        and reasoning_tokens is None
+        and prompt_cache_hit_tokens is None
+        and prompt_cache_miss_tokens is None
+    ):
         return None
     return LLMUsage(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=total_tokens,
+        reasoning_tokens=reasoning_tokens,
+        prompt_cache_hit_tokens=prompt_cache_hit_tokens,
+        prompt_cache_miss_tokens=prompt_cache_miss_tokens,
     )
 
 

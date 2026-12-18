@@ -137,6 +137,9 @@ export interface Live2DProactiveTaskSummaryDebug {
   observation_id?: string | null
   trace_id?: string | null
   merge_history_id?: number | null
+  skip_reason?: string | null
+  skip_similarity?: number | null
+  skip_matched_merge_history_id?: number | null
   last_error_type?: string | null
   last_error_message?: string | null
   processing_started_at?: string | null
@@ -151,6 +154,9 @@ export interface Live2DProactiveTaskDebug {
   status: string
   updated_at?: string | null
   failed_at?: string | null
+  skip_reason?: string | null
+  skip_similarity?: number | null
+  skip_matched_merge_history_id?: number | null
   last_error_type?: string | null
   last_error_message?: string | null
   has_screen_observation: boolean

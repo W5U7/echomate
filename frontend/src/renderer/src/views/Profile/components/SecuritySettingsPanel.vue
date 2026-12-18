@@ -231,9 +231,10 @@ function emitInput(event: InputEventName, inputEvent: Event): void {
   height: 40px;
   box-sizing: border-box;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: #ffffff;
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   color: var(--em-text);
+  font-size: 14px;
   padding: 0 12px;
   outline: none;
 }
@@ -323,7 +324,7 @@ function emitInput(event: InputEventName, inputEvent: Event): void {
 
 .secondary-button {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel-soft);
   color: var(--em-text-soft);
 }
 
@@ -334,12 +335,12 @@ function emitInput(event: InputEventName, inputEvent: Event): void {
 }
 
 .danger-button {
-  background: #c94242;
+  background: var(--em-danger);
   color: #ffffff;
 }
 
 .danger-button:hover:not(:disabled) {
-  background: #b53737;
+  filter: brightness(1.06);
   transform: translateY(-1px);
 }
 

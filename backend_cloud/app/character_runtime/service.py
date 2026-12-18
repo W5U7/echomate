@@ -387,6 +387,10 @@ def _response_debug_info(
     if usage_metadata and "usage_metadata" not in response_metadata:
         response_metadata = {**response_metadata, "usage_metadata": usage_metadata}
 
+    for extra_key in ("provider", "json_repaired", "structured_repair_attempts"):
+        if extra_key in metadata and extra_key not in response_metadata:
+            response_metadata = {**response_metadata, extra_key: metadata[extra_key]}
+
     response_type_value = metadata.get("response_type")
     return _ResponseDebugInfo(
         response_type=(

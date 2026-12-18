@@ -400,12 +400,13 @@ function clamp(value: number, min: number, max: number): number {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--em-radius-md);
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.08), transparent 42%),
-    linear-gradient(300deg, rgba(255, 111, 174, 0.1), transparent 46%), rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(197, 208, 234, 0.92);
-  box-shadow: 0 22px 54px rgba(25, 36, 66, 0.22);
+    linear-gradient(300deg, rgba(255, 111, 174, 0.1), transparent 46%),
+    color-mix(in srgb, var(--em-panel) 96%, transparent);
+  border: 1px solid var(--em-border);
+  box-shadow: var(--em-shadow-lg);
 }
 
 .crop-header,
@@ -418,7 +419,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 .crop-header {
-  border-bottom: 1px solid rgba(197, 208, 234, 0.72);
+  border-bottom: 1px solid var(--em-border);
 }
 
 .crop-header h2 {
@@ -437,17 +438,22 @@ function clamp(value: number, min: number, max: number): number {
   width: 32px;
   height: 32px;
   border: 1px solid transparent;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.64);
-  color: var(--em-text-soft);
+  border-radius: var(--em-radius-sm);
+  background: transparent;
+  color: var(--em-muted);
   cursor: pointer;
   font-size: 22px;
   line-height: 1;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .close-btn:hover:not(:disabled) {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel-soft);
+  color: var(--em-text);
 }
 
 .crop-body {
@@ -456,7 +462,7 @@ function clamp(value: number, min: number, max: number): number {
   gap: 18px;
   padding: 18px;
   overflow: auto;
-  background: rgba(247, 247, 255, 0.5);
+  background: var(--em-panel-soft);
 }
 
 .crop-box {
@@ -464,13 +470,13 @@ function clamp(value: number, min: number, max: number): number {
   aspect-ratio: 1;
   position: relative;
   overflow: hidden;
-  border: 1px solid rgba(197, 208, 234, 0.92);
-  border-radius: 8px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-sm);
   background: linear-gradient(135deg, rgba(82, 119, 255, 0.18), rgba(255, 111, 174, 0.16)), #111827;
   cursor: grab;
   touch-action: none;
   user-select: none;
-  box-shadow: 0 16px 34px rgba(31, 38, 54, 0.12);
+  box-shadow: var(--em-shadow-sm);
 }
 
 .crop-box:active {
@@ -507,8 +513,8 @@ function clamp(value: number, min: number, max: number): number {
   align-content: start;
   gap: 12px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.86);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   padding: 14px;
 }
 
@@ -535,9 +541,9 @@ function clamp(value: number, min: number, max: number): number {
 
 .crop-error {
   margin: 0;
-  border: 1px solid #f1c9c4;
-  border-radius: 8px;
-  background: #fff4f2;
+  border: 1px solid var(--em-danger-border);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-danger-soft);
   color: var(--em-danger);
   padding: 9px 10px;
   font-size: 12px;
@@ -546,8 +552,8 @@ function clamp(value: number, min: number, max: number): number {
 
 .crop-actions {
   justify-content: flex-end;
-  border-top: 1px solid rgba(197, 208, 234, 0.72);
-  background: rgba(255, 255, 255, 0.78);
+  border-top: 1px solid var(--em-border);
+  background: var(--em-panel);
 }
 
 .primary-btn,
@@ -577,7 +583,7 @@ function clamp(value: number, min: number, max: number): number {
 
 .secondary-btn {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel-soft);
   color: var(--em-text-soft);
 }
 

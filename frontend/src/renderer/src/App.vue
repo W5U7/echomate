@@ -78,6 +78,10 @@ let cleanupMainWindowStateChanged: (() => void) | null = null
 let cleanupAuthSessionEnded: (() => void) | null = null
 let cleanupThemeMediaListener: (() => void) | null = null
 
+if (isMainWindow || isStartupWindow) {
+  applyThemeToDocument(chatWorkspaceStore.state.themeMode)
+}
+
 onMounted(() => {
   document.documentElement.dataset.window = appWindowMode
 
@@ -199,8 +203,16 @@ body,
 body {
   background-color: var(--em-bg);
   color: var(--em-text);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   font-family:
-    Inter,
+    'Inter',
+    'PingFang SC',
+    'Microsoft YaHei UI',
+    'Hiragino Sans GB',
+    'Noto Sans SC',
     ui-sans-serif,
     system-ui,
     -apple-system,
@@ -351,9 +363,9 @@ html[data-window='live2d-pet'] #app {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: #ffffff;
-  border: 1px solid rgba(197, 208, 234, 0.82);
-  box-shadow: 0 18px 42px rgba(36, 56, 92, 0.14);
+  background: var(--em-panel);
+  border: 1px solid var(--em-border);
+  box-shadow: var(--em-shadow-md);
   overflow: hidden;
   animation: startup-mark-breathe 1.8s ease-in-out infinite;
 }

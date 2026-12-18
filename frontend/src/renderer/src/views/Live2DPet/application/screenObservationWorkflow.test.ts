@@ -154,6 +154,7 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
       next_check_after_seconds: 600
     })
 
+    const commitCapturedAnchor = vi.fn()
     const workflow = createScreenObservationWorkflow({
       captureAndDiff: vi.fn().mockResolvedValue({
         kind: 'ready',
@@ -164,6 +165,7 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
         anchorFrame: sampleFrame,
         diffMetrics: sampleDiff
       }),
+      commitCapturedAnchor,
       encodeFrame,
       observe
     })
@@ -178,6 +180,7 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
       task_id: 'obs-123',
       next_check_after_seconds: 600
     })
+    expect(commitCapturedAnchor).toHaveBeenCalledWith('session-1')
     expect(observe).toHaveBeenCalledTimes(1)
     expect(observe.mock.calls[0][1]).toMatchObject({
       currentImage: currentFile,
@@ -186,6 +189,53 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
       captureSessionId: 'session-1',
       appName: 'Code.exe'
     })
+  })
+
+  it('does not commit staged anchor when backend skips observation on cooldown', async () => {
+    const currentFile = new File([new Uint8Array([1, 2, 3])], 'current.webp', {
+      type: 'image/webp'
+    })
+    const commitCapturedAnchor = vi.fn()
+    const workflow = createScreenObservationWorkflow({
+      captureAndDiff: vi.fn().mockResolvedValue({
+        kind: 'ready',
+        captureSessionId: 'session-2',
+        sourceName: 'VS Code',
+        appName: 'Code.exe',
+        currentFrame: sampleFrame,
+        anchorFrame: null,
+        diffMetrics: sampleDiff
+      }),
+      commitCapturedAnchor,
+      encodeFrame: vi.fn().mockResolvedValue({
+        blob: currentFile,
+        file: currentFile,
+        mimeType: 'image/webp',
+        byteLength: 3,
+        width: 640,
+        height: 360
+      }),
+      observe: vi.fn().mockResolvedValue({
+        status: 'skipped_cooldown',
+        candidate_id: 'cand-quiet',
+        skip_reason: 'quiet_hours',
+        retry_after_seconds: 3600,
+        next_check_after_seconds: 3600
+      })
+    })
+
+    const result = await workflow.observeAndTrigger({
+      characterId: 7,
+      candidateId: 'cand-quiet'
+    })
+
+    expect(result).toEqual({
+      status: 'skipped',
+      skip_reason: 'quiet_hours',
+      retry_after_seconds: 3600,
+      next_check_after_seconds: 3600
+    })
+    expect(commitCapturedAnchor).not.toHaveBeenCalled()
   })
 
   it('aborts cleanly if workflow generation becomes stale before observe', async () => {

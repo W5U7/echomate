@@ -169,4 +169,115 @@ describe('useMemoryReview optimistic local updates and filtering', () => {
 
     unmount()
   })
+
+  it('reloads snapshot on conflicting single-value fact activation and supports editing/deleting facts and notes', async () => {
+    const oldOccupation = createFact({
+      id: 31,
+      status: 'active',
+      fact_type: 'occupation',
+      content: 'CONTACT_USER 之前是学生'
+    })
+    const newOccupation = createFact({
+      id: 32,
+      status: 'candidate',
+      fact_type: 'occupation',
+      content: 'CONTACT_USER 现在是后端工程师'
+    })
+    const snapshotV1: MemorySnapshot = {
+      ...createSnapshot(),
+      user_profile_facts: {
+        candidate: [newOccupation],
+        active: [oldOccupation],
+        archived: [],
+        contradicted: []
+      },
+      explicit_notes: {
+        candidate: [],
+        active: [
+          {
+            id: 41,
+            user_id: 1,
+            character_id: 7,
+            status: 'active',
+            note_type: 'memo',
+            content: '记住周五开会'
+          }
+        ],
+        archived: [],
+        contradicted: []
+      }
+    }
+    const snapshotV2: MemorySnapshot = {
+      ...snapshotV1,
+      user_profile_facts: {
+        candidate: [],
+        active: [{ ...newOccupation, status: 'active' }],
+        archived: [],
+        contradicted: [{ ...oldOccupation, status: 'contradicted' }]
+      }
+    }
+
+    const getSnapshot = vi
+      .fn<MemoryReviewGateway['getSnapshot']>()
+      .mockResolvedValueOnce(snapshotV1)
+      .mockResolvedValueOnce(snapshotV2)
+    const updateStatus = vi.fn(async () => ({
+      memory_type: 'user_profile_fact' as const,
+      record: { ...newOccupation, status: 'active' as const }
+    }))
+    const updateUserProfileFact = vi.fn(async () => ({
+      fact: { ...newOccupation, status: 'active' as const, content: 'CONTACT_USER 是架构师' }
+    }))
+    const deleteUserProfileFact = vi.fn(async () => ({ result: 'deleted' as const, fact_id: 32 }))
+    const updateExplicitNote = vi.fn(async () => ({
+      note: {
+        id: 41,
+        user_id: 1,
+        character_id: 7,
+        status: 'active' as const,
+        note_type: 'reminder',
+        content: '记住周六开会'
+      }
+    }))
+    const deleteExplicitNote = vi.fn(async () => ({ result: 'deleted' as const, note_id: 41 }))
+
+    const { review, unmount } = mountMemoryReview({
+      getSnapshot,
+      updateStatus,
+      updateRelationshipEvent: vi.fn(),
+      deleteRelationshipEvent: vi.fn(),
+      updateUserProfileFact,
+      deleteUserProfileFact,
+      updateExplicitNote,
+      deleteExplicitNote
+    })
+
+    await nextTick()
+    await Promise.resolve()
+
+    await review.changeStatus(review.displayedRecords.value[0], 'active')
+    expect(getSnapshot).toHaveBeenCalledTimes(2)
+    expect(review.getStatusCount('contradicted')).toBe(1)
+
+    review.selectedStatus.value = 'active'
+    review.selectedType.value = 'user_profile_fact'
+    const activeFact = review.displayedRecords.value[0]
+    expect(await review.saveUserProfileFact(activeFact, { content: 'CONTACT_USER 是架构师' })).toBe(
+      true
+    )
+    expect(review.displayedRecords.value[0].content).toBe('CONTACT_USER 是架构师')
+    expect(await review.deleteUserProfileFact(activeFact)).toBe(true)
+    expect(review.displayedRecords.value).toHaveLength(0)
+
+    review.selectedType.value = 'explicit_note'
+    const activeNote = review.displayedRecords.value[0]
+    expect(
+      await review.saveExplicitNote(activeNote, { note_type: 'reminder', content: '记住周六开会' })
+    ).toBe(true)
+    expect(review.displayedRecords.value[0].content).toBe('记住周六开会')
+    expect(await review.deleteExplicitNote(activeNote)).toBe(true)
+    expect(review.displayedRecords.value).toHaveLength(0)
+
+    unmount()
+  })
 })

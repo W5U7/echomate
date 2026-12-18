@@ -24,10 +24,10 @@ _STATEMENT_REWRITES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(是不是|是否|有没有|能不能|可不可以|会不会|要不要)"), ""),
     (re.compile(r"(不确定|不知道|可能|也许|大概|好像|似乎|应该|估计)"), ""),
     (re.compile(r"(哪里|哪儿|什么|啥)"), "相关"),
-    (re.compile(r"[哪谁几]|多少"), ""),
+    (re.compile(r"(哪个|哪些|哪位|谁的|是谁|多少|几个|几点|几岁|几次)"), ""),
     (re.compile(r"[?？]+"), ""),
 )
-_TRAILING_PARTICLES_RE = re.compile(r"[吗嘛么呢吧?？\s]+$")
+_TRAILING_PARTICLES_RE = re.compile(r"(?:[吗嘛么呢?？\s]+|(?<![贴酒网清氧水餐书])吧)+$")
 
 
 def normalize_screen_observation_statement(text: str) -> str:
@@ -37,6 +37,7 @@ def normalize_screen_observation_statement(text: str) -> str:
         return ""
     for pattern, replacement in _STATEMENT_REWRITES:
         cleaned = pattern.sub(replacement, cleaned)
+    cleaned = cleaned.strip("，,、。.;； ")
     cleaned = _TRAILING_PARTICLES_RE.sub("", cleaned).strip()
     cleaned = " ".join(cleaned.split()).strip("，,、。.;； ")
     if not cleaned:
@@ -138,10 +139,15 @@ async def promote_daily_screen_observation_on_feedback(
         )
         if event is None or event.status != MemoryRecordStatus.CANDIDATE:
             continue
+        if bool(getattr(event, "locked_by_user", False)):
+            continue
         boosted_confidence = min(
             100,
-            int(getattr(event, "confidence", 75) or 75)
-            + SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
+            max(
+                85,
+                int(getattr(event, "confidence", 75) or 75)
+                + SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
+            ),
         )
         event.confidence = boosted_confidence
         await db.flush()

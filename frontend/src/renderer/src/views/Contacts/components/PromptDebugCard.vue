@@ -409,7 +409,7 @@ const {
 .icon-btn {
   width: 34px;
   border: 1px solid var(--em-border);
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--em-panel);
   color: var(--em-accent-strong);
   display: inline-flex;
   align-items: center;
@@ -426,7 +426,7 @@ const {
 .ghost-btn {
   padding: 0 10px;
   border: 1px solid var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
 }
 
@@ -434,8 +434,8 @@ const {
   gap: 8px;
   margin-bottom: 12px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.78);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel-soft);
   padding: 8px;
 }
 
@@ -444,10 +444,10 @@ const {
   min-width: 0;
   height: 34px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   padding: 0 10px;
   color: var(--em-text);
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 .debug-layout {
@@ -471,8 +471,8 @@ const {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.9);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   padding: 10px;
   text-align: left;
   cursor: pointer;
@@ -540,8 +540,8 @@ const {
 .summary-grid div,
 .panel {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
 }
 
 .summary-grid div {
@@ -744,8 +744,8 @@ pre,
 .state {
   margin: 0;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.82);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   color: var(--em-muted);
   padding: 9px 10px;
   font-size: 12px;
@@ -766,8 +766,8 @@ pre,
 
 .state.error {
   color: var(--em-danger);
-  background: #fff4f2;
-  border-color: #f1c9c4;
+  background: var(--em-danger-soft);
+  border-color: var(--em-danger-border);
 }
 
 button:disabled {

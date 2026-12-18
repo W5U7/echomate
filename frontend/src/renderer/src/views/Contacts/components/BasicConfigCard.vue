@@ -228,13 +228,14 @@ function handleAvatarCropConfirm(file: File): void {
 .field textarea {
   width: 100%;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   padding: 9px 12px;
   font-size: 14px;
   outline: none;
   box-sizing: border-box;
   font-family: inherit;
-  background: #fff;
+  background: var(--em-panel);
+  color: var(--em-text);
 }
 
 .field input:focus,
@@ -257,12 +258,23 @@ function handleAvatarCropConfirm(file: File): void {
 .small-btn {
   height: 32px;
   border: 1px solid var(--em-border);
-  border-radius: 7px;
-  background: #fff;
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   color: var(--em-text-soft);
   padding: 0 10px;
   cursor: pointer;
+  font-size: 13px;
   font-weight: 700;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.small-btn:hover:not(:disabled) {
+  border-color: rgba(82, 119, 255, 0.34);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
 }
 
 .small-btn:disabled {

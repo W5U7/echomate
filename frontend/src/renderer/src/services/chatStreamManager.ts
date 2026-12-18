@@ -170,7 +170,6 @@ export class ChatStreamManager {
       }
 
       if (outcome === 'recovered') {
-        this.reconnectAttempts = 0
         if (!this.source) {
           this.openSource()
         }

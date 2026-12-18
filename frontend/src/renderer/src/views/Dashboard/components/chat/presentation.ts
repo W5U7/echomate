@@ -12,16 +12,31 @@ export interface ChatMessageItem extends ConversationMessage {
 }
 
 export interface ChatMood {
+  tone: ReplyEmotion
   emoji: string
   label: string
 }
 
+export interface ChatStreamRenderItem {
+  message: ChatMessageItem
+  dateDivider: string | null
+  isGroupStart: boolean
+  isGroupEnd: boolean
+}
+
+export interface ParsedUserMessage {
+  quoteLines: string[]
+  body: string
+}
+
+const MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000
+
 const MOOD_META: Record<ReplyEmotion, ChatMood> = {
-  calm: { emoji: '😌', label: '平静' },
-  sad: { emoji: '😢', label: '伤心' },
-  angry: { emoji: '😠', label: '生气' },
-  happy: { emoji: '😊', label: '开心' },
-  disappointed: { emoji: '😞', label: '失望' }
+  calm: { tone: 'calm', emoji: '😌', label: '平静' },
+  sad: { tone: 'sad', emoji: '😢', label: '伤心' },
+  angry: { tone: 'angry', emoji: '😠', label: '生气' },
+  happy: { tone: 'happy', emoji: '😊', label: '开心' },
+  disappointed: { tone: 'disappointed', emoji: '😞', label: '失望' }
 }
 
 export function resolveLatestAssistantEmotion(
@@ -75,12 +90,100 @@ export function formatTime(value?: string | null, now = new Date()): string {
   if (Number.isNaN(date.getTime())) return ''
   const hh = String(date.getHours()).padStart(2, '0')
   const mm = String(date.getMinutes()).padStart(2, '0')
-  const isToday =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate()
-  if (isToday) return `${hh}:${mm}`
+  if (isSameCalendarDay(date, now)) return `${hh}:${mm}`
   return `${date.getMonth() + 1}月${date.getDate()}日 ${hh}:${mm}`
+}
+
+export function isSameCalendarDay(left: Date, right: Date): boolean {
+  return (
+    left.getFullYear() === right.getFullYear() &&
+    left.getMonth() === right.getMonth() &&
+    left.getDate() === right.getDate()
+  )
+}
+
+export function formatDateDividerLabel(value?: string | null, now = new Date()): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  if (isSameCalendarDay(date, now)) return '今天'
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (isSameCalendarDay(date, yesterday)) return '昨天'
+  if (date.getFullYear() === now.getFullYear()) {
+    return `${date.getMonth() + 1}月${date.getDate()}日`
+  }
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`
+}
+
+function canGroupAdjacentMessages(previous: ChatMessageItem, current: ChatMessageItem): boolean {
+  if (previous.sender_type !== current.sender_type) return false
+  if (previous.deliveryStatus === 'failed' || current.deliveryStatus === 'failed') return false
+  const prevDate = new Date(previous.created_at)
+  const currDate = new Date(current.created_at)
+  if (Number.isNaN(prevDate.getTime()) || Number.isNaN(currDate.getTime())) return false
+  if (!isSameCalendarDay(prevDate, currDate)) return false
+  return Math.abs(currDate.getTime() - prevDate.getTime()) <= MESSAGE_GROUP_WINDOW_MS
+}
+
+export function buildChatStreamRenderItems(
+  messages: readonly ChatMessageItem[],
+  now = new Date()
+): ChatStreamRenderItem[] {
+  return messages.map((message, index) => {
+    const previous = index > 0 ? messages[index - 1] : null
+    const next = index < messages.length - 1 ? messages[index + 1] : null
+    const currDate = new Date(message.created_at)
+    const prevDate = previous ? new Date(previous.created_at) : null
+
+    let dateDivider: string | null = null
+    if (!Number.isNaN(currDate.getTime())) {
+      const needsDivider =
+        !previous ||
+        !prevDate ||
+        Number.isNaN(prevDate.getTime()) ||
+        !isSameCalendarDay(prevDate, currDate)
+      if (needsDivider) {
+        dateDivider = formatDateDividerLabel(message.created_at, now) || null
+      }
+    }
+
+    const isGroupStart = !previous || !canGroupAdjacentMessages(previous, message)
+    const isGroupEnd = !next || !canGroupAdjacentMessages(message, next)
+
+    return {
+      message,
+      dateDivider,
+      isGroupStart,
+      isGroupEnd
+    }
+  })
+}
+
+export function parseUserQuotedMessage(content: string): ParsedUserMessage {
+  const lines = content.split(/\r?\n/)
+  const quoteLines: string[] = []
+  let index = 0
+
+  while (index < lines.length) {
+    const match = /^>\s?(.*)$/.exec(lines[index])
+    if (!match) break
+    const text = match[1].trim()
+    if (text) quoteLines.push(text)
+    index += 1
+  }
+
+  if (!quoteLines.length) {
+    return { quoteLines: [], body: content }
+  }
+
+  while (index < lines.length && lines[index].trim() === '') {
+    index += 1
+  }
+
+  return {
+    quoteLines,
+    body: lines.slice(index).join('\n')
+  }
 }
 
 export function messageRenderKey(message: ChatMessageItem): string {

@@ -16,6 +16,7 @@ import type { IpcAuthorizer } from './windowIpcCapabilities'
 
 export interface ScreenObservationIpcPort {
   captureAndDiff(options?: CaptureAndDiffOptions): MaybePromise<CaptureAndDiffResult>
+  commitCapturedAnchor(captureSessionId: string): MaybePromise<void>
   listCaptureWindows(): MaybePromise<CaptureWindowInfo[]>
   getCaptureSettings(): MaybePromise<ScreenObservationCaptureSettings>
   setCaptureSettings(settings: ScreenObservationCaptureSettingsInput): MaybePromise<void>
@@ -34,6 +35,18 @@ export function registerScreenObservationIpc(
     authorizer,
     IPC_CHANNELS.screenObservation.captureAndDiff,
     (_event, options) => guardRejection('captureAndDiff', () => port.captureAndDiff(options))
+  )
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.screenObservation.commitAnchor,
+    (_event, captureSessionId: unknown) =>
+      guardRejection('commitCapturedAnchor', () => {
+        if (typeof captureSessionId !== 'string' || !captureSessionId.trim()) {
+          throw new Error('INVALID_CAPTURE_SESSION_ID')
+        }
+        return port.commitCapturedAnchor(captureSessionId)
+      })
   )
   registerInvokeHandler(
     ipcMain,

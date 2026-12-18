@@ -209,11 +209,30 @@ def _apply_profile_update(profile: CharacterProfile, payload: CharacterProfileUp
     if "system_prompt" in fields:
         profile.system_prompt = payload.system_prompt
     if "reply_strategy" in fields:
-        profile.reply_strategy = _reply_strategy_for_persist(payload)
+        profile.reply_strategy = _reply_strategy_for_persist(
+            payload,
+            existing_reply_strategy=profile.reply_strategy,
+        )
 
 
-def _reply_strategy_for_persist(payload: CharacterProfileUpsertRequest | None) -> JSONObject:
-    """解析回复策略配置，缺失时使用默认持久化配置。"""
+def _reply_strategy_for_persist(
+    payload: CharacterProfileUpsertRequest | None,
+    *,
+    existing_reply_strategy: object = None,
+) -> JSONObject:
+    """解析回复策略配置，缺失时使用默认持久化配置，并在省略 quiet_hours 时保留原值。"""
     if payload is None or payload.reply_strategy is None:
         return default_reply_strategy_for_persist()
-    return normalize_reply_strategy_for_persist(payload.reply_strategy)
+    persisted = normalize_reply_strategy_for_persist(payload.reply_strategy)
+    if (
+        "quiet_hours" not in payload.reply_strategy.live2d.model_fields_set
+        and isinstance(existing_reply_strategy, dict)
+    ):
+        existing_live2d = existing_reply_strategy.get("live2d")
+        existing_quiet_hours = (
+            existing_live2d.get("quiet_hours") if isinstance(existing_live2d, dict) else None
+        )
+        persisted_live2d = persisted.get("live2d")
+        if isinstance(existing_quiet_hours, dict) and isinstance(persisted_live2d, dict):
+            persisted_live2d["quiet_hours"] = dict(existing_quiet_hours)
+    return persisted

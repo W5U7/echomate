@@ -36,6 +36,7 @@ export type LocalDiffFeatures = {
 
 export type ScreenAnchorEntry = {
   sourceKey: string
+  foregroundHandle?: string | null
   features: LocalDiffFeatures
   frame: CapturedRawFrame
   createdAtMs: number
@@ -307,10 +308,10 @@ export function evaluateFrameAgainstAnchor(options: {
     activeBlockCount: grid.activeBlockCount
   })
 
-  if (classification === 'candidate_major') {
+  if (contextSwitched || classification === 'candidate_major') {
     return {
       shouldPass: true,
-      classification,
+      classification: contextSwitched ? 'candidate_major' : classification,
       metrics: {
         dhashFingerprint: current.dhashFingerprint,
         hashSimilarity: similarity,
@@ -400,6 +401,8 @@ export class WindowDwellTracker {
 export class MemoryAnchorRingCache {
   private sessionId: string | null = null
   private entry: ScreenAnchorEntry | null = null
+  private pendingSessionId: string | null = null
+  private pendingEntry: ScreenAnchorEntry | null = null
 
   get(captureSessionId: string): ScreenAnchorEntry | null {
     if (this.sessionId !== captureSessionId) {
@@ -411,6 +414,25 @@ export class MemoryAnchorRingCache {
   set(captureSessionId: string, entry: ScreenAnchorEntry): void {
     this.sessionId = captureSessionId
     this.entry = entry
+    this.pendingSessionId = null
+    this.pendingEntry = null
+  }
+
+  stagePending(captureSessionId: string, entry: ScreenAnchorEntry): void {
+    this.pendingSessionId = captureSessionId
+    this.pendingEntry = entry
+  }
+
+  commitPending(captureSessionId: string): ScreenAnchorEntry | null {
+    if (this.pendingSessionId !== captureSessionId || !this.pendingEntry) {
+      return null
+    }
+    const committed = this.pendingEntry
+    this.sessionId = captureSessionId
+    this.entry = committed
+    this.pendingSessionId = null
+    this.pendingEntry = null
+    return committed
   }
 
   incrementSuppressed(captureSessionId: string): number {
@@ -427,6 +449,8 @@ export class MemoryAnchorRingCache {
   clear(): void {
     this.sessionId = null
     this.entry = null
+    this.pendingSessionId = null
+    this.pendingEntry = null
   }
 }
 

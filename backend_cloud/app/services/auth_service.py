@@ -377,7 +377,12 @@ async def refresh_auth_session(
         raise UnauthorizedError("用户不存在")
     ensure_user_active(user)
 
-    session = await _get_session_by_sid(db=db, user_id=user.id, session_id=session_id)
+    session = await _get_session_by_sid(
+        db=db,
+        user_id=user.id,
+        session_id=session_id,
+        for_update=True,
+    )
     try:
         _validate_refresh_session(session=session, refresh_token=refresh_token, refresh_jti=refresh_jti)
     except UnauthorizedError:
@@ -412,7 +417,11 @@ async def validate_access_session(
     user: User,
     session_id: str,
 ) -> UserSession:
-    session = await _get_session_by_sid(db=db, user_id=user.id, session_id=session_id)
+    session = await _get_session_by_sid(
+        db=db,
+        user_id=user.id,
+        session_id=session_id,
+    )
     _validate_active_session_state(session)
     return session
 
@@ -432,7 +441,12 @@ async def revoke_auth_session(*, db: AsyncSession, refresh_token: str | None) ->
     if user is None:
         return
 
-    session = await _get_session_by_sid(db=db, user_id=user.id, session_id=session_id)
+    session = await _get_session_by_sid(
+        db=db,
+        user_id=user.id,
+        session_id=session_id,
+        for_update=True,
+    )
     if session is None or session.revoked_at is not None:
         return
 
@@ -512,11 +526,14 @@ async def _get_session_by_sid(
     db: AsyncSession,
     user_id: int,
     session_id: str,
+    for_update: bool = False,
 ) -> UserSession | None:
     stmt = select(UserSession).where(
         UserSession.user_id == user_id,
         UserSession.session_id == session_id,
     )
+    if for_update:
+        stmt = stmt.with_for_update()
     result = await db.execute(stmt)
     return result.scalars().first()
 

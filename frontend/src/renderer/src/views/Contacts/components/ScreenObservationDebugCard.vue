@@ -110,6 +110,9 @@
               <span>app: {{ selectedReport.app_name || selectedReport.source_name || '-' }}</span>
               <span>category: {{ selectedReport.app_category || '-' }}</span>
               <span>topic: {{ selectedReport.topic_tag || '-' }}</span>
+              <span v-if="typeof selectedReport.response_json?.skip_reason === 'string'">
+                skip_reason: {{ selectedReport.response_json.skip_reason }}
+              </span>
               <span
                 >size: {{ selectedReport.width || '-' }} x {{ selectedReport.height || '-' }}</span
               >

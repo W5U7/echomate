@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import Conversation, MergeHistory, Message
 from app.models.enums import ConversationChannel, MessageSenderType
+from app.models.memory import ConversationSummary
 
 
 DEFAULT_CONVERSATION_CHANNEL = ConversationChannel.CHAT.value
@@ -160,12 +161,15 @@ async def clear_messages_and_merge_history_by_conversation(
     *,
     conversation_id: int,
 ) -> tuple[int, int]:
-    """清空指定会话的消息和合并历史，并返回删除数量。"""
+    """清空指定会话的消息、合并历史与会话摘要，并返回删除数量。"""
     message_result = await db.execute(
         delete(Message).where(Message.conversation_id == conversation_id)
     )
     merge_history_result = await db.execute(
         delete(MergeHistory).where(MergeHistory.conversation_id == conversation_id)
+    )
+    await db.execute(
+        delete(ConversationSummary).where(ConversationSummary.conversation_id == conversation_id)
     )
     return int(message_result.rowcount or 0), int(merge_history_result.rowcount or 0)
 
