@@ -164,6 +164,26 @@ const allItems = computed<PaletteItem[]>(() => {
       }
     },
     {
+      id: 'nav:ai-config',
+      group: '导航',
+      label: '配置自定义模型与 API Key',
+      description: '设定对话与视觉模型自定义密钥、接口地址与回退策略',
+      keywords: 'api key byok llm model deepseek openai 模型 密钥 接口 路由',
+      run: async () => {
+        await router.push({ name: 'profile-settings', query: { tab: 'ai-config' } })
+      }
+    },
+    {
+      id: 'nav:usage',
+      group: '导航',
+      label: '查看模型用量与消耗趋势',
+      description: '按小时/天/周查看 Token、调用次数与平台额度消耗折线图',
+      keywords: 'usage token analytics chart cost quota 用量 统计 折线图 消耗 额度',
+      run: async () => {
+        await router.push({ name: 'profile-settings', query: { tab: 'usage' } })
+      }
+    },
+    {
       id: 'nav:profile',
       group: '导航',
       label: '打开个人中心',

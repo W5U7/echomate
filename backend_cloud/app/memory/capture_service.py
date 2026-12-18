@@ -65,10 +65,14 @@ class MemoryCaptureService:
             )
 
         # 普通聊天提取无需预读 DB，纯异步 LLM 提取完成后再开短事务落库
-        candidates = await self._llm_extractor.extract(
-            user_text=batch.merged_text,
-            assistant_text=runtime_result.visible_text,
-        )
+        extract_kwargs: dict[str, object] = {
+            "user_text": batch.merged_text,
+            "assistant_text": runtime_result.visible_text,
+        }
+        if isinstance(self._llm_extractor, MemoryLLMExtractor):
+            extract_kwargs["user_id"] = batch.user_id
+            extract_kwargs["trace_id"] = batch.trace_id
+        candidates = await self._llm_extractor.extract(**extract_kwargs)  # type: ignore[arg-type]
         if not candidates:
             return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
         async with session_factory() as write_db:
@@ -107,12 +111,16 @@ class MemoryCaptureService:
             return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
 
         # 纯异步调用 DeepSeek 提取每日屏幕纪要（0 DB 连接）
+        screen_extract_kwargs: dict[str, object] = {
+            "observation_text": observation_text,
+            "assistant_text": runtime_result.visible_text,
+            "existing_digest": existing_digest,
+        }
+        if isinstance(self._llm_extractor, MemoryLLMExtractor):
+            screen_extract_kwargs["user_id"] = batch.user_id
+            screen_extract_kwargs["trace_id"] = batch.trace_id
         candidates = prepare_screen_observation_candidates(
-            await self._llm_extractor.extract_screen_observation(
-                observation_text=observation_text,
-                assistant_text=runtime_result.visible_text,
-                existing_digest=existing_digest,
-            )
+            await self._llm_extractor.extract_screen_observation(**screen_extract_kwargs)  # type: ignore[arg-type]
         )
         if not candidates:
             return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)

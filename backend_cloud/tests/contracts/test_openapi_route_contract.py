@@ -18,6 +18,7 @@ EXPECTED_OPERATIONS = {
     ("DELETE", "/api/memory/explicit_notes/{note_id}"),
     ("DELETE", "/api/memory/relationship_events/{event_id}"),
     ("DELETE", "/api/memory/user_profile_facts/{fact_id}"),
+    ("DELETE", "/api/settings/llm/slots/{slot}"),
     ("GET", "/api/aichat/conversations/by-character/{character_id}/messages"),
     ("GET", "/api/aichat/events/stream"),
     ("GET", "/api/characters"),
@@ -33,7 +34,10 @@ EXPECTED_OPERATIONS = {
     ("GET", "/api/debug/screen-observations/{observation_id}"),
     ("GET", "/api/me"),
     ("GET", "/api/memory/characters/{character_id}"),
+    ("GET", "/api/settings/llm"),
     ("GET", "/api/system/ready"),
+    ("GET", "/api/usage/analytics"),
+    ("GET", "/api/usage/export"),
     ("PATCH", "/api/auth/password-reset/security"),
     ("PATCH", "/api/characters/{character_id}"),
     ("PATCH", "/api/lorebook/{entry_id}"),
@@ -59,6 +63,9 @@ EXPECTED_OPERATIONS = {
     ("POST", "/api/characters/{character_id}/lorebook/preview"),
     ("POST", "/api/me/avatar"),
     ("POST", "/api/memory/{memory_type}/{memory_id}/status"),
+    ("POST", "/api/settings/llm/slots/{slot}/test"),
+    ("PUT", "/api/settings/llm/routing"),
+    ("PUT", "/api/settings/llm/slots/{slot}"),
 }
 EXPECTED_AFFECTED_OPERATION_CONTRACTS = {
     ("GET", "/api/aichat/conversations/by-character/{character_id}/messages"): (

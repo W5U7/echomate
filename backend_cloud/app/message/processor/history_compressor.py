@@ -136,16 +136,17 @@ class ConversationHistoryCompressor:
             db,
             conversation_id=conversation_id,
         )
+        effective_user_id = (
+            user_id if user_id is not None else int(getattr(conversation, "user_id", 0) or 0)
+        )
         return _PreparedCompression(
-            effective_user_id=(
-                user_id if user_id is not None else int(getattr(conversation, "user_id", 0) or 0)
-            ),
+            effective_user_id=effective_user_id,
             history_ids=[item.id for item in histories],
             covered_message_ids=_covered_message_ids(histories),
             summary_input=SummaryInput(
                 conversation_summary=_summary_payload(existing_conversation_summary),
                 histories=[_build_summary_turn(item) for item in histories],
-                metadata={"user_id": user_id, "trace_id": trace_id},
+                metadata={"user_id": effective_user_id, "trace_id": trace_id},
             ),
         )
 

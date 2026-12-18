@@ -71,6 +71,8 @@ class LLMMessage:
 @dataclass(frozen=True, slots=True)
 class LLMCallContext:
     purpose: str
+    user_id: int | None = None
+    trace_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.purpose, str) or not self.purpose.strip():
@@ -168,6 +170,61 @@ class StructuredLLMResponse[T: BaseModel]:
     metadata: dict[str, JSONValue] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class LLMUserRouteOverride:
+    slot: str
+    provider_preset: str
+    base_url: str
+    model: str
+    api_key: str
+    compat_send_thinking: bool = True
+    compat_json_object: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class LLMUserRouteDecision:
+    slot: str
+    fallback_to_platform_enabled: bool = True
+    platform_default_available: bool = True
+    platform_quota_exceeded: bool = False
+    platform_quota_used: int = 0
+    platform_quota_limit: int | None = None
+    override: LLMUserRouteOverride | None = None
+
+
+class LLMUserRouteHooks(Protocol):
+    async def resolve_route(
+        self,
+        *,
+        user_id: int,
+        purpose: str,
+    ) -> LLMUserRouteDecision: ...
+
+    async def validate_override_url(self, base_url: str) -> str: ...
+
+    async def record_usage(
+        self,
+        *,
+        user_id: int,
+        purpose: str,
+        credential_source: Literal["platform", "byok"],
+        provider_name: str,
+        model: str,
+        usage: LLMUsage | None,
+        trace_id: str | None = None,
+        latency_ms: int | None = None,
+    ) -> None: ...
+
+    async def record_slot_error(
+        self,
+        *,
+        user_id: int,
+        slot: str,
+        error: Exception,
+        secret: str,
+    ) -> None: ...
+
+
 class LLMProvider(Protocol):
     async def complete(self, request: LLMProviderRequest) -> LLMResponse: ...
 
@@ -210,5 +267,8 @@ __all__ = [
     "LLMTextPart",
     "LLMThinkingMode",
     "LLMUsage",
+    "LLMUserRouteDecision",
+    "LLMUserRouteHooks",
+    "LLMUserRouteOverride",
     "StructuredLLMResponse",
 ]

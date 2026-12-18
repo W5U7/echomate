@@ -146,6 +146,8 @@ class CharacterRuntimeService:
         """纯异步 LLM 推理阶段：不持有任何数据库连接。"""
         structured_result = await self._invoke_structured_reply(
             messages=prompt_assembly.messages,
+            user_id=batch.user_id,
+            trace_id=batch.trace_id,
         )
         _apply_response_model_name(prompt_assembly.report, structured_result.response_metadata)
         return RuntimeReplyResult(
@@ -192,7 +194,11 @@ class CharacterRuntimeService:
             structured_response = await self._llm_client.complete_structured(
                 messages,
                 schema=ScreenProactiveReply,
-                context=LLMCallContext(purpose="screen_proactive_runtime"),
+                context=LLMCallContext(
+                    purpose="screen_proactive_runtime",
+                    user_id=runtime_input.user_id,
+                    trace_id=runtime_input.trace_id,
+                ),
             )
         except LLMClientError:
             raise
@@ -256,13 +262,19 @@ class CharacterRuntimeService:
         self,
         *,
         messages: list[LLMMessage],
+        user_id: int | None = None,
+        trace_id: str | None = None,
     ) -> _StructuredRuntimeResult:
         """调用项目 LLM Client，并转换为角色运行时结果。"""
         try:
             structured_response = await self._llm_client.complete_structured(
                 messages,
                 schema=StructuredReply,
-                context=LLMCallContext(purpose="character_runtime"),
+                context=LLMCallContext(
+                    purpose="character_runtime",
+                    user_id=user_id,
+                    trace_id=trace_id,
+                ),
             )
         except LLMClientError:
             raise

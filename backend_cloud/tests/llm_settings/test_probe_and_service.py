@@ -1,0 +1,429 @@
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from app.core.errors import ValidationError
+from app.llm_settings.probe import probe_llm_endpoint
+from app.llm_settings.service import (
+    LLMSettingsService,
+    LlmSlotTestRequest,
+    LlmSlotUpsertRequest,
+)
+from app.models.llm_settings import UserLLMPreference, UserLLMSlotConfig
+
+
+def _sample_key(tag: str = "a8f2") -> str:
+    return "sk-" + "probe-demo-key-" + tag
+
+
+class _InMemorySettingsRepo:
+    def __init__(self) -> None:
+        self.prefs: dict[int, UserLLMPreference] = {}
+        self.slots: dict[tuple[int, str], UserLLMSlotConfig] = {}
+
+    async def get_preference(self, db, *, user_id: int):  # type: ignore[no-untyped-def]
+        return self.prefs.get(user_id)
+
+    async def upsert_preference(
+        self,
+        db,
+        *,
+        user_id: int,
+        fallback_to_platform_enabled: bool,
+        platform_monthly_token_limit: int | None | object = ...,
+    ):  # type: ignore[no-untyped-def]
+        pref = self.prefs.get(user_id)
+        if pref is None:
+            pref = UserLLMPreference(
+                user_id=user_id,
+                fallback_to_platform_enabled=fallback_to_platform_enabled,
+                platform_monthly_token_limit=(
+                    None
+                    if platform_monthly_token_limit is ...
+                    else platform_monthly_token_limit  # type: ignore[arg-type]
+                ),
+            )
+            self.prefs[user_id] = pref
+        else:
+            pref.fallback_to_platform_enabled = fallback_to_platform_enabled
+        return pref
+
+    async def list_slot_configs(self, db, *, user_id: int):  # type: ignore[no-untyped-def]
+        return [v for (uid, _), v in sorted(self.slots.items()) if uid == user_id]
+
+    async def get_slot_config(self, db, *, user_id: int, slot: str):  # type: ignore[no-untyped-def]
+        return self.slots.get((user_id, slot))
+
+    async def save_slot_config(self, db, *, record: UserLLMSlotConfig):  # type: ignore[no-untyped-def]
+        self.slots[(int(record.user_id), str(record.slot))] = record
+        return record
+
+    async def delete_slot_config(self, db, *, user_id: int, slot: str) -> bool:  # type: ignore[no-untyped-def]
+        return self.slots.pop((user_id, slot), None) is not None
+
+
+class _FakeDb:
+    def __init__(self) -> None:
+        self.commits = 0
+        self.rollbacks = 0
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+    async def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+@pytest.mark.asyncio
+async def test_probe_respects_compat_flags_and_succeeds() -> None:
+    captured: list[dict[str, object]] = []
+    secret = _sample_key("ok11")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == f"Bearer {secret}"
+        captured.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": '{"ok":true}'}}]},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        res_deepseek = await probe_llm_endpoint(
+            slot="text_primary",
+            base_url="https://api.deepseek.com/v1",
+            model="deepseek-v4-flash",
+            api_key=secret,
+            compat_send_thinking=True,
+            compat_json_object=True,
+            http_client=client,
+            allow_private_network=True,
+        )
+        res_openai = await probe_llm_endpoint(
+            slot="text_primary",
+            base_url="https://api.openai.com/v1",
+            model="gpt-4o-mini",
+            api_key=secret,
+            compat_send_thinking=False,
+            compat_json_object=False,
+            http_client=client,
+            allow_private_network=True,
+        )
+
+    assert res_deepseek.ok is True
+    assert res_deepseek.latency_ms is not None and res_deepseek.latency_ms >= 1
+    assert captured[0]["thinking"] == {"type": "disabled"}
+    assert captured[0]["response_format"] == {"type": "json_object"}
+
+    assert res_openai.ok is True
+    assert "thinking" not in captured[1]
+    assert "response_format" not in captured[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "expected_code"),
+    [
+        (401, "AUTH_FAILED"),
+        (403, "AUTH_FAILED"),
+        (402, "UPSTREAM_QUOTA_EXCEEDED"),
+        (404, "MODEL_OR_ENDPOINT_NOT_FOUND"),
+        (400, "UNSUPPORTED_PARAMS"),
+        (422, "UNSUPPORTED_PARAMS"),
+        (429, "RATE_LIMITED"),
+        (302, "REDIRECT_BLOCKED"),
+        (503, "NETWORK_ERROR"),
+    ],
+)
+async def test_probe_maps_upstream_errors_and_never_leaks_secret(
+    status_code: int,
+    expected_code: str,
+) -> None:
+    secret = _sample_key("leak")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            status_code,
+            text=f"failed with Authorization: Bearer {secret}",
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        res = await probe_llm_endpoint(
+            slot="text_primary",
+            base_url="https://api.deepseek.com/v1",
+            model="deepseek-v4-flash",
+            api_key=secret,
+            http_client=client,
+            allow_private_network=True,
+        )
+
+    assert res.ok is False
+    assert res.error_code == expected_code
+    assert secret not in res.message
+
+
+@pytest.mark.asyncio
+async def test_probe_blocks_ssrf_in_production_mode() -> None:
+    res = await probe_llm_endpoint(
+        slot="text_primary",
+        base_url="http://127.0.0.1:11434/v1",
+        model="llama3",
+        api_key=_sample_key("ssrf"),
+        allow_private_network=False,
+    )
+    assert res.ok is False
+    assert res.error_code == "SSRF_BLOCKED"
+
+
+@pytest.mark.asyncio
+async def test_service_create_atomic_replace_test_then_save_disable_and_delete() -> None:
+    repo = _InMemorySettingsRepo()
+    service = LLMSettingsService(repository=repo)  # type: ignore[arg-type]
+    db = _FakeDb()
+
+    # 1. Empty overview shows both slots with reveal-never defaults
+    overview = await service.get_overview(db=db, user_id=10)  # type: ignore[arg-type]
+    assert overview.fallback_to_platform_enabled is True
+    assert [s.slot for s in overview.slots] == ["text_primary", "vision_observation"]
+    assert all(not s.has_custom_key for s in overview.slots)
+
+    # 2. First save without api_key fails
+    with pytest.raises(ValidationError):
+        await service.upsert_slot(
+            db=db,  # type: ignore[arg-type]
+            user_id=10,
+            slot="text_primary",
+            payload=LlmSlotUpsertRequest(
+                provider_preset="deepseek",
+                base_url="https://api.deepseek.com/v1",
+                model="deepseek-v4-flash",
+                api_key=None,
+            ),
+        )
+
+    # 3. Draft test -> issues verification token -> save marks slot verified
+    secret1 = _sample_key("11aa")
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": '{"ok":true}'}}]},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as client:
+        test_res = await service.test_slot(
+            db=db,  # type: ignore[arg-type]
+            user_id=10,
+            slot="text_primary",
+            payload=LlmSlotTestRequest(
+                provider_preset="deepseek",
+                base_url="https://api.deepseek.com/v1",
+                model="deepseek-v4-flash",
+                api_key=secret1,
+                compat_send_thinking=True,
+                compat_json_object=True,
+            ),
+            http_client=client,
+        )
+    assert test_res.ok is True
+    assert test_res.verification_token is not None
+
+    saved = await service.upsert_slot(
+        db=db,  # type: ignore[arg-type]
+        user_id=10,
+        slot="text_primary",
+        payload=LlmSlotUpsertRequest(
+            provider_preset="deepseek",
+            base_url="https://api.deepseek.com/v1",
+            model="deepseek-v4-flash",
+            api_key=secret1,
+            compat_send_thinking=True,
+            compat_json_object=True,
+            verification_token=test_res.verification_token,
+        ),
+    )
+    serialized = json.dumps(saved.model_dump(mode="json"))
+    assert secret1 not in serialized
+    assert saved.masked_key == "sk-••••••11aa"
+    assert saved.verification_status == "verified"
+    assert saved.active_source == "byok"
+
+    # 4. Disable without changing params preserves verification_status="verified"
+    disabled = await service.upsert_slot(
+        db=db,  # type: ignore[arg-type]
+        user_id=10,
+        slot="text_primary",
+        payload=LlmSlotUpsertRequest(
+            enabled=False,
+            provider_preset="deepseek",
+            base_url="https://api.deepseek.com/v1",
+            model="deepseek-v4-flash",
+            api_key=None,
+            compat_send_thinking=True,
+            compat_json_object=True,
+        ),
+    )
+    assert disabled.enabled is False
+    assert disabled.verification_status == "verified"
+    assert disabled.masked_key == "sk-••••••11aa"
+
+    # 5. Atomic edit changing model with api_key=None preserves stored key, resets to unverified
+    edited = await service.upsert_slot(
+        db=db,  # type: ignore[arg-type]
+        user_id=10,
+        slot="text_primary",
+        payload=LlmSlotUpsertRequest(
+            enabled=True,
+            provider_preset="deepseek",
+            base_url="https://api.deepseek.com/v1",
+            model="deepseek-chat",
+            api_key=None,
+            compat_send_thinking=False,
+            compat_json_object=True,
+        ),
+    )
+    assert edited.model == "deepseek-chat"
+    assert edited.masked_key == "sk-••••••11aa"
+    assert edited.key_fingerprint == saved.key_fingerprint
+    assert edited.verification_status == "unverified"
+
+    # 6. Retest saved slot without sending api_key updates DB verification_status to verified
+    async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as client:
+        retest = await service.test_slot(
+            db=db,  # type: ignore[arg-type]
+            user_id=10,
+            slot="text_primary",
+            payload=None,
+            http_client=client,
+        )
+    assert retest.ok is True
+    assert retest.slot_config is not None
+    assert retest.slot_config.verification_status == "verified"
+
+    # 7. Routing toggle updates fallback_to_platform_enabled
+    routed = await service.update_routing(
+        db=db,  # type: ignore[arg-type]
+        user_id=10,
+        fallback_to_platform_enabled=False,
+    )
+    assert routed.fallback_to_platform_enabled is False
+
+    # 8. Delete slot clears config completely
+    deleted = await service.delete_slot(db=db, user_id=10, slot="text_primary")  # type: ignore[arg-type]
+    assert deleted.cleared is True
+    assert deleted.slot_config.has_custom_key is False
+    assert deleted.slot_config.masked_key is None
+
+
+@pytest.mark.asyncio
+async def test_probe_vision_slot_respects_compat_json_object_and_omits_thinking() -> None:
+    captured: list[dict[str, object]] = []
+    secret = _sample_key("vis1")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": '{"ok":true}'}}]},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        res_json_on = await probe_llm_endpoint(
+            slot="vision_observation",
+            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            model="qwen3-vl-flash",
+            api_key=secret,
+            compat_send_thinking=True,
+            compat_json_object=True,
+            http_client=client,
+            allow_private_network=True,
+        )
+        res_json_off = await probe_llm_endpoint(
+            slot="vision_observation",
+            base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            model="qwen3-vl-flash",
+            api_key=secret,
+            compat_send_thinking=True,
+            compat_json_object=False,
+            http_client=client,
+            allow_private_network=True,
+        )
+
+    assert res_json_on.ok is True
+    assert captured[0]["response_format"] == {"type": "json_object"}
+    assert "thinking" not in captured[0]
+
+    assert res_json_off.ok is True
+    assert "response_format" not in captured[1]
+    assert "thinking" not in captured[1]
+
+
+@pytest.mark.asyncio
+async def test_draft_test_failure_does_not_overwrite_existing_verified_slot() -> None:
+    repo = _InMemorySettingsRepo()
+    service = LLMSettingsService(repository=repo)  # type: ignore[arg-type]
+    db = _FakeDb()
+    secret = _sample_key("keep")
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": '{"ok":true}'}}]},
+        )
+
+    def fail_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="upstream down")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as ok_client:
+        test_ok = await service.test_slot(
+            db=db,  # type: ignore[arg-type]
+            user_id=20,
+            slot="text_primary",
+            payload=LlmSlotTestRequest(
+                provider_preset="deepseek",
+                base_url="https://api.deepseek.com/v1",
+                model="deepseek-v4-flash",
+                api_key=secret,
+                compat_send_thinking=True,
+                compat_json_object=True,
+            ),
+            http_client=ok_client,
+        )
+    saved = await service.upsert_slot(
+        db=db,  # type: ignore[arg-type]
+        user_id=20,
+        slot="text_primary",
+        payload=LlmSlotUpsertRequest(
+            provider_preset="deepseek",
+            base_url="https://api.deepseek.com/v1",
+            model="deepseek-v4-flash",
+            api_key=secret,
+            compat_send_thinking=True,
+            compat_json_object=True,
+            verification_token=test_ok.verification_token,
+        ),
+    )
+    assert saved.verification_status == "verified"
+
+    # Explicit draft test (with form fields submitted, even matching saved params) must NOT mutate DB!
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fail_handler)) as fail_client:
+        draft_fail = await service.test_slot(
+            db=db,  # type: ignore[arg-type]
+            user_id=20,
+            slot="text_primary",
+            payload=LlmSlotTestRequest(
+                provider_preset="deepseek",
+                base_url="https://api.deepseek.com/v1",
+                model="deepseek-v4-flash",
+                api_key=None,
+                compat_send_thinking=True,
+                compat_json_object=True,
+            ),
+            http_client=fail_client,
+        )
+    assert draft_fail.ok is False
+    assert draft_fail.slot_config is None
+    assert repo.slots[(20, "text_primary")].verification_status == "verified"

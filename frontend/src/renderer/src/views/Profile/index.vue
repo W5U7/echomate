@@ -53,6 +53,14 @@
                 <Setting class="button-icon" />
                 <span>修改资料</span>
               </button>
+              <button type="button" @click="goAiConfig">
+                <Key class="button-icon" />
+                <span>模型与密钥</span>
+              </button>
+              <button type="button" @click="goUsage">
+                <TrendCharts class="button-icon" />
+                <span>用量统计</span>
+              </button>
               <button type="button" @click="goDashboard">
                 <ChatDotRound class="button-icon" />
                 <span>打开会话</span>
@@ -72,7 +80,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ChatDotRound, Setting, User } from '@element-plus/icons-vue'
+import { ChatDotRound, Key, Setting, TrendCharts, User } from '@element-plus/icons-vue'
 
 import { ensureCurrentUser } from '@renderer/services/authSessionState'
 import { getCachedCurrentUser } from '@renderer/services/authSessionStateStore'
@@ -105,6 +113,14 @@ async function loadMe(): Promise<void> {
 
 function goSettings(): void {
   void router.push({ name: 'profile-settings' })
+}
+
+function goAiConfig(): void {
+  void router.push({ name: 'profile-settings', query: { tab: 'ai-config' } })
+}
+
+function goUsage(): void {
+  void router.push({ name: 'profile-settings', query: { tab: 'usage' } })
 }
 
 function goDashboard(): void {

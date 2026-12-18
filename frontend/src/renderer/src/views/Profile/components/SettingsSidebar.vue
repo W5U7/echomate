@@ -34,6 +34,28 @@
           <small>窗口、桌宠与隐私</small>
         </span>
       </button>
+      <button
+        type="button"
+        :class="{ active: activeTab === 'ai-config' }"
+        @click="emit('update:activeTab', 'ai-config')"
+      >
+        <Key class="tab-icon" />
+        <span>
+          <strong>模型与密钥</strong>
+          <small>自定义 API 与路由</small>
+        </span>
+      </button>
+      <button
+        type="button"
+        :class="{ active: activeTab === 'usage' }"
+        @click="emit('update:activeTab', 'usage')"
+      >
+        <TrendCharts class="tab-icon" />
+        <span>
+          <strong>用量统计</strong>
+          <small>Token 与调用趋势</small>
+        </span>
+      </button>
     </nav>
 
     <dl class="account-facts">
@@ -54,11 +76,11 @@
 </template>
 
 <script setup lang="ts">
-import { Lock, Setting, UserFilled } from '@element-plus/icons-vue'
+import { Key, Lock, Setting, TrendCharts, UserFilled } from '@element-plus/icons-vue'
 
 import type { UserMeResponse } from '@renderer/types/authServiceType'
 
-export type SettingsTab = 'profile' | 'security' | 'desktop'
+export type SettingsTab = 'profile' | 'security' | 'desktop' | 'ai-config' | 'usage'
 
 interface Props {
   activeTab: SettingsTab
@@ -181,6 +203,10 @@ function formatAccountDate(value?: string | null): string {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .settings-nav button:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
   .account-facts {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     margin-top: 0;
@@ -193,6 +219,10 @@ function formatAccountDate(value?: string | null): string {
   .settings-nav,
   .account-facts {
     grid-template-columns: 1fr;
+  }
+
+  .settings-nav button:last-child:nth-child(odd) {
+    grid-column: auto;
   }
 }
 </style>

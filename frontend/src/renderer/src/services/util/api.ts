@@ -24,6 +24,7 @@ interface RequestOptions<TBody = RequestBody> {
   body?: TBody
   headers?: Record<string, string>
   timeout?: number
+  signal?: AbortSignal
 }
 
 export interface ApiHttpTransportRequest {
@@ -33,6 +34,7 @@ export interface ApiHttpTransportRequest {
   body?: RequestBody
   headers: Record<string, string>
   timeout: number
+  signal?: AbortSignal
 }
 
 export interface ApiHttpTransportResponse {
@@ -92,6 +94,20 @@ async function defaultFetchTransport(
 ): Promise<ApiHttpTransportResponse> {
   const controller = new AbortController()
   let timedOut = false
+  let abortedExternally = false
+  const externalSignal = request.signal
+  const onExternalAbort = (): void => {
+    abortedExternally = true
+    controller.abort()
+  }
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      abortedExternally = true
+      controller.abort()
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
   const timer =
     request.timeout > 0
       ? setTimeout(() => {
@@ -128,6 +144,11 @@ async function defaultFetchTransport(
       signal: controller.signal
     })
   } catch (error) {
+    if (abortedExternally) {
+      const abortErr = new Error('请求已取消')
+      abortErr.name = 'AbortError'
+      throw abortErr
+    }
     if (timedOut || (error instanceof Error && error.name === 'AbortError')) {
       throw new HttpTransportError('请求超时', 'ECONNABORTED')
     }
@@ -137,6 +158,9 @@ async function defaultFetchTransport(
     )
   } finally {
     if (timer !== null) clearTimeout(timer)
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort)
+    }
   }
 
   let data: unknown = null
@@ -323,7 +347,8 @@ export async function apiRequest<TResponse, TBody = RequestBody>(
     method,
     body: options.body as RequestBody | undefined,
     headers: options.headers ? { ...options.headers } : {},
-    timeout: options.timeout ?? DEFAULT_TIMEOUT_MS
+    timeout: options.timeout ?? DEFAULT_TIMEOUT_MS,
+    ...(options.signal ? { signal: options.signal } : {})
   }
   const context = `${method} ${requestPath}`
 
@@ -367,6 +392,9 @@ export async function apiRequest<TResponse, TBody = RequestBody>(
       context: `${method} ${path}`
     })
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw error
+    }
     if (error instanceof ApiRequestError) {
       throw error
     }

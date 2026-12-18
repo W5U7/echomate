@@ -43,10 +43,22 @@ def _operation_table_names(tree: ast.Module, operation_name: str) -> set[str]:
 def test_001_is_the_complete_static_database_baseline() -> None:
     import_models()
     expected_tables = set(Base.metadata.tables)
-    tree = ast.parse(MIGRATION_PATH.read_text(encoding="utf-8"))
+    versions_dir = MIGRATION_PATH.parent
+    tree_001 = ast.parse(MIGRATION_PATH.read_text(encoding="utf-8"))
+    baseline_created = _operation_table_names(tree_001, "create_table")
+    baseline_dropped = _operation_table_names(tree_001, "drop_table")
+    assert baseline_created == baseline_dropped
+    assert baseline_created <= expected_tables
 
-    assert _operation_table_names(tree, "create_table") == expected_tables
-    assert _operation_table_names(tree, "drop_table") == expected_tables
+    all_created: set[str] = set()
+    all_dropped: set[str] = set()
+    for path in sorted(versions_dir.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        all_created |= _operation_table_names(tree, "create_table")
+        all_dropped |= _operation_table_names(tree, "drop_table")
+
+    assert all_created == expected_tables
+    assert all_dropped == expected_tables
 
 
 def test_001_does_not_depend_on_runtime_models_or_create_all() -> None:

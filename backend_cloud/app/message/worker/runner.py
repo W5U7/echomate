@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.db.database import engine
 from app.db.migrations import prepare_database
 from app.llm_gateway.public import build_llm_runtime
+from app.llm_settings.routing import build_user_llm_route_hooks
 from app.memory.capture_dispatcher import MemoryCaptureDispatcher
 from app.memory.capture_service import MemoryCaptureService
 from app.memory.llm_extractor import MemoryLLMExtractor
@@ -23,6 +24,8 @@ logging.basicConfig(level=logging.INFO)
 async def main() -> None:
     await prepare_database(auto_upgrade=settings.ENV == "development")
     llm_runtime = build_llm_runtime()
+    if hasattr(llm_runtime, "set_user_hooks"):
+        llm_runtime.set_user_hooks(build_user_llm_route_hooks())
     worker = MessageWindowWorker(
         processor=MessageProcessor(
             runtime_service=CharacterRuntimeService(llm_client=llm_runtime.client)

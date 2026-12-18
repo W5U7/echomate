@@ -41,6 +41,11 @@ class DeepSeekHTTPProvider:
         http_client: httpx.AsyncClient,
         base_url: str = _DEFAULT_BASE_URL,
         thinking_mode: DeepSeekThinkingMode | None = None,
+        send_thinking: bool = True,
+        send_response_format_json: bool = True,
+        strict_usage: bool = True,
+        provider_name: str = "deepseek_http",
+        follow_redirects: bool | None = None,
     ) -> None:
         effective_api_key = api_key.strip()
         if not effective_api_key:
@@ -52,6 +57,11 @@ class DeepSeekHTTPProvider:
         self._http_client = http_client
         self._endpoint = chat_completions_endpoint(base_url, label="DeepSeek")
         self._thinking_mode = thinking_mode
+        self._send_thinking = bool(send_thinking)
+        self._send_response_format_json = bool(send_response_format_json)
+        self._strict_usage = bool(strict_usage)
+        self._provider_name = provider_name
+        self._follow_redirects = follow_redirects
 
     async def complete(self, request: LLMProviderRequest) -> LLMResponse:
         payload = await post_chat_completions(
@@ -59,11 +69,17 @@ class DeepSeekHTTPProvider:
             endpoint=self._endpoint,
             api_key=self._api_key,
             payload=self._request_payload(request),
-            provider_name="deepseek_http",
+            provider_name=self._provider_name,
             label="DeepSeek",
             parse_structured_error=True,
+            follow_redirects=self._follow_redirects,
         )
-        return _normalize_response(payload, requested_model=request.model)
+        return _normalize_response(
+            payload,
+            requested_model=request.model,
+            strict_usage=self._strict_usage,
+            provider_name=self._provider_name,
+        )
 
     def _request_payload(self, request: LLMProviderRequest) -> dict[str, object]:
         payload: dict[str, object] = {
@@ -74,18 +90,19 @@ class DeepSeekHTTPProvider:
             ],
             "stream": False,
         }
-        if request.output_mode == "json_object":
+        if request.output_mode == "json_object" and self._send_response_format_json:
             payload["response_format"] = {"type": "json_object"}
         if request.temperature is not None:
             payload["temperature"] = request.temperature
         if request.max_output_tokens is not None:
             payload["max_tokens"] = request.max_output_tokens
-        request_thinking_mode = getattr(request, "thinking_mode", None)
-        effective_thinking_mode = (
-            request_thinking_mode if request_thinking_mode is not None else self._thinking_mode
-        )
-        if effective_thinking_mode is not None:
-            payload["thinking"] = {"type": effective_thinking_mode}
+        if self._send_thinking:
+            request_thinking_mode = getattr(request, "thinking_mode", None)
+            effective_thinking_mode = (
+                request_thinking_mode if request_thinking_mode is not None else self._thinking_mode
+            )
+            if effective_thinking_mode is not None:
+                payload["thinking"] = {"type": effective_thinking_mode}
         return payload
 
 
@@ -108,6 +125,8 @@ def _normalize_response(
     payload: Mapping[str, object],
     *,
     requested_model: str,
+    strict_usage: bool = True,
+    provider_name: str = "deepseek_http",
 ) -> LLMResponse:
     choices = payload.get("choices")
     if not isinstance(choices, list):
@@ -115,7 +134,7 @@ def _normalize_response(
     if not choices:
         raise LLMEmptyResponseError(
             "DeepSeek returned no completion choices",
-            details={"provider": "deepseek_http"},
+            details={"provider": provider_name},
         )
 
     choice = _mapping_field(choices[0], field="choices[0]")
@@ -124,7 +143,7 @@ def _normalize_response(
     if content is None:
         raise LLMEmptyResponseError(
             "DeepSeek returned empty message content",
-            details={"provider": "deepseek_http"},
+            details={"provider": provider_name},
         )
     if not isinstance(content, str):
         raise _shape_error(
@@ -136,16 +155,20 @@ def _normalize_response(
         message.get("reasoning_content"),
         field="choices[0].message.reasoning_content",
     )
-    finish_reason = _required_string(
-        choice.get("finish_reason"),
-        field="choices[0].finish_reason",
-    )
+    if strict_usage:
+        finish_reason: str | None = _required_string(
+            choice.get("finish_reason"),
+            field="choices[0].finish_reason",
+        )
+    else:
+        raw_finish = choice.get("finish_reason")
+        finish_reason = raw_finish if isinstance(raw_finish, str) and raw_finish.strip() else "stop"
     model = _optional_string(payload.get("model"), field="model") or requested_model
     response_id = _optional_string(payload.get("id"), field="id")
     usage = normalize_openai_usage(
         payload.get("usage"),
-        strict=True,
-        provider_name="deepseek_http",
+        strict=strict_usage,
+        provider_name=provider_name,
         label="DeepSeek",
     )
     response_type = _optional_string(payload.get("object"), field="object") or "chat.completion"
@@ -173,7 +196,7 @@ def _normalize_response(
         finish_reason=finish_reason,
         usage=usage,
         metadata={
-            "provider": "deepseek_http",
+            "provider": provider_name,
             "response_type": response_type,
             "response_metadata": response_metadata,
             "additional_kwargs": additional_kwargs,

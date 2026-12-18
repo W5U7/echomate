@@ -35,12 +35,16 @@ class OpenAICompatibleMultimodalProvider:
         base_url: str,
         provider_name: str = "qwen_vl_http",
         api_key_env_name: str = "QWEN_VL_API_KEY",
+        send_response_format_json: bool = True,
+        follow_redirects: bool | None = None,
     ) -> None:
         self._api_key = api_key.strip()
         self._http_client = http_client
         self._endpoint = chat_completions_endpoint(base_url, label=provider_name)
         self._provider_name = provider_name
         self._api_key_env_name = api_key_env_name
+        self._send_response_format_json = bool(send_response_format_json)
+        self._follow_redirects = follow_redirects
 
     async def complete(self, request: LLMProviderRequest) -> LLMResponse:
         if not self._api_key:
@@ -52,6 +56,7 @@ class OpenAICompatibleMultimodalProvider:
             payload=self._request_payload(request),
             provider_name=self._provider_name,
             label=self._provider_name,
+            follow_redirects=self._follow_redirects,
         )
         return _normalize_response(
             payload,
@@ -82,7 +87,7 @@ class OpenAICompatibleMultimodalProvider:
             "messages": [self._serialize_message(message) for message in request.messages],
             "stream": False,
         }
-        if request.output_mode == "json_object":
+        if request.output_mode == "json_object" and self._send_response_format_json:
             payload["response_format"] = {"type": "json_object"}
         if request.temperature is not None:
             payload["temperature"] = request.temperature

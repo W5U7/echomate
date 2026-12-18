@@ -25,6 +25,7 @@ from app.db.database import engine
 from app.db.migrations import prepare_database
 from app.db.retention import DiagnosticRetentionWorker
 from app.llm_gateway.public import build_llm_runtime
+from app.llm_settings.routing import build_user_llm_route_hooks
 from app.live2d_proactive.worker.proactive_worker import ProactiveWorker
 from app.memory.capture_dispatcher import MemoryCaptureDispatcher
 from app.memory.capture_service import MemoryCaptureService
@@ -39,6 +40,8 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     llm_runtime = build_llm_runtime()
+    if hasattr(llm_runtime, "set_user_hooks"):
+        llm_runtime.set_user_hooks(build_user_llm_route_hooks())
     runtime_service = CharacterRuntimeService(llm_client=llm_runtime.client)
     processor = MessageProcessor(runtime_service=runtime_service)
     memory_capture_dispatcher = MemoryCaptureDispatcher(

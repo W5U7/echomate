@@ -36,10 +36,19 @@ class SummaryRunner:
         self._llm = llm
 
     async def run(self, summary_input: SummaryInput) -> SummaryJSONObject | None:
+        metadata = summary_input.metadata or {}
+        raw_user_id = metadata.get("user_id")
+        user_id = raw_user_id if isinstance(raw_user_id, int) and not isinstance(raw_user_id, bool) and raw_user_id > 0 else None
+        raw_trace_id = metadata.get("trace_id")
+        trace_id = raw_trace_id.strip() if isinstance(raw_trace_id, str) and raw_trace_id.strip() else None
         response = await self._llm.complete_structured(
             _build_messages(summary_input),
             schema=ConversationSummaryDoc,
-            context=LLMCallContext(purpose="history_conversation_summary"),
+            context=LLMCallContext(
+                purpose="history_conversation_summary",
+                user_id=user_id,
+                trace_id=trace_id,
+            ),
         )
         addition = _parse_summary(response.parsed)
         return merge_conversation_summary(summary_input.conversation_summary, addition)

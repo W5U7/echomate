@@ -19,6 +19,8 @@ dependencies = [
     "python-multipart>=0.0.32",
     "alembic>=1.18.4",
     "pillow>=11,<13",
+    "cryptography>=51.0.1",
+    "tzdata>=2026.6",
 ]
 
 [dependency-groups]

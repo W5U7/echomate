@@ -83,19 +83,22 @@ async def post_chat_completions(
     provider_name: str,
     label: str,
     parse_structured_error: bool = False,
+    follow_redirects: bool | None = None,
 ) -> Mapping[str, object]:
     if http_client.is_closed:
         raise LLMConfigurationError(f"{label} HTTP client is closed")
+    post_kwargs: dict[str, object] = {
+        "headers": {
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        },
+        "json": payload,
+    }
+    if follow_redirects is not None:
+        post_kwargs["follow_redirects"] = follow_redirects
     try:
-        response = await http_client.post(
-            endpoint,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Accept": "application/json",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-        )
+        response = await http_client.post(endpoint, **post_kwargs)  # type: ignore[arg-type]
     except LLMClientError:
         raise
     except (httpx.TimeoutException, TimeoutError) as exc:
@@ -112,6 +115,11 @@ async def post_chat_completions(
             },
         ) from exc
 
+    if 300 <= response.status_code < 400 and follow_redirects is False:
+        raise LLMTransportError(
+            f"{label} redirect response was blocked",
+            details={"provider": provider_name, "status_code": response.status_code},
+        )
     if not response.is_success:
         raise http_error(
             response,

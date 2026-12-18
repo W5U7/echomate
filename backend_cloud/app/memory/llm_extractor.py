@@ -257,11 +257,15 @@ class MemoryLLMExtractor:
         *,
         user_text: str,
         assistant_text: str | None = None,
+        user_id: int | None = None,
+        trace_id: str | None = None,
     ) -> list[MemoryExtractionCandidate]:
         """从一轮用户输入和可选 assistant 回复中抽取长期记忆候选。"""
         return await self._extract_from_messages(
             messages=self._build_messages(user_text=user_text, assistant_text=assistant_text),
             source_text=user_text,
+            user_id=user_id,
+            trace_id=trace_id,
         )
 
     async def extract_screen_observation(
@@ -270,6 +274,8 @@ class MemoryLLMExtractor:
         observation_text: str,
         assistant_text: str | None = None,
         existing_digest: str | None = None,
+        user_id: int | None = None,
+        trace_id: str | None = None,
     ) -> list[MemoryExtractionCandidate]:
         """把当日屏幕观察合并成一份可审核的每日纪要。"""
         text = _normalize_text(observation_text)
@@ -283,7 +289,11 @@ class MemoryLLMExtractor:
         response = await self._llm_client.complete_structured(
             messages,
             schema=MemoryDigestPayload,
-            context=LLMCallContext(purpose="memory_extraction"),
+            context=LLMCallContext(
+                purpose="memory_extraction",
+                user_id=user_id,
+                trace_id=trace_id,
+            ),
         )
         payload = self._digest_payload_to_model(response.parsed)
         return _dedupe_candidates(_parse_digest_candidates(payload))
@@ -292,12 +302,18 @@ class MemoryLLMExtractor:
         self,
         *,
         messages: list[LLMMessage],
+        user_id: int | None = None,
+        trace_id: str | None = None,
     ) -> MemoryExtractionPayload:
         """调用结构化记忆抽取模型并转换为 MemoryExtractionPayload。"""
         response = await self._llm_client.complete_structured(
             messages,
             schema=MemoryExtractionPayload,
-            context=LLMCallContext(purpose="memory_extraction"),
+            context=LLMCallContext(
+                purpose="memory_extraction",
+                user_id=user_id,
+                trace_id=trace_id,
+            ),
         )
         return self._payload_to_model(response.parsed)
 
@@ -342,12 +358,18 @@ class MemoryLLMExtractor:
         *,
         messages: list[LLMMessage],
         source_text: str,
+        user_id: int | None = None,
+        trace_id: str | None = None,
     ) -> list[MemoryExtractionCandidate]:
         """在源文本值得抽取时调用结构化记忆模型。"""
         text = _normalize_text(source_text)
         if not _should_try_llm_extraction(text):
             return []
-        payload = await self._extract_structured_payload(messages=messages)
+        payload = await self._extract_structured_payload(
+            messages=messages,
+            user_id=user_id,
+            trace_id=trace_id,
+        )
         return _dedupe_candidates(_parse_candidates(payload))
 
     @staticmethod

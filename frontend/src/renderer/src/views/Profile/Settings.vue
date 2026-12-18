@@ -30,7 +30,11 @@
 
       <template v-else-if="user">
         <div class="settings-layout">
-          <SettingsSidebar v-model:active-tab="activeTab" :user="user" />
+          <SettingsSidebar
+            :active-tab="activeTab"
+            :user="user"
+            @update:active-tab="handleTabChange"
+          />
 
           <section class="settings-panel">
             <ProfileSettingsPanel
@@ -76,6 +80,17 @@
             />
 
             <DesktopSettingsPanel v-if="activeTab === 'desktop'" />
+
+            <AiConfigSettingsPanel
+              v-if="activeTab === 'ai-config'"
+              ref="aiConfigPanelRef"
+              @dirty-change="isAiConfigDirty = $event"
+            />
+
+            <UsageAnalyticsPanel
+              v-if="activeTab === 'usage'"
+              @navigate-ai-config="handleTabChange('ai-config')"
+            />
           </section>
         </div>
       </template>
@@ -95,7 +110,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
 import {
@@ -117,14 +132,22 @@ import {
   passwordPolicyMessage,
   violatesPasswordPolicy
 } from '@renderer/utils/authPolicy'
+import AiConfigSettingsPanel from '@renderer/views/Profile/components/AiConfigSettingsPanel.vue'
 import DesktopSettingsPanel from '@renderer/views/Profile/components/DesktopSettingsPanel.vue'
 import ProfileSettingsPanel from '@renderer/views/Profile/components/ProfileSettingsPanel.vue'
 import SecuritySettingsPanel from '@renderer/views/Profile/components/SecuritySettingsPanel.vue'
 import SettingsSidebar, {
   type SettingsTab
 } from '@renderer/views/Profile/components/SettingsSidebar.vue'
+import UsageAnalyticsPanel from '@renderer/views/Profile/components/UsageAnalyticsPanel.vue'
 
-const ALLOWED_TABS: readonly SettingsTab[] = ['profile', 'security', 'desktop']
+const ALLOWED_TABS: readonly SettingsTab[] = [
+  'profile',
+  'security',
+  'desktop',
+  'ai-config',
+  'usage'
+]
 
 const route = useRoute()
 const router = useRouter()
@@ -147,6 +170,9 @@ const avatarBusy = ref(false)
 const avatarCropVisible = ref(false)
 const avatarCropFile = ref<File | null>(null)
 const birthdayIncomplete = ref(false)
+const isAiConfigDirty = ref(false)
+const aiConfigPanelRef = ref<InstanceType<typeof AiConfigSettingsPanel> | null>(null)
+let tabGuardInFlight = false
 
 const profileForm = reactive({
   nickname: '',
@@ -179,6 +205,43 @@ const isProfileDirty = computed(() => {
   )
 })
 
+async function confirmDiscardAiConfigDraft(): Promise<boolean> {
+  if (!isAiConfigDirty.value) return true
+  if (tabGuardInFlight) return false
+  tabGuardInFlight = true
+  try {
+    await confirmDialog(
+      '当前槽位有尚未保存的修改（包含未提交的明文密钥输入）。切换标签页将清空未保存的密钥输入，确定继续吗？',
+      '未保存的密钥配置',
+      {
+        confirmButtonText: '放弃并清空',
+        cancelButtonText: '继续编辑',
+        type: 'warning',
+        confirmTone: 'danger'
+      }
+    )
+    aiConfigPanelRef.value?.discardDraftAndClearSecrets()
+    isAiConfigDirty.value = false
+    return true
+  } catch {
+    return false
+  } finally {
+    tabGuardInFlight = false
+  }
+}
+
+async function handleTabChange(nextTab: SettingsTab): Promise<void> {
+  if (nextTab === activeTab.value) return
+  if (activeTab.value === 'ai-config' && isAiConfigDirty.value) {
+    const confirmed = await confirmDiscardAiConfigDraft()
+    if (!confirmed) return
+  }
+  activeTab.value = nextTab
+  if (route.query.tab !== nextTab) {
+    await router.replace({ query: { ...route.query, tab: nextTab } })
+  }
+}
+
 watch(
   () => route.query.tab,
   (tab) => {
@@ -189,13 +252,20 @@ watch(
   }
 )
 
-watch(activeTab, (tab) => {
-  if (route.query.tab !== tab) {
-    void router.replace({ query: { ...route.query, tab } })
+onBeforeRouteUpdate(async (to) => {
+  const nextTab = resolveTab(to.query.tab)
+  if (activeTab.value === 'ai-config' && nextTab !== 'ai-config' && isAiConfigDirty.value) {
+    const confirmed = await confirmDiscardAiConfigDraft()
+    if (!confirmed) return false
   }
+  return true
 })
 
 onBeforeRouteLeave(async () => {
+  if (activeTab.value === 'ai-config' && isAiConfigDirty.value) {
+    const confirmed = await confirmDiscardAiConfigDraft()
+    if (!confirmed) return false
+  }
   if (!isProfileDirty.value || savingProfile.value) return true
   try {
     await confirmDialog('个人信息有尚未保存的修改，确定要离开当前页面吗？', '未保存的更改', {
