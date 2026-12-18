@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
-from pathlib import Path
 from typing import Protocol
 
 
@@ -18,42 +16,6 @@ class ScreenObservationUploadSource(Protocol):
         ...
 
 
-@dataclass(slots=True)
-class StoredScreenObservation:
-    observation_id: str
-    storage_key: str
-    file_url: str
-    content_type: str
-    size: int
-    width: int | None
-    height: int | None
-    source_name: str | None
-    captured_at: datetime
-    stored_at: datetime
-
-
-@dataclass(slots=True)
-class LoadedScreenObservation:
-    observation_id: str
-    storage_key: str
-    file_url: str
-    content_type: str
-    size: int
-    width: int | None
-    height: int | None
-    source_name: str | None
-    captured_at: datetime
-    stored_at: datetime
-    path: Path
-    content: bytes = b""
-
-
-@dataclass(frozen=True, slots=True)
-class ScreenObservationImageState:
-    available: bool
-    file_url: str | None
-
-
 @dataclass(frozen=True, slots=True)
 class ValidatedScreenImageBytes:
     """经过线程池安全解码验证的纯内存截图数据（生产环境零落盘）。"""
@@ -64,46 +26,6 @@ class ValidatedScreenImageBytes:
     size: int
     width: int
     height: int
-
-
-class ScreenObservationStorageGateway(Protocol):
-    """截图应用用例所需的文件存储端口。"""
-
-    def get_root(self) -> Path:
-        """返回截图私有根目录。"""
-        ...
-
-    def store(
-        self,
-        *,
-        observation_id: str,
-        user_id: int,
-        character_id: int,
-        content: bytes,
-        extension: str,
-        content_type: str,
-        width: int,
-        height: int,
-        source_name: str,
-        captured_at: datetime,
-        stored_at: datetime,
-    ) -> StoredScreenObservation:
-        """持久化截图和同名元数据。"""
-        ...
-
-    def load(
-        self,
-        *,
-        user_id: int,
-        character_id: int,
-        observation_id: str,
-    ) -> LoadedScreenObservation:
-        """读取并校验一张截图。"""
-        ...
-
-    def delete(self, *, user_id: int, character_id: int, observation_id: str) -> bool:
-        """删除一张截图及其元数据。"""
-        ...
 
 
 @dataclass(frozen=True, slots=True)

@@ -114,7 +114,7 @@ async def test_list_and_detail_support_direct_vlm_first_screen_observation_recor
         should_comment=True,
         max_block_changed_ratio=0.58,
         local_suppressed_count=4,
-        status="analyzed",
+        status="success",
         error_code=None,
         error_message=None,
         latency_ms=420,
@@ -171,8 +171,8 @@ async def test_list_and_detail_support_direct_vlm_first_screen_observation_recor
     assert payload["has_screen_observation"] is True
     assert payload["screen_observation"]["action"] == "bubble_comment"
     assert payload["screen_observation"]["visual_evidence"] == "pytest 12 passed"
-    assert payload["screen_observation"]["file_url"] is None
-    assert payload["screen_observation"]["image_available"] is False
+    assert "file_url" not in payload["screen_observation"]
+    assert "image_available" not in payload["screen_observation"]
 
 
 @pytest.mark.asyncio

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, func, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column
@@ -36,25 +36,12 @@ class ScreenObservationDebugRecord(Base):
             name="ck_screen_observation_debug_changed_pixel_ratio",
         ),
         CheckConstraint(
-            "anchor_hash_similarity IS NULL OR (anchor_hash_similarity >= 0 AND anchor_hash_similarity <= 1)",
-            name="ck_screen_observation_debug_anchor_hash_similarity",
-        ),
-        CheckConstraint(
-            "anchor_changed_pixel_ratio IS NULL OR "
-            "(anchor_changed_pixel_ratio >= 0 AND anchor_changed_pixel_ratio <= 1)",
-            name="ck_screen_observation_debug_anchor_changed_pixel_ratio",
-        ),
-        CheckConstraint(
             "change_level IS NULL OR change_level IN ('initial', 'unchanged', 'minor', 'major')",
             name="ck_screen_observation_debug_change_level",
         ),
         CheckConstraint(
             "action IS NULL OR action IN ('silent', 'react_only', 'bubble_comment')",
             name="ck_screen_observation_debug_action",
-        ),
-        CheckConstraint(
-            "similar_streak >= 0 AND semantic_reuse_count >= 0",
-            name="ck_screen_observation_debug_reuse_counts",
         ),
         {"comment": "屏幕观察视觉理解调试记录表"},
     )
@@ -86,7 +73,6 @@ class ScreenObservationDebugRecord(Base):
         nullable=False,
         comment="会话 ID",
     )
-    file_url: Mapped[str] = mapped_column(String(512), nullable=False, default="", server_default=text("''"), comment="截图访问路径")
     content_type: Mapped[str] = mapped_column(String(64), nullable=False, comment="截图 MIME 类型")
     size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, comment="截图字节数")
     width: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None, comment="截图宽度")
@@ -125,12 +111,6 @@ class ScreenObservationDebugRecord(Base):
         default=None,
         comment="服务端是否允许基于本次观察继续生成主动评论",
     )
-    exact_fingerprint: Mapped[str | None] = mapped_column(
-        String(128),
-        nullable=True,
-        default=None,
-        comment="版本化 canonical RGB HMAC 精确指纹",
-    )
     perceptual_fingerprint: Mapped[str | None] = mapped_column(
         String(96),
         nullable=True,
@@ -142,24 +122,6 @@ class ScreenObservationDebugRecord(Base):
         nullable=True,
         default=None,
         comment="本次比较固定引用的直接前驱 observation_id",
-    )
-    semantic_anchor_observation_id: Mapped[str | None] = mapped_column(
-        String(64),
-        nullable=True,
-        default=None,
-        comment="最近一次真实视觉分析成功的语义锚点 observation_id",
-    )
-    comparison_anchor_observation_id: Mapped[str | None] = mapped_column(
-        String(64),
-        nullable=True,
-        default=None,
-        comment="本次 anchor_* 指标基于的旧锚点 observation_id",
-    )
-    provider_reference_observation_id: Mapped[str | None] = mapped_column(
-        String(64),
-        nullable=True,
-        default=None,
-        comment="本次视觉模型实际使用的图片或摘要参考 observation_id",
     )
     hash_similarity: Mapped[float | None] = mapped_column(
         Float,
@@ -173,37 +135,11 @@ class ScreenObservationDebugRecord(Base):
         default=None,
         comment="当前图与直接前驱超过像素差阈值的比例",
     )
-    anchor_hash_similarity: Mapped[float | None] = mapped_column(
-        Float,
-        nullable=True,
-        default=None,
-        comment="当前图与语义锚点的 dHash 汉明相似度",
-    )
-    anchor_changed_pixel_ratio: Mapped[float | None] = mapped_column(
-        Float,
-        nullable=True,
-        default=None,
-        comment="当前图与语义锚点超过像素差阈值的比例",
-    )
     change_level: Mapped[str | None] = mapped_column(
         String(16),
         nullable=True,
         default=None,
         comment="最终变化等级 initial/unchanged/minor/major",
-    )
-    similar_streak: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=0,
-        server_default="0",
-        comment="连续 unchanged/minor 的观察次数",
-    )
-    semantic_reuse_count: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=0,
-        server_default="0",
-        comment="自最近语义锚点以来的本地复用次数",
     )
     analysis_mode: Mapped[str | None] = mapped_column(
         String(24),
@@ -260,19 +196,7 @@ class ScreenObservationDebugRecord(Base):
         default=None,
         comment="本次屏幕观察应用类别",
     )
-    analysis_token: Mapped[str | None] = mapped_column(
-        String(64),
-        nullable=True,
-        default=None,
-        comment="当前视觉分析执行权 fencing token",
-    )
-    analysis_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-        default=None,
-        comment="当前视觉分析执行权过期时间",
-    )
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="uploaded", comment="分析状态")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="processing", comment="分析状态")
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, comment="错误码")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True, default=None, comment="错误信息")
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None, comment="视觉分析耗时毫秒")

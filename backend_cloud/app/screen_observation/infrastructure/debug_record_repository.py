@@ -33,81 +33,6 @@ async def list_screen_observation_debug_records(
     return list(result.scalars().all())
 
 
-async def get_owned_screen_observation_debug_record_for_update(
-    db: AsyncSession,
-    *,
-    user_id: int,
-    character_id: int,
-    observation_id: str,
-) -> ScreenObservationDebugRecord | None:
-    """锁定一条归属明确的观察记录，供短事务内推进状态机。"""
-    stmt = (
-        select(ScreenObservationDebugRecord)
-        .where(
-            ScreenObservationDebugRecord.user_id == user_id,
-            ScreenObservationDebugRecord.character_id == character_id,
-            ScreenObservationDebugRecord.observation_id == observation_id,
-        )
-        .with_for_update()
-        .limit(1)
-    )
-    return (await db.execute(stmt)).scalars().first()
-
-
-async def get_active_screen_observation_session_analysis(
-    db: AsyncSession,
-    *,
-    user_id: int,
-    character_id: int,
-    capture_session_id: str,
-) -> ScreenObservationDebugRecord | None:
-    """返回同一捕获序列中仍持有有效发送租约的一条分析记录。"""
-    stmt = (
-        select(ScreenObservationDebugRecord)
-        .where(
-            ScreenObservationDebugRecord.user_id == user_id,
-            ScreenObservationDebugRecord.character_id == character_id,
-            ScreenObservationDebugRecord.capture_session_id == capture_session_id,
-            ScreenObservationDebugRecord.status == "analyzing",
-            ScreenObservationDebugRecord.analysis_expires_at.is_not(None),
-            ScreenObservationDebugRecord.analysis_expires_at > func.now(),
-        )
-        .order_by(ScreenObservationDebugRecord.id.asc())
-        .limit(1)
-    )
-    return (await db.execute(stmt)).scalars().first()
-
-
-async def cancel_uploaded_screen_observation_debug_record(
-    db: AsyncSession,
-    *,
-    record_id: int,
-    user_id: int,
-    character_id: int,
-) -> ScreenObservationDebugRecord | None:
-    """把前端已取消且尚未开始分析的上传记录收敛为正常终态。"""
-    stmt = (
-        update(ScreenObservationDebugRecord)
-        .where(
-            ScreenObservationDebugRecord.id == record_id,
-            ScreenObservationDebugRecord.user_id == user_id,
-            ScreenObservationDebugRecord.character_id == character_id,
-            ScreenObservationDebugRecord.status == "uploaded",
-        )
-        .values(
-            status="superseded",
-            should_comment=False,
-            analysis_token=None,
-            analysis_expires_at=None,
-            error_code="SCREEN_OBSERVATION_SUPERSEDED",
-            error_message="Screen observation was cancelled before analysis",
-            updated_at=func.now(),
-        )
-        .returning(ScreenObservationDebugRecord)
-    )
-    return (await db.execute(stmt)).scalars().first()
-
-
 async def get_screen_observation_debug_record_by_observation_id(
     db: AsyncSession,
     *,
@@ -128,31 +53,6 @@ async def get_screen_observation_debug_record_by_observation_id(
     return result.scalars().first()
 
 
-async def get_screen_observation_reference_record(
-    db: AsyncSession,
-    *,
-    user_id: int,
-    character_id: int,
-    capture_session_id: str,
-    observation_id: str,
-    before_id: int,
-) -> ScreenObservationDebugRecord | None:
-    """读取当前成功记录已固定的同会话前驱，供生成上下文派生使用。"""
-    stmt = (
-        select(ScreenObservationDebugRecord)
-        .where(
-            ScreenObservationDebugRecord.user_id == user_id,
-            ScreenObservationDebugRecord.character_id == character_id,
-            ScreenObservationDebugRecord.capture_session_id == capture_session_id,
-            ScreenObservationDebugRecord.observation_id == observation_id,
-            ScreenObservationDebugRecord.id < before_id,
-            ScreenObservationDebugRecord.status == "success",
-        )
-        .limit(1)
-    )
-    return (await db.execute(stmt)).scalars().first()
-
-
 async def create_direct_screen_observation_debug_record(
     db: AsyncSession,
     *,
@@ -162,7 +62,6 @@ async def create_direct_screen_observation_debug_record(
     character_id: int,
     conversation_id: int,
     capture_session_id: str | None,
-    file_url: str,
     content_type: str,
     size: int,
     width: int | None,
@@ -188,7 +87,6 @@ async def create_direct_screen_observation_debug_record(
         user_id=user_id,
         character_id=character_id,
         conversation_id=conversation_id,
-        file_url=file_url,
         content_type=content_type,
         size=size,
         width=width,

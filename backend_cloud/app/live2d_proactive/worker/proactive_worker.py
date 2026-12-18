@@ -11,7 +11,6 @@ from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from app.contracts.message import ChunkTimingConfig
 from app.db.database import AsyncSessionLocal, import_models
 from app.live2d_proactive.application._processing_ports import (
     AsyncSessionFactory,
@@ -402,7 +401,7 @@ class ProactiveWorker:
                 claim.user_id,
                 event="error",
                 data=build_error_payload(
-                    request_id=batch.primary_request_id,
+                    request_id=batch.first_request_id(),
                     request_ids=batch.request_ids,
                     character_id=claim.character_id,
                     conversation_id=claim.conversation_id,

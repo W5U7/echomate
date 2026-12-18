@@ -32,8 +32,6 @@ from app.llm_gateway.infrastructure.multimodal_http import (
 type LLMRuntimeState = Literal["new", "started", "closed"]
 type RuntimeFactory = Callable[[], Awaitable[tuple[LLMClient, Callable[[], Awaitable[None]]]]]
 
-DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
-DEEPSEEK_CHAT_MODEL = "deepseek-v4-flash"
 DEEPSEEK_THINKING_MODE: DeepSeekThinkingMode = "enabled"
 SCREEN_PROACTIVE_PURPOSE = "screen_proactive_runtime"
 DEFAULT_CHARACTER_RUNTIME_MAX_OUTPUT_TOKENS = 8192

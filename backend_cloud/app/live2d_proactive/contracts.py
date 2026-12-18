@@ -46,19 +46,6 @@ class Live2DProactiveFrequencyConfig:
     def enabled(self) -> bool:
         return self.mode != "silent" and self.probability > 0
 
-    def as_metadata(self) -> dict[str, object]:
-        return {
-            "mode": self.mode,
-            "interval_minutes": self.interval_minutes,
-            "probability": self.probability,
-            "quiet_hours": {
-                "enabled": self.quiet_hours_enabled,
-                "start_hour": self.quiet_hours_start_hour,
-                "end_hour": self.quiet_hours_end_hour,
-                "timezone_offset_minutes": self.quiet_hours_timezone_offset_minutes,
-            },
-        }
-
 
 class FrequencyConfigView(Protocol):
     @property
@@ -78,14 +65,6 @@ class DecisionView(Protocol):
     @property
     def retry_after_seconds(self) -> int | None: ...
 
-class ScreenObservationDecisionView(Protocol):
-    character_id: int
-    status: str
-    summary: str | None
-    activity: str | None
-    confidence: int | None
-    should_comment: bool | None
-
 
 class FrequencyResolver(Protocol):
     def __call__(
@@ -100,9 +79,6 @@ class DecisionResolver(Protocol):
         *,
         trigger_type: _Live2DProactiveTriggerType,
         source: _Live2DProactiveSource,
-        observation_id: str | None,
-        screen_observation: ScreenObservationDecisionView | None,
-        expected_character_id: int | None = None,
         frequency_config: Live2DProactiveFrequencyConfig | None = None,
         last_frequency_attempt_at: datetime | None = None,
         now: datetime | None = None,
@@ -120,6 +96,5 @@ __all__ = [
     "FrequencyResolver",
     "Live2DProactiveDecision",
     "Live2DProactiveFrequencyConfig",
-    "ScreenObservationDecisionView",
     "TraceIdNormalizer",
 ]

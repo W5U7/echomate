@@ -14,12 +14,12 @@ from app.memory.screen_observation_capture import (
     SCREEN_OBSERVATION_CONSOLIDATION_MERGE_COUNT,
     SCREEN_OBSERVATION_EVENT_TYPE,
     SCREEN_OBSERVATION_MAX_SALIENCE,
-    SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
     build_daily_screen_digest_capture_key,
     build_daily_screen_digest_title,
     build_screen_observation_capture_text,
     digest_event_datetime,
     prepare_screen_observation_candidates,
+    promote_daily_screen_observation_on_feedback as promote_daily_screen_digest,
     screen_observation_digest_day,
 )
 from app.memory.types import MemoryCandidateKind, MemoryCaptureResult, MemoryExtractionCandidate, MemoryRecord
@@ -167,12 +167,7 @@ class MemoryCaptureService:
                 review_result=review_result,
             )
 
-        insert_event = getattr(
-            self._repository,
-            "insert_relationship_event_on_conflict_do_nothing",
-            self._repository.create_relationship_event,
-        )
-        record = await insert_event(
+        record = await self._repository.insert_relationship_event_on_conflict_do_nothing(
             db,
             user_id=batch.user_id,
             character_id=batch.character_id,
@@ -211,44 +206,14 @@ class MemoryCaptureService:
         now: datetime | None = None,
     ) -> MemoryRecord | None:
         """用户点击气泡续聊或点赞时，将当日候选屏幕纪要置信度 +20 并立即触发审核晋升。"""
-        day = screen_observation_digest_day(now or datetime.now(timezone.utc))
-        base_key = build_daily_screen_digest_capture_key(
+        return await promote_daily_screen_digest(
+            db=db,
+            repository=self._repository,
+            review_service=self._review_service,
             user_id=user_id,
             character_id=character_id,
-            day=day,
+            now=now,
         )
-        for key in (f"{base_key}:auto_ext", base_key):
-            event = await self._repository.get_relationship_event_by_capture_key(
-                db,
-                capture_key=key,
-            )
-            if event is None or event.status != MemoryRecordStatus.CANDIDATE:
-                continue
-            boosted_confidence = min(
-                100,
-                int(getattr(event, "confidence", 75) or 75)
-                + SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
-            )
-            event.confidence = boosted_confidence
-            await db.flush()
-            candidate = MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-                content=event.content,
-                confidence=boosted_confidence,
-                salience=min(
-                    int(getattr(event, "salience", SCREEN_OBSERVATION_MAX_SALIENCE) or SCREEN_OBSERVATION_MAX_SALIENCE),
-                    SCREEN_OBSERVATION_MAX_SALIENCE,
-                ),
-                reason="positive_proactive_feedback",
-                event_type=SCREEN_OBSERVATION_EVENT_TYPE,
-            )
-            await self._review_service.review_created_records(
-                db=db,
-                candidates=[candidate],
-                records=[event],
-            )
-            return event
-        return None
 
     async def _persist_candidates(
         self,
@@ -315,12 +280,7 @@ class MemoryCaptureService:
     ) -> MemoryRecord | None:
         """根据候选类型通过 ON CONFLICT DO NOTHING 幂等写入对应的记忆表。"""
         if candidate.kind == MemoryCandidateKind.USER_PROFILE_FACT:
-            writer = getattr(
-                self._repository,
-                "insert_user_profile_fact_on_conflict_do_nothing",
-                self._repository.create_user_profile_fact,
-            )
-            return await writer(
+            return await self._repository.insert_user_profile_fact_on_conflict_do_nothing(
                 db,
                 user_id=batch.user_id,
                 character_id=batch.character_id,
@@ -333,12 +293,7 @@ class MemoryCaptureService:
                 status=MemoryRecordStatus.CANDIDATE,
             )
         if candidate.kind == MemoryCandidateKind.RELATIONSHIP_EVENT:
-            writer = getattr(
-                self._repository,
-                "insert_relationship_event_on_conflict_do_nothing",
-                self._repository.create_relationship_event,
-            )
-            return await writer(
+            return await self._repository.insert_relationship_event_on_conflict_do_nothing(
                 db,
                 user_id=batch.user_id,
                 character_id=batch.character_id,
@@ -353,12 +308,7 @@ class MemoryCaptureService:
                 status=MemoryRecordStatus.CANDIDATE,
             )
         if candidate.kind == MemoryCandidateKind.EXPLICIT_NOTE:
-            writer = getattr(
-                self._repository,
-                "insert_explicit_note_on_conflict_do_nothing",
-                self._repository.create_explicit_note,
-            )
-            return await writer(
+            return await self._repository.insert_explicit_note_on_conflict_do_nothing(
                 db,
                 user_id=batch.user_id,
                 character_id=batch.character_id,

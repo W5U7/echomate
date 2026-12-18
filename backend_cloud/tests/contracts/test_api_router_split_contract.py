@@ -13,7 +13,6 @@ from app.api.v1 import (
     live2d_proactive_debug,
     runtime_debug,
     screen_observation_debug,
-    screen_observations,
 )
 from app.api.v1.router import api_router
 from app.db.database import get_async_db
@@ -38,29 +37,24 @@ def test_debug_canonical_routers_are_unique_and_registered_with_debug_prefix() -
         *_route_keys(live2d_proactive_debug.router, prefix="/debug"),
     ]
 
-    assert len(route_keys) == len(set(route_keys)) == 10
+    assert len(route_keys) == len(set(route_keys)) == 7
     assert set(route_keys) <= set(_route_keys(api_router))
     _assert_top_level_tags(route_keys, expected_tag="Debug")
 
 
-def test_avatar_and_screen_observation_routers_have_distinct_top_level_tags() -> None:
-    routers = (avatars.router, screen_observations.router)
+def test_avatar_router_has_distinct_top_level_tag() -> None:
     avatar_route_keys = _route_keys(avatars.router)
-    screen_observation_route_keys = _route_keys(screen_observations.router)
-    route_keys = [*avatar_route_keys, *screen_observation_route_keys]
 
-    assert len(route_keys) == len(set(route_keys)) == 5
-    assert set(route_keys) <= set(_route_keys(api_router))
+    assert len(avatar_route_keys) == len(set(avatar_route_keys)) == 4
+    assert set(avatar_route_keys) <= set(_route_keys(api_router))
     _assert_top_level_tags(avatar_route_keys, expected_tag="Avatars")
-    _assert_top_level_tags(screen_observation_route_keys, expected_tag="Screen Observations")
 
-    for router in routers:
-        for route in router.routes:
-            if isinstance(route, APIRoute):
-                assert tuple(dependency.call for dependency in route.dependant.dependencies) == (
-                    get_current_user,
-                    get_async_db,
-                )
+    for route in avatars.router.routes:
+        if isinstance(route, APIRoute):
+            assert tuple(dependency.call for dependency in route.dependant.dependencies) == (
+                get_current_user,
+                get_async_db,
+            )
 
 
 def test_top_level_api_router_has_no_duplicate_method_path_registration() -> None:

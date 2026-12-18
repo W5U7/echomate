@@ -18,15 +18,12 @@ from alembic.script import ScriptDirectory
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.core.errors import ConflictError
-from app.crud.character import get_owned_character
 from app.db.base import Base
 from app.db.database import import_models
 from app.screen_observation.public import (
-    cancel_screen_observation_analysis,
     complete_direct_screen_observation_analysis,
     create_direct_screen_observation_analysis,
-    prepare_screen_observation_image_deletion,
+    fail_direct_screen_observation_analysis,
 )
 
 
@@ -131,16 +128,13 @@ async def _verify_disposable_database(
         target_connection = None
 
         _run_child(
-            [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "head"],
+            [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "012"],
             environment=child_environment,
         )
 
         target_connection = await _connect(target_url)
-        assert await _business_tables(target_connection) == expected_tables
-        assert await _public_columns(target_connection, include_alembic=False) == expected_columns
-        assert await _alembic_versions(target_connection) == expected_heads
+        assert await _alembic_versions(target_connection) == ["012"]
         await _assert_reconciled_012_shape(target_connection)
-        await _assert_screen_observation_comments_match_orm(target_connection)
         await _assert_pre_010_screen_observations_migrated(
             target_connection,
             observation_ids=legacy_observation_ids,
@@ -149,7 +143,20 @@ async def _verify_disposable_database(
         await target_connection.close()
         target_connection = None
 
-        await _verify_screen_observation_image_deletion_fencing(target_url)
+        _run_child(
+            [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "head"],
+            environment=child_environment,
+        )
+
+        target_connection = await _connect(target_url)
+        assert await _business_tables(target_connection) == expected_tables
+        assert await _public_columns(target_connection, include_alembic=False) == expected_columns
+        assert await _alembic_versions(target_connection) == expected_heads
+        await _assert_screen_observation_comments_match_orm(target_connection)
+        await target_connection.close()
+        target_connection = None
+
+        await _verify_direct_screen_observation_lifecycle(target_url)
 
         _run_child(
             [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "check"],
@@ -175,7 +182,6 @@ async def _verify_disposable_database(
         assert await _business_tables(target_connection) == expected_tables
         assert await _public_columns(target_connection, include_alembic=False) == expected_columns
         assert await _alembic_versions(target_connection) == expected_heads
-        await _assert_reconciled_012_shape(target_connection)
         await _assert_screen_observation_comments_match_orm(target_connection)
     finally:
         try:
@@ -366,18 +372,15 @@ async def _assert_screen_observation_comments_match_orm(
     assert actual == expected
 
 
-async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> None:
-    """用真实 PostgreSQL 行锁验证删图 fencing、取消上传及 VLM-First 直写生命周期。"""
+async def _verify_direct_screen_observation_lifecycle(target_url: URL) -> None:
+    """用真实 PostgreSQL 验证 VLM-First 直写观察记录的创建、成功与失败终态。"""
     connection = await _connect(target_url)
-    active_session_id = "22222222-2222-4222-8222-222222222222"
-    expired_session_id = "33333333-3333-4333-8333-333333333333"
-    active_token = f"active-{uuid4().hex}"
-    expired_token = f"expired-{uuid4().hex}"
+    capture_session_id = "33333333-3333-4333-8333-333333333333"
     try:
         user_id = int(
             await connection.fetchval(
                 "INSERT INTO users (account, password_hash) VALUES ($1, $2) RETURNING id",
-                f"deletion-fencing-{uuid4().hex}",
+                f"direct-obs-{uuid4().hex}",
                 "test-password-hash",
             )
         )
@@ -385,7 +388,7 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
             await connection.fetchval(
                 "INSERT INTO characters (user_id, name) VALUES ($1, $2) RETURNING id",
                 user_id,
-                "Deletion Fencing Character",
+                "Direct Obs Character",
             )
         )
         conversation_id = int(
@@ -396,59 +399,6 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
                 character_id,
             )
         )
-
-        async def insert_record(
-            observation_id: str,
-            capture_session_id: str,
-            status: str,
-            *,
-            analysis_token: str | None = None,
-            lease_interval: str | None = None,
-        ) -> int:
-            return int(
-                await connection.fetchval(
-                    "INSERT INTO screen_observation_debug_records "
-                    "(observation_id, capture_session_id, user_id, character_id, conversation_id, "
-                    "file_url, content_type, size, captured_at, model_name, base_url, request_json, "
-                    "response_json, raw_text, status, analysis_token, analysis_expires_at) "
-                    "VALUES ($1, $2, $3, $4, $5, $6, 'image/png', 128, CURRENT_TIMESTAMP, "
-                    "'vision-model', 'https://example.test/v1', '{}'::jsonb, '{}'::jsonb, '', "
-                    "$7, $8, CASE WHEN $9::text IS NULL THEN NULL "
-                    "ELSE CURRENT_TIMESTAMP + $9::interval END) RETURNING id",
-                    observation_id,
-                    capture_session_id,
-                    user_id,
-                    character_id,
-                    conversation_id,
-                    f"/debug/{observation_id}",
-                    status,
-                    analysis_token,
-                    lease_interval,
-                )
-            )
-
-        active_target_id = f"active-target-{uuid4().hex}"
-        active_analyzing_id = f"active-analyzing-{uuid4().hex}"
-        expired_target_id = f"expired-target-{uuid4().hex}"
-        expired_analyzing_id = f"expired-analyzing-{uuid4().hex}"
-        uploaded_id = f"uploaded-{uuid4().hex}"
-        await insert_record(active_target_id, active_session_id, "success")
-        await insert_record(
-            active_analyzing_id,
-            active_session_id,
-            "analyzing",
-            analysis_token=active_token,
-            lease_interval="30 seconds",
-        )
-        await insert_record(expired_target_id, expired_session_id, "success")
-        await insert_record(
-            expired_analyzing_id,
-            expired_session_id,
-            "analyzing",
-            analysis_token=expired_token,
-            lease_interval="-1 minute",
-        )
-        await insert_record(uploaded_id, active_session_id, "uploaded")
     finally:
         await connection.close()
 
@@ -456,91 +406,7 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
     engine = create_async_engine(sqlalchemy_url.render_as_string(hide_password=False))
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
-    async def hold_character_lock(
-        locked: asyncio.Event,
-        allow_commit: asyncio.Event,
-    ) -> None:
-        async with session_factory() as db:
-            await get_owned_character(
-                db=db,
-                user_id=user_id,
-                character_id=character_id,
-                for_update=True,
-            )
-            locked.set()
-            await allow_commit.wait()
-            await db.commit()
-
-    async def prepare_deletion_after_lock(
-        started: asyncio.Event,
-        character_lock_acquired: asyncio.Event,
-    ) -> str:
-        async with session_factory() as db:
-            started.set()
-            try:
-                await get_owned_character(
-                    db=db,
-                    user_id=user_id,
-                    character_id=character_id,
-                    for_update=True,
-                )
-                character_lock_acquired.set()
-                await prepare_screen_observation_image_deletion(
-                    db,
-                    user_id=user_id,
-                    character_id=character_id,
-                    observation_id=active_target_id,
-                )
-            except ConflictError as exc:
-                await db.rollback()
-                return exc.code
-            await db.rollback()
-            return "allowed"
-
     try:
-        locked = asyncio.Event()
-        allow_commit = asyncio.Event()
-        deletion_started = asyncio.Event()
-        deletion_lock_acquired = asyncio.Event()
-        lock_task = asyncio.create_task(hold_character_lock(locked, allow_commit))
-        await asyncio.wait_for(locked.wait(), timeout=5)
-        delete_task = asyncio.create_task(
-            prepare_deletion_after_lock(deletion_started, deletion_lock_acquired)
-        )
-        await asyncio.wait_for(deletion_started.wait(), timeout=5)
-        await asyncio.sleep(0.1)
-        deletion_was_blocked = not deletion_lock_acquired.is_set() and not delete_task.done()
-        allow_commit.set()
-        await asyncio.wait_for(lock_task, timeout=5)
-        deletion_result = await asyncio.wait_for(delete_task, timeout=5)
-
-        assert deletion_was_blocked
-        assert deletion_lock_acquired.is_set()
-        assert deletion_result == "SCREEN_OBSERVATION_IMAGE_IN_USE"
-
-        async with session_factory() as db:
-            await get_owned_character(
-                db=db,
-                user_id=user_id,
-                character_id=character_id,
-                for_update=True,
-            )
-            expired_target = await prepare_screen_observation_image_deletion(
-                db,
-                user_id=user_id,
-                character_id=character_id,
-                observation_id=expired_target_id,
-            )
-            assert expired_target.observation_id == expired_target_id
-            cancelled = await cancel_screen_observation_analysis(
-                db,
-                user_id=user_id,
-                character_id=character_id,
-                observation_id=uploaded_id,
-            )
-            assert cancelled.status == "superseded"
-            await db.commit()
-
         direct_observation_id = f"direct-{uuid4().hex}"
         async with session_factory() as db:
             created = await create_direct_screen_observation_analysis(
@@ -550,8 +416,7 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
                 user_id=user_id,
                 character_id=character_id,
                 conversation_id=conversation_id,
-                capture_session_id=expired_session_id,
-                file_url="",
+                capture_session_id=capture_session_id,
                 content_type="image/jpeg",
                 size=256,
                 width=1280,
@@ -592,6 +457,40 @@ async def _verify_screen_observation_image_deletion_fencing(target_url: URL) -> 
             )
             assert completed is not None
             assert completed.status == "success"
+            await db.commit()
+
+        failed_observation_id = f"direct-fail-{uuid4().hex}"
+        async with session_factory() as db:
+            await create_direct_screen_observation_analysis(
+                db,
+                observation_id=failed_observation_id,
+                trace_id=f"trace-{uuid4().hex}",
+                user_id=user_id,
+                character_id=character_id,
+                conversation_id=conversation_id,
+                capture_session_id=capture_session_id,
+                content_type="image/jpeg",
+                size=128,
+                width=1280,
+                height=720,
+                source_name="VS Code",
+                app_name="Code.exe",
+                captured_at=datetime.now(timezone.utc),
+                model_name="vision-model",
+                base_url="https://example.test/v1",
+                analysis_mode="vlm_direct",
+            )
+            failed = await fail_direct_screen_observation_analysis(
+                db,
+                observation_id=failed_observation_id,
+                user_id=user_id,
+                character_id=character_id,
+                error_code="VISION_FAILED",
+                error_message="provider unavailable",
+                latency_ms=25,
+            )
+            assert failed is not None
+            assert failed.status == "failed"
             await db.commit()
     finally:
         await engine.dispose()

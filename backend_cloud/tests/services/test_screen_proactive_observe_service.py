@@ -391,7 +391,7 @@ async def test_production_env_zero_disk_writes_and_multiturn_dual_anchor_in_memo
     # 生产环境不落库敏感明文与诊断报文
     assert state["created_records"][0]["source_name"] is None  # type: ignore[index]
     assert state["created_records"][0]["app_name"] is None  # type: ignore[index]
-    assert state["created_records"][0]["file_url"] == ""  # type: ignore[index]
+    assert "file_url" not in state["created_records"][0]  # type: ignore[index]
     assert state["completed_records"][0]["request_json"] == {}  # type: ignore[index]
     assert state["completed_records"][0]["raw_text"] == ""  # type: ignore[index]
     assert state["prompt_reports"] == []

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-import re
 from collections.abc import Mapping
 
 import httpx
@@ -16,22 +14,19 @@ from app.llm_gateway.contracts import (
     LLMUsage,
 )
 from app.llm_gateway.errors import (
-    LLMAuthenticationError,
     LLMClientError,
     LLMConfigurationError,
     LLMEmptyResponseError,
-    LLMInvocationError,
-    LLMQuotaError,
-    LLMRateLimitError,
     LLMResponseShapeError,
     LLMTimeoutError,
     LLMTransportError,
 )
-
-
-_CHAT_COMPLETIONS_PATH = "/chat/completions"
-_MAX_ERROR_PREVIEW_LENGTH = 500
-_BEARER_TOKEN_PATTERN = re.compile(r"(?i)\bbearer\s+[^\s,;\"'}]+")
+from app.llm_gateway.infrastructure._openai_compat_http import (
+    chat_completions_endpoint,
+    http_error,
+    response_json,
+    usage_metadata as _usage_metadata,
+)
 
 
 class OpenAICompatibleMultimodalProvider:
@@ -48,7 +43,7 @@ class OpenAICompatibleMultimodalProvider:
     ) -> None:
         self._api_key = api_key.strip()
         self._http_client = http_client
-        self._endpoint = _chat_completions_endpoint(base_url, provider_name=provider_name)
+        self._endpoint = chat_completions_endpoint(base_url, label=provider_name)
         self._provider_name = provider_name
         self._api_key_env_name = api_key_env_name
 
@@ -85,16 +80,18 @@ class OpenAICompatibleMultimodalProvider:
             ) from exc
 
         if not response.is_success:
-            raise _http_error(
+            raise http_error(
                 response,
                 api_key=self._api_key,
                 provider_name=self._provider_name,
+                label=self._provider_name,
             )
 
-        payload = _response_json(
+        payload = response_json(
             response,
             api_key=self._api_key,
             provider_name=self._provider_name,
+            label=self._provider_name,
         )
         return _normalize_response(
             payload,
@@ -132,54 +129,6 @@ class OpenAICompatibleMultimodalProvider:
         if request.max_output_tokens is not None:
             payload["max_tokens"] = request.max_output_tokens
         return payload
-
-
-def _chat_completions_endpoint(base_url: str, *, provider_name: str) -> str:
-    normalized = base_url.strip().rstrip("/")
-    if not normalized:
-        raise LLMConfigurationError(f"{provider_name} base URL is required")
-    try:
-        parsed = httpx.URL(normalized)
-    except httpx.InvalidURL as exc:
-        raise LLMConfigurationError(f"{provider_name} base URL is invalid") from exc
-    if parsed.scheme not in {"http", "https"} or not parsed.host:
-        raise LLMConfigurationError(f"{provider_name} base URL must be an absolute HTTP URL")
-    if parsed.query or parsed.fragment:
-        raise LLMConfigurationError(f"{provider_name} base URL must not contain query or fragment")
-
-    if normalized.endswith(_CHAT_COMPLETIONS_PATH):
-        return normalized
-    if normalized.endswith("/v1"):
-        return f"{normalized}{_CHAT_COMPLETIONS_PATH}"
-    return f"{normalized}/v1{_CHAT_COMPLETIONS_PATH}"
-
-
-def _response_json(
-    response: httpx.Response,
-    *,
-    api_key: str,
-    provider_name: str,
-) -> Mapping[str, object]:
-    try:
-        payload = response.json()
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise LLMResponseShapeError(
-            f"{provider_name} response is not valid JSON",
-            details={
-                "provider": provider_name,
-                "status_code": response.status_code,
-                "response_body_preview": _safe_preview(response.text, secret=api_key),
-            },
-        ) from exc
-    if not isinstance(payload, Mapping):
-        raise LLMResponseShapeError(
-            f"{provider_name} response must be a JSON object",
-            details={
-                "provider": provider_name,
-                "status_code": response.status_code,
-            },
-        )
-    return payload
 
 
 def _normalize_response(
@@ -251,14 +200,7 @@ def _normalize_response(
         else "chat.completion"
     )
 
-    usage_metadata: dict[str, JSONValue] = {}
-    if usage is not None:
-        if usage.input_tokens is not None:
-            usage_metadata["input_tokens"] = usage.input_tokens
-        if usage.output_tokens is not None:
-            usage_metadata["output_tokens"] = usage.output_tokens
-        if usage.total_tokens is not None:
-            usage_metadata["total_tokens"] = usage.total_tokens
+    usage_metadata = _usage_metadata(usage)
 
     response_metadata: dict[str, JSONValue] = {
         "model_name": model,
@@ -305,49 +247,6 @@ def _opt_int(value: object) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
     return None
-
-
-def _http_error(
-    response: httpx.Response,
-    *,
-    api_key: str,
-    provider_name: str,
-) -> LLMClientError:
-    status_code = response.status_code
-    details: dict[str, object] = {
-        "provider": provider_name,
-        "status_code": status_code,
-        "response_body_preview": _safe_preview(response.text, secret=api_key),
-    }
-    if status_code == 408:
-        return LLMTimeoutError(f"{provider_name} request timed out", details=details)
-    if status_code in {401, 403}:
-        return LLMAuthenticationError(f"{provider_name} authentication failed", details=details)
-    if status_code == 402:
-        return LLMQuotaError(f"{provider_name} quota is exhausted", details=details)
-    if status_code == 429:
-        retry_after = _retry_after_seconds(response.headers.get("retry-after"))
-        return LLMRateLimitError(retry_after_seconds=retry_after, details=details)
-    if 500 <= status_code <= 599:
-        return LLMTransportError(
-            f"{provider_name} service is temporarily unavailable",
-            details=details,
-        )
-    return LLMInvocationError(f"{provider_name} request was rejected", details=details)
-
-
-def _retry_after_seconds(value: str | None) -> float | None:
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed >= 0 else None
-
-
-def _safe_preview(value: str, *, secret: str) -> str:
-    sanitized = value.replace(secret, "[REDACTED]") if secret else value
-    sanitized = _BEARER_TOKEN_PATTERN.sub("Bearer [REDACTED]", sanitized)
-    return sanitized[:_MAX_ERROR_PREVIEW_LENGTH]
 
 
 __all__ = ["OpenAICompatibleMultimodalProvider"]

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-import re
 from collections.abc import Mapping
 from typing import Literal
 
@@ -17,25 +15,25 @@ from app.llm_gateway.contracts import (
     LLMUsage,
 )
 from app.llm_gateway.errors import (
-    LLMAuthenticationError,
     LLMClientError,
     LLMConfigurationError,
     LLMEmptyResponseError,
     LLMInvocationError,
-    LLMQuotaError,
-    LLMRateLimitError,
     LLMResponseShapeError,
     LLMTimeoutError,
     LLMTransportError,
+)
+from app.llm_gateway.infrastructure._openai_compat_http import (
+    chat_completions_endpoint,
+    http_error,
+    response_json,
+    usage_metadata as _usage_metadata,
 )
 
 
 type DeepSeekThinkingMode = Literal["enabled", "disabled"]
 
 _DEFAULT_BASE_URL = "https://api.deepseek.com/v1"
-_CHAT_COMPLETIONS_PATH = "/chat/completions"
-_MAX_ERROR_PREVIEW_LENGTH = 500
-_BEARER_TOKEN_PATTERN = re.compile(r"(?i)\bbearer\s+[^\s,;\"'}]+")
 
 
 class DeepSeekHTTPProvider:
@@ -57,7 +55,7 @@ class DeepSeekHTTPProvider:
 
         self._api_key = effective_api_key
         self._http_client = http_client
-        self._endpoint = _chat_completions_endpoint(base_url)
+        self._endpoint = chat_completions_endpoint(base_url, label="DeepSeek")
         self._thinking_mode = thinking_mode
 
     async def complete(self, request: LLMProviderRequest) -> LLMResponse:
@@ -91,9 +89,20 @@ class DeepSeekHTTPProvider:
             ) from exc
 
         if not response.is_success:
-            raise _http_error(response, api_key=self._api_key)
+            raise http_error(
+                response,
+                api_key=self._api_key,
+                provider_name="deepseek_http",
+                label="DeepSeek",
+                parse_structured_error=True,
+            )
 
-        payload = _response_json(response, api_key=self._api_key)
+        payload = response_json(
+            response,
+            api_key=self._api_key,
+            provider_name="deepseek_http",
+            label="DeepSeek",
+        )
         return _normalize_response(payload, requested_model=request.model)
 
     def _request_payload(self, request: LLMProviderRequest) -> dict[str, object]:
@@ -129,53 +138,6 @@ def _serialize_text_content(content: LLMMessageContent) -> str:
                 details={"provider": "deepseek_http"},
             )
     return "\n".join(parts)
-
-
-def _chat_completions_endpoint(base_url: str) -> str:
-    normalized = base_url.strip().rstrip("/")
-    if not normalized:
-        raise LLMConfigurationError("DeepSeek base URL is required")
-    try:
-        parsed = httpx.URL(normalized)
-    except httpx.InvalidURL as exc:
-        raise LLMConfigurationError("DeepSeek base URL is invalid") from exc
-    if parsed.scheme not in {"http", "https"} or not parsed.host:
-        raise LLMConfigurationError("DeepSeek base URL must be an absolute HTTP URL")
-    if parsed.query or parsed.fragment:
-        raise LLMConfigurationError("DeepSeek base URL must not contain query or fragment")
-
-    if normalized.endswith(_CHAT_COMPLETIONS_PATH):
-        return normalized
-    if normalized.endswith("/v1"):
-        return f"{normalized}{_CHAT_COMPLETIONS_PATH}"
-    return f"{normalized}/v1{_CHAT_COMPLETIONS_PATH}"
-
-
-def _response_json(
-    response: httpx.Response,
-    *,
-    api_key: str,
-) -> Mapping[str, object]:
-    try:
-        payload = response.json()
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise LLMResponseShapeError(
-            "DeepSeek response is not valid JSON",
-            details={
-                "provider": "deepseek_http",
-                "status_code": response.status_code,
-                "response_body_preview": _safe_preview(response.text, secret=api_key),
-            },
-        ) from exc
-    if not isinstance(payload, Mapping):
-        raise LLMResponseShapeError(
-            "DeepSeek response must be a JSON object",
-            details={
-                "provider": "deepseek_http",
-                "status_code": response.status_code,
-            },
-        )
-    return payload
 
 
 def _normalize_response(
@@ -318,23 +280,6 @@ def _normalize_usage(value: object) -> LLMUsage | None:
     )
 
 
-def _usage_metadata(usage: LLMUsage | None) -> dict[str, JSONValue]:
-    if usage is None:
-        return {}
-    return {
-        key: value
-        for key, value in (
-            ("input_tokens", usage.input_tokens),
-            ("output_tokens", usage.output_tokens),
-            ("total_tokens", usage.total_tokens),
-            ("reasoning_tokens", usage.reasoning_tokens),
-            ("prompt_cache_hit_tokens", usage.prompt_cache_hit_tokens),
-            ("prompt_cache_miss_tokens", usage.prompt_cache_miss_tokens),
-        )
-        if value is not None
-    }
-
-
 def _mapping_field(value: object, *, field: str) -> Mapping[str, object]:
     if not isinstance(value, Mapping):
         raise _shape_error(f"DeepSeek {field} must be an object", field=field)
@@ -371,85 +316,6 @@ def _shape_error(message: str, *, field: str) -> LLMResponseShapeError:
             "field": field,
         },
     )
-
-
-def _http_error(
-    response: httpx.Response,
-    *,
-    api_key: str,
-) -> LLMClientError:
-    status_code = response.status_code
-    details = _provider_error_details(response, api_key=api_key)
-    if status_code == 408:
-        return LLMTimeoutError("DeepSeek request timed out", details=details)
-    if status_code in {401, 403}:
-        return LLMAuthenticationError("DeepSeek authentication failed", details=details)
-    if status_code == 402:
-        return LLMQuotaError("DeepSeek quota is exhausted", details=details)
-    if status_code == 429:
-        return LLMRateLimitError(
-            retry_after_seconds=_retry_after_seconds(response.headers.get("retry-after")),
-            details=details,
-        )
-    if 500 <= status_code <= 599:
-        return LLMTransportError(
-            "DeepSeek service is temporarily unavailable",
-            details=details,
-        )
-    return LLMInvocationError("DeepSeek request was rejected", details=details)
-
-
-def _provider_error_details(
-    response: httpx.Response,
-    *,
-    api_key: str,
-) -> dict[str, object]:
-    details: dict[str, object] = {
-        "provider": "deepseek_http",
-        "status_code": response.status_code,
-    }
-    request_id = response.headers.get("x-request-id")
-    if request_id:
-        details["request_id"] = _safe_preview(request_id, secret=api_key)[:128]
-
-    try:
-        payload = response.json()
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        preview = _safe_preview(response.text, secret=api_key)
-        if preview:
-            details["provider_error_preview"] = preview
-        return details
-
-    if not isinstance(payload, Mapping):
-        return details
-    error = payload.get("error")
-    if not isinstance(error, Mapping):
-        return details
-    for source_key, target_key in (
-        ("code", "provider_error_code"),
-        ("type", "provider_error_type"),
-    ):
-        value = error.get(source_key)
-        if isinstance(value, str) and value:
-            details[target_key] = _safe_preview(value, secret=api_key)
-    message = error.get("message")
-    if isinstance(message, str) and message:
-        details["provider_error_message"] = _safe_preview(message, secret=api_key)
-    return details
-
-
-def _retry_after_seconds(value: str | None) -> float | None:
-    try:
-        parsed = float(value)
-    except (TypeError, ValueError):
-        return None
-    return parsed if parsed >= 0 else None
-
-
-def _safe_preview(value: str, *, secret: str) -> str:
-    sanitized = value.replace(secret, "[REDACTED]")
-    sanitized = _BEARER_TOKEN_PATTERN.sub("Bearer [REDACTED]", sanitized)
-    return sanitized[:_MAX_ERROR_PREVIEW_LENGTH]
 
 
 __all__ = ["DeepSeekHTTPProvider", "DeepSeekThinkingMode"]

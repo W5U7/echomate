@@ -157,11 +157,6 @@ class MemoryRetriever:
         )
 
     @staticmethod
-    def _keyword_score(query: str, content: str) -> float:
-        """用当前用户消息和记忆内容的词/字重叠估算相关性。"""
-        return MemoryRetriever._keyword_match(query, content)[0]
-
-    @staticmethod
     def _keyword_match(query: str, content: str) -> tuple[float, list[str]]:
         """返回关键词重叠分与命中的词/字，供召回排序和调试展示共用。"""
         query_terms = _tokenize(query)

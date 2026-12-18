@@ -10,7 +10,6 @@ from main import app
 
 HTTP_METHODS = frozenset(("delete", "get", "patch", "post", "put"))
 EXPECTED_OPERATIONS = {
-    ("DELETE", "/api/aichat/conversations/by-character/{character_id}/screen-observations/images"),
     ("DELETE", "/api/aichat/conversations/by-character/{character_id}/messages"),
     ("DELETE", "/api/characters/{character_id}"),
     ("DELETE", "/api/characters/{character_id}/avatar"),
@@ -19,7 +18,6 @@ EXPECTED_OPERATIONS = {
     ("DELETE", "/api/memory/explicit_notes/{note_id}"),
     ("DELETE", "/api/memory/relationship_events/{event_id}"),
     ("DELETE", "/api/memory/user_profile_facts/{fact_id}"),
-    ("DELETE", "/api/debug/screen-observations/{observation_id}/image"),
     ("GET", "/api/aichat/conversations/by-character/{character_id}/messages"),
     ("GET", "/api/aichat/events/stream"),
     ("GET", "/api/characters"),
@@ -33,7 +31,6 @@ EXPECTED_OPERATIONS = {
     ("GET", "/api/debug/llm-outputs/{trace_id}"),
     ("GET", "/api/debug/prompts/{trace_id}"),
     ("GET", "/api/debug/screen-observations/{observation_id}"),
-    ("GET", "/api/debug/screen-observations/{observation_id}/image"),
     ("GET", "/api/me"),
     ("GET", "/api/memory/characters/{character_id}"),
     ("GET", "/api/system/ready"),
@@ -60,20 +57,10 @@ EXPECTED_OPERATIONS = {
     ("POST", "/api/characters/{character_id}/avatar"),
     ("POST", "/api/characters/{character_id}/lorebook"),
     ("POST", "/api/characters/{character_id}/lorebook/preview"),
-    ("POST", "/api/debug/screen-observations/images/delete"),
     ("POST", "/api/me/avatar"),
     ("POST", "/api/memory/{memory_type}/{memory_id}/status"),
 }
 EXPECTED_AFFECTED_OPERATION_CONTRACTS = {
-    (
-        "DELETE",
-        "/api/aichat/conversations/by-character/{character_id}/screen-observations/images",
-    ): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_ScreenObservationPrivacyCleanupResponse_",
-    ),
     ("GET", "/api/aichat/conversations/by-character/{character_id}/messages"): (
         "200",
         None,
@@ -116,18 +103,6 @@ EXPECTED_AFFECTED_OPERATION_CONTRACTS = {
         None,
         "#/components/schemas/ApiSuccessResponse_ScreenObservationDebugResponse_",
     ),
-    ("DELETE", "/api/debug/screen-observations/{observation_id}/image"): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_ScreenObservationImageDeleteResult_",
-    ),
-    ("POST", "/api/debug/screen-observations/images/delete"): (
-        "200",
-        "application/json",
-        "#/components/schemas/ScreenObservationImageBatchDeleteRequest",
-        "#/components/schemas/ApiSuccessResponse_list_ScreenObservationImageDeleteResult__",
-    ),
     ("POST", "/api/aichat/conversations/by-character/{character_id}/messages"): (
         "202",
         "application/json",
@@ -164,12 +139,6 @@ EXPECTED_AFFECTED_OPERATION_CONTRACTS = {
         None,
         {},
     ),
-    ("GET", "/api/debug/screen-observations/{observation_id}/image"): (
-        "200",
-        None,
-        None,
-        None,
-    ),
     ("GET", "/api/debug/characters/{character_id}/live2d-proactive-tasks"): (
         "200",
         None,
@@ -191,25 +160,21 @@ AFFECTED_OPENAPI_PATHS = (
     "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-feedback",
     "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-signals",
     "/api/aichat/events/stream",
-    "/api/aichat/conversations/by-character/{character_id}/screen-observations/images",
     "/api/debug/characters/{character_id}/prompt-reports",
     "/api/debug/prompts/{trace_id}",
     "/api/debug/llm-outputs/{trace_id}",
     "/api/debug/characters/{character_id}/screen-observations",
     "/api/debug/screen-observations/{observation_id}",
-    "/api/debug/screen-observations/{observation_id}/image",
-    "/api/debug/screen-observations/images/delete",
     "/api/debug/characters/{character_id}/live2d-proactive-tasks",
     "/api/debug/characters/{character_id}/live2d-proactive-tasks/{task_id}",
 )
-AFFECTED_OPENAPI_SHA256 = "9c691ff95b4f24f2d23d416495a2fd2c4082a452f5d2f9242d9ae18a38995190"
-AVATAR_AND_SCREEN_OBSERVATION_PATHS = (
+AFFECTED_OPENAPI_SHA256 = "d510b14407715bb428ce7e39d8c9ce8cc8a61e22ca2566816a90006eabd7145d"
+AVATAR_OPENAPI_PATHS = (
     "/api/me/avatar",
     "/api/characters/{character_id}/avatar",
-    "/api/aichat/conversations/by-character/{character_id}/screen-observations/images",
 )
-AVATAR_AND_SCREEN_OBSERVATION_OPENAPI_SHA256 = (
-    "ddf14ca55e2362f727ce3d617f3a8e68ac61b3c8a01cea7fb091f7ea47e84261"
+AVATAR_OPENAPI_SHA256 = (
+    "3b6eab656c3f650e00bf730f3cd25d500795d70e06be144db755c84ad98cbf9e"
 )
 
 
@@ -260,15 +225,15 @@ def test_affected_openapi_paths_match_the_frozen_pre_split_hash() -> None:
         separators=(",", ":"),
     ).encode("utf-8")
 
-    assert len(affected_paths) == 16
+    assert len(affected_paths) == 13
     assert hashlib.sha256(serialized).hexdigest() == AFFECTED_OPENAPI_SHA256
 
 
-def test_avatar_and_screen_observation_openapi_contract_matches_frozen_hash() -> None:
+def test_avatar_openapi_contract_matches_frozen_hash() -> None:
     schema = app.openapi()
     affected_paths = {
         path: schema["paths"][path]
-        for path in AVATAR_AND_SCREEN_OBSERVATION_PATHS
+        for path in AVATAR_OPENAPI_PATHS
     }
     serialized = json.dumps(
         affected_paths,
@@ -277,8 +242,8 @@ def test_avatar_and_screen_observation_openapi_contract_matches_frozen_hash() ->
         separators=(",", ":"),
     ).encode("utf-8")
 
-    assert len(affected_paths) == 3
+    assert len(affected_paths) == 2
     assert (
         hashlib.sha256(serialized).hexdigest()
-        == AVATAR_AND_SCREEN_OBSERVATION_OPENAPI_SHA256
+        == AVATAR_OPENAPI_SHA256
     )

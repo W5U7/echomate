@@ -50,11 +50,11 @@ class FakeDB:
         self.deleted.append(row)
 
 
-async def test_create_user_profile_fact_rejects_invalid_scores() -> None:
+async def test_insert_user_profile_fact_rejects_invalid_scores() -> None:
     import_models()
 
     with pytest.raises(ValueError, match="confidence"):
-        await MemoryRepository().create_user_profile_fact(
+        await MemoryRepository().insert_user_profile_fact_on_conflict_do_nothing(
             FakeDB(),  # type: ignore[arg-type]
             user_id=1,
             character_id=10,
@@ -67,7 +67,7 @@ async def test_create_user_profile_fact_rejects_invalid_scores() -> None:
         )
 
     with pytest.raises(ValueError, match="salience"):
-        await MemoryRepository().create_user_profile_fact(
+        await MemoryRepository().insert_user_profile_fact_on_conflict_do_nothing(
             FakeDB(),  # type: ignore[arg-type]
             user_id=1,
             character_id=10,
@@ -80,11 +80,11 @@ async def test_create_user_profile_fact_rejects_invalid_scores() -> None:
         )
 
 
-async def test_create_user_profile_fact_rejects_missing_character_id() -> None:
+async def test_insert_user_profile_fact_rejects_missing_character_id() -> None:
     import_models()
 
     with pytest.raises(ValueError):
-        await MemoryRepository().create_user_profile_fact(
+        await MemoryRepository().insert_user_profile_fact_on_conflict_do_nothing(
             FakeDB(),  # type: ignore[arg-type]
             user_id=1,
             character_id=None,  # type: ignore[arg-type]
@@ -93,11 +93,12 @@ async def test_create_user_profile_fact_rejects_missing_character_id() -> None:
         )
 
 
-async def test_create_relationship_event_defaults_event_date() -> None:
+async def test_insert_relationship_event_on_conflict_builds_insert_statement() -> None:
     import_models()
-    db = FakeDB()
+    expected = SimpleNamespace(capture_key="relationship_event:abc", event_date=datetime.now())
+    db = FakeDB(execute_result=FakeResult(value=expected))
 
-    event = await MemoryRepository().create_relationship_event(
+    event = await MemoryRepository().insert_relationship_event_on_conflict_do_nothing(
         db,  # type: ignore[arg-type]
         user_id=1,
         character_id=10,
@@ -107,17 +108,17 @@ async def test_create_relationship_event_defaults_event_date() -> None:
         source_message_ids=[501, 701],
     )
 
-    assert db.rows == [event]
-    assert event.capture_key.startswith("relationship_event:")
-    assert isinstance(event.event_date, datetime)
-    assert event.event_date.tzinfo is not None
+    assert event is expected
+    assert len(db.statements) == 1
+    assert "ON CONFLICT" in str(db.statements[0])
 
 
-async def test_create_explicit_note() -> None:
+async def test_insert_explicit_note_on_conflict_builds_insert_statement() -> None:
     import_models()
-    db = FakeDB()
+    expected = SimpleNamespace(character_id=10, content="下周交报告", status=MemoryRecordStatus.CANDIDATE)
+    db = FakeDB(execute_result=FakeResult(value=expected))
 
-    note = await MemoryRepository().create_explicit_note(
+    note = await MemoryRepository().insert_explicit_note_on_conflict_do_nothing(
         db,  # type: ignore[arg-type]
         user_id=1,
         character_id=10,
@@ -128,11 +129,9 @@ async def test_create_explicit_note() -> None:
         status=MemoryRecordStatus.CANDIDATE,
     )
 
-    assert db.rows == [note]
-    assert note.character_id == 10
-    assert note.content == "下周交报告"
-    assert note.capture_key.startswith("explicit_note:")
-    assert note.status == MemoryRecordStatus.CANDIDATE
+    assert note is expected
+    assert len(db.statements) == 1
+    assert "ON CONFLICT" in str(db.statements[0])
 
 
 async def test_upsert_conversation_summary_creates_when_missing() -> None:
@@ -192,22 +191,16 @@ async def test_status_setters_update_records() -> None:
     import_models()
     db = FakeDB()
     repo = MemoryRepository()
-    fact = await repo.create_user_profile_fact(
-        db,  # type: ignore[arg-type]
-        user_id=1,
-        character_id=10,
-        fact_type="like",
-        content="用户喜欢茶",
-    )
+    fact = SimpleNamespace(status=MemoryRecordStatus.CANDIDATE)
 
     await repo.set_user_profile_fact_status(
         db,  # type: ignore[arg-type]
-        fact=fact,
+        fact=fact,  # type: ignore[arg-type]
         status=MemoryRecordStatus.ARCHIVED,
     )
 
     assert fact.status == MemoryRecordStatus.ARCHIVED
-    assert db.flush_count == 2
+    assert db.flush_count == 1
 
 
 async def test_list_memory_records_by_status_returns_rows() -> None:

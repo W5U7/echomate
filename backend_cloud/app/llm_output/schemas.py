@@ -31,7 +31,6 @@ class ScreenProactiveReply(BaseModel):
     app_category: str | None = Field(default=None, max_length=64)
     workstream_pattern: str | None = Field(default=None, max_length=160)
     confidence: int = Field(default=70, ge=0, le=100)
-    salience_score: int = Field(default=50, ge=0, le=100)
     scene_summary: str = Field(default="", max_length=240)
     visual_evidence: str | None = Field(default=None, max_length=240)
     visual_anchors: list[str] = Field(default_factory=list, max_length=8)

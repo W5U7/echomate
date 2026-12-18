@@ -25,7 +25,6 @@ from app.contracts.message import (
     InboundUserMessageCommand,
     PendingMessageBatch,
     ProactiveRuntimeContext,
-    ProcessedReplyResult,
     ReplyChunkPlan,
 )
 from app.contracts.runtime import (
@@ -69,22 +68,17 @@ from app.memory.retriever import MemoryRetriever
 from app.memory.review_service import MemoryReviewService
 from app.memory.screen_observation_capture import (
     SCREEN_OBSERVATION_EVENT_TYPE,
-    SCREEN_OBSERVATION_MAX_SALIENCE,
-    SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
-    build_daily_screen_digest_capture_key,
     normalize_screen_observation_statement,
-    screen_observation_digest_day,
+    promote_daily_screen_observation_on_feedback,
 )
-from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
 from app.message.public import (
     MessageSender,
-    ReplyChunker,
     ReplySanitizer,
     SSEEventPublisher,
     resolve_chunk_timing,
 )
 from app.models.chat import Message
-from app.models.enums import MemoryRecordStatus, MessageSenderType
+from app.models.enums import MessageSenderType
 from app.runtime_observability.public import (
     create_llm_raw_output,
     create_prompt_assembly_report,
@@ -154,7 +148,6 @@ class _PendingObservationJob:
     trace_id: str
     source_name: str | None
     app_name: str | None
-    anchor_observation_id: str | None
     local_diff: _ParsedLocalDiff
     current_image: ValidatedScreenImageBytes
     anchor_image: ValidatedScreenImageBytes | None
@@ -211,7 +204,6 @@ class ProactiveObserveExecutor:
         memory_capture_dispatcher: Any | None = None,
         reply_guard: ProactiveReplyGuard | None = None,
         reply_sanitizer: ReplySanitizer | None = None,
-        chunker: ReplyChunker | None = None,
         working_memory_store: ScreenWorkingMemoryStore | None = None,
         memory_retriever: MemoryRetriever | None = None,
         memory_repository: MemoryRepository | None = None,
@@ -225,7 +217,6 @@ class ProactiveObserveExecutor:
         self._memory_capture_dispatcher = memory_capture_dispatcher
         self._reply_guard = reply_guard or ProactiveReplyGuard()
         self._reply_sanitizer = reply_sanitizer or ReplySanitizer()
-        self._chunker = chunker or ReplyChunker()
         self._working_memory_store = working_memory_store or create_screen_working_memory_store(
             redis_client=redis_client
         )
@@ -241,7 +232,6 @@ class ProactiveObserveExecutor:
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
         self._tasks: set[asyncio.Task[None]] = set()
         self._seen_candidates: dict[tuple[int, int, str], str] = {}
-        self._shutting_down = False
 
     def configure(
         self,
@@ -275,12 +265,10 @@ class ProactiveObserveExecutor:
         return self._working_memory_store
 
     async def startup(self) -> None:
-        self._shutting_down = False
         if self._message_sender is None:
             self._message_sender = MessageSender(SSEEventPublisher())
 
     async def shutdown(self, *, timeout_seconds: float = 10.0) -> None:
-        self._shutting_down = True
         if not self._tasks:
             return
         pending = list(self._tasks)
@@ -439,7 +427,6 @@ class ProactiveObserveExecutor:
                 character_id=character_id,
                 conversation_id=conversation.id,
                 capture_session_id=normalized_session_id,
-                file_url="",
                 content_type=validated_current.content_type,
                 size=validated_current.size,
                 width=validated_current.width,
@@ -473,7 +460,6 @@ class ProactiveObserveExecutor:
             trace_id=effective_trace_id,
             source_name=safe_source_name,
             app_name=safe_app_name,
-            anchor_observation_id=_normalize_optional_label(anchor_observation_id, 64),
             local_diff=parsed_diff,
             current_image=validated_current,
             anchor_image=validated_anchor,
@@ -674,7 +660,6 @@ class ProactiveObserveExecutor:
 
         # 二阶安全洗净、偏好门控与前置语义/字面防重
         action = reply.action
-        skip_reason = reply.skip_reason
         sanitized_bubble = (
             self._reply_sanitizer.sanitize_screen_proactive_text(reply.bubble_text)[:45]
             if reply.bubble_text
@@ -712,7 +697,6 @@ class ProactiveObserveExecutor:
             )
             if affinity_score <= -0.6:
                 action = "react_only"
-                skip_reason = "low_topic_affinity"
                 sanitized_bubble = None
                 sanitized_compact = None
             elif is_semantic_topic_duplicate(
@@ -722,7 +706,6 @@ class ProactiveObserveExecutor:
                 recent_nodes=working_memory_nodes,
             ):
                 action = "react_only"
-                skip_reason = "semantic_topic_duplicate"
                 sanitized_bubble = None
                 sanitized_compact = None
             else:
@@ -732,7 +715,6 @@ class ProactiveObserveExecutor:
                     sanitized_compact = sanitized_bubble[:28]
                 if not sanitized_bubble:
                     action = "silent"
-                    skip_reason = "sanitized_empty"
                 else:
                     guard_decision = self._reply_guard.evaluate(
                         candidate_text=sanitized_bubble,
@@ -740,7 +722,6 @@ class ProactiveObserveExecutor:
                     )
                     if guard_decision.suppressed:
                         action = "silent"
-                        skip_reason = guard_decision.reason or "duplicate_content"
                         sanitized_bubble = None
                         sanitized_compact = None
 
@@ -760,7 +741,6 @@ class ProactiveObserveExecutor:
                 client_last_chat_at=None,
             ):
                 action = "silent"
-                skip_reason = "chat_active_suppressed"
                 sanitized_bubble = None
                 sanitized_compact = None
 
@@ -1078,43 +1058,14 @@ class ProactiveObserveExecutor:
         """用户点击气泡续聊/点赞时，为当日候选屏幕纪要加权 +20 并显式触发审核晋升。"""
         if not hasattr(db, "execute"):
             return
-        day = screen_observation_digest_day(now)
-        base_key = build_daily_screen_digest_capture_key(
+        await promote_daily_screen_observation_on_feedback(
+            db=db,
+            repository=self._memory_repository,
+            review_service=self._memory_review_service,
             user_id=user_id,
             character_id=character_id,
-            day=day,
+            now=now,
         )
-        for key in (f"{base_key}:auto_ext", base_key):
-            event = await self._memory_repository.get_relationship_event_by_capture_key(
-                db,
-                capture_key=key,
-            )
-            if event is None or event.status != MemoryRecordStatus.CANDIDATE:
-                continue
-            boosted = min(
-                100,
-                int(getattr(event, "confidence", 75) or 75)
-                + SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
-            )
-            event.confidence = boosted
-            await db.flush()
-            candidate = MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-                content=event.content,
-                confidence=boosted,
-                salience=min(
-                    int(getattr(event, "salience", SCREEN_OBSERVATION_MAX_SALIENCE) or SCREEN_OBSERVATION_MAX_SALIENCE),
-                    SCREEN_OBSERVATION_MAX_SALIENCE,
-                ),
-                reason="positive_proactive_feedback",
-                event_type=SCREEN_OBSERVATION_EVENT_TYPE,
-            )
-            await self._memory_review_service.review_created_records(
-                db=db,
-                candidates=[candidate],
-                records=[event],
-            )
-            return
 
 
 async def _load_cross_channel_readonly_context(

@@ -3,16 +3,16 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 import re
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.message import PendingMessageBatch
 from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
+from app.models.enums import MemoryRecordStatus
 
-SCREEN_OBSERVATION_BATCH_SOURCES = frozenset(
-    {"proactive_screen_observation", "screen_observation"}
-)
 SCREEN_OBSERVATION_EVENT_TYPE = "screen_observation"
 SCREEN_OBSERVATION_MAX_CONFIDENCE = 75
-SCREEN_OBSERVATION_CONSOLIDATED_MIN_CONFIDENCE = 85
 SCREEN_OBSERVATION_CONSOLIDATION_MERGE_COUNT = 3
 SCREEN_OBSERVATION_MAX_SALIENCE = 55
 SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST = 20
@@ -44,18 +44,6 @@ def normalize_screen_observation_statement(text: str) -> str:
     if "CONTACT_USER" not in cleaned:
         cleaned = f"CONTACT_USER {cleaned}"
     return cleaned
-
-
-def is_screen_observation_memory_batch(batch: PendingMessageBatch) -> bool:
-    """判断本轮是否应按屏幕观察事实做记忆捕获。"""
-    if batch.source in SCREEN_OBSERVATION_BATCH_SOURCES:
-        return True
-    if batch.trigger_type == "screen":
-        return True
-    context = batch.proactive_context
-    if context is None:
-        return False
-    return context.interaction_type == "screen_comment" or _has_screen_observation_facts(batch)
 
 
 def build_screen_observation_capture_text(batch: PendingMessageBatch) -> str | None:
@@ -127,15 +115,57 @@ def prepare_screen_observation_candidates(
     return prepared
 
 
-def _has_screen_observation_facts(batch: PendingMessageBatch) -> bool:
-    context = batch.proactive_context
-    if context is None:
-        return False
-    return bool(
-        _normalized_text(context.screen_summary)
-        or _normalized_text(context.screen_activity)
-        or _normalized_text(context.screen_change_summary)
+async def promote_daily_screen_observation_on_feedback(
+    *,
+    db: AsyncSession,
+    repository: Any,
+    review_service: Any,
+    user_id: int,
+    character_id: int,
+    now: datetime | None = None,
+) -> Any | None:
+    """用户点击气泡续聊或点赞时，将当日候选屏幕纪要置信度 +20 并立即触发审核晋升。"""
+    day = screen_observation_digest_day(now or datetime.now(timezone.utc))
+    base_key = build_daily_screen_digest_capture_key(
+        user_id=user_id,
+        character_id=character_id,
+        day=day,
     )
+    for key in (f"{base_key}:auto_ext", base_key):
+        event = await repository.get_relationship_event_by_capture_key(
+            db,
+            capture_key=key,
+        )
+        if event is None or event.status != MemoryRecordStatus.CANDIDATE:
+            continue
+        boosted_confidence = min(
+            100,
+            int(getattr(event, "confidence", 75) or 75)
+            + SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
+        )
+        event.confidence = boosted_confidence
+        await db.flush()
+        candidate = MemoryExtractionCandidate(
+            kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+            content=event.content,
+            confidence=boosted_confidence,
+            salience=min(
+                int(
+                    getattr(event, "salience", SCREEN_OBSERVATION_MAX_SALIENCE)
+                    or SCREEN_OBSERVATION_MAX_SALIENCE
+                ),
+                SCREEN_OBSERVATION_MAX_SALIENCE,
+            ),
+            reason="positive_proactive_feedback",
+            event_type=SCREEN_OBSERVATION_EVENT_TYPE,
+        )
+        await review_service.review_created_records(
+            db=db,
+            candidates=[candidate],
+            records=[event],
+        )
+        return event
+    return None
 
 
 def _normalized_text(value: str | None) -> str:

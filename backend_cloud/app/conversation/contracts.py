@@ -85,7 +85,5 @@ class MessageDTO:
 __all__ = [
     "ConversationChannel",
     "ConversationDTO",
-    "ConversationSource",
     "MessageDTO",
-    "MessageSource",
 ]

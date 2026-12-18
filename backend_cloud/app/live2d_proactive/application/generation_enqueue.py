@@ -9,11 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.live2d import Live2DProactiveSource, Live2DProactiveTriggerType
 from app.contracts.message import InboundUserMessageCommand, PendingMessageBatch
-from app.core.errors import ValidationError
-from app.crud.character import get_profile_by_character_id
 from app.conversation.public import commit_or_rollback
+from app.crud.character import get_profile_by_character_id
 from app.live2d_proactive.application.decision_support import normalize_candidate_id
-from app.live2d_proactive.domain.policies import resolve_next_check_after_seconds
 from app.live2d_proactive.application.execution_payload import (
     LIVE2D_PROACTIVE_PAYLOAD_VERSION,
     serialize_proactive_batch,
@@ -23,21 +21,16 @@ from app.live2d_proactive.application.results import ProactiveMessageAttemptResu
 from app.live2d_proactive.application.runtime_context import (
     build_live2d_proactive_instruction,
     build_proactive_runtime_context,
-    is_screen_observation_source,
     resolve_interaction_type,
 )
 from app.live2d_proactive.contracts import DecisionResolver, FrequencyResolver, TraceIdNormalizer
+from app.live2d_proactive.domain.policies import resolve_next_check_after_seconds
 from app.live2d_proactive.infrastructure.task_repository import (
     create_live2d_proactive_task,
     get_latest_live2d_frequency_task,
     get_live2d_proactive_task_by_candidate,
 )
 from app.models.live2d_proactive_task import Live2DProactiveTask
-from app.models.screen_observation_debug import ScreenObservationDebugRecord
-from app.screen_observation.public import (
-    get_screen_observation_analysis,
-    get_screen_observation_prior_similar_streak,
-)
 
 
 async def enqueue_live2d_proactive_message(
@@ -80,29 +73,12 @@ async def enqueue_live2d_proactive_message(
         character_id=character_id,
     )
 
-    screen_observation: ScreenObservationDebugRecord | None = None
-    if is_screen_observation_source(source) and observation_id:
-        screen_observation = await get_screen_observation_analysis(
-            db,
-            user_id=user_id,
-            observation_id=observation_id,
-        )
-    screen_prior_similar_streak = await get_screen_observation_prior_similar_streak(
-        db,
-        user_id=user_id,
-        character_id=character_id,
-        record=screen_observation,
-    )
-
     now = datetime.now(timezone.utc)
     effective_trace_id = trace_id_normalizer(trace_id)
     request_id = uuid4().hex
     decision = decision_resolver(
         trigger_type=trigger_type,
         source=source,
-        observation_id=observation_id,
-        screen_observation=screen_observation,
-        expected_character_id=character_id,
         frequency_config=frequency_config,
         last_frequency_attempt_at=latest_task.created_at if latest_task else None,
         now=now,
@@ -121,7 +97,7 @@ async def enqueue_live2d_proactive_message(
             next_check_after_seconds=next_check_after_seconds,
         )
 
-    interaction_type = resolve_interaction_type(trigger_type=trigger_type, source=source)
+    interaction_type = resolve_interaction_type(trigger_type=trigger_type)
     runtime_instruction = build_live2d_proactive_instruction(interaction_type=interaction_type)
     command = InboundUserMessageCommand(
         user_id=user_id,
@@ -140,8 +116,6 @@ async def enqueue_live2d_proactive_message(
         observation_id=observation_id,
         interaction_type=interaction_type,
         requested_topic=topic,
-        screen_observation=screen_observation,
-        screen_prior_similar_streak=screen_prior_similar_streak,
     )
     batch = PendingMessageBatch(
         user_id=user_id,

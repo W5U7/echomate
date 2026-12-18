@@ -23,19 +23,19 @@ class FakeRepository:
         self.active_note_records: list[object] = []
         self.existing_by_capture_key: dict[str, object] = {}
 
-    async def create_user_profile_fact(self, db, **kwargs):  # type: ignore[no-untyped-def]
+    async def insert_user_profile_fact_on_conflict_do_nothing(self, db, **kwargs):  # type: ignore[no-untyped-def]
         self.profile_calls.append({"db": db, **kwargs})
         row = SimpleNamespace(kind="profile", **kwargs)
         self.existing_by_capture_key[str(kwargs["capture_key"])] = row
         return row
 
-    async def create_relationship_event(self, db, **kwargs):  # type: ignore[no-untyped-def]
+    async def insert_relationship_event_on_conflict_do_nothing(self, db, **kwargs):  # type: ignore[no-untyped-def]
         self.event_calls.append({"db": db, **kwargs})
         row = SimpleNamespace(kind="event", **kwargs)
         self.existing_by_capture_key[str(kwargs["capture_key"])] = row
         return row
 
-    async def create_explicit_note(self, db, **kwargs):  # type: ignore[no-untyped-def]
+    async def insert_explicit_note_on_conflict_do_nothing(self, db, **kwargs):  # type: ignore[no-untyped-def]
         self.note_calls.append({"db": db, **kwargs})
         row = SimpleNamespace(kind="note", **kwargs)
         self.existing_by_capture_key[str(kwargs["capture_key"])] = row

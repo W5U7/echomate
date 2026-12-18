@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-import math
 import re
 from typing import Any
 
+from app.prompting.token_counter import estimate_text_tokens
 from app.screen_observation.contracts import ScreenWorkingMemoryNode, ScreenWorkingMemoryStore
 from app.screen_observation.infrastructure.working_memory import (
     DEFAULT_WORKING_MEMORY_MAX_NODES,
@@ -51,7 +51,7 @@ def format_working_memory_lines(
         if node.workstream_pattern and node.workstream_pattern != "unknown":
             tags.append(node.workstream_pattern)
         line = f"[{ '/'.join(tags) }] {summary} (action={node.action})"
-        line_tokens = _estimate_tokens(line)
+        line_tokens = estimate_text_tokens(line)
         if used_tokens + line_tokens > max_tokens and selected_reversed:
             break
         selected_reversed.append(line)
@@ -131,12 +131,6 @@ def _extract_semantic_shingles(text: str) -> set[str]:
         else:
             shingles.add(token)
     return shingles
-
-
-def _estimate_tokens(text: str) -> int:
-    cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
-    other = len(text) - cjk
-    return cjk + math.ceil(other / 4)
 
 
 __all__ = [

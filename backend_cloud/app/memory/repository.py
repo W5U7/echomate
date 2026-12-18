@@ -14,50 +14,6 @@ from app.models.memory import ConversationSummary, ExplicitNote, RelationshipEve
 class MemoryRepository:
     """封装角色长期记忆、关系事件、摘要和显式笔记的数据访问。"""
 
-    async def create_user_profile_fact(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        character_id: int,
-        fact_type: str,
-        content: str,
-        normalized_value: str | None = None,
-        source_message_ids: list[int] | None = None,
-        capture_key: str | None = None,
-        confidence: int = 60,
-        salience: int = 50,
-        status: MemoryRecordStatus = MemoryRecordStatus.CANDIDATE,
-        expires_at: datetime | None = None,
-    ) -> UserProfileFact:
-        """创建用户画像事实，并生成或复用捕获幂等键。"""
-        character_id = self._require_character_id(character_id)
-        source_message_ids = source_message_ids or []
-        row = UserProfileFact(
-            user_id=user_id,
-            character_id=character_id,
-            fact_type=fact_type,
-            capture_key=capture_key
-            or build_memory_capture_key(
-                memory_kind="user_profile_fact",
-                user_id=user_id,
-                character_id=character_id,
-                memory_type=fact_type,
-                content=content,
-                source_message_ids=source_message_ids,
-            ),
-            content=content,
-            normalized_value=normalized_value,
-            source_message_ids=source_message_ids,
-            confidence=self._require_score(confidence, "confidence"),
-            salience=self._require_score(salience, "salience"),
-            status=status,
-            expires_at=expires_at,
-        )
-        db.add(row)
-        await db.flush()
-        return row
-
     async def insert_user_profile_fact_on_conflict_do_nothing(
         self,
         db: AsyncSession,
@@ -168,53 +124,6 @@ class MemoryRepository:
         stmt = select(UserProfileFact).where(UserProfileFact.id == fact_id).limit(1)
         result = await db.execute(stmt)
         return result.scalars().first()
-
-    async def create_relationship_event(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        character_id: int,
-        event_type: str,
-        content: str,
-        conversation_id: int | None = None,
-        event_date: datetime | None = None,
-        source_message_ids: list[int] | None = None,
-        capture_key: str | None = None,
-        confidence: int = 60,
-        salience: int = 50,
-        status: MemoryRecordStatus = MemoryRecordStatus.CANDIDATE,
-        title: str | None = None,
-    ) -> RelationshipEvent:
-        """创建关系事件，并记录来源会话和幂等键。"""
-        character_id = self._require_character_id(character_id)
-        source_message_ids = source_message_ids or []
-        row = RelationshipEvent(
-            user_id=user_id,
-            character_id=character_id,
-            conversation_id=conversation_id,
-            event_type=event_type,
-            capture_key=capture_key
-            or build_memory_capture_key(
-                memory_kind="relationship_event",
-                user_id=user_id,
-                character_id=character_id,
-                conversation_id=conversation_id,
-                memory_type=event_type,
-                content=content,
-                source_message_ids=source_message_ids,
-            ),
-            content=content,
-            title=title,
-            event_date=event_date or datetime.now(timezone.utc),
-            source_message_ids=source_message_ids,
-            confidence=self._require_score(confidence, "confidence"),
-            salience=self._require_score(salience, "salience"),
-            status=status,
-        )
-        db.add(row)
-        await db.flush()
-        return row
 
     async def insert_relationship_event_on_conflict_do_nothing(
         self,
@@ -380,45 +289,6 @@ class MemoryRepository:
         stmt = select(ConversationSummary).where(ConversationSummary.conversation_id == conversation_id).limit(1)
         result = await db.execute(stmt)
         return result.scalars().first()
-
-    async def create_explicit_note(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        character_id: int,
-        content: str,
-        note_type: str,
-        conversation_id: int | None = None,
-        source_message_id: int | None = None,
-        capture_key: str | None = None,
-        status: MemoryRecordStatus = MemoryRecordStatus.CANDIDATE,
-    ) -> ExplicitNote:
-        """创建显式笔记，并关联来源消息和捕获幂等键。"""
-        character_id = self._require_character_id(character_id)
-        source_message_ids = [source_message_id] if source_message_id is not None else []
-        row = ExplicitNote(
-            user_id=user_id,
-            character_id=character_id,
-            conversation_id=conversation_id,
-            content=content,
-            note_type=note_type,
-            capture_key=capture_key
-            or build_memory_capture_key(
-                memory_kind="explicit_note",
-                user_id=user_id,
-                character_id=character_id,
-                conversation_id=conversation_id,
-                memory_type=note_type,
-                content=content,
-                source_message_ids=source_message_ids,
-            ),
-            source_message_id=source_message_id,
-            status=status,
-        )
-        db.add(row)
-        await db.flush()
-        return row
 
     async def insert_explicit_note_on_conflict_do_nothing(
         self,

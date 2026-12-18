@@ -464,7 +464,7 @@ def _build_screen_proactive_system_prompt(runtime_input: ScreenProactiveRuntimeI
     lines.append(
         "必须只输出严格 JSON 对象，包含字段："
         "action (silent|react_only|bubble_comment), skip_reason, change_level (initial|unchanged|minor|major), "
-        "activity, topic_tag, app_category, workstream_pattern, confidence (0-100), salience_score (0-100), "
+        "activity, topic_tag, app_category, workstream_pattern, confidence (0-100), "
         "scene_summary, visual_evidence, visual_anchors (字符串数组), memory_draft, "
         "bubble_text (<=45汉字，仅 bubble_comment 时必填), compact_text (<=28汉字，仅 bubble_comment 时必填), "
         "emotion (calm|sad|angry|happy|disappointed), micro_action (none|nod|peek|cheer|sigh)。"

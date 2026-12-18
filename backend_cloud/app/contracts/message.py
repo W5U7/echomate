@@ -69,12 +69,7 @@ class ProactiveRuntimeContext:
     observation_id: str | None = None
     screen_summary: str | None = None
     screen_activity: str | None = None
-    screen_confidence: int | None = None
-    screen_change_level: Literal["initial", "unchanged", "minor", "major"] | None = None
     screen_change_summary: str | None = None
-    screen_reference_observation_id: str | None = None
-    screen_similar_streak: int = 0
-    screen_prior_similar_streak: int = 0
     suggested_topic: str | None = None
     constraints: tuple[str, ...] = ()
 

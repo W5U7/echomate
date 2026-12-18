@@ -96,8 +96,6 @@ class ScreenObservationDebugResponse(BaseModel):
     user_id: int
     character_id: int
     conversation_id: int
-    file_url: str | None = None
-    image_available: bool = False
     content_type: str
     size: int
     width: int | None = None
@@ -121,21 +119,13 @@ class ScreenObservationDebugResponse(BaseModel):
     confidence: int | None = None
     suggested_topic: str | None = None
     should_comment: bool | None = None
-    exact_fingerprint: str | None = None
     perceptual_fingerprint: str | None = None
     reference_observation_id: str | None = None
-    comparison_anchor_observation_id: str | None = None
-    provider_reference_observation_id: str | None = None
-    semantic_anchor_observation_id: str | None = None
     hash_similarity: float | None = None
     changed_pixel_ratio: float | None = None
     max_block_changed_ratio: float | None = None
     local_suppressed_count: int = 0
-    anchor_hash_similarity: float | None = None
-    anchor_changed_pixel_ratio: float | None = None
     change_level: str | None = None
-    similar_streak: int = 0
-    semantic_reuse_count: int = 0
     analysis_mode: str | None = None
     change_summary: str | None = None
     status: str
@@ -144,16 +134,6 @@ class ScreenObservationDebugResponse(BaseModel):
     latency_ms: int | None = None
     created_at: str | None = None
     updated_at: str | None = None
-
-
-class ScreenObservationImageBatchDeleteRequest(BaseModel):
-    observation_ids: list[str] = Field(min_length=1, max_length=100)
-
-
-class ScreenObservationImageDeleteResult(BaseModel):
-    observation_id: str
-    deleted: bool
-    error_code: str | None = None
 
 
 class Live2DProactiveTaskSummaryResponse(BaseModel):

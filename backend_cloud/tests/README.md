@@ -28,7 +28,7 @@ tests/
   conversation/            Conversation endpoint & history query tests
   core/                    Settings, security, and core helper tests
   db/                      Database session/migration helper tests
-  live2d_proactive/        Proactive task queue, preflight, and worker tests
+  live2d_proactive/        Proactive task queue, policy state, and worker tests
   llm_gateway/             LLM runtime, provider, and retry client tests
   lorebook/                Lorebook matching and API tests
   memory/                  Long-term memory extraction and API tests
@@ -37,7 +37,7 @@ tests/
   prompting/               Prompt assembler & report tests
   runtime_observability/   Prompt/LLM debug record tests
   schemas/                 Pydantic schema validation tests
-  screen_observation/      Image similarity, fingerprint, and calibration tests
+  screen_observation/      In-memory image safety, working memory, and blind eval tests
   services/                Application service tests
   support/                 Shared test doubles and fixtures
   user_persona/            Account persona derivation tests

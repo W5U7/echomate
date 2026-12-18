@@ -7,14 +7,10 @@ from types import SimpleNamespace
 
 from app.db.database import import_models
 from app.screen_observation.infrastructure.debug_record_repository import (
-    cancel_uploaded_screen_observation_debug_record,
     complete_direct_screen_observation_debug_record,
     create_direct_screen_observation_debug_record,
     fail_direct_screen_observation_debug_record,
-    get_active_screen_observation_session_analysis,
-    get_owned_screen_observation_debug_record_for_update,
     get_screen_observation_debug_record_by_observation_id,
-    get_screen_observation_reference_record,
     list_screen_observation_debug_records,
 )
 
@@ -79,7 +75,6 @@ async def test_create_direct_screen_observation_debug_record_maps_snapshot_witho
         character_id=3,
         conversation_id=4,
         capture_session_id="capture-session-1",
-        file_url="",
         content_type="image/jpeg",
         size=128,
         width=1280,
@@ -106,7 +101,6 @@ async def test_create_direct_screen_observation_debug_record_maps_snapshot_witho
     assert row.conversation_id == 4
     assert row.observation_id == "observation-1"
     assert row.capture_session_id == "capture-session-1"
-    assert row.file_url == ""
     assert row.content_type == "image/jpeg"
     assert row.size == 128
     assert row.width == 1280
@@ -179,102 +173,6 @@ async def test_complete_and_fail_direct_screen_observation_debug_record_filter_b
         columns={"observation_id", "user_id", "character_id"},
         values={"observation-9", 2, 3},
     )
-
-
-async def test_reference_record_query_is_strictly_scoped() -> None:
-    previous = SimpleNamespace(id=8, observation_id="observation-8")
-    db = FakeSession(result_value=previous)
-    result = await get_screen_observation_reference_record(
-        db,  # type: ignore[arg-type]
-        user_id=2,
-        character_id=3,
-        capture_session_id="11111111-1111-4111-8111-111111111111",
-        observation_id="observation-8",
-        before_id=9,
-    )
-    assert result is previous
-    assert_statement_filters(
-        db.statements[0],
-        columns={
-            "user_id",
-            "character_id",
-            "capture_session_id",
-            "observation_id",
-            "id",
-            "status",
-        },
-        values={
-            2,
-            3,
-            "11111111-1111-4111-8111-111111111111",
-            "observation-8",
-            9,
-            "success",
-        },
-    )
-
-
-async def test_cancel_uploaded_screen_observation_is_conditional_update() -> None:
-    cancelled_row = SimpleNamespace(id=9, status="superseded")
-    db = FakeSession(result_value=cancelled_row)
-    cancelled = await cancel_uploaded_screen_observation_debug_record(
-        db,  # type: ignore[arg-type]
-        record_id=9,
-        user_id=2,
-        character_id=3,
-    )
-    assert cancelled is cancelled_row
-    assert_statement_filters(
-        db.statements[0],
-        columns={"id", "user_id", "character_id", "status"},
-        values={9, 2, 3, "uploaded"},
-    )
-
-
-async def test_active_session_analysis_requires_an_unexpired_lease() -> None:
-    active = SimpleNamespace(id=8, status="analyzing")
-    db = FakeSession(result_value=active)
-
-    result = await get_active_screen_observation_session_analysis(
-        db,  # type: ignore[arg-type]
-        user_id=2,
-        character_id=3,
-        capture_session_id="11111111-1111-4111-8111-111111111111",
-    )
-
-    assert result is active
-    assert_statement_filters(
-        db.statements[0],
-        columns={
-            "user_id",
-            "character_id",
-            "capture_session_id",
-            "status",
-            "analysis_expires_at",
-        },
-        values={2, 3, "11111111-1111-4111-8111-111111111111", "analyzing"},
-    )
-    statement_sql = str(db.statements[0])
-    assert "analysis_expires_at IS NOT NULL" in statement_sql
-    assert "analysis_expires_at >" in statement_sql
-
-
-async def test_owned_record_lock_filters_observation_and_character() -> None:
-    row = SimpleNamespace(id=9)
-    db = FakeSession(result_value=row)
-    result = await get_owned_screen_observation_debug_record_for_update(
-        db,  # type: ignore[arg-type]
-        user_id=2,
-        character_id=3,
-        observation_id="observation-1",
-    )
-    assert result is row
-    assert_statement_filters(
-        db.statements[0],
-        columns={"user_id", "character_id", "observation_id"},
-        values={2, 3, "observation-1"},
-    )
-    assert "FOR UPDATE" in str(db.statements[0])
 
 
 async def test_get_screen_observation_debug_record_filters_by_owner_and_observation_id() -> None:

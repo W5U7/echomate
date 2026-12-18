@@ -61,7 +61,7 @@ class _InMemoryEventRepository:
     ) -> RelationshipEvent | None:
         return self.by_capture_key.get(capture_key)
 
-    async def create_relationship_event(
+    async def insert_relationship_event_on_conflict_do_nothing(
         self,
         db: object,
         *,

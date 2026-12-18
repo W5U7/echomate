@@ -83,7 +83,6 @@ def test_runtime_state_resolver_maps_proactive_context() -> None:
         observation_id="obs-1",
         screen_summary="The user is reading an error.",
         screen_activity="coding",
-        screen_confidence=82,
         suggested_topic="The TypeScript error.",
         constraints=("Keep the reply short.",),
     )

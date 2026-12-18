@@ -202,7 +202,6 @@ def test_prompt_assembler_includes_proactive_context_block() -> None:
         observation_id="obs-1",
         screen_summary="The user is reading a TypeScript error.",
         screen_activity="coding",
-        screen_confidence=82,
         suggested_topic="The TypeScript error.",
         constraints=("Keep the reply short.",),
     )

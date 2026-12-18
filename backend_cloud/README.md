@@ -76,24 +76,24 @@ backend_cloud/
     core/                   Settings, security/JWT/cookies, storage paths, errors, trace IDs
     crud/                   Database persistence helpers
     db/                     SQLAlchemy async engine/session and migration check helpers
-    live2d_proactive/       Proactive task queue, preflight, worker, and delivery policies
-    llm_gateway/            LLM contracts, resilient retrying client, runtime, DeepSeek provider
+    live2d_proactive/       Proactive task queue, policy state, worker, and delivery policies
+    llm_gateway/            LLM contracts, resilient retrying client, runtime, DeepSeek & VL providers
     llm_output/             Structured LLM output schemas
     lorebook/               Lorebook matching and preview engine
     memory/                 Memory extraction, capture dispatcher, and snapshot service
     message/                Message merge window, processor, chunker, sender, and worker (see app/message/README.md)
     models/                 SQLAlchemy ORM models and enums (see app/models/README.md)
     prompting/              Prompt assembly and prompt report generation
-    runtime_observability/  Prompt/LLM raw output debug persistence
+    runtime_observability/  Prompt/LLM debug record persistence
     schemas/                Pydantic request/response schemas
-    screen_observation/     Image similarity hashing, fingerprints, and observation domain logic
-    services/               Application services (auth, chat flow, screen observation analyzer, etc.)
+    screen_observation/     In-memory image safety validation, L1 working memory, and debug records
+    services/               Application services (auth, chat flow, VLM-First screen observe executor, etc.)
     user_persona/           Account-level derived persona helpers (western zodiac / four elements)
   docs/
     2_COMMUNITY_CHARACTER_ARCHITECTURE.md
   tests/                    Pytest unit, integration, architecture, and contract suites (see tests/README.md)
   tools/
-    screen_observation_calibration.py
+    screen_observation_blind_eval.py
   .env.example
   alembic.ini
   main.py                   FastAPI entrypoint
@@ -290,12 +290,9 @@ POST   /api/aichat/conversations/by-character/{character_id}/messages
 DELETE /api/aichat/conversations/by-character/{character_id}/messages
 GET    /api/aichat/events/stream
 POST   /api/aichat/conversations/by-character/{character_id}/live2d/proactive
-POST   /api/aichat/conversations/by-character/{character_id}/live2d/proactive-preflight
+POST   /api/aichat/conversations/by-character/{character_id}/live2d/proactive-observe
+POST   /api/aichat/conversations/by-character/{character_id}/live2d/proactive-feedback
 POST   /api/aichat/conversations/by-character/{character_id}/live2d/proactive-signals
-POST   /api/aichat/conversations/by-character/{character_id}/screen-observations
-POST   /api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/analyze
-POST   /api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/cancel
-DELETE /api/aichat/conversations/by-character/{character_id}/screen-observations/images
 ```
 
 Long-Term Memory:
@@ -305,6 +302,10 @@ GET    /api/memory/characters/{character_id}
 POST   /api/memory/{memory_type}/{memory_id}/status
 PATCH  /api/memory/relationship_events/{event_id}
 DELETE /api/memory/relationship_events/{event_id}
+PATCH  /api/memory/user_profile_facts/{fact_id}
+DELETE /api/memory/user_profile_facts/{fact_id}
+PATCH  /api/memory/explicit_notes/{note_id}
+DELETE /api/memory/explicit_notes/{note_id}
 ```
 
 Debug & Observability (`ENV != production` only):
@@ -317,9 +318,6 @@ GET    /api/debug/characters/{character_id}/live2d-proactive-tasks
 GET    /api/debug/characters/{character_id}/live2d-proactive-tasks/{task_id}
 GET    /api/debug/characters/{character_id}/screen-observations
 GET    /api/debug/screen-observations/{observation_id}
-GET    /api/debug/screen-observations/{observation_id}/image
-DELETE /api/debug/screen-observations/{observation_id}/image
-POST   /api/debug/screen-observations/images/delete
 ```
 
 ## Chat Data Flow

@@ -1,22 +1,17 @@
-"""屏幕截图上传、读取与可用状态应用用例。"""
+"""屏幕截图纯内存安全校验应用用例。"""
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from app.core.errors import NotFoundError, ValidationError
+from app.core.errors import ValidationError
+from app.screen_observation.application.image_processing import (
+    run_screen_observation_image_task,
+)
 from app.screen_observation.application.validation import (
     SCREEN_OBSERVATION_MAX_BYTES,
     read_limited_screen_observation,
     validate_dimensions,
 )
-from app.screen_observation.application.image_processing import (
-    run_screen_observation_image_task,
-)
 from app.screen_observation.contracts import (
-    LoadedScreenObservation,
-    ScreenObservationImageState,
-    ScreenObservationStorageGateway,
     ScreenObservationUploadSource,
     ValidatedScreenImageBytes,
 )
@@ -80,64 +75,6 @@ async def validate_screen_observation_bytes(
         width=canonical.width,
         height=canonical.height,
     )
-
-
-def load_screen_observation(
-    *,
-    storage: ScreenObservationStorageGateway,
-    user_id: int,
-    character_id: int,
-    observation_id: str,
-) -> LoadedScreenObservation:
-    """读取一张归属于用户和角色的截图。"""
-    return storage.load(
-        user_id=user_id,
-        character_id=character_id,
-        observation_id=observation_id,
-    )
-
-
-def delete_screen_observation_image(
-    *,
-    storage: ScreenObservationStorageGateway,
-    user_id: int,
-    character_id: int,
-    observation_id: str,
-) -> bool:
-    """按归属删除一张截图原图及其 sidecar metadata。"""
-    return storage.delete(
-        user_id=user_id,
-        character_id=character_id,
-        observation_id=observation_id,
-    )
-
-
-def resolve_screen_observation_image_state(
-    *,
-    storage: ScreenObservationStorageGateway,
-    user_id: int,
-    character_id: int,
-    observation_id: str,
-) -> ScreenObservationImageState:
-    """返回截图原图当前是否仍然可访问。"""
-    try:
-        observation = storage.load(
-            user_id=user_id,
-            character_id=character_id,
-            observation_id=observation_id,
-        )
-    except (NotFoundError, ValidationError):
-        return ScreenObservationImageState(available=False, file_url=None)
-
-    return ScreenObservationImageState(
-        available=True,
-        file_url=_public_upload_url(observation.storage_key),
-    )
-
-
-def _public_upload_url(storage_key: str) -> str:
-    observation_id = Path(storage_key).stem
-    return f"/api/debug/screen-observations/{observation_id}/image"
 
 
 def _upload_validation_error(exc: ScreenObservationImageError) -> ValidationError:

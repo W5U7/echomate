@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from app.core.errors import ValidationError
 from app.live2d_proactive.application import generation_enqueue
 from app.live2d_proactive.contracts import Live2DProactiveFrequencyConfig
 
@@ -41,24 +39,6 @@ def arrange(monkeypatch: pytest.MonkeyPatch, *, existing: object | None = None) 
         calls["latest"] = True
         return None
 
-    async def observation(*_args: object, **_kwargs: object) -> object:
-        return SimpleNamespace(
-            character_id=3,
-            status="success",
-            summary="The editor is open",
-            activity="coding",
-            confidence=90,
-            should_comment=True,
-            suggested_topic="Ask about progress",
-            change_level="initial",
-            change_summary=None,
-            reference_observation_id=None,
-            similar_streak=0,
-        )
-
-    async def prior(*_args: object, **_kwargs: object) -> int:
-        return 0
-
     async def create(*_args: object, **kwargs: object) -> object:
         calls["create"] = kwargs
         return SimpleNamespace(**kwargs)
@@ -70,8 +50,6 @@ def arrange(monkeypatch: pytest.MonkeyPatch, *, existing: object | None = None) 
     monkeypatch.setattr(generation_enqueue, "get_live2d_proactive_task_by_candidate", get_existing)
     monkeypatch.setattr(generation_enqueue, "get_profile_by_character_id", profile)
     monkeypatch.setattr(generation_enqueue, "get_latest_live2d_frequency_task", latest)
-    monkeypatch.setattr(generation_enqueue, "get_screen_observation_analysis", observation)
-    monkeypatch.setattr(generation_enqueue, "get_screen_observation_prior_similar_streak", prior)
     monkeypatch.setattr(generation_enqueue, "create_live2d_proactive_task", create)
     monkeypatch.setattr(generation_enqueue, "commit_or_rollback", commit)
     return calls
@@ -111,8 +89,9 @@ async def test_queued_decision_creates_exactly_one_durable_task(
         user_id=2,
         character_id=3,
         candidate_id="candidate-1",
-        topic=None,
+        topic="聊聊今天的工作",
         trace_id="trace-1",
+        trigger_type="manual",
         frequency_resolver=frequency,
         decision_resolver=lambda **_kwargs: decision,
         trace_id_normalizer=lambda value: str(value),
@@ -124,37 +103,6 @@ async def test_queued_decision_creates_exactly_one_durable_task(
     assert result.task_id == created["task_id"]
     assert created["execution_payload"]["payload_version"] == 1  # type: ignore[index]
     assert calls["commit"] is True
-
-
-@pytest.mark.asyncio
-async def test_screen_observation_enqueue_works_without_legacy_decision_ticket(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls = arrange(monkeypatch)
-    seen: dict[str, object] = {}
-
-    def decide(**kwargs: object) -> object:
-        seen.update(kwargs)
-        return SimpleNamespace(should_enqueue=True, reason="allowed", retry_after_seconds=None)
-
-    result = await generation_enqueue.enqueue_live2d_proactive_message(
-        db=object(),  # type: ignore[arg-type]
-        user_id=2,
-        character_id=3,
-        candidate_id="candidate-1",
-        topic=None,
-        trace_id="trace-1",
-        trigger_type="screen",
-        source="proactive_screen_observation",
-        observation_id="obs-1",
-        frequency_resolver=frequency,
-        decision_resolver=decide,
-        trace_id_normalizer=lambda value: str(value),
-    )
-
-    assert result.status == "queued"
-    assert seen["observation_id"] == "obs-1"
-    assert calls["create"]["observation_id"] == "obs-1"  # type: ignore[index]
 
 
 @pytest.mark.asyncio

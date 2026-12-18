@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -384,15 +383,6 @@ def _first_request_id(request_ids: list[str]) -> str:
     if not request_ids:
         raise ValueError("MessageSender requires at least one request_id")
     return request_ids[0]
-
-
-async def _lock_conversation_for_turn_write(*, db: AsyncSession, conversation_id: int) -> None:
-    """在写 turn_index 前对所属会话行加行锁，避免同会话并发批次产生 turn_index 冲突。"""
-    execute = getattr(db, "execute", None)
-    if not callable(execute):
-        return
-    stmt = select(Conversation.id).where(Conversation.id == conversation_id).with_for_update()
-    await execute(stmt)
 
 
 async def _reload_conversation_or_raise(*, db: AsyncSession, conversation_id: int) -> Conversation:

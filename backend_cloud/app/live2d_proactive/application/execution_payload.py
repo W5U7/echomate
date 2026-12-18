@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Final, Literal, cast
+from typing import Final
 
 from app.contracts.message import (
     InboundUserMessageCommand,
@@ -13,10 +13,6 @@ from app.contracts.message import (
 
 
 LIVE2D_PROACTIVE_PAYLOAD_VERSION: Final[int] = 1
-ScreenChangeLevel = Literal["initial", "unchanged", "minor", "major"]
-_SCREEN_CHANGE_LEVELS: Final[frozenset[str]] = frozenset(
-    {"initial", "unchanged", "minor", "major"}
-)
 
 
 class ProactiveExecutionPayloadError(ValueError):
@@ -126,12 +122,7 @@ def _serialize_context(context: ProactiveRuntimeContext | None) -> dict[str, obj
         "observation_id": context.observation_id,
         "screen_summary": context.screen_summary,
         "screen_activity": context.screen_activity,
-        "screen_confidence": context.screen_confidence,
-        "screen_change_level": context.screen_change_level,
         "screen_change_summary": context.screen_change_summary,
-        "screen_reference_observation_id": context.screen_reference_observation_id,
-        "screen_similar_streak": context.screen_similar_streak,
-        "screen_prior_similar_streak": context.screen_prior_similar_streak,
         "suggested_topic": context.suggested_topic,
         "constraints": list(context.constraints),
     }
@@ -150,26 +141,9 @@ def _deserialize_context(value: object) -> ProactiveRuntimeContext | None:
         observation_id=_optional_string(context.get("observation_id"), "context.observation_id"),
         screen_summary=_optional_string(context.get("screen_summary"), "context.screen_summary"),
         screen_activity=_optional_string(context.get("screen_activity"), "context.screen_activity"),
-        screen_confidence=_optional_integer(context.get("screen_confidence"), "context.screen_confidence"),
-        screen_change_level=_optional_screen_change_level(
-            context.get("screen_change_level"),
-            "context.screen_change_level",
-        ),
         screen_change_summary=_optional_string(
             context.get("screen_change_summary"),
             "context.screen_change_summary",
-        ),
-        screen_reference_observation_id=_optional_string(
-            context.get("screen_reference_observation_id"),
-            "context.screen_reference_observation_id",
-        ),
-        screen_similar_streak=_non_negative_integer(
-            context.get("screen_similar_streak", 0),
-            "context.screen_similar_streak",
-        ),
-        screen_prior_similar_streak=_non_negative_integer(
-            context.get("screen_prior_similar_streak", 0),
-            "context.screen_prior_similar_streak",
         ),
         suggested_topic=_optional_string(context.get("suggested_topic"), "context.suggested_topic"),
         constraints=tuple(_strings(context.get("constraints", []), "context.constraints")),
@@ -190,20 +164,6 @@ def _string(value: object, field: str) -> str:
 
 def _optional_string(value: object, field: str) -> str | None:
     return None if value is None else _string(value, field)
-
-
-def _optional_screen_change_level(
-    value: object,
-    field: str,
-) -> ScreenChangeLevel | None:
-    if value is None:
-        return None
-    result = _string(value, field)
-    if result not in _SCREEN_CHANGE_LEVELS:
-        raise ProactiveExecutionPayloadError(
-            f"{field} must be one of {sorted(_SCREEN_CHANGE_LEVELS)!r}"
-        )
-    return cast(ScreenChangeLevel, result)
 
 
 def _strings(value: object, field: str) -> list[str]:

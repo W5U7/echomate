@@ -12,7 +12,7 @@ from app.api.response import success_response
 from app.api.v1._debug_access import _ensure_debug_enabled
 from app.api.v1._debug_serialization import _isoformat
 from app.api.v1.runtime_debug import _serialize_llm_output, _serialize_prompt_report
-from app.api.v1.screen_observation_debug import _serialize_screen_observation_debug_async
+from app.api.v1.screen_observation_debug import _serialize_screen_observation_debug
 from app.core.errors import NotFoundError
 from app.crud.character import get_owned_character
 from app.db.database import get_async_db
@@ -129,7 +129,7 @@ async def get_character_live2d_proactive_task(
                         trace_id=record.trace_id,
                         user_id=current_user.id,
                     )
-                serialized_observation = await _serialize_screen_observation_debug_async(record)
+                serialized_observation = _serialize_screen_observation_debug(record)
                 payload = _serialize_direct_observation_detail(
                     task_id=task_id,
                     record=record,
@@ -166,7 +166,7 @@ async def get_character_live2d_proactive_task(
             user_id=current_user.id,
         )
     serialized_observation = (
-        await _serialize_screen_observation_debug_async(screen_observation)
+        _serialize_screen_observation_debug(screen_observation)
         if screen_observation is not None
         else None
     )
@@ -181,10 +181,8 @@ async def get_character_live2d_proactive_task(
 
 
 def _map_direct_observation_status(status: str) -> str:
-    if status == "analyzed":
+    if status == "success":
         return "completed"
-    if status == "analyzing":
-        return "processing"
     if status == "superseded":
         return "cancelled"
     return status
