@@ -22,6 +22,7 @@ import {
   advanceLipSyncWindow,
   computeVisualSignature,
   resolvePixelPetFramePlan,
+  resolveSpeciesAnatomyState,
   type PixelPetFramePlan
 } from './pixelPetAnimation'
 import {
@@ -30,6 +31,7 @@ import {
   renderPixelPetToContext,
   resolveFaceYShift
 } from './pixelPetDraw'
+import { drawBaseSpeciesAttachmentsForMask } from './pixelPetExpressionPrimitives'
 import { isDocumentHidden, resolvePixelPetFrameIntervalMs } from './pixelPetFramePacing'
 import {
   PIXEL_HIT_MASK_DILATION_RADIUS,
@@ -90,6 +92,7 @@ function resolveHitMaskForFrame(
           PIXEL_PET_GRID_SIZE,
           PIXEL_PET_GRID_SIZE
         )
+        drawBaseSpeciesAttachmentsForMask(offCtx, manifest, frameKey)
         const imageData = offCtx.getImageData(0, 0, PIXEL_PET_GRID_SIZE, PIXEL_PET_GRID_SIZE)
         const { mask, topNonEmptyRow } = buildMaskFromRgbaAlpha(imageData.data)
         const entry: CachedMaskEntry = {
@@ -513,22 +516,38 @@ export function applyIdleOverlayToPlan(
       : basePlan.bodyOffsetY + overlay.extraOffsetY
   const heightShrink = nextBodyOffsetY < 0 ? Math.max(0.45, 1 + nextBodyOffsetY * 0.025) : 1
 
+  const nextBodyFrame = overlay.bodyFrameOverride ?? basePlan.bodyFrame
+  const nextEyeStyle = overlay.eyeStyleOverride ?? basePlan.eyeStyle
+  const nextMouthStyle = overlay.mouthStyleOverride ?? basePlan.mouthStyle
+  const nextAnatomyState = resolveSpeciesAnatomyState({
+    style: basePlan.style,
+    emotion: basePlan.emotion,
+    activity: basePlan.activity,
+    bodyFrame: nextBodyFrame,
+    eyeStyle: nextEyeStyle,
+    mouthStyle: nextMouthStyle,
+    overlayState: overlay.state
+  })
+
   const merged: Omit<PixelPetFramePlan, 'visualSignature'> = {
     style: basePlan.style,
     emotion: basePlan.emotion,
     activity: basePlan.activity,
-    bodyFrame: overlay.bodyFrameOverride ?? basePlan.bodyFrame,
+    bodyFrame: nextBodyFrame,
     bodyOffsetX: basePlan.bodyOffsetX + overlay.extraOffsetX,
     bodyOffsetY: nextBodyOffsetY,
+    ...(basePlan.bodyScaleX !== undefined ? { bodyScaleX: basePlan.bodyScaleX } : {}),
+    ...(basePlan.bodyScaleY !== undefined ? { bodyScaleY: basePlan.bodyScaleY } : {}),
     shadowScaleX: basePlan.shadowScaleX * heightShrink,
-    eyeStyle: overlay.eyeStyleOverride ?? basePlan.eyeStyle,
+    eyeStyle: nextEyeStyle,
     browStyle: overlay.browStyleOverride ?? basePlan.browStyle,
-    mouthStyle: overlay.mouthStyleOverride ?? basePlan.mouthStyle,
+    mouthStyle: nextMouthStyle,
     showCheeks: overlay.showCheeksOverride ?? basePlan.showCheeks,
     dangerTint: basePlan.dangerTint,
     primaryVfx: overlay.suppressAmbientVfx ? null : basePlan.primaryVfx,
     secondaryVfx: basePlan.secondaryVfx,
-    vfxBobY: basePlan.vfxBobY
+    vfxBobY: basePlan.vfxBobY,
+    anatomyState: nextAnatomyState
   }
 
   return {

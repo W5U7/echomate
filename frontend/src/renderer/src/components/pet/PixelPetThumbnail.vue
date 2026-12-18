@@ -11,7 +11,10 @@
 <script setup lang="ts">
 import { onMounted, useTemplateRef, watch } from 'vue'
 
-import { renderPixelPetThumbnail } from '@renderer/pet/pixel/pixelPetDraw'
+import {
+  renderPixelPetThumbnail,
+  type PixelPetThumbnailSignaturePose
+} from '@renderer/pet/pixel/pixelPetDraw'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 const props = withDefaults(
@@ -20,11 +23,13 @@ const props = withDefaults(
     size?: number
     emotion?: PetEmotion
     activity?: PetActivity
+    signaturePose?: PixelPetThumbnailSignaturePose
   }>(),
   {
     size: 48,
     emotion: 'calm',
-    activity: 'idle'
+    activity: 'idle',
+    signaturePose: 'portrait'
   }
 )
 
@@ -36,12 +41,13 @@ function draw(): void {
   renderPixelPetThumbnail(canvas, props.styleId, {
     emotion: props.emotion,
     activity: props.activity,
+    signaturePose: props.signaturePose,
     onAssetLoaded: draw
   })
 }
 
 onMounted(draw)
-watch(() => [props.styleId, props.size, props.emotion, props.activity], draw)
+watch(() => [props.styleId, props.size, props.emotion, props.activity, props.signaturePose], draw)
 </script>
 
 <style scoped>

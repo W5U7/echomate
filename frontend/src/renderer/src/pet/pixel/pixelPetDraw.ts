@@ -4,7 +4,6 @@ import {
   PIXEL_VFX_INDEX_BY_KEY,
   PIXEL_VFX_SHEET_URL,
   getPixelPetManifest,
-  type PixelPetBodyFrameKey,
   type PixelPetStyleManifest,
   type PixelVfxCellKey
 } from '@renderer/assets/pixel-pets/pixelPetManifest'
@@ -12,13 +11,25 @@ import type { PetRenderState } from '@renderer/pet/rendererContract'
 import type { PixelPetStyle } from '@shared/petRendererContract'
 
 import {
+  computeVisualSignature,
   resolvePixelPetFramePlan,
-  type PixelBrowStyle,
-  type PixelEyeStyle,
-  type PixelMouthStyle,
   type PixelPetFramePlan
 } from './pixelPetAnimation'
+import {
+  drawBrowPair,
+  drawEyePair,
+  drawMouth,
+  drawSpeciesAnatomyLayer,
+  drawSpeciesCheeks,
+  resolveFaceAnchors,
+  resolveFaceXShift,
+  resolveFaceYShift,
+  resolveSlimeCrownY,
+  type PixelPlotter
+} from './pixelPetExpressionPrimitives'
 import { renderPixelParticles, type PixelParticle } from './pixelPetParticles'
+
+export { resolveFaceYShift }
 
 const loadedImageCache = new Map<string, HTMLImageElement>()
 const pendingImageLoads = new Map<string, Set<() => void>>()
@@ -74,17 +85,115 @@ export interface PixelPetRenderOptions {
   particles?: readonly PixelParticle[]
 }
 
+export interface ClampedPixelPetTransform {
+  offsetX: number
+  offsetY: number
+  scaleX: number
+  scaleY: number
+}
+
+/**
+ * Clamps compound (offset + squash/stretch) transforms so the frame's body sprite and procedural
+ * species attachments never clip outside the 64x64 pixel grid. Acts as an exact identity when the
+ * transformed silhouette already fits inside [0..64].
+ */
+export function clampPixelPetTransform(
+  manifest: PixelPetStyleManifest,
+  plan: PixelPetFramePlan,
+  rawScaleX: number,
+  rawScaleY: number
+): ClampedPixelPetTransform {
+  const sil = manifest.silhouetteByFrame[plan.bodyFrame]
+  const tokens = plan.anatomyState ? plan.anatomyState.split(':') : []
+  const xShift = resolveFaceXShift(manifest.style, plan.bodyFrame)
+  const yShift = resolveFaceYShift(manifest.style, plan.bodyFrame)
+
+  let left = sil.left
+  let right = sil.right
+  let top = sil.top
+  const bottom = sil.bottom
+
+  if (manifest.style === 'cat') {
+    if (tokens.includes('ears-droop')) {
+      left = Math.min(left, 6 + xShift)
+      right = Math.max(right, 57 + xShift)
+    } else if (tokens.includes('ears-airplane')) {
+      left = Math.min(left, 8 + xShift)
+      right = Math.max(right, 55 + xShift)
+      top = Math.min(top, Math.max(0, 14 + yShift))
+    } else if (tokens.includes('ears-perked') || tokens.includes('ears-twitch')) {
+      top = Math.min(top, Math.max(4, 8 + yShift))
+    }
+  } else if (manifest.style === 'dog') {
+    if (tokens.includes('shiba-ears-droop')) {
+      left = Math.min(left, 6 + xShift)
+      right = Math.max(right, 57 + xShift)
+    } else if (tokens.includes('shiba-ears-pin')) {
+      left = Math.min(left, 8 + xShift)
+      right = Math.max(right, 55 + xShift)
+    } else if (
+      tokens.includes('shiba-ears-perk') ||
+      tokens.includes('shiba-ears-twitch') ||
+      tokens.includes('shiba-ears-tilt')
+    ) {
+      top = Math.min(top, Math.max(4, 10 + yShift))
+    }
+    if (tokens.includes('nose-wag') && plan.activity !== 'error') {
+      right = Math.max(right, 61)
+    }
+  } else {
+    const baseCrownY = resolveSlimeCrownY(manifest.faceAnchor.crownY ?? 20, plan.bodyFrame)
+    if (tokens.includes('crown-pop')) {
+      top = Math.min(top, Math.max(4, baseCrownY - 2))
+    } else if (tokens.includes('crown-bob')) {
+      top = Math.min(top, Math.max(4, baseCrownY - (plan.bodyFrame === 'happy_0' ? 1 : 0)))
+    } else if (tokens.includes('crown-tilt')) {
+      top = Math.min(top, Math.max(0, baseCrownY - 1))
+    }
+  }
+
+  const contentWidth = Math.max(1, right + 1 - left)
+  const contentHeight = Math.max(1, bottom + 1 - top)
+  const scaleX = Math.max(0.5, Math.min(rawScaleX, PIXEL_PET_GRID_SIZE / contentWidth))
+  const scaleY = Math.max(0.5, Math.min(rawScaleY, PIXEL_PET_GRID_SIZE / contentHeight))
+
+  const pivotX = 32
+  const pivotY = 60
+  const minOffsetX = pivotX - pivotX / scaleX - left
+  const maxOffsetX = pivotX + (PIXEL_PET_GRID_SIZE - pivotX) / scaleX - (right + 1)
+  const minOffsetY = pivotY - pivotY / scaleY - top
+  const maxOffsetY = pivotY + (PIXEL_PET_GRID_SIZE - pivotY) / scaleY - (bottom + 1)
+
+  const clampAxis = (val: number, minVal: number, maxVal: number, isUnitScale: boolean): number => {
+    if (minVal > maxVal) return (minVal + maxVal) / 2
+    const lo = isUnitScale ? Math.ceil(minVal - 1e-6) : minVal
+    const hi = isUnitScale ? Math.floor(maxVal + 1e-6) : maxVal
+    if (lo > hi) return Math.max(minVal, Math.min(maxVal, val))
+    return Math.max(lo, Math.min(hi, val))
+  }
+
+  const unitX = Math.abs(scaleX - 1) <= 0.001
+  const unitY = Math.abs(scaleY - 1) <= 0.001
+  const offsetX = clampAxis(plan.bodyOffsetX, minOffsetX, maxOffsetX, unitX)
+  const offsetY = clampAxis(plan.bodyOffsetY, minOffsetY, maxOffsetY, unitY)
+
+  return { offsetX, offsetY, scaleX, scaleY }
+}
+
 export function renderPixelPetToContext(
   ctx: CanvasRenderingContext2D,
   options: PixelPetRenderOptions
 ): void {
   const { manifest, plan, destX, destY, scale, spriteSheet, vfxSheet } = options
-  const sx = options.scaleX ?? 1
-  const sy = options.scaleY ?? 1
+  const rawSx = (options.scaleX ?? 1) * (plan.bodyScaleX ?? 1)
+  const rawSy = (options.scaleY ?? 1) * (plan.bodyScaleY ?? 1)
+  const clamped = clampPixelPetTransform(manifest, plan, rawSx, rawSy)
+  const sx = clamped.scaleX
+  const sy = clamped.scaleY
   const pupilOffsetX = options.pupilOffsetX ?? 0
   const pupilOffsetY = options.pupilOffsetY ?? 0
-  const ox = destX + plan.bodyOffsetX * scale
-  const oy = destY + plan.bodyOffsetY * scale
+  const ox = destX + clamped.offsetX * scale
+  const oy = destY + clamped.offsetY * scale
 
   ctx.imageSmoothingEnabled = false
 
@@ -96,7 +205,7 @@ export function renderPixelPetToContext(
   ctx.fillStyle = 'rgba(24, 34, 64, 0.18)'
   ctx.fillRect(shadowLeft, shadowTop, shadowWidth, shadowHeight)
 
-  // Layers 2 & 3: Base body + Facial expression with bottom-center anchored squash & stretch
+  // Layers 2 & 3: Base body + Anatomy & Facial expression with bottom-center anchored squash & stretch
   const needsSquashTransform = Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001
   if (needsSquashTransform) {
     const pivotX = destX + 32 * scale
@@ -108,7 +217,7 @@ export function renderPixelPetToContext(
     ctx.imageSmoothingEnabled = false
   }
 
-  // Layer 2: Base body & posture sprite
+  // Layer 2: Modular base body & posture sprite (ears, bean brows, dog nose, slime crown stripped)
   if (spriteSheet && spriteSheet.complete && spriteSheet.naturalWidth > 0) {
     const cellIndex = manifest.frameIndexByKey[plan.bodyFrame]
     ctx.drawImage(
@@ -138,7 +247,7 @@ export function renderPixelPetToContext(
     )
   }
 
-  // Layer 3: Facial expression & mouth layer
+  // Layer 3: Species anatomy attachments + Facial expression & mouth layer
   drawFacialExpressionLayer(ctx, manifest, plan, ox, oy, scale, pupilOffsetX, pupilOffsetY)
 
   if (needsSquashTransform) {
@@ -168,9 +277,131 @@ export function renderPixelPetToContext(
     )
   }
 
-  // Layer 5: Lightweight pixel particles (Zzz, tears, hearts, bubbles, sparkles, etc.)
+  // Layer 5: Lightweight pixel particles (Zzz, tears, hearts, bubbles, sparkles, paw_note, gel_drop)
   if (options.particles && options.particles.length > 0) {
     renderPixelParticles(ctx, options.particles, destX, destY, scale)
+  }
+}
+
+export type PixelPetThumbnailSignaturePose = 'portrait' | 'neutral'
+
+export interface PixelPetThumbnailPose {
+  plan: PixelPetFramePlan
+  scaleX: number
+  scaleY: number
+  pupilOffsetX: number
+  pupilOffsetY: number
+  particles: readonly PixelParticle[]
+}
+
+export function resolvePixelPetThumbnailPose(
+  style: PixelPetStyle,
+  options?: {
+    emotion?: PetRenderState['emotion']
+    activity?: PetRenderState['activity']
+    signaturePose?: PixelPetThumbnailSignaturePose
+  }
+): PixelPetThumbnailPose {
+  const emotion = options?.emotion ?? 'calm'
+  const activity = options?.activity ?? 'idle'
+  const signaturePose = options?.signaturePose ?? 'portrait'
+
+  const basePlan = resolvePixelPetFramePlan({
+    style,
+    emotion,
+    activity,
+    elapsedMs: 0,
+    lipSyncRemainingMs: activity === 'talking' ? 240 : 0
+  })
+
+  if (signaturePose !== 'portrait' || emotion !== 'calm' || activity !== 'idle') {
+    return {
+      plan: basePlan,
+      scaleX: 1,
+      scaleY: 1,
+      pupilOffsetX: 0,
+      pupilOffsetY: 0,
+      particles: []
+    }
+  }
+
+  if (style === 'cat') {
+    const anatomyState = 'ears-twitch:whiskers-up:pupil-slit'
+    const merged = {
+      ...basePlan,
+      bodyFrame: 'normal_0' as const,
+      eyeStyle: 'normal' as const,
+      mouthStyle: 'cat-w' as const,
+      showCheeks: true,
+      anatomyState
+    }
+    return {
+      plan: {
+        ...merged,
+        visualSignature: computeVisualSignature(merged)
+      },
+      scaleX: 1,
+      scaleY: 1,
+      pupilOffsetX: 1,
+      pupilOffsetY: 0,
+      particles: []
+    }
+  }
+
+  if (style === 'dog') {
+    const anatomyState = 'shiba-ears-tilt:beans-high:nose-gloss'
+    const merged = {
+      ...basePlan,
+      bodyFrame: 'special_0' as const,
+      eyeStyle: 'happy' as const,
+      mouthStyle: 'dog-pant' as const,
+      showCheeks: true,
+      anatomyState
+    }
+    return {
+      plan: {
+        ...merged,
+        visualSignature: computeVisualSignature(merged)
+      },
+      scaleX: 1,
+      scaleY: 1,
+      pupilOffsetX: 0,
+      pupilOffsetY: 0,
+      particles: []
+    }
+  }
+
+  // Slime: Q-bouncy slightly squished crystal pose (happy_1) + crescent grin + single crystal bubble
+  const anatomyState = 'crown-bob:core-droplets'
+  const merged = {
+    ...basePlan,
+    bodyFrame: 'happy_1' as const,
+    eyeStyle: 'happy' as const,
+    mouthStyle: 'slime-grin' as const,
+    showCheeks: true,
+    anatomyState
+  }
+  const decorativeBubble: PixelParticle = {
+    id: 0,
+    kind: 'bubble',
+    x: 47,
+    y: 22,
+    vx: 0,
+    vy: 0,
+    ageMs: 360,
+    maxAgeMs: 1450,
+    phase: 0
+  }
+  return {
+    plan: {
+      ...merged,
+      visualSignature: computeVisualSignature(merged)
+    },
+    scaleX: 1.04,
+    scaleY: 0.96,
+    pupilOffsetX: 0,
+    pupilOffsetY: 0,
+    particles: [decorativeBubble]
   }
 }
 
@@ -180,6 +411,7 @@ export function renderPixelPetThumbnail(
   options?: {
     emotion?: PetRenderState['emotion']
     activity?: PetRenderState['activity']
+    signaturePose?: PixelPetThumbnailSignaturePose
     onAssetLoaded?: () => void
   }
 ): void {
@@ -188,12 +420,10 @@ export function renderPixelPetThumbnail(
   const manifest = getPixelPetManifest(style)
   const spriteSheet = ensureImageLoaded(manifest.spriteSheetUrl, options?.onAssetLoaded)
   const vfxSheet = ensureImageLoaded(PIXEL_VFX_SHEET_URL, options?.onAssetLoaded)
-  const plan = resolvePixelPetFramePlan({
-    style,
-    emotion: options?.emotion ?? 'calm',
-    activity: options?.activity ?? 'idle',
-    elapsedMs: 0,
-    lipSyncRemainingMs: 0
+  const pose = resolvePixelPetThumbnailPose(style, {
+    emotion: options?.emotion,
+    activity: options?.activity,
+    signaturePose: options?.signaturePose
   })
 
   ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -204,12 +434,17 @@ export function renderPixelPetThumbnail(
 
   renderPixelPetToContext(ctx, {
     manifest,
-    plan,
+    plan: pose.plan,
     destX,
     destY,
     scale,
     spriteSheet,
-    vfxSheet
+    vfxSheet,
+    scaleX: pose.scaleX,
+    scaleY: pose.scaleY,
+    pupilOffsetX: pose.pupilOffsetX,
+    pupilOffsetY: pose.pupilOffsetY,
+    particles: pose.particles
   })
 }
 
@@ -255,477 +490,59 @@ function drawFacialExpressionLayer(
   pupilOffsetX = 0,
   pupilOffsetY = 0
 ): void {
-  const { faceAnchor, palette } = manifest
-  const yShift = resolveFaceYShift(manifest.style, plan.bodyFrame)
-  const xShift =
-    (plan.bodyFrame === 'thinking' && manifest.style === 'cat') ||
-    (plan.bodyFrame === 'special_0' && manifest.style === 'dog')
-      ? 2
-      : 0
+  const { palette } = manifest
+  const anchors = resolveFaceAnchors(manifest, plan.bodyFrame)
 
-  const lx = faceAnchor.leftEyeX + xShift
-  const rx = faceAnchor.rightEyeX + xShift
-  const ey = faceAnchor.eyeY + yShift
-  const mx = faceAnchor.mouthX + xShift
-  const my = faceAnchor.mouthY + yShift
-
-  const px = (x: number, y: number, w: number, h: number, color: string): void => {
+  const px: PixelPlotter = (x, y, w, h, color) => {
     ctx.fillStyle = color
     ctx.fillRect(ox + x * scale, oy + y * scale, w * scale, h * scale)
   }
 
+  // Species anatomical attachments (dynamic ears, whiskers, dog bean brows & nose, slime crown & gel core)
+  drawSpeciesAnatomyLayer(px, manifest, plan, anchors, pupilOffsetX, pupilOffsetY)
+
   // Soft pixel blush cheeks
-  if (plan.showCheeks) {
-    px(lx - 4, ey + 5, 4, 2, palette.cheek)
-    px(rx + 4, ey + 5, 4, 2, palette.cheek)
-  }
+  drawSpeciesCheeks(px, manifest, plan, anchors)
 
-  // Phase 1 PNG-safe species accents (whiskers, translucent gel core, outer tail motion blur)
-  drawSpeciesPhase1Details(px, manifest.style, plan, lx, rx, ey, mx, pupilOffsetX, pupilOffsetY)
-
-  // Eyes (supports discrete pixel pupil look-at offset for look-around and cursor tracking)
+  // Eyes (supports discrete pixel pupil look-at offset and species pupil/slit/droplet geometry)
   drawEyePair(
     px,
     manifest.style,
     plan.eyeStyle,
-    lx,
-    rx,
-    ey,
+    anchors.lx,
+    anchors.rx,
+    anchors.ey,
     palette.eye,
     pupilOffsetX,
-    pupilOffsetY
+    pupilOffsetY,
+    plan.anatomyState
   )
 
-  // Brows (species-aware and non-occluding against baked Phase 1 PNG features)
-  drawBrowPair(px, manifest.style, plan.bodyFrame, plan.browStyle, lx, rx, ey, palette.outline)
+  // Brows / gel surface refraction arcs
+  drawBrowPair(
+    px,
+    manifest.style,
+    plan.bodyFrame,
+    plan.browStyle,
+    anchors.lx,
+    anchors.rx,
+    anchors.ey,
+    palette.outline
+  )
 
   // Mouth
   const pantExtended =
     plan.bodyFrame === 'happy_1' || plan.bodyFrame === 'special_1' || plan.bodyFrame === 'normal_1'
-  drawMouth(px, plan.mouthStyle, mx, my, palette.mouth, palette.mouthOpen, pantExtended)
-}
-
-export function resolveFaceYShift(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey): number {
-  if (style === 'slime') {
-    if (bodyFrame === 'happy_0') return -6
-    if (bodyFrame === 'angry' || bodyFrame === 'thinking') return -2
-    if (bodyFrame === 'normal_1' || bodyFrame === 'special_0') return 2
-    if (bodyFrame === 'happy_1' || bodyFrame === 'disappointed') return 4
-    if (bodyFrame === 'sad') return 5
-    if (bodyFrame === 'sleep') return 6
-    return 0
-  }
-  if (bodyFrame === 'happy_1' || bodyFrame === 'special_1') return -2
-  if (bodyFrame === 'disappointed') return 2
-  if (bodyFrame === 'sleep') return 4
-  return 0
-}
-
-type PixelPlotter = (x: number, y: number, w: number, h: number, color: string) => void
-
-function drawSpeciesPhase1Details(
-  px: PixelPlotter,
-  species: PixelPetStyle,
-  plan: PixelPetFramePlan,
-  lx: number,
-  rx: number,
-  ey: number,
-  mx: number,
-  pupilOffsetX: number,
-  pupilOffsetY: number
-): void {
-  const isHappyExpression =
-    plan.activity !== 'error' && (plan.eyeStyle === 'happy' || plan.eyeStyle === 'glance-happy')
-
-  if (species === 'cat') {
-    // Delicate 3x1 cheek whiskers placed strictly below blush (ey+5..6) in verified white cheeks
-    const whiskerColor = '#C99A8E'
-    px(lx - 5, ey + 7, 3, 1, whiskerColor)
-    px(rx + 6, ey + 7, 3, 1, whiskerColor)
-    if (isHappyExpression) {
-      // Subtle upturned outer whisker tips strictly outside blush bounds (x=17 and x=46)
-      px(lx - 5, ey + 6, 1, 1, whiskerColor)
-      px(rx + 8, ey + 6, 1, 1, whiskerColor)
-    }
-    return
-  }
-
-  if (species === 'dog') {
-    // Subtle wag motion accents strictly in outer transparent area beyond the curled tail,
-    // guarded against horizontal body offsets clipping the right 64x64 grid edge.
-    const isWagging =
-      (plan.bodyFrame === 'happy_0' || plan.bodyFrame === 'happy_1') &&
-      isHappyExpression &&
-      plan.bodyOffsetX + 62 <= PIXEL_PET_GRID_SIZE
-    if (isWagging) {
-      const wagY = plan.bodyFrame === 'happy_1' ? 29 : 33
-      px(60, wagY, 2, 1, '#FFE3A8')
-      px(61, wagY + 2, 1, 1, '#F4A950')
-    }
-    return
-  }
-
-  // Slime: translucent internal floating gel core drifting gently with gaze
-  const gx = Math.max(-1, Math.min(1, Math.round(pupilOffsetX)))
-  const gy = Math.max(-1, Math.min(1, Math.round(pupilOffsetY)))
-  const coreX = mx + gx
-  const coreY = ey - 3 + Math.min(0, gy)
-  const coreHalo =
-    plan.bodyFrame === 'angry' ? 'rgba(255, 214, 224, 0.5)' : 'rgba(216, 247, 255, 0.55)'
-  px(coreX, coreY, 2, 2, coreHalo)
-  px(coreX, coreY, 1, 1, '#FFFFFF')
-}
-
-function drawEyePair(
-  px: PixelPlotter,
-  species: PixelPetStyle,
-  style: PixelEyeStyle,
-  lx: number,
-  rx: number,
-  ey: number,
-  color: string,
-  pupilOffsetX = 0,
-  pupilOffsetY = 0
-): void {
-  if (style === 'blink') {
-    px(lx, ey + 2, 4, 2, color)
-    px(rx, ey + 2, 4, 2, color)
-    return
-  }
-
-  if (style === 'happy' || style === 'glance-happy') {
-    const lift = style === 'glance-happy' ? -1 : 0
-    for (const ex of [lx, rx]) {
-      px(ex - 1, ey + 2 + lift, 2, 2, color)
-      px(ex + 1, ey + lift, 2, 2, color)
-      px(ex + 3, ey + 2 + lift, 2, 2, color)
-    }
-    return
-  }
-
-  if (style === 'sad' || style === 'glance-down') {
-    const shiftX = style === 'glance-down' ? 1 : 0
-    for (const ex of [lx, rx]) {
-      px(ex + shiftX, ey + 1, 4, 4, color)
-      px(ex + shiftX, ey + 1, 2, 2, '#FFFFFF')
-      px(ex + shiftX + 2, ey + 3, 2, 2, '#6CE0FF')
-    }
-    return
-  }
-
-  if (style === 'angry' || style === 'glance-glare') {
-    const shiftX = style === 'glance-glare' ? 1 : 0
-    for (const ex of [lx, rx]) {
-      px(ex + shiftX, ey + 1, 4, 3, color)
-      px(ex + shiftX + 1, ey + 1, 1, 1, '#FFFFFF')
-    }
-    return
-  }
-
-  if (style === 'disappointed' || style === 'glance-flat') {
-    const shiftX = style === 'glance-flat' ? 1 : 0
-    for (const ex of [lx, rx]) {
-      px(ex - 1, ey + 1, 6, 2, color)
-      px(ex + shiftX, ey + 3, 4, 1, color)
-    }
-    return
-  }
-
-  if (style === 'glance-up') {
-    for (const ex of [lx, rx]) {
-      px(ex + 1, ey - 1, 4, 4, color)
-      px(ex + 3, ey - 1, 2, 2, '#FFFFFF')
-    }
-    return
-  }
-
-  if (style === 'error-x') {
-    // >< eyes
-    px(lx, ey, 2, 2, color)
-    px(lx + 2, ey + 2, 2, 2, color)
-    px(lx, ey + 4, 2, 2, color)
-
-    px(rx + 2, ey, 2, 2, color)
-    px(rx, ey + 2, 2, 2, color)
-    px(rx + 2, ey + 4, 2, 2, color)
-    return
-  }
-
-  if (style === 'error-wide') {
-    for (const ex of [lx, rx]) {
-      px(ex - 1, ey - 1, 6, 6, '#FFFFFF')
-      px(ex - 1, ey - 1, 6, 1, color)
-      px(ex - 1, ey + 4, 6, 1, color)
-      px(ex - 1, ey - 1, 1, 6, color)
-      px(ex + 4, ey - 1, 1, 6, color)
-      px(ex + 1, ey + 1, 2, 2, color)
-    }
-    return
-  }
-
-  if (style === 'error-dizzy') {
-    // x x eyes
-    for (const ex of [lx, rx]) {
-      px(ex, ey, 2, 2, color)
-      px(ex + 4, ey, 2, 2, color)
-      px(ex + 2, ey + 2, 2, 2, color)
-      px(ex, ey + 4, 2, 2, color)
-      px(ex + 4, ey + 4, 2, 2, color)
-    }
-    return
-  }
-
-  if (style === 'error-at') {
-    // @ @ spiral dizzy eyes
-    for (const ex of [lx, rx]) {
-      px(ex - 1, ey, 6, 1, color)
-      px(ex + 4, ey, 1, 5, color)
-      px(ex - 1, ey + 4, 6, 1, color)
-      px(ex - 1, ey + 1, 1, 3, color)
-      px(ex + 1, ey + 2, 2, 1, color)
-    }
-    return
-  }
-
-  if (style === 'error-wave' || style === 'error-half-wave') {
-    for (const [idx, ex] of [lx, rx].entries()) {
-      if (style === 'error-half-wave' && idx === 0) {
-        px(ex - 1, ey + 2, 6, 2, color)
-      } else {
-        px(ex - 1, ey + 2, 2, 2, color)
-        px(ex + 1, ey + 1, 2, 2, color)
-        px(ex + 3, ey + 2, 2, 2, color)
-      }
-    }
-    return
-  }
-
-  // Normal species-differentiated eyes with subtle gaze shift (Look-Around / Cursor Look-At)
-  const gx = Math.max(-1, Math.min(1, Math.round(pupilOffsetX)))
-  const gy = Math.max(-1, Math.min(1, Math.round(pupilOffsetY)))
-  const hiX = gx > 0 ? 2 : 0
-  const hiY = gy > 0 ? 2 : 0
-  if (species === 'cat') {
-    // Feline eye: warm dark iris rim + centered 2x4 vertical slit pupil + crisp 1x2 glint
-    const slitHighlightX = gx > 0 ? 3 : 0
-    for (const ex of [lx, rx]) {
-      px(ex + gx, ey + gy, 4, 4, '#4A3342')
-      px(ex + gx + 1, ey + gy, 2, 4, color)
-      px(ex + gx + slitHighlightX, ey + gy + (gy > 0 ? 2 : 0), 1, 2, '#FFFFFF')
-    }
-    return
-  }
-  if (species === 'slime') {
-    // Gel droplet eye: rounded translucent bead with white specular + cyan lower refraction
-    for (const ex of [lx, rx]) {
-      px(ex + gx, ey + gy, 4, 3, color)
-      px(ex + gx + 1, ey + gy + 3, 2, 1, color)
-      px(ex + gx + (gx > 0 ? 2 : 1), ey + gy, 1, 2, '#FFFFFF')
-      px(ex + gx + (gx > 0 ? 0 : 3), ey + gy + 2, 1, 1, '#8CE8FF')
-    }
-    return
-  }
-  // Dog: round bright puppy eye with 2x2 catchlight and opposite lower twinkle
-  const twinkleX = hiX === 0 ? 3 : 0
-  const twinkleY = hiY === 0 ? 3 : 0
-  for (const ex of [lx, rx]) {
-    px(ex + gx, ey + gy, 4, 4, color)
-    px(ex + gx + hiX, ey + gy + hiY, 2, 2, '#FFFFFF')
-    px(ex + gx + twinkleX, ey + gy + twinkleY, 1, 1, '#FFF3DF')
-  }
-}
-
-function drawBrowPair(
-  px: PixelPlotter,
-  species: PixelPetStyle,
-  bodyFrame: PixelPetBodyFrameKey,
-  style: PixelBrowStyle,
-  lx: number,
-  rx: number,
-  ey: number,
-  color: string
-): void {
-  if (style === 'none') return
-
-  if (species === 'slime') {
-    // Slime has no eyebrows: draw subtle 1px gel surface refraction arcs inside the dome
-    if (style === 'angry') {
-      px(lx + 1, ey - 2, 3, 1, color)
-      px(lx + 3, ey - 1, 2, 1, color)
-      px(rx, ey - 2, 3, 1, color)
-      px(rx - 1, ey - 1, 2, 1, color)
-      return
-    }
-    if (style === 'sad') {
-      px(lx, ey - 1, 2, 1, color)
-      px(lx + 2, ey - 2, 2, 1, color)
-      px(rx + 2, ey - 1, 2, 1, color)
-      px(rx, ey - 2, 2, 1, color)
-      return
-    }
-    if (style === 'disappointed') {
-      px(lx, ey - 2, 4, 1, color)
-      px(rx, ey - 2, 4, 1, color)
-    }
-    return
-  }
-
-  if (species === 'dog') {
-    // Phase 1 PNG safety: keep brows below baked 4x2 cream bean brows (y=24..25 on non-angry frames)
-    if (style === 'angry') {
-      const topY = bodyFrame === 'angry' ? ey - 3 : ey - 2
-      const innerY = topY + 1
-      px(lx - 1, topY, 3, 2, color)
-      px(lx + 2, innerY, 3, 2, color)
-      px(rx + 2, topY, 3, 2, color)
-      px(rx - 1, innerY, 3, 2, color)
-      return
-    }
-    if (style === 'sad') {
-      px(lx - 1, ey - 1, 3, 1, color)
-      px(lx + 2, ey - 2, 2, 1, color)
-      px(rx + 2, ey - 1, 3, 1, color)
-      px(rx, ey - 2, 2, 1, color)
-      return
-    }
-    if (style === 'disappointed') {
-      px(lx - 1, ey - 2, 5, 1, color)
-      px(rx, ey - 2, 5, 1, color)
-    }
-    return
-  }
-
-  if (style === 'angry') {
-    px(lx - 1, ey - 3, 3, 2, color)
-    px(lx + 2, ey - 2, 3, 2, color)
-    px(rx + 2, ey - 3, 3, 2, color)
-    px(rx - 1, ey - 2, 3, 2, color)
-    return
-  }
-  if (style === 'sad') {
-    px(lx - 1, ey - 2, 3, 1, color)
-    px(lx + 2, ey - 3, 2, 1, color)
-    px(rx + 2, ey - 2, 3, 1, color)
-    px(rx, ey - 3, 2, 1, color)
-    return
-  }
-  if (style === 'disappointed') {
-    px(lx - 1, ey - 2, 5, 1, color)
-    px(rx, ey - 2, 5, 1, color)
-  }
-}
-
-function drawMouth(
-  px: PixelPlotter,
-  style: PixelMouthStyle,
-  mx: number,
-  my: number,
-  outlineColor: string,
-  openColor: string,
-  pantExtended = false
-): void {
-  if (style === 'cat-w') {
-    // Symmetrical kawaii 'w' mouth centered around mx + 1 (= 32 on 64x64)
-    px(mx - 3, my, 1, 2, outlineColor)
-    px(mx - 2, my + 1, 2, 2, outlineColor)
-    px(mx, my, 2, 2, outlineColor)
-    px(mx + 2, my + 1, 2, 2, outlineColor)
-    px(mx + 4, my, 1, 2, outlineColor)
-    return
-  }
-  if (style === 'dog-smile') {
-    // Cheerful Shiba upturned muzzle smile arc (distinct from cat 'w')
-    px(mx - 3, my, 1, 2, outlineColor)
-    px(mx + 4, my, 1, 2, outlineColor)
-    px(mx - 2, my + 1, 1, 1, outlineColor)
-    px(mx + 3, my + 1, 1, 1, outlineColor)
-    px(mx - 2, my + 2, 6, 1, outlineColor)
-    return
-  }
-  if (style === 'dog-pant') {
-    // Happy Shiba panting smile with alternating 3px/4px protruding tongue
-    px(mx - 3, my, 1, 1, outlineColor)
-    px(mx + 4, my, 1, 1, outlineColor)
-    px(mx - 2, my, 6, 2, outlineColor)
-    px(mx - 1, my + 1, 4, 2, openColor)
-    px(mx, my + 3, 2, pantExtended ? 2 : 1, openColor)
-    px(mx, my + 2, 1, 1, '#FFB5C2')
-    return
-  }
-  if (style === 'dog-muzzle-o') {
-    // Short philtrum under Shiba nose + puffy rounded small 'o'
-    px(mx, my - 1, 2, 1, outlineColor)
-    px(mx - 1, my, 4, 3, outlineColor)
-    px(mx, my + 1, 2, 1, openColor)
-    return
-  }
-  if (style === 'slime-o-jelly') {
-    // Rounded translucent pink gel 'o' with white specular glint
-    px(mx - 1, my, 4, 1, outlineColor)
-    px(mx - 2, my + 1, 1, 2, outlineColor)
-    px(mx + 3, my + 1, 1, 2, outlineColor)
-    px(mx - 1, my + 3, 4, 1, outlineColor)
-    px(mx - 1, my + 1, 4, 2, openColor)
-    px(mx - 1, my + 1, 1, 1, '#FFFFFF')
-    return
-  }
-  if (style === 'slime-wavy') {
-    // Undulating gel squiggle '~' for wobble/disappointed/poke reactions
-    px(mx - 3, my + 1, 1, 1, outlineColor)
-    px(mx - 2, my, 2, 1, outlineColor)
-    px(mx, my + 1, 2, 1, outlineColor)
-    px(mx + 2, my + 2, 2, 1, outlineColor)
-    px(mx + 4, my + 1, 1, 1, outlineColor)
-    return
-  }
-  if (style === 'slime-grin') {
-    // Wide curved translucent crescent grin with glossy white highlight
-    px(mx - 3, my, 8, 1, outlineColor)
-    px(mx - 3, my + 1, 1, 1, outlineColor)
-    px(mx + 4, my + 1, 1, 1, outlineColor)
-    px(mx - 2, my + 2, 1, 1, outlineColor)
-    px(mx + 3, my + 2, 1, 1, outlineColor)
-    px(mx - 1, my + 3, 4, 1, outlineColor)
-    px(mx - 2, my + 1, 6, 1, openColor)
-    px(mx - 1, my + 2, 4, 1, openColor)
-    px(mx - 1, my + 1, 1, 1, '#FFFFFF')
-    return
-  }
-  if (style === 'smile-d') {
-    px(mx - 2, my, 6, 2, outlineColor)
-    px(mx - 1, my + 2, 4, 2, openColor)
-    return
-  }
-  if (style === 'tongue') {
-    px(mx - 2, my, 6, 2, outlineColor)
-    px(mx - 1, my + 2, 4, 2, openColor)
-    px(mx, my + 4, 2, 1, openColor)
-    return
-  }
-  if (style === 'fang') {
-    px(mx - 2, my, 6, 2, outlineColor)
-    px(mx - 1, my + 2, 2, 2, '#FFFFFF')
-    return
-  }
-  if (style === 'small-o' || style === 'talk-half') {
-    px(mx - 1, my, 4, 3, outlineColor)
-    px(mx, my + 1, 2, 1, openColor)
-    return
-  }
-  if (style === 'talk-open') {
-    px(mx - 2, my - 1, 6, 5, outlineColor)
-    px(mx - 1, my, 4, 3, openColor)
-    return
-  }
-  if (style === 'talk-angry-open') {
-    px(mx - 2, my - 1, 6, 5, outlineColor)
-    px(mx - 1, my, 4, 3, '#E04652')
-    px(mx - 1, my, 1, 1, '#FFFFFF')
-    px(mx + 2, my, 1, 1, '#FFFFFF')
-    return
-  }
-  // flat or talk-closed
-  px(mx - 2, my + 1, 6, 2, outlineColor)
+  drawMouth(
+    px,
+    plan.mouthStyle,
+    anchors.mx,
+    anchors.my,
+    palette.mouth,
+    palette.mouthOpen,
+    pantExtended,
+    manifest.style
+  )
 }
 
 function drawVfxBadge(

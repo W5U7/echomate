@@ -8,6 +8,8 @@ export type PixelParticleKind =
   | 'butterfly'
   | 'bone'
   | 'star'
+  | 'paw_note'
+  | 'gel_drop'
 
 export interface PixelParticle {
   id: number
@@ -65,7 +67,9 @@ const DEFAULT_PARTICLE_MOTION: Readonly<
   bubble: { vx: 1.0, vy: -9.0, maxAgeMs: 1450 },
   butterfly: { vx: 14.0, vy: -1.2, maxAgeMs: 2400 },
   bone: { vx: 1.4, vy: -6.2, maxAgeMs: 1800 },
-  star: { vx: 0, vy: -8.0, maxAgeMs: 1100 }
+  star: { vx: 0, vy: -8.0, maxAgeMs: 1100 },
+  paw_note: { vx: 1.8, vy: -8.5, maxAgeMs: 1150 },
+  gel_drop: { vx: 4.5, vy: -12.0, maxAgeMs: 700 }
 }
 
 export function pushPixelParticle(
@@ -93,10 +97,12 @@ export function stepPixelParticles(particles: PixelParticle[], dtMs: number): vo
     p.x += p.vx * dtSec
     p.y += p.vy * dtSec
 
-    if (p.kind === 'zzz' || p.kind === 'heart' || p.kind === 'bubble') {
+    if (p.kind === 'zzz' || p.kind === 'heart' || p.kind === 'bubble' || p.kind === 'paw_note') {
       p.x += Math.sin(p.ageMs / 240 + p.phase) * 3.0 * dtSec
     } else if (p.kind === 'butterfly') {
       p.y += Math.sin(p.ageMs / 130 + p.phase) * 14.0 * dtSec
+    } else if (p.kind === 'gel_drop') {
+      p.vy += 32.0 * dtSec
     }
   }
 }
@@ -241,5 +247,27 @@ function drawSingleParticle(px: ParticlePlotter, p: PixelParticle, progress: num
     px(0, 1, 2, 2, cream)
     px(6, 1, 2, 2, cream)
     px(1, 1, 6, 2, cream)
+    return
+  }
+
+  if (p.kind === 'paw_note') {
+    // Crisp 5x6 purr music note (6 px() calls)
+    const noteColor = p.color ?? '#FF8CB8'
+    px(2, 0, 3, 2, dark)
+    px(2, 1, 1, 4, dark)
+    px(0, 3, 3, 3, dark)
+    px(2, 0, 2, 1, noteColor)
+    px(1, 4, 2, 1, noteColor)
+    px(1, 4, 1, 1, '#FFFFFF')
+    return
+  }
+
+  if (p.kind === 'gel_drop') {
+    // Glossy 3x4 flying translucent gel splash droplet (4 px() calls)
+    const dropColor = p.color ?? '#57D0FF'
+    px(1, 0, 1, 1, '#A8F0FF')
+    px(0, 1, 3, 2, dropColor)
+    px(1, 3, 1, 1, '#163973')
+    px(0, 1, 1, 1, '#FFFFFF')
   }
 }

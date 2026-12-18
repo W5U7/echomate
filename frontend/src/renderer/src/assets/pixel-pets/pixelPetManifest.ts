@@ -61,6 +61,17 @@ export interface PixelPetFaceAnchor {
   rightEyeX: number
   mouthX: number
   mouthY: number
+  /** Dynamic brow baseline Y in 64x64 sprite grid (used by dog bean brows) */
+  browY?: number
+  /** Dynamic nose baseline Y in 64x64 sprite grid (used by dog wet nose) */
+  noseY?: number
+  /** Dynamic ear top anchor Y in 64x64 sprite grid (cat/dog) */
+  earY?: number
+  /** Translucent internal core center X/Y in 64x64 sprite grid (slime) */
+  coreX?: number
+  coreY?: number
+  /** Dynamic crown top anchor Y in 64x64 sprite grid (slime normal_0 baseline) */
+  crownY?: number
   vfxPrimaryX: number
   vfxPrimaryY: number
   vfxSecondaryX: number
@@ -131,6 +142,7 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       rightEyeX: 38,
       mouthX: 31,
       mouthY: 36,
+      earY: 10,
       vfxPrimaryX: 47,
       vfxPrimaryY: 8,
       vfxSecondaryX: 3,
@@ -143,11 +155,11 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       happy_1: { left: 12, top: 6, right: 59, bottom: 59 },
       sad: { left: 6, top: 16, right: 59, bottom: 61 },
       angry: { left: 8, top: 14, right: 59, bottom: 61 },
-      disappointed: { left: 8, top: 18, right: 59, bottom: 63 },
+      disappointed: { left: 6, top: 18, right: 59, bottom: 63 },
       thinking: { left: 14, top: 8, right: 57, bottom: 61 },
       special_0: { left: 12, top: 8, right: 59, bottom: 61 },
       special_1: { left: 12, top: 6, right: 59, bottom: 59 },
-      sleep: { left: 8, top: 20, right: 59, bottom: 61 }
+      sleep: { left: 6, top: 20, right: 59, bottom: 61 }
     }
   },
   dog: {
@@ -168,11 +180,14 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       mouthOpen: '#EC6B7E'
     },
     faceAnchor: {
-      eyeY: 28,
-      leftEyeX: 22,
-      rightEyeX: 38,
+      eyeY: 26,
+      leftEyeX: 21,
+      rightEyeX: 39,
       mouthX: 31,
-      mouthY: 36,
+      mouthY: 35,
+      browY: 21,
+      noseY: 31,
+      earY: 12,
       vfxPrimaryX: 47,
       vfxPrimaryY: 9,
       vfxSecondaryX: 3,
@@ -186,8 +201,8 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       sad: { left: 6, top: 16, right: 57, bottom: 61 },
       angry: { left: 8, top: 16, right: 57, bottom: 61 },
       disappointed: { left: 6, top: 18, right: 57, bottom: 63 },
-      thinking: { left: 6, top: 10, right: 59, bottom: 61 },
-      special_0: { left: 8, top: 10, right: 59, bottom: 61 },
+      thinking: { left: 8, top: 10, right: 59, bottom: 61 },
+      special_0: { left: 10, top: 10, right: 59, bottom: 61 },
       special_1: { left: 10, top: 8, right: 63, bottom: 59 },
       sleep: { left: 6, top: 20, right: 57, bottom: 61 }
     }
@@ -215,6 +230,9 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       rightEyeX: 38,
       mouthX: 31,
       mouthY: 50,
+      coreX: 32,
+      coreY: 39,
+      crownY: 20,
       vfxPrimaryX: 47,
       vfxPrimaryY: 16,
       vfxSecondaryX: 3,
@@ -223,7 +241,7 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
     silhouetteByFrame: {
       normal_0: { left: 8, top: 20, right: 55, bottom: 61 },
       normal_1: { left: 6, top: 22, right: 57, bottom: 61 },
-      happy_0: { left: 10, top: 12, right: 53, bottom: 55 },
+      happy_0: { left: 10, top: 13, right: 53, bottom: 55 },
       happy_1: { left: 6, top: 24, right: 57, bottom: 61 },
       sad: { left: 4, top: 30, right: 59, bottom: 61 },
       angry: { left: 8, top: 18, right: 55, bottom: 61 },

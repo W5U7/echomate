@@ -368,4 +368,212 @@ describe('pixelPetAnimation', () => {
     expect(overlaidDrag.primaryVfx).toBeNull()
     expect(overlaidDrag.visualSignature).toBe(computeVisualSignature(overlaidDrag))
   })
+
+  it('produces 100% distinct stripped-style visualSignatures across cat/dog/slime for all 20 (emotion x activity) states', () => {
+    const stripStyle = (sig: string): string => sig.split('|').slice(1).join('|')
+
+    for (const lipSyncRemainingMs of [0, 240]) {
+      for (const emotion of LIVE2D_EMOTIONS) {
+        for (const activity of LIVE2D_ACTIVITIES) {
+          for (const elapsedMs of [0, 100, 220, 400, PIXEL_PET_BLINK_CYCLE_MS - 40]) {
+            const stripped = PIXEL_PET_STYLES.map((style) =>
+              stripStyle(
+                resolvePixelPetFramePlan({
+                  style,
+                  emotion,
+                  activity,
+                  elapsedMs,
+                  lipSyncRemainingMs: activity === 'talking' ? lipSyncRemainingMs : 0
+                }).visualSignature
+              )
+            )
+            expect(new Set(stripped).size).toBe(3)
+          }
+        }
+      }
+    }
+  })
+
+  it('applies species-specific talking, thinking, and error motion curves and anatomyState updates', () => {
+    // Talking: cat stays composed (<=1px chin nod), dog bounces eagerly (-2px happy), slime squashes/stretches with mouth
+    const catTalkOpen = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'happy',
+      activity: 'talking',
+      elapsedMs: 220,
+      lipSyncRemainingMs: 240
+    })
+    const dogTalkOpen = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'happy',
+      activity: 'talking',
+      elapsedMs: 220,
+      lipSyncRemainingMs: 240
+    })
+    const slimeTalkOpen = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'talking',
+      elapsedMs: 220,
+      lipSyncRemainingMs: 240
+    })
+    const slimeTalkClosed = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'talking',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 240
+    })
+    expect(catTalkOpen.bodyOffsetY).toBe(-1)
+    expect(catTalkOpen.bodyScaleX).toBe(1)
+    expect(catTalkOpen.anatomyState).toContain('pupil-dilated')
+    expect(dogTalkOpen.bodyOffsetY).toBe(-2)
+    expect(dogTalkOpen.anatomyState).toContain('beans-high')
+    expect(slimeTalkOpen.mouthStyle).toBe('talk-open')
+    expect(slimeTalkOpen.bodyScaleX).toBe(1.04)
+    expect(slimeTalkOpen.bodyScaleY).toBe(0.96)
+    expect(slimeTalkClosed.mouthStyle).toBe('talk-closed')
+    expect(slimeTalkClosed.bodyScaleX).toBe(0.98)
+    expect(slimeTalkClosed.bodyScaleY).toBe(1.02)
+
+    // Thinking: dog uses special_0 head tilt + tilted bean brows; slime floats with spark core + tilted crown
+    const catThink = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'thinking',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const dogThink = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'calm',
+      activity: 'thinking',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const slimeThink = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'thinking',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    expect(catThink.bodyFrame).toBe('thinking')
+    expect(catThink.anatomyState).toContain('ears-twitch')
+    expect(dogThink.bodyFrame).toBe('special_0')
+    expect(dogThink.anatomyState).toContain('shiba-ears-tilt')
+    expect(dogThink.anatomyState).toContain('beans-tilt')
+    expect(slimeThink.bodyFrame).toBe('thinking')
+    expect(slimeThink.bodyOffsetY).toBe(-1)
+    expect(slimeThink.anatomyState).toBe('crown-tilt:core-spark')
+
+    // Dog calm normal_1 subtly twitches one ear (never flaps sideways into shiba-ears-tilt);
+    // dog happy+thinking lifts joyful high bean brows; sad/disappointed errors preserve drooped ears
+    const dogNormal1 = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 500,
+      lipSyncRemainingMs: 0
+    })
+    expect(dogNormal1.bodyFrame).toBe('normal_1')
+    expect(dogNormal1.anatomyState).toContain('shiba-ears-twitch')
+    expect(dogNormal1.anatomyState).not.toContain('shiba-ears-tilt')
+
+    const dogHappyThink = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'happy',
+      activity: 'thinking',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    expect(dogHappyThink.anatomyState).toContain('beans-high')
+
+    const dogDisappointedErr = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'disappointed',
+      activity: 'error',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    expect(dogDisappointedErr.anatomyState).toContain('shiba-ears-droop')
+
+    const catDisappointedErr = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'disappointed',
+      activity: 'error',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    expect(catDisappointedErr.anatomyState).toContain('ears-droop')
+
+    // Error: cat recoils -2px then holds wary -1px with airplane ears; dog jitters left/right; slime pops crown & wobbles
+    const catErrBurst = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'error',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const catErrHold = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'error',
+      elapsedMs: 300,
+      lipSyncRemainingMs: 0
+    })
+    const dogErrRight = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'calm',
+      activity: 'error',
+      elapsedMs: 100,
+      lipSyncRemainingMs: 0
+    })
+    const slimeErr = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'error',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    expect(catErrBurst.bodyOffsetX).toBe(-2)
+    expect(catErrHold.bodyOffsetX).toBe(-1)
+    expect(catErrBurst.anatomyState).toContain('ears-airplane')
+    expect(dogErrRight.bodyOffsetX).toBe(2)
+    expect(dogErrRight.anatomyState).toContain('shiba-ears-pin')
+    expect(slimeErr.bodyScaleX).toBe(1.07)
+    expect(slimeErr.bodyScaleY).toBe(0.94)
+    expect(slimeErr.anatomyState).toBe('crown-pop:core-jitter')
+
+    // applyIdleOverlayToPlan refreshes anatomyState on headpat, poke_angry, napping, and crown slip
+    const director = new IdleBehaviorDirector({ rng: () => 0.5 })
+    const slimeBase = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    director.triggerBehavior('species_a')
+    const slipOverlay = director.tick({
+      dtMs: 400,
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle'
+    })
+    const slipped = applyIdleOverlayToPlan(slimeBase, slipOverlay)
+    expect(slipped.anatomyState).toContain('crown-slip')
+    expect(slipped.visualSignature).toBe(computeVisualSignature(slipped))
+
+    director.triggerBehavior('napping')
+    const napOverlay = director.tick({
+      dtMs: 100,
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle'
+    })
+    const napping = applyIdleOverlayToPlan(slimeBase, napOverlay)
+    expect(napping.anatomyState).toBe('crown-low:core-sink')
+    expect(napping.visualSignature).toBe(computeVisualSignature(napping))
+  })
 })
