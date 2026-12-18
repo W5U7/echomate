@@ -137,6 +137,9 @@ export function clampPixelPetTransform(
       tokens.includes('shiba-ears-tilt')
     ) {
       top = Math.min(top, Math.max(4, 10 + yShift))
+      if (tokens.includes('shiba-ears-tilt')) {
+        left = Math.min(left, 8 + xShift)
+      }
     }
     if (tokens.includes('nose-wag') && plan.activity !== 'error') {
       right = Math.max(right, 61)

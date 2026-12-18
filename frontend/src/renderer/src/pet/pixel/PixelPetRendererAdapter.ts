@@ -16,20 +16,21 @@ import type {
 } from '@renderer/pet/rendererContract'
 import type { PixelPetStyle } from '@shared/petRendererContract'
 
-import { IdleBehaviorDirector, type IdleBehaviorOverlay } from './idleBehaviorDirector'
+import type { IdleBehaviorOverlay } from './idleBehaviorDirector'
 import {
   PIXEL_PET_LIP_SYNC_WINDOW_MS,
   advanceLipSyncWindow,
   computeVisualSignature,
-  resolvePixelPetFramePlan,
   resolveSpeciesAnatomyState,
   type PixelPetFramePlan
 } from './pixelPetAnimation'
 import {
+  clampPixelPetTransform,
   ensureImageLoaded,
   getLoadedPixelImage,
   renderPixelPetToContext,
-  resolveFaceYShift
+  resolveFaceYShift,
+  type ClampedPixelPetTransform
 } from './pixelPetDraw'
 import { drawBaseSpeciesAttachmentsForMask } from './pixelPetExpressionPrimitives'
 import { isDocumentHidden, resolvePixelPetFrameIntervalMs } from './pixelPetFramePacing'
@@ -40,12 +41,28 @@ import {
   computePixelInteractiveBounds,
   computePixelPetBubbleAnchor,
   computePixelPetLayout,
+  computeTransformedTopRow,
   dilatePixelMask,
   hitTestPixelPet,
   type PixelPetLayout
 } from './pixelPetHitMask'
+import {
+  isBaseIdleState,
+  isDirectInteractionState,
+  isPhysicalIdleState,
+  isSleepState,
+  type SpeciesBehaviorOverlay,
+  type SpeciesIdleStateId
+} from './species/speciesProfile'
+import { SpeciesStateMachine, type SpeciesStateMachineOptions } from './speciesStateMachine'
 
 const MAX_FRAME_DT_MS = 100
+const IDENTITY_TRANSFORM: Readonly<ClampedPixelPetTransform> = Object.freeze({
+  offsetX: 0,
+  offsetY: 0,
+  scaleX: 1,
+  scaleY: 1
+})
 
 interface CachedMaskEntry {
   dilatedMask: Uint8Array
@@ -117,7 +134,10 @@ function resolveHitMaskForFrame(
   }
 }
 
+export type PixelPetRendererAdapterOptions = SpeciesStateMachineOptions
+
 export class PixelPetRendererAdapter implements PetRendererAdapter {
+  private readonly stateMachineOptions: SpeciesStateMachineOptions
   private host: HTMLElement | null = null
   private canvas: HTMLCanvasElement | null = null
   private ctx: CanvasRenderingContext2D | null = null
@@ -133,8 +153,58 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
   private lipSyncRemainingMs = 0
   private currentPlan: PixelPetFramePlan | null = null
   private currentMaskEntry: CachedMaskEntry | null = null
-  private readonly idleDirector = new IdleBehaviorDirector()
+  private currentTransform: ClampedPixelPetTransform = { ...IDENTITY_TRANSFORM }
+  private lastNotifiedTopRow: number | null = null
+  private bubbleAnchorListener: ((anchor: PetBubbleAnchor) => void) | null = null
+  private stateMachine: SpeciesStateMachine
   private mounted = false
+
+  constructor(options: PixelPetRendererAdapterOptions = {}) {
+    this.stateMachineOptions = options
+    this.stateMachine = new SpeciesStateMachine('cat', options)
+  }
+
+  /** Exposes current species state ID for diagnostics & verification */
+  getCurrentIdleState(): SpeciesIdleStateId {
+    return this.stateMachine.getState()
+  }
+
+  /** Exposes underlying species FSM instance for white-box diagnostics & testing */
+  getStateMachine(): SpeciesStateMachine {
+    return this.stateMachine
+  }
+
+  setBubbleAnchorListener(listener: ((anchor: PetBubbleAnchor) => void) | null): void {
+    this.bubbleAnchorListener = listener
+    if (listener && this.mounted) {
+      this.lastNotifiedTopRow = null
+      this.maybeNotifyBubbleAnchor(true)
+    }
+  }
+
+  setPowerPaused(paused: boolean): void {
+    const wasPaused = this.stateMachine.isPowerPaused()
+    this.stateMachine.setPowerPaused(paused)
+    if (this.state) {
+      this.state = { ...this.state, powerPaused: paused }
+    }
+    if (!this.mounted) return
+    if (paused) {
+      this.stopRenderLoop()
+    } else if (wasPaused) {
+      this.lastTimestamp = null
+      this.renderCurrentFrame(0)
+      this.scheduleNextFrame()
+    }
+  }
+
+  resetSession(reason: 'character-changed' | 'style-changed' | 'manual' = 'manual'): void {
+    this.stateMachine.resetSession(reason)
+    if (this.mounted) {
+      this.renderCurrentFrame(0)
+      this.wakeRenderLoop()
+    }
+  }
 
   mount(host: HTMLElement, initialState: PetRenderState): void {
     this.unmount()
@@ -145,7 +215,12 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     this.lipSyncRemainingMs = initialState.activity === 'talking' ? PIXEL_PET_LIP_SYNC_WINDOW_MS : 0
     this.elapsedMs = 0
     this.lastTimestamp = null
-    this.idleDirector.reset()
+    this.currentTransform = { ...IDENTITY_TRANSFORM }
+    this.lastNotifiedTopRow = null
+    this.stateMachine = new SpeciesStateMachine(initialState.pixelStyle, this.stateMachineOptions)
+    if (initialState.powerPaused) {
+      this.stateMachine.setPowerPaused(true)
+    }
 
     const canvas = document.createElement('canvas')
     canvas.className = 'pixel-pet-canvas'
@@ -173,8 +248,10 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       document.addEventListener('visibilitychange', this.handleVisibilityChange)
     }
 
-    this.renderCurrentFrame()
-    this.scheduleNextFrame()
+    this.renderCurrentFrame(0)
+    if (!initialState.powerPaused) {
+      this.scheduleNextFrame()
+    }
   }
 
   updateState(nextState: PetRenderState): void {
@@ -184,14 +261,62 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     if (!prev || prev.pixelStyle !== nextState.pixelStyle) {
       this.currentPlan = null
       this.currentMaskEntry = null
+      this.currentTransform = { ...IDENTITY_TRANSFORM }
+      this.lastNotifiedTopRow = null
       this.preloadAssets(nextState.pixelStyle)
-      this.idleDirector.reset()
-    } else if (
-      prev.activity !== nextState.activity ||
-      prev.emotion !== nextState.emotion ||
-      (nextState.reactionSequence ?? 0) !== (prev.reactionSequence ?? 0)
-    ) {
-      this.idleDirector.notifyInteraction()
+      // Instantiate a completely fresh species FSM when pixelStyle changes
+      this.stateMachine = new SpeciesStateMachine(nextState.pixelStyle, this.stateMachineOptions)
+      if (nextState.powerPaused) {
+        this.stateMachine.setPowerPaused(true)
+      }
+    } else {
+      // Same-style character change resets session affinity/annoyance without destroying layout
+      const characterChanged =
+        nextState.characterKey !== undefined &&
+        prev.characterKey !== undefined &&
+        prev.characterKey !== nextState.characterKey
+      if (characterChanged) {
+        this.stateMachine.resetSession('character-changed')
+      }
+
+      if (
+        nextState.powerPaused !== undefined &&
+        Boolean(prev.powerPaused) !== Boolean(nextState.powerPaused)
+      ) {
+        this.stateMachine.setPowerPaused(Boolean(nextState.powerPaused))
+        if (nextState.powerPaused) {
+          this.stopRenderLoop()
+        }
+      }
+
+      if (!characterChanged && !this.stateMachine.isPowerPaused()) {
+        const reactionChanged = (nextState.reactionSequence ?? 0) !== (prev.reactionSequence ?? 0)
+        const reactionEnded =
+          Boolean(prev.microAction && prev.microAction !== 'none') &&
+          (!nextState.microAction || nextState.microAction === 'none')
+
+        if (reactionChanged) {
+          // Explicit pet_reaction arbitration: companion emotion updates must NEVER trigger startled_wake
+          this.stateMachine.handlePetReaction(
+            nextState.microAction ?? 'none',
+            nextState.emotion,
+            nextState.reactionSequence ?? 0
+          )
+          if (prev.activity !== nextState.activity && nextState.activity !== 'idle') {
+            this.stateMachine.notifyInteraction()
+          }
+        } else if (reactionEnded) {
+          this.stateMachine.clearPetReaction()
+          if (
+            (prev.activity !== nextState.activity && nextState.activity !== 'idle') ||
+            prev.emotion !== nextState.emotion
+          ) {
+            this.stateMachine.notifyInteraction()
+          }
+        } else if (prev.activity !== nextState.activity || prev.emotion !== nextState.emotion) {
+          this.stateMachine.notifyInteraction()
+        }
+      }
     }
 
     const lipSync = advanceLipSyncWindow(
@@ -209,8 +334,11 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     }
 
     if (this.mounted) {
-      this.renderCurrentFrame()
-      this.wakeRenderLoop()
+      this.renderCurrentFrame(0)
+      if (!this.stateMachine.isPowerPaused()) {
+        this.wakeRenderLoop()
+        this.scheduleNextFrame()
+      }
     }
   }
 
@@ -220,6 +348,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     const safeDpr = Math.max(1, Number.isFinite(dpr) ? dpr : 1)
     this.dpr = safeDpr
     this.layout = computePixelPetLayout(safeW, safeH, this.state?.variant ?? 'pet')
+    this.lastNotifiedTopRow = null
 
     if (this.canvas) {
       const targetW = Math.max(1, Math.round(safeW * safeDpr))
@@ -231,8 +360,10 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     }
 
     if (this.mounted) {
-      this.renderCurrentFrame()
-      this.wakeRenderLoop()
+      this.renderCurrentFrame(0)
+      if (!this.stateMachine.isPowerPaused()) {
+        this.wakeRenderLoop()
+      }
     }
   }
 
@@ -266,7 +397,14 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       })
     }
 
-    return hitTestPixelPet(clientX, clientY, this.layout, maskEntry.dilatedMask, vfxRects)
+    return hitTestPixelPet(
+      clientX,
+      clientY,
+      this.layout,
+      maskEntry.dilatedMask,
+      vfxRects,
+      this.currentTransform
+    )
   }
 
   getInteractiveBounds(): PetInteractiveBounds {
@@ -276,26 +414,26 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     return computePixelInteractiveBounds(
       this.layout,
       manifest.silhouetteByFrame[frame],
-      resolveFaceYShift(style, frame)
+      resolveFaceYShift(style, frame),
+      this.currentTransform
     )
   }
 
   getBubbleAnchor(): PetBubbleAnchor {
-    const style = this.state?.pixelStyle ?? 'cat'
-    const manifest = getPixelPetManifest(style)
-    const frame = this.currentPlan?.bodyFrame ?? 'normal_0'
-    const topRow = this.currentMaskEntry?.topNonEmptyRow ?? manifest.silhouetteByFrame[frame].top
-    return computePixelPetBubbleAnchor(this.layout, topRow)
+    const transformedTopRow = this.resolveCurrentTransformedTopRow()
+    return computePixelPetBubbleAnchor(this.layout, transformedTopRow)
   }
 
   handleInteraction(event: PetInteractionEvent): void {
     if (!this.state) return
-    this.idleDirector.handleInteraction(event, this.state.pixelStyle)
+    this.stateMachine.handleInteraction(event)
     if (this.mounted) {
       if (event.type !== 'pointer-look' && event.type !== 'drag-move') {
         this.renderCurrentFrame(0)
       }
-      this.wakeRenderLoop()
+      if (!this.stateMachine.isPowerPaused()) {
+        this.wakeRenderLoop()
+      }
     }
   }
 
@@ -312,15 +450,56 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     this.ctx = null
     this.host = null
     this.lastTimestamp = null
+    this.lastNotifiedTopRow = null
+  }
+
+  /** Synchronous single-step hook for deterministic integration tests */
+  stepForTesting(dtMs: number, hour?: number): PixelPetFramePlan | null {
+    if (!this.state) return null
+    const clampedDt = Math.max(0, dtMs)
+    this.elapsedMs += clampedDt
+    const lipSync = advanceLipSyncWindow(
+      this.lastTalkingSequence,
+      this.state.talkingSequence,
+      this.lipSyncRemainingMs,
+      clampedDt,
+      this.state.activity
+    )
+    this.lastTalkingSequence = lipSync.sequence
+    this.lipSyncRemainingMs = lipSync.remainingMs
+    this.renderCurrentFrame(clampedDt, hour)
+    return this.currentPlan
+  }
+
+  private resolveCurrentTransformedTopRow(): number {
+    const style = this.state?.pixelStyle ?? 'cat'
+    const manifest = getPixelPetManifest(style)
+    const frame = this.currentPlan?.bodyFrame ?? 'normal_0'
+    const baseTopRow =
+      this.currentMaskEntry?.topNonEmptyRow ?? manifest.silhouetteByFrame[frame].top
+    return computeTransformedTopRow(baseTopRow, this.currentTransform)
+  }
+
+  private maybeNotifyBubbleAnchor(force = false): void {
+    if (!this.bubbleAnchorListener) return
+    const transformedTopRow = this.resolveCurrentTransformedTopRow()
+    if (
+      force ||
+      this.lastNotifiedTopRow === null ||
+      Math.abs(transformedTopRow - this.lastNotifiedTopRow) > 1
+    ) {
+      this.lastNotifiedTopRow = transformedTopRow
+      this.bubbleAnchorListener(computePixelPetBubbleAnchor(this.layout, transformedTopRow))
+    }
   }
 
   private preloadAssets(style: PixelPetStyle): void {
     const manifest = getPixelPetManifest(style)
     ensureImageLoaded(manifest.spriteSheetUrl, () => {
-      if (this.mounted) this.renderCurrentFrame()
+      if (this.mounted) this.renderCurrentFrame(0)
     })
     ensureImageLoaded(PIXEL_VFX_SHEET_URL, () => {
-      if (this.mounted) this.renderCurrentFrame()
+      if (this.mounted) this.renderCurrentFrame(0)
     })
   }
 
@@ -335,12 +514,16 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
   private readonly handleVisibilityChange = (): void => {
     if (!this.mounted) return
     if (isDocumentHidden()) {
+      this.stateMachine.onVisibilityHidden()
       this.stopRenderLoop()
       return
     }
+    this.stateMachine.onVisibilityRestored()
     this.lastTimestamp = null
     this.renderCurrentFrame(0)
-    this.scheduleNextFrame()
+    if (!this.stateMachine.isPowerPaused()) {
+      this.scheduleNextFrame()
+    }
   }
 
   private stopRenderLoop(): void {
@@ -368,6 +551,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       !this.mounted ||
       this.rafId !== null ||
       this.idleWakeTimer !== null ||
+      this.stateMachine.isPowerPaused() ||
       isDocumentHidden() ||
       typeof requestAnimationFrame === 'undefined'
     ) {
@@ -375,15 +559,16 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     }
     this.rafId = requestAnimationFrame((timestamp) => {
       this.rafId = null
-      if (!this.mounted || !this.state || isDocumentHidden()) {
+      if (!this.mounted || !this.state || this.stateMachine.isPowerPaused() || isDocumentHidden()) {
         this.lastTimestamp = null
         return
       }
       const rawDt = this.lastTimestamp === null ? 16 : timestamp - this.lastTimestamp
       const targetIntervalMs = resolvePixelPetFrameIntervalMs({
         activity: this.state.activity,
-        idleState: this.idleDirector.getState(),
-        particleCount: this.idleDirector.getParticles().length
+        idleState: this.stateMachine.getState(),
+        particleCount: this.stateMachine.getParticles().length,
+        hasActiveReaction: this.stateMachine.hasActiveReaction()
       })
       if (this.lastTimestamp !== null && rawDt < targetIntervalMs) {
         const remainingMs = targetIntervalMs - rawDt
@@ -417,8 +602,9 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       this.renderCurrentFrame(dt)
       const nextTargetMs = resolvePixelPetFrameIntervalMs({
         activity: this.state.activity,
-        idleState: this.idleDirector.getState(),
-        particleCount: this.idleDirector.getParticles().length
+        idleState: this.stateMachine.getState(),
+        particleCount: this.stateMachine.getParticles().length,
+        hasActiveReaction: this.stateMachine.hasActiveReaction()
       })
       if (nextTargetMs >= 40) {
         this.idleWakeTimer = setTimeout(
@@ -434,32 +620,47 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     })
   }
 
-  private renderCurrentFrame(dtMs = 0): void {
+  private renderCurrentFrame(dtMs = 0, hour?: number): void {
     if (!this.state) return
 
-    const manifest = getPixelPetManifest(this.state.pixelStyle)
-    const basePlan = resolvePixelPetFramePlan({
-      style: this.state.pixelStyle,
+    const profile = this.stateMachine.getProfile()
+    const manifest = profile.manifest
+
+    const idleOverlay = this.stateMachine.tick({
+      dtMs,
       emotion: this.state.emotion,
       activity: this.state.activity,
-      elapsedMs: this.elapsedMs,
-      lipSyncRemainingMs: this.lipSyncRemainingMs,
-      microAction: this.state.microAction
+      hour,
+      microAction: this.state.microAction,
+      reactionSequence: this.state.reactionSequence
     })
 
-    const idleOverlay = this.idleDirector.tick({
-      dtMs,
-      style: this.state.pixelStyle,
-      emotion: this.state.emotion,
-      activity: this.state.activity
-    })
+    const effectiveMicroAction = this.stateMachine.isMicroActionActive()
+      ? this.state.microAction
+      : null
+    const basePlan = profile.expressions.resolveFacePlan(
+      {
+        style: this.state.pixelStyle,
+        emotion: this.state.emotion,
+        activity: this.state.activity,
+        elapsedMs: this.elapsedMs,
+        lipSyncRemainingMs: this.lipSyncRemainingMs,
+        microAction: effectiveMicroAction
+      },
+      { overlay: idleOverlay }
+    )
 
     const plan = applyIdleOverlayToPlan(basePlan, idleOverlay)
     this.currentPlan = plan
 
+    const rawSx = idleOverlay.scaleX * (plan.bodyScaleX ?? 1)
+    const rawSy = idleOverlay.scaleY * (plan.bodyScaleY ?? 1)
+    this.currentTransform = clampPixelPetTransform(manifest, plan, rawSx, rawSy)
+
     const spriteSheet = getLoadedPixelImage(manifest.spriteSheetUrl)
     const vfxSheet = getLoadedPixelImage(PIXEL_VFX_SHEET_URL)
     this.currentMaskEntry = resolveHitMaskForFrame(manifest, plan.bodyFrame, spriteSheet)
+    this.maybeNotifyBubbleAnchor(false)
 
     if (!this.canvas || !this.ctx) return
 
@@ -479,25 +680,35 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       scaleY: idleOverlay.scaleY,
       pupilOffsetX: idleOverlay.pupilOffsetX,
       pupilOffsetY: idleOverlay.pupilOffsetY,
-      particles: this.idleDirector.getParticles()
+      particles: this.stateMachine.getParticles()
     })
   }
 }
 
+export type AnyIdleBehaviorOverlay = IdleBehaviorOverlay | SpeciesBehaviorOverlay
+
 export function applyIdleOverlayToPlan(
   basePlan: PixelPetFramePlan,
-  overlay: IdleBehaviorOverlay
+  overlay: AnyIdleBehaviorOverlay
 ): PixelPetFramePlan {
-  const isPhysicalOverlay =
-    overlay.state === 'drag_dangle' ||
-    overlay.state === 'physics_fall' ||
-    overlay.state === 'physics_bounce' ||
-    overlay.state === 'physics_land'
+  const isPhysicalOverlay = isPhysicalIdleState(overlay.state)
   if (basePlan.activity !== 'idle' && !isPhysicalOverlay) {
     return basePlan
   }
+
+  const isBaseState = isBaseIdleState(overlay.state)
+  const anatomyOverride =
+    'anatomyStateOverride' in overlay ? (overlay.anatomyStateOverride ?? null) : null
+  const overrideBaseOffset =
+    ('overrideBaseOffset' in overlay && overlay.overrideBaseOffset === true) ||
+    isPhysicalOverlay ||
+    isDirectInteractionState(overlay.state) ||
+    isSleepState(overlay.state)
+  const suppressReactionVfx =
+    'suppressReactionVfx' in overlay && overlay.suppressReactionVfx === true
+
   const hasDynamicIdle =
-    overlay.state !== 'base' ||
+    !isBaseState ||
     overlay.bodyFrameOverride !== null ||
     overlay.eyeStyleOverride !== null ||
     overlay.browStyleOverride !== null ||
@@ -505,13 +716,19 @@ export function applyIdleOverlayToPlan(
     overlay.showCheeksOverride !== null ||
     overlay.extraOffsetX !== 0 ||
     overlay.extraOffsetY !== 0 ||
-    overlay.suppressAmbientVfx
+    overlay.suppressAmbientVfx ||
+    anatomyOverride !== null ||
+    overrideBaseOffset
   if (!hasDynamicIdle) {
     return basePlan
   }
 
-  const nextBodyOffsetY =
-    overlay.state === 'base' && basePlan.emotion === 'calm'
+  const nextBodyOffsetX = overrideBaseOffset
+    ? overlay.extraOffsetX
+    : basePlan.bodyOffsetX + overlay.extraOffsetX
+  const nextBodyOffsetY = overrideBaseOffset
+    ? overlay.extraOffsetY
+    : isBaseState && basePlan.emotion === 'calm' && !basePlan.primaryVfxIsReaction
       ? overlay.extraOffsetY
       : basePlan.bodyOffsetY + overlay.extraOffsetY
   const heightShrink = nextBodyOffsetY < 0 ? Math.max(0.45, 1 + nextBodyOffsetY * 0.025) : 1
@@ -519,22 +736,31 @@ export function applyIdleOverlayToPlan(
   const nextBodyFrame = overlay.bodyFrameOverride ?? basePlan.bodyFrame
   const nextEyeStyle = overlay.eyeStyleOverride ?? basePlan.eyeStyle
   const nextMouthStyle = overlay.mouthStyleOverride ?? basePlan.mouthStyle
-  const nextAnatomyState = resolveSpeciesAnatomyState({
-    style: basePlan.style,
-    emotion: basePlan.emotion,
-    activity: basePlan.activity,
-    bodyFrame: nextBodyFrame,
-    eyeStyle: nextEyeStyle,
-    mouthStyle: nextMouthStyle,
-    overlayState: overlay.state
-  })
+  const nextAnatomyState =
+    anatomyOverride ??
+    resolveSpeciesAnatomyState({
+      style: basePlan.style,
+      emotion: basePlan.emotion,
+      activity: basePlan.activity,
+      bodyFrame: nextBodyFrame,
+      eyeStyle: nextEyeStyle,
+      mouthStyle: nextMouthStyle,
+      overlayState: overlay.state
+    })
+
+  // Isolate regular ambient emotion VFX suppression from active pet_reaction microAction VFX
+  const nextPrimaryVfx = overlay.suppressAmbientVfx
+    ? basePlan.primaryVfxIsReaction && !suppressReactionVfx
+      ? basePlan.primaryVfx
+      : null
+    : basePlan.primaryVfx
 
   const merged: Omit<PixelPetFramePlan, 'visualSignature'> = {
     style: basePlan.style,
     emotion: basePlan.emotion,
     activity: basePlan.activity,
     bodyFrame: nextBodyFrame,
-    bodyOffsetX: basePlan.bodyOffsetX + overlay.extraOffsetX,
+    bodyOffsetX: nextBodyOffsetX,
     bodyOffsetY: nextBodyOffsetY,
     ...(basePlan.bodyScaleX !== undefined ? { bodyScaleX: basePlan.bodyScaleX } : {}),
     ...(basePlan.bodyScaleY !== undefined ? { bodyScaleY: basePlan.bodyScaleY } : {}),
@@ -544,7 +770,10 @@ export function applyIdleOverlayToPlan(
     mouthStyle: nextMouthStyle,
     showCheeks: overlay.showCheeksOverride ?? basePlan.showCheeks,
     dangerTint: basePlan.dangerTint,
-    primaryVfx: overlay.suppressAmbientVfx ? null : basePlan.primaryVfx,
+    primaryVfx: nextPrimaryVfx,
+    ...(nextPrimaryVfx !== null && basePlan.primaryVfxIsReaction
+      ? { primaryVfxIsReaction: true }
+      : {}),
     secondaryVfx: basePlan.secondaryVfx,
     vfxBobY: basePlan.vfxBobY,
     anatomyState: nextAnatomyState

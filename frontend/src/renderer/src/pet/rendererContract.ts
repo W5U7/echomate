@@ -36,6 +36,10 @@ export interface PetRenderState {
   microAction?: string | null
   /** Incrementing pulse when a new pet_reaction arrives */
   reactionSequence?: number
+  /** Optional character identifier so same-style character switches reset session affinity/annoyance */
+  characterKey?: string | null
+  /** Optional system power suspension flag (sleep / lock screen) */
+  powerPaused?: boolean
 }
 
 export type PetPreviewAction =
@@ -73,5 +77,8 @@ export interface PetRendererAdapter {
   getInteractiveBounds(): PetInteractiveBounds
   getBubbleAnchor(): PetBubbleAnchor
   handleInteraction?(event: PetInteractionEvent): void
+  setPowerPaused?(paused: boolean): void
+  resetSession?(reason?: 'character-changed' | 'style-changed' | 'manual'): void
+  setBubbleAnchorListener?(listener: ((anchor: PetBubbleAnchor) => void) | null): void
   unmount(): void
 }

@@ -460,15 +460,6 @@ function triggerPreviewAction(action: PetPreviewAction): void {
   if (previewState.activity !== 'idle') {
     setActivity('idle')
   }
-  if (
-    (action === 'yawn' ||
-      action === 'napping' ||
-      action === 'species_special' ||
-      action === 'mini_stretch') &&
-    previewState.emotion !== 'calm'
-  ) {
-    setEmotion('calm')
-  }
   void nextTick(() => {
     viewportRef.value?.handleInteraction({ type: 'preview-action', action })
   })

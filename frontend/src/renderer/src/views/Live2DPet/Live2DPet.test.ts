@@ -44,8 +44,11 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
       microAction: { type: String, default: null },
       reactionSequence: { type: Number, default: 0 },
       talkingSequence: { type: Number, default: 0 },
+      characterKey: { type: String, default: null },
+      powerPaused: { type: Boolean, default: false },
       variant: { type: String, default: 'pet' }
     },
+    emits: ['bubble-anchor-change'],
     setup(props, { expose }) {
       const resolveStyle = (): PixelPetStyle =>
         resolvePetRenderTarget(props.modelId as 'default', {
@@ -246,6 +249,64 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
 
     flushHover(186, slimeHeadY) // +11px -> 36px >= 32px
     expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(true)
+
+    wrapper.unmount()
+  })
+
+  it('propagates characterKey, system-power-state powerPaused, and dynamic bubble-anchor-change events', async () => {
+    const BubbleInspectStub = {
+      props: ['maxBottomPx'],
+      template:
+        '<div class="bubble-inspect-stub" :data-max-bottom="String(maxBottomPx ?? \'\')" />',
+      methods: {
+        getElement: () => null
+      }
+    }
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          Live2DPetBubble: BubbleInspectStub,
+          Live2DPetQuickReply: StubElementComponent
+        }
+      }
+    })
+
+    await Promise.resolve()
+    await nextTick()
+
+    const stage = wrapper.findComponent(PixelPetStageStub)
+    expect(stage.props('characterKey')).toBe('1')
+    expect(stage.props('powerPaused')).toBe(false)
+
+    // System power suspension propagates to PixelPetStage
+    commandHandler?.({ type: 'system-power-state', paused: true })
+    await nextTick()
+    expect(stage.props('powerPaused')).toBe(true)
+
+    commandHandler?.({ type: 'system-power-state', paused: false })
+    await nextTick()
+    expect(stage.props('powerPaused')).toBe(false)
+
+    // Switching character updates characterKey even when effective pixelStyle stays identical
+    commandHandler?.({
+      type: 'select-character',
+      characterId: 99,
+      modelId: 'pixel-dog',
+      emotion: 'calm'
+    })
+    await nextTick()
+    expect(stage.props('characterKey')).toBe('99')
+
+    // Dynamic bubble-anchor-change updates bubble maxBottomPx live
+    stage.vm.$emit('bubble-anchor-change', {
+      centerXRatio: 0.5,
+      headTopPx: 210,
+      maxBubbleBottomPx: 202
+    })
+    await nextTick()
+    expect(wrapper.find('.bubble-inspect-stub').attributes('data-max-bottom')).toBe('202')
 
     wrapper.unmount()
   })

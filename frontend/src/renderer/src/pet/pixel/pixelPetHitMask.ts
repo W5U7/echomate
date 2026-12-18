@@ -3,6 +3,15 @@ import type { PetBubbleAnchor, PetInteractiveBounds } from '@renderer/pet/render
 
 export const PIXEL_HIT_MASK_DILATION_RADIUS = 2
 export const PIXEL_VFX_HIT_MARGIN_CSS = 4
+export const PIXEL_PET_SCALE_PIVOT_X = 32
+export const PIXEL_PET_SCALE_PIVOT_Y = 60
+
+export interface PixelPetHitTransform {
+  offsetX: number
+  offsetY: number
+  scaleX: number
+  scaleY: number
+}
 
 export interface PixelPetLayout {
   hostWidth: number
@@ -128,13 +137,30 @@ export function hitTestPixelPet(
   clientY: number,
   layout: PixelPetLayout,
   dilatedMask: Uint8Array,
-  activeVfxRects: readonly PixelRect[] = []
+  activeVfxRects: readonly PixelRect[] = [],
+  transform?: PixelPetHitTransform
 ): boolean {
   const localX = clientX - layout.spriteLeftCss
   const localY = clientY - layout.spriteTopCss
 
-  const gridX = Math.floor(localX / layout.zoom)
-  const gridY = Math.floor(localY / layout.zoom)
+  let rawGridX = localX / layout.zoom
+  let rawGridY = localY / layout.zoom
+
+  if (transform) {
+    const safeScaleX = Math.abs(transform.scaleX) > 1e-4 ? transform.scaleX : 1
+    const safeScaleY = Math.abs(transform.scaleY) > 1e-4 ? transform.scaleY : 1
+    rawGridX =
+      PIXEL_PET_SCALE_PIVOT_X +
+      (rawGridX - PIXEL_PET_SCALE_PIVOT_X) / safeScaleX -
+      transform.offsetX
+    rawGridY =
+      PIXEL_PET_SCALE_PIVOT_Y +
+      (rawGridY - PIXEL_PET_SCALE_PIVOT_Y) / safeScaleY -
+      transform.offsetY
+  }
+
+  const gridX = Math.floor(rawGridX)
+  const gridY = Math.floor(rawGridY)
 
   if (
     gridX >= 0 &&
@@ -161,20 +187,59 @@ export function hitTestPixelPet(
   return false
 }
 
+/**
+ * Projects a sprite's base top non-empty row through the frame's clamped (offset, scale) transform
+ * around the bottom-center squash/stretch pivot, returning an integer row in [0..63].
+ */
+export function computeTransformedTopRow(
+  baseTopRow: number,
+  transform?: PixelPetHitTransform
+): number {
+  if (!transform) return clampGrid(baseTopRow)
+  const projected =
+    PIXEL_PET_SCALE_PIVOT_Y +
+    (baseTopRow + transform.offsetY - PIXEL_PET_SCALE_PIVOT_Y) * transform.scaleY
+  return clampGrid(projected)
+}
+
 export function computePixelInteractiveBounds(
   layout: PixelPetLayout,
   silhouette: PixelRect,
-  faceYShift?: number
+  faceYShift?: number,
+  transform?: PixelPetHitTransform
 ): PetInteractiveBounds {
-  const pad = PIXEL_HIT_MASK_DILATION_RADIUS * layout.zoom
+  const gridLeft = silhouette.left - PIXEL_HIT_MASK_DILATION_RADIUS
+  const gridRight = silhouette.right + 1 + PIXEL_HIT_MASK_DILATION_RADIUS
+  const gridTop = silhouette.top - PIXEL_HIT_MASK_DILATION_RADIUS
+  const gridBottom = silhouette.bottom + 1 + PIXEL_HIT_MASK_DILATION_RADIUS
+
+  const projectX = (gx: number): number => {
+    if (!transform) return layout.spriteLeftCss + gx * layout.zoom
+    return (
+      layout.spriteLeftCss +
+      (PIXEL_PET_SCALE_PIVOT_X +
+        (gx + transform.offsetX - PIXEL_PET_SCALE_PIVOT_X) * transform.scaleX) *
+        layout.zoom
+    )
+  }
+  const projectY = (gy: number): number => {
+    if (!transform) return layout.spriteTopCss + gy * layout.zoom
+    return (
+      layout.spriteTopCss +
+      (PIXEL_PET_SCALE_PIVOT_Y +
+        (gy + transform.offsetY - PIXEL_PET_SCALE_PIVOT_Y) * transform.scaleY) *
+        layout.zoom
+    )
+  }
+
   return {
     kind: 'rect',
-    left: layout.spriteLeftCss + silhouette.left * layout.zoom - pad,
-    top: layout.spriteTopCss + silhouette.top * layout.zoom - pad,
-    right: layout.spriteLeftCss + (silhouette.right + 1) * layout.zoom + pad,
-    bottom: layout.spriteTopCss + (silhouette.bottom + 1) * layout.zoom + pad,
-    gridTop: silhouette.top - PIXEL_HIT_MASK_DILATION_RADIUS,
-    gridBottom: silhouette.bottom + 1 + PIXEL_HIT_MASK_DILATION_RADIUS,
+    left: projectX(gridLeft),
+    top: projectY(gridTop),
+    right: projectX(gridRight),
+    bottom: projectY(gridBottom),
+    gridTop,
+    gridBottom,
     ...(faceYShift !== undefined ? { faceYShift } : {})
   }
 }

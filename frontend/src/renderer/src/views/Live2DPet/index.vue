@@ -5,12 +5,15 @@
       class="pet-stage"
       variant="pet"
       :activity="petState.phase"
+      :character-key="characterKey"
       :emotion="petState.emotion"
       :micro-action="petState.microAction"
       :model-id="petState.modelId"
+      :power-paused="systemPowerPaused"
       :reaction-sequence="petState.reactionSequence"
       :renderer-preferences="petState.rendererPreferences"
       :talking-sequence="petState.talkingSequence"
+      @bubble-anchor-change="handleBubbleAnchorChange"
     />
 
     <Live2DPetBubble
@@ -64,6 +67,7 @@ import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererC
 import PixelPetStage, {
   type PixelPetStageExposed
 } from '@renderer/components/pet/PixelPetStage.vue'
+import type { PetBubbleAnchor } from '@renderer/pet/rendererContract'
 import { createLive2DProactiveScheduler } from './application/proactiveScheduler'
 import Live2DPetBubble from './components/Live2DPetBubble.vue'
 import Live2DPetQuickReply from './components/Live2DPetQuickReply.vue'
@@ -88,9 +92,13 @@ const characterComponentRef = ref<PixelPetStageExposed | null>(null)
 const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
 const quickReplyComponentRef = ref<Live2DPetQuickReplyExposed | null>(null)
 const gravityEnabled = ref(false)
+const systemPowerPaused = ref(false)
 const bubbleMaxBottomPx = ref<number | null>(null)
 const quickReplyVisible = ref(false)
 const quickReplySending = ref(false)
+const characterKey = computed(() =>
+  petState.characterId === null ? 'default' : String(petState.characterId)
+)
 let manualProactiveBusy = false
 let pendingQuickReplyCharacterId: number | null = null
 let pendingQuickReplyTimer: ReturnType<typeof setTimeout> | null = null
@@ -289,6 +297,7 @@ function handleCommand(command: Live2DPetCommand): void {
   }
 
   if (command.type === 'system-power-state') {
+    systemPowerPaused.value = command.paused
     proactiveScheduler.setSystemPowerPaused(command.paused)
     return
   }
@@ -415,6 +424,12 @@ function streamCarriesEmotion(event: ChatStreamEvent): boolean {
   if (event.event === 'reply_chunk') return isLive2DEmotion(event.data.emotion)
   if (event.event !== 'reply_done') return false
   return event.data.assistant_messages.some((message) => isLive2DEmotion(message.emotion))
+}
+
+function handleBubbleAnchorChange(anchor: PetBubbleAnchor): void {
+  if (bubbleMaxBottomPx.value !== anchor.maxBubbleBottomPx) {
+    bubbleMaxBottomPx.value = anchor.maxBubbleBottomPx
+  }
 }
 
 function syncBubbleAnchor(): void {

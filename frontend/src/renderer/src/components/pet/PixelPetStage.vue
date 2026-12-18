@@ -43,6 +43,8 @@ export interface PixelPetStageProps {
   talkingSequence?: number
   microAction?: string | null
   reactionSequence?: number
+  characterKey?: string | null
+  powerPaused?: boolean
 }
 
 export interface PixelPetStageExposed {
@@ -50,14 +52,21 @@ export interface PixelPetStageExposed {
   getInteractiveBounds: () => PetInteractiveBounds | null
   getBubbleAnchor: () => PetBubbleAnchor
   handleInteraction: (event: PetInteractionEvent) => void
+  setPowerPaused?: (paused: boolean) => void
+  resetSession?: (reason?: 'character-changed' | 'style-changed' | 'manual') => void
 }
 
 const props = withDefaults(defineProps<PixelPetStageProps>(), {
   backdropMode: 'studio',
   talkingSequence: 0,
   microAction: null,
-  reactionSequence: 0
+  reactionSequence: 0,
+  characterKey: null,
+  powerPaused: false
 })
+const emit = defineEmits<{
+  'bubble-anchor-change': [anchor: PetBubbleAnchor]
+}>()
 const stageRef = useTemplateRef<HTMLElement>('stageRef')
 let adapter: PetRendererAdapter | null = null
 
@@ -76,7 +85,9 @@ function buildRenderState(): PetRenderState {
     activity: props.activity,
     talkingSequence: props.talkingSequence,
     microAction: props.microAction ?? null,
-    reactionSequence: props.reactionSequence ?? 0
+    reactionSequence: props.reactionSequence ?? 0,
+    characterKey: props.characterKey ?? null,
+    powerPaused: props.powerPaused ?? false
   }
 }
 
@@ -84,6 +95,9 @@ onMounted(() => {
   const host = stageRef.value
   if (!host) return
   adapter = new PixelPetRendererAdapter()
+  adapter.setBubbleAnchorListener?.((anchor) => {
+    emit('bubble-anchor-change', anchor)
+  })
   void adapter.mount(host, buildRenderState())
 })
 
@@ -95,7 +109,9 @@ watch(
     props.variant,
     props.talkingSequence,
     props.microAction,
-    props.reactionSequence
+    props.reactionSequence,
+    props.characterKey,
+    props.powerPaused
   ],
   () => {
     adapter?.updateState(buildRenderState())
@@ -103,6 +119,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  adapter?.setBubbleAnchorListener?.(null)
   adapter?.unmount()
   adapter = null
 })
@@ -129,11 +146,21 @@ function handleInteraction(event: PetInteractionEvent): void {
   adapter?.handleInteraction?.(event)
 }
 
+function setPowerPaused(paused: boolean): void {
+  adapter?.setPowerPaused?.(paused)
+}
+
+function resetSession(reason?: 'character-changed' | 'style-changed' | 'manual'): void {
+  adapter?.resetSession?.(reason)
+}
+
 defineExpose<PixelPetStageExposed>({
   hitTest,
   getInteractiveBounds,
   getBubbleAnchor,
-  handleInteraction
+  handleInteraction,
+  setPowerPaused,
+  resetSession
 })
 </script>
 

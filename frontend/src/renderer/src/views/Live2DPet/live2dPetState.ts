@@ -137,12 +137,14 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     }
 
     if (event.type === 'processing') {
+      mutableState.microAction = null
       mutableState.phase = 'thinking'
       return 'applied'
     }
 
     if (event.type === 'reply-chunk') {
       applyEmotion(event.emotion)
+      mutableState.microAction = null
       mutableState.phase = 'talking'
       mutableState.talkingSequence += 1
       return 'applied'
@@ -150,15 +152,18 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
 
     if (event.type === 'reply-done') {
       applyEmotion(event.emotion)
+      mutableState.microAction = null
       mutableState.phase = 'idle'
       return 'applied'
     }
 
     if (event.type === 'reset-phase') {
+      mutableState.microAction = null
       mutableState.phase = 'idle'
       return 'applied'
     }
 
+    mutableState.microAction = null
     mutableState.phase = 'error'
     return 'applied'
   }

@@ -7,6 +7,7 @@ import {
   computePixelInteractiveBounds,
   computePixelPetBubbleAnchor,
   computePixelPetLayout,
+  computeTransformedTopRow,
   dilatePixelMask,
   hitTestPixelPet
 } from './pixelPetHitMask'
@@ -73,5 +74,47 @@ describe('pixelPetHitMask', () => {
       expect(bounds.right).toBeGreaterThan(bounds.left)
       expect(bounds.bottom).toBeGreaterThan(bounds.top)
     }
+  })
+
+  it('inverse-maps dynamic squash/stretch transforms during hitTest and projects transformed top rows', () => {
+    const layout = computePixelPetLayout(360, 520, 'pet')
+    const slimeSleep = getPixelPetManifest('slime').silhouetteByFrame.sleep // top=32, bottom=61
+    const dilated = dilatePixelMask(buildMaskFromSilhouetteRect(slimeSleep), 2)
+
+    // Melted puddle transform: scaleX=1.14, scaleY=0.72 around pivot (32, 60)
+    const puddleTransform = { offsetX: 0, offsetY: 0, scaleX: 1.14, scaleY: 0.72 }
+    const projectedTop = computeTransformedTopRow(slimeSleep.top, puddleTransform)
+    // 60 + (32 - 60) * 0.72 = 39.84 -> 40
+    expect(projectedTop).toBe(40)
+
+    const centerX = layout.spriteLeftCss + 32 * layout.zoom
+    // Row 34 is inside untransformed sleep mask, but ABOVE melted puddle -> must miss with transform!
+    const aboveMeltedY = layout.spriteTopCss + 34 * layout.zoom
+    expect(hitTestPixelPet(centerX, aboveMeltedY, layout, dilated)).toBe(true)
+    expect(hitTestPixelPet(centerX, aboveMeltedY, layout, dilated, [], puddleTransform)).toBe(false)
+
+    // Row 50 is squarely inside melted puddle -> must hit!
+    const insideMeltedY = layout.spriteTopCss + 50 * layout.zoom
+    expect(hitTestPixelPet(centerX, insideMeltedY, layout, dilated, [], puddleTransform)).toBe(true)
+
+    // Upward hop offset shifts top row higher so bubble moves up to avoid covering ears
+    const hoppedTop = computeTransformedTopRow(10, {
+      offsetX: 0,
+      offsetY: -3,
+      scaleX: 0.95,
+      scaleY: 1.08
+    })
+    expect(hoppedTop).toBeLessThan(10)
+
+    // Transformed computePixelInteractiveBounds shrinks vertically for melted slime puddle while keeping gridTop/gridBottom invariant
+    const baseBounds = computePixelInteractiveBounds(layout, slimeSleep, 6)
+    const meltedBounds = computePixelInteractiveBounds(layout, slimeSleep, 6, puddleTransform)
+    expect(meltedBounds.top).toBeGreaterThan(baseBounds.top)
+    expect(meltedBounds.bottom - meltedBounds.top).toBeCloseTo(
+      (baseBounds.bottom - baseBounds.top) * puddleTransform.scaleY,
+      2
+    )
+    expect(meltedBounds.gridTop).toBe(baseBounds.gridTop)
+    expect(meltedBounds.gridBottom).toBe(baseBounds.gridBottom)
   })
 })

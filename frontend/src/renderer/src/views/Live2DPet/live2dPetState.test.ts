@@ -149,5 +149,27 @@ describe('live2dPetState', () => {
       'applied'
     )
     expect(machine.state.phase).toBe('idle')
+
+    // Chat activity/error supersedes an in-flight pet_reaction so microAction never leaks after reply_done
+    machine.dispatch({
+      type: 'pet-reaction',
+      characterId: 5,
+      emotion: 'happy',
+      microAction: 'cheer'
+    })
+    expect(machine.state.microAction).toBe('cheer')
+    machine.dispatch({ type: 'processing', characterId: 5 })
+    expect(machine.state.phase).toBe('thinking')
+    expect(machine.state.microAction).toBeNull()
+
+    machine.dispatch({
+      type: 'pet-reaction',
+      characterId: 5,
+      emotion: 'happy',
+      microAction: 'peek'
+    })
+    machine.dispatch({ type: 'error', characterId: 5 })
+    expect(machine.state.phase).toBe('error')
+    expect(machine.state.microAction).toBeNull()
   })
 })
