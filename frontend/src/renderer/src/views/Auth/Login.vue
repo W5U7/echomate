@@ -6,18 +6,22 @@
     :preview-time="previewTime"
     :preview-primary="previewHello"
     preview-secondary="我一直在这儿等你。"
+    preview-foot="桌面陪伴 · 随时在线"
     card-label="登录"
-    eyebrow="账号登录"
-    heading="欢迎回来"
-    mode="会话"
+    eyebrow="EchoMate"
+    heading="账号登录"
+    subtitle="输入账号，继续与你的伙伴对话"
   >
     <form class="auth-form" @submit.prevent="handleSubmit">
-      <label class="field">
-        <span>账号</span>
+      <div class="field">
+        <div class="field-head">
+          <label for="account">账号</label>
+        </div>
         <div class="input-shell">
           <User class="field-icon" />
           <input
             id="account"
+            ref="accountInputRef"
             v-model="form.account"
             type="text"
             placeholder="请输入账号（4-32 位字母、数字、_ 或 -）"
@@ -25,20 +29,30 @@
             :disabled="loading"
           />
         </div>
-      </label>
+      </div>
 
-      <label class="field">
-        <span>密码</span>
-        <div class="input-shell">
+      <div class="field">
+        <div class="field-head">
+          <label for="password">密码</label>
+          <button type="button" class="link-btn" :disabled="loading" @click="goToForgotPassword">
+            忘记密码？
+          </button>
+        </div>
+        <div class="input-shell" :class="{ 'has-caps': capsLockOn }">
           <Lock class="field-icon" />
           <input
             id="password"
+            ref="passwordInputRef"
             v-model="form.password"
             :type="showPassword ? 'text' : 'password'"
             placeholder="请输入密码"
             autocomplete="current-password"
             :disabled="loading"
+            @keydown="handlePasswordKeyEvent"
+            @keyup="handlePasswordKeyEvent"
+            @blur="capsLockOn = false"
           />
+          <span v-if="capsLockOn" class="caps-pill">Caps</span>
           <button
             type="button"
             class="toggle-btn"
@@ -49,18 +63,13 @@
             <component :is="showPassword ? Hide : View" class="toggle-icon" />
           </button>
         </div>
-      </label>
-
-      <div class="form-tools">
-        <button type="button" class="link-btn" :disabled="loading" @click="goToForgotPassword">
-          忘记密码？
-        </button>
       </div>
 
-      <p v-if="errorMessage" class="error">{{ errorMessage }}</p>
+      <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
 
       <button class="submit-btn" type="submit" :disabled="loading">
-        {{ loading ? '登录中...' : '进入 EchoMate' }}
+        <span v-if="loading" class="btn-spinner" aria-hidden="true"></span>
+        <span>{{ loading ? '登录中...' : '进入 EchoMate' }}</span>
       </button>
 
       <div class="links">
@@ -74,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Hide, Lock, User, View } from '@element-plus/icons-vue'
 
@@ -91,14 +100,52 @@ const now = new Date()
 const previewHello = resolveLoginHello(now)
 const previewTime = formatClockTime(now)
 
+const initialAccount = typeof route.query.account === 'string' ? route.query.account.trim() : ''
+
 const form = reactive({
-  account: '',
+  account: initialAccount,
   password: ''
 })
 
+const accountInputRef = ref<HTMLInputElement | null>(null)
+const passwordInputRef = ref<HTMLInputElement | null>(null)
 const loading = ref(false)
 const showPassword = ref(false)
+const capsLockOn = ref(false)
 const errorMessage = ref('')
+
+watch(
+  () => [form.account, form.password],
+  () => {
+    if (errorMessage.value) errorMessage.value = ''
+  }
+)
+
+onMounted(() => {
+  void nextTick(() => {
+    if (form.account) {
+      passwordInputRef.value?.focus()
+    } else {
+      accountInputRef.value?.focus()
+    }
+  })
+})
+
+function handlePasswordKeyEvent(event: KeyboardEvent): void {
+  capsLockOn.value = event.getModifierState?.('CapsLock') ?? false
+}
+
+function buildNavQuery(): Record<string, string> | undefined {
+  const query: Record<string, string> = {}
+  if (typeof route.query.redirect === 'string' && route.query.redirect) {
+    query.redirect = route.query.redirect
+  }
+  const account = form.account.trim()
+  if (account) {
+    query.account = account
+  }
+  return Object.keys(query).length ? query : undefined
+}
 
 async function handleSubmit(): Promise<void> {
   if (loading.value) return
@@ -126,13 +173,11 @@ async function handleSubmit(): Promise<void> {
 
 function goToRegister(): void {
   if (loading.value) return
-  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : undefined
-  void router.push({ name: 'register', query: redirect ? { redirect } : undefined })
+  void router.push({ name: 'register', query: buildNavQuery() })
 }
 
 function goToForgotPassword(): void {
   if (loading.value) return
-  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : undefined
-  void router.push({ name: 'forgot-password', query: redirect ? { redirect } : undefined })
+  void router.push({ name: 'forgot-password', query: buildNavQuery() })
 }
 </script>
