@@ -166,6 +166,7 @@ export function resolveSpeciesAnatomyState(ctx: SpeciesAnatomyContext): string {
     const isAngryOrError =
       activity === 'error' ||
       bodyFrame === 'angry' ||
+      bodyFrame === 'action_0' ||
       eyeStyle === 'angry' ||
       overlayState === 'poke_angry' ||
       overlayState === 'poke_hiss' ||
@@ -188,20 +189,23 @@ export function resolveSpeciesAnatomyState(ctx: SpeciesAnatomyContext): string {
         overlayState === 'headpat_purr' ||
         overlayState === 'cat_grooming')
 
-    const ear: CatEarPose = isDroopy
-      ? 'ears-droop'
-      : isAngryOrError
+    const ear: CatEarPose =
+      bodyFrame === 'action_0'
         ? 'ears-airplane'
-        : isHappyExpr || overlayState === 'cat_stalk_butterfly'
-          ? 'ears-perked'
-          : activity === 'thinking' ||
-              bodyFrame === 'normal_1' ||
-              bodyFrame === 'thinking' ||
-              bodyFrame === 'special_0' ||
-              bodyFrame === 'special_1' ||
-              overlayState === 'cat_ear_twitch_alert'
-            ? 'ears-twitch'
-            : 'ears-upright'
+        : isDroopy
+          ? 'ears-droop'
+          : isAngryOrError
+            ? 'ears-airplane'
+            : isHappyExpr || overlayState === 'cat_stalk_butterfly' || bodyFrame === 'action_1'
+              ? 'ears-perked'
+              : activity === 'thinking' ||
+                  bodyFrame === 'normal_1' ||
+                  bodyFrame === 'thinking' ||
+                  bodyFrame === 'special_0' ||
+                  bodyFrame === 'special_1' ||
+                  overlayState === 'cat_ear_twitch_alert'
+                ? 'ears-twitch'
+                : 'ears-upright'
 
     const whisker: CatWhiskerPose = isAngryOrError
       ? 'whiskers-bristle'
@@ -260,6 +264,7 @@ export function resolveSpeciesAnatomyState(ctx: SpeciesAnatomyContext): string {
         bodyFrame === 'happy_0' ||
         bodyFrame === 'happy_1' ||
         bodyFrame === 'special_1' ||
+        bodyFrame === 'action_0' ||
         overlayState === 'headpat' ||
         overlayState === 'headpat_lean_in' ||
         overlayState === 'poke_play_bow' ||
@@ -321,7 +326,10 @@ export function resolveSpeciesAnatomyState(ctx: SpeciesAnatomyContext): string {
       overlayState !== 'poke_angry' &&
       overlayState !== 'poke_flustered' &&
       (eyeStyle === 'happy' || eyeStyle === 'glance-happy') &&
-      (bodyFrame === 'happy_0' || bodyFrame === 'happy_1' || bodyFrame === 'special_1')
+      (bodyFrame === 'happy_0' ||
+        bodyFrame === 'happy_1' ||
+        bodyFrame === 'special_1' ||
+        bodyFrame === 'action_0')
     const nose: DogNosePose = isWagging
       ? 'nose-wag'
       : activity === 'thinking' ||
@@ -336,6 +344,7 @@ export function resolveSpeciesAnatomyState(ctx: SpeciesAnatomyContext): string {
   // Slime
   const crown: SlimeCrownPose =
     bodyFrame === 'special_0' ||
+    bodyFrame === 'action_1' ||
     overlayState === 'slime_crown_slip_recover' ||
     overlayState === 'drag_teardrop_stretch'
       ? 'crown-slip'
@@ -343,6 +352,7 @@ export function resolveSpeciesAnatomyState(ctx: SpeciesAnatomyContext): string {
         ? 'crown-pop'
         : bodyFrame === 'sad' ||
             bodyFrame === 'sleep' ||
+            bodyFrame === 'action_0' ||
             overlayState === 'napping' ||
             overlayState === 'dozing' ||
             overlayState === 'slime_doze_puddle' ||
@@ -365,6 +375,7 @@ export function resolveSpeciesAnatomyState(ctx: SpeciesAnatomyContext): string {
     activity === 'error'
       ? 'core-jitter'
       : bodyFrame === 'angry' ||
+          bodyFrame === 'action_0' ||
           eyeStyle === 'angry' ||
           overlayState === 'poke_angry' ||
           overlayState === 'poke_pancake_burst'

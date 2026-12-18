@@ -202,13 +202,16 @@ function buildDogOverlay(
       const p = easeInOut(elapsedMs / 600)
       return {
         ...neutral,
-        bodyFrameOverride: 'normal_0',
+        bodyFrameOverride: 'action_0',
         eyeStyleOverride: isAngry ? 'angry' : isSad ? 'sad' : 'happy',
         browStyleOverride: isAngry ? 'angry' : isSad ? 'sad' : null,
         mouthStyleOverride: isAngry ? 'flat' : 'dog-smile',
-        scaleX: 1 + p * 0.12,
-        scaleY: 1 - p * 0.12,
-        overrideBaseOffset: true
+        scaleX: 1 + p * 0.08,
+        scaleY: 1 - p * 0.08,
+        overrideBaseOffset: true,
+        anatomyStateOverride: isAngry
+          ? 'shiba-ears-pin:beans-angry:nose-gloss'
+          : 'shiba-ears-perk:beans-high:nose-wag'
       }
     }
     if (elapsedMs < 1260) {
@@ -345,23 +348,23 @@ function buildDogOverlay(
   }
 
   if (state === 'poke_play_bow') {
-    // Positive playful crouch -> bouncy invitation to play (combos 1..3)!
+    // Positive playful bow (native action_0 Shiba play-bow) -> bouncy invitation to play (combos 1..3)!
     const p = Math.min(1, elapsedMs / 620)
-    if (p < 0.38) {
-      const sq = easeInOut(p / 0.38)
+    if (p < 0.48) {
+      const sq = easeInOut(p / 0.48)
       return {
         ...neutral,
-        bodyFrameOverride: 'happy_0',
+        bodyFrameOverride: 'action_0',
         eyeStyleOverride: 'happy',
         mouthStyleOverride: 'dog-smile',
         showCheeksOverride: true,
-        scaleX: 1 + sq * 0.11,
-        scaleY: 1 - sq * 0.1,
+        scaleX: 1 + sq * 0.06,
+        scaleY: 1 - sq * 0.06,
         suppressAmbientVfx: true,
         anatomyStateOverride: 'shiba-ears-perk:beans-high:nose-wag'
       }
     }
-    const hop = Math.sin(((p - 0.38) / 0.62) * Math.PI)
+    const hop = Math.sin(((p - 0.48) / 0.52) * Math.PI)
     return {
       ...neutral,
       bodyFrameOverride: 'special_1',
@@ -415,18 +418,19 @@ function buildDogOverlay(
   }
 
   if (state === 'drop_bounce') {
-    // Sturdy little bounce + ear shake (340ms)
+    // Sturdy little bounce (native action_1 brace) + ear shake (340ms)
     const p = Math.min(1, elapsedMs / 340)
     if (p < 0.42) {
       const impact = Math.sin((p / 0.42) * Math.PI)
       return {
         ...neutral,
-        bodyFrameOverride: 'normal_1',
+        bodyFrameOverride: 'action_1',
         eyeStyleOverride: 'blink',
         mouthStyleOverride: 'dog-muzzle-o',
-        scaleX: 1 + impact * 0.15,
-        scaleY: 1 - impact * 0.15,
-        suppressAmbientVfx: true
+        scaleX: 1 + impact * 0.13,
+        scaleY: 1 - impact * 0.13,
+        suppressAmbientVfx: true,
+        anatomyStateOverride: 'shiba-ears-twitch:beans-high:nose-gloss'
       }
     }
     const hop = Math.sin(((p - 0.42) / 0.58) * Math.PI)
@@ -438,11 +442,28 @@ function buildDogOverlay(
       extraOffsetY: -Math.round(hop),
       scaleX: 1 - hop * 0.06,
       scaleY: 1 + hop * 0.07,
-      suppressAmbientVfx: true
+      suppressAmbientVfx: true,
+      anatomyStateOverride: 'shiba-ears-perk:beans-high:nose-wag'
     }
   }
 
   if (state === 'physics_fall') {
+    if (ctx.physicsOnFloorSlide) {
+      const skidDir = ctx.physicsVx > 0 ? 1 : ctx.physicsVx < 0 ? -1 : 0
+      return {
+        ...neutral,
+        bodyFrameOverride: 'action_1',
+        eyeStyleOverride: 'error-wide',
+        mouthStyleOverride: 'dog-muzzle-o',
+        pupilOffsetX: skidDir,
+        extraOffsetX: skidDir,
+        scaleX: 1.06,
+        scaleY: 0.94,
+        suppressAmbientVfx: true,
+        suppressReactionVfx: true,
+        anatomyStateOverride: 'shiba-ears-pin:beans-high:nose-gloss'
+      }
+    }
     const speedRatio = Math.min(1, Math.abs(ctx.physicsVy) / 1100)
     const stretch = 0.05 + speedRatio * 0.07
     return {
@@ -464,24 +485,42 @@ function buildDogOverlay(
     const p = Math.min(1, elapsedMs / 190)
     const pulse = Math.sin(p * Math.PI)
     const strength = Math.min(1, Math.max(0.35, ctx.physicsImpactSpeed / 920))
-    if (ctx.physicsImpactKind === 'wall') {
-      const amp = strength * 0.14
+    if (ctx.physicsImpactKind === 'ceiling') {
+      const amp = strength * 0.13
       return {
         ...neutral,
-        bodyFrameOverride: 'normal_1',
+        bodyFrameOverride: 'action_1',
         eyeStyleOverride: 'error-wide',
         mouthStyleOverride: 'dog-muzzle-o',
-        extraOffsetX: ctx.physicsVx >= 0 ? -2 : 2,
+        extraOffsetY: -1,
+        scaleX: 1 + pulse * amp,
+        scaleY: 1 - pulse * amp,
+        suppressAmbientVfx: true,
+        suppressReactionVfx: true,
+        anatomyStateOverride: 'shiba-ears-droop:beans-high:nose-gloss'
+      }
+    }
+    if (ctx.physicsImpactKind === 'wall') {
+      const amp = strength * 0.14
+      const wallPush =
+        ctx.physicsWallSide !== 0 ? ctx.physicsWallSide * 2 : ctx.physicsVx >= 0 ? -2 : 2
+      return {
+        ...neutral,
+        bodyFrameOverride: 'action_1',
+        eyeStyleOverride: 'error-wide',
+        mouthStyleOverride: 'dog-muzzle-o',
+        extraOffsetX: wallPush,
         scaleX: 1 - pulse * amp,
         scaleY: 1 + pulse * (amp * 0.85),
         suppressAmbientVfx: true,
-        suppressReactionVfx: true
+        suppressReactionVfx: true,
+        anatomyStateOverride: 'shiba-ears-pin:beans-high:nose-gloss'
       }
     }
     const amp = strength * 0.17
     return {
       ...neutral,
-      bodyFrameOverride: 'normal_1',
+      bodyFrameOverride: 'action_1',
       eyeStyleOverride: strength > 0.68 ? 'blink' : 'happy',
       mouthStyleOverride: 'dog-muzzle-o',
       scaleX: 1 + pulse * amp,
@@ -492,20 +531,24 @@ function buildDogOverlay(
   }
 
   if (state === 'physics_land') {
-    // Sturdy landing + cheerful mini hop & ear shake (380ms)
+    // Sturdy Shiba brace landing (action_1) + impulse-scaled cheerful mini hop & ear shake (380ms)
     const p = Math.min(1, elapsedMs / 380)
+    const impulse = ctx.physicsImpulseNormalized
     const wave = Math.sin(p * Math.PI * 2) * Math.exp(-p * 3.4)
-    const miniHop = p > 0.4 && p < 0.75 ? -1 : 0
+    const miniHop = p > 0.4 && p < 0.75 ? (impulse > 0.55 ? -2 : -1) : 0
+    const amp = 0.08 + impulse * 0.08
     return {
       ...neutral,
-      bodyFrameOverride: p < 0.32 ? 'normal_1' : 'happy_0',
-      eyeStyleOverride: p < 0.3 ? 'blink' : 'happy',
-      mouthStyleOverride: 'dog-smile',
+      bodyFrameOverride: p < 0.36 ? 'action_1' : 'happy_0',
+      eyeStyleOverride: p < 0.32 ? 'blink' : 'happy',
+      mouthStyleOverride: p < 0.32 && impulse > 0.5 ? 'dog-muzzle-o' : 'dog-smile',
       showCheeksOverride: p < 0.75 ? true : null,
       extraOffsetY: miniHop,
-      scaleX: 1 + wave * 0.11,
-      scaleY: 1 - wave * 0.11,
-      suppressAmbientVfx: true
+      scaleX: 1 + wave * amp,
+      scaleY: 1 - wave * amp,
+      suppressAmbientVfx: true,
+      anatomyStateOverride:
+        p < 0.36 ? 'shiba-ears-twitch:beans-high:nose-gloss' : 'shiba-ears-perk:beans-high:nose-wag'
     }
   }
 
@@ -704,6 +747,8 @@ export const dogProfile: SpeciesProfile = {
     dragDangleSwayBlendMs: 90,
     dragDangleMaxSwayPx: 2.5,
     floorRestitution: 0.52,
+    wallRestitution: 0.62,
+    ceilingRestitution: 0.4,
     gravityPreviewAccel: 220,
     landSettleDurationMs: 380,
     landOscillationHalfCycles: 2.0
@@ -790,9 +835,17 @@ export const dogProfile: SpeciesProfile = {
       y: isAngry ? 14 : 12
     })
   },
-  spawnImpactParticles(kind, vxAfterImpact, spawn) {
+  spawnImpactParticles(kind, vxAfterImpact, spawn, impactSpeed = 0) {
+    if (kind === 'ceiling') {
+      spawn({ kind: 'sparkle', x: 30, y: 8 })
+      return
+    }
     if (kind === 'wall') {
-      spawn({ kind: 'sparkle', x: vxAfterImpact >= 0 ? 10 : 50, y: 24 })
+      const wallX = vxAfterImpact >= 0 ? 10 : 50
+      spawn({ kind: 'sparkle', x: wallX, y: 24 })
+      if (impactSpeed >= 650) {
+        spawn({ kind: 'sparkle', x: wallX, y: 38 })
+      }
       return
     }
     spawn({ kind: 'sparkle', x: 14, y: 50 })

@@ -87,7 +87,7 @@ function createRecordingContext(): {
 
 const fakeSpriteSheet = {
   complete: true,
-  naturalWidth: 704,
+  naturalWidth: 832,
   naturalHeight: 64
 } as unknown as HTMLImageElement
 
@@ -257,29 +257,35 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
     }
   })
 
-  it('verifies modular PNG base assets have stripped static ears, dog bean brows/nose, and slime crown (zero ghost artifacts)', () => {
+  it('verifies modular PNG base assets have stripped static ears, dog bean brows/nose, and slime crown across all 13 frames (zero ghost artifacts)', () => {
     const catPng = decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'cat.png'))
     const dogPng = decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'dog.png'))
     const slimePng = decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'slime.png'))
 
-    expect([catPng.width, catPng.height]).toEqual([704, 64])
-    expect([dogPng.width, dogPng.height]).toEqual([704, 64])
-    expect([slimePng.width, slimePng.height]).toEqual([704, 64])
+    expect([catPng.width, catPng.height]).toEqual([832, 64])
+    expect([dogPng.width, dogPng.height]).toEqual([832, 64])
+    expect([slimePng.width, slimePng.height]).toEqual([832, 64])
 
-    // Cat: static ear tips y=10..15 (and everything above headTop) are completely transparent across all 11 frames
-    const catHeadTops = [16, 16, 16, 14, 16, 16, 18, 16, 16, 14, 20]
-    for (let cell = 0; cell < 11; cell += 1) {
+    // Cat: static ear tips above headTop are completely transparent across all 13 frames (0..10 base + 11..12 Phase 4 actions)
+    const catHeadTops = [16, 16, 16, 14, 16, 16, 18, 16, 16, 14, 20, 18, 20]
+    for (let cell = 0; cell < catHeadTops.length; cell += 1) {
       for (let y = 0; y < catHeadTops[cell]; y += 1) {
         for (let x = 0; x < 64; x += 1) {
           expect(getPngPixelHex(catPng, cell, x, y)).toBeNull()
         }
       }
     }
+    // Cat cell 11 (action_0 back-turned refusal) must contain zero front pink nose pixels (#F07F9B)
+    for (let y = 0; y < 64; y += 1) {
+      for (let x = 0; x < 64; x += 1) {
+        expect(getPngPixelHex(catPng, 11, x, y)).not.toBe('#F07F9B')
+      }
+    }
 
-    // Dog: static ears above headTop, baked 4x2 cream bean brows, and baked 4x2 dark nose are stripped across all 11 frames
-    const dogHeadTops = [16, 16, 16, 14, 16, 16, 18, 16, 16, 14, 20]
-    const dogXOffsets = [0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0]
-    for (let cell = 0; cell < 11; cell += 1) {
+    // Dog: static ears above headTop, baked 4x2 cream bean brows, and baked 4x2 dark nose are stripped across all 13 frames
+    const dogHeadTops = [16, 16, 16, 14, 16, 16, 18, 16, 16, 14, 20, 20, 18]
+    const dogXOffsets = [0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, -2, 0]
+    for (let cell = 0; cell < dogHeadTops.length; cell += 1) {
       const htop = dogHeadTops[cell]
       const xOff = dogXOffsets[cell]
       for (let y = 0; y < htop; y += 1) {
@@ -301,10 +307,10 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
       }
     }
 
-    // Slime: baked mini-crown (y=20..29 on normal_0 and shifted on all 11 frames) is 100% transparent above domeTop,
-    // and interior translucent gel pixels must never leak opaque alpha=255 (e.g. special_0 row 34)
-    const slimeDomeTops = [30, 32, 24, 34, 38, 28, 36, 28, 32, 30, 40]
-    for (let cell = 0; cell < 11; cell += 1) {
+    // Slime: baked mini-crown is 100% transparent above domeTop across all 13 frames,
+    // and interior translucent gel pixels must never leak opaque alpha=255
+    const slimeDomeTops = [30, 32, 24, 34, 38, 28, 36, 28, 32, 30, 40, 36, 24]
+    for (let cell = 0; cell < slimeDomeTops.length; cell += 1) {
       for (let y = 0; y < slimeDomeTops[cell]; y += 1) {
         for (let x = 0; x < 64; x += 1) {
           expect(getPngPixelHex(slimePng, cell, x, y)).toBeNull()
@@ -755,7 +761,7 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
     expect(pool.length).toBe(MAX_PIXEL_PARTICLES)
   })
 
-  it('matches real decoded PNG + procedural attachment hit-mask bounds to manifest.silhouetteByFrame across all 33 cells', () => {
+  it('matches real decoded PNG + procedural attachment hit-mask bounds to manifest.silhouetteByFrame across all 39 cells', () => {
     const pngs = {
       cat: decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'cat.png')),
       dog: decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'dog.png')),
@@ -992,5 +998,156 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
       scaleX: 1,
       scaleY: 1
     })
+  })
+
+  it('renders Phase 4 native action frames with back-facing ear anatomy for cat action_0 and aligned dog/slime anchors', () => {
+    // 1. Cat back-turned refusal (action_0): draws back-view calico ears only, suppressing front eyes/whiskers/blush/pink ear canal
+    const catManifest = getPixelPetManifest('cat')
+    const catBase = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'angry',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const catBackPlan: PixelPetFramePlan = {
+      ...catBase,
+      bodyFrame: 'action_0',
+      showCheeks: true,
+      anatomyState: 'ears-airplane:whiskers-droop:pupil-sharp',
+      visualSignature: computeVisualSignature({ ...catBase, bodyFrame: 'action_0' })
+    }
+    const catBack = createRecordingContext()
+    renderPixelPetToContext(catBack.ctx, {
+      manifest: catManifest,
+      plan: catBackPlan,
+      destX: 0,
+      destY: 0,
+      scale: 1,
+      spriteSheet: fakeSpriteSheet,
+      vfxSheet: fakeSpriteSheet
+    })
+    expect(catBack.rects.length).toBeGreaterThan(10)
+    expect(catBack.rects.some((r) => r.color === catManifest.palette.eye)).toBe(false)
+    expect(catBack.rects.some((r) => r.color === catManifest.palette.cheek)).toBe(false)
+    expect(catBack.rects.some((r) => r.color === '#C99A8E')).toBe(false)
+    expect(catBack.rects.some((r) => r.color === '#F07F9B')).toBe(false)
+    expect(catBack.rects.some((r) => r.color === '#FFA5BB')).toBe(false)
+    // Mirrored calico back ears: orange on left side (x < 32), brown on right side (x >= 32)
+    expect(catBack.rects.some((r) => r.color === '#F6AC63' && r.x < 32)).toBe(true)
+    expect(catBack.rects.some((r) => r.color === '#7A5348' && r.x >= 32)).toBe(true)
+
+    // 2. Dog play-bow (action_0): head shifted left (xShift=-2, yShift=+4) with raised-tail wag glints cleanly inside [0..63]
+    const dogManifest = getPixelPetManifest('dog')
+    const dogBase = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'happy',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const dogBowPlan: PixelPetFramePlan = {
+      ...dogBase,
+      bodyFrame: 'action_0',
+      bodyOffsetX: 0,
+      bodyOffsetY: 0,
+      mouthStyle: 'dog-smile',
+      anatomyState: 'shiba-ears-perk:beans-high:nose-wag',
+      visualSignature: computeVisualSignature({ ...dogBase, bodyFrame: 'action_0' })
+    }
+    const dogBow = createRecordingContext()
+    renderPixelPetToContext(dogBow.ctx, {
+      manifest: dogManifest,
+      plan: dogBowPlan,
+      destX: 0,
+      destY: 0,
+      scale: 1,
+      spriteSheet: fakeSpriteSheet,
+      vfxSheet: fakeSpriteSheet
+    })
+    // Dynamic nose shifts left by 2px (mouthX=31 -> mx=29, nose at x=28, y=35) and wag glint hovers above tucked raised tail at y=21..22
+    expect(
+      dogBow.rects.some((r) => r.color === '#3D261C' && r.x === 28 && r.y === 35 && r.w === 4)
+    ).toBe(true)
+    expect(dogBow.rects.some((r) => r.color === '#FFE3A8' && r.x === 50 && r.y === 22)).toBe(true)
+    // Dog action_0 with nose-wag keeps zero horizontal clamping drift during play-bow & stretch squash
+    expect(clampPixelPetTransform(dogManifest, dogBowPlan, 1.08, 0.92)).toEqual({
+      offsetX: 0,
+      offsetY: 0,
+      scaleX: 1.08,
+      scaleY: 0.92
+    })
+    for (const rect of dogBow.rects) {
+      expect(rect.x).toBeGreaterThanOrEqual(0)
+      expect(rect.y).toBeGreaterThanOrEqual(0)
+      expect(rect.x + rect.w).toBeLessThanOrEqual(PIXEL_PET_GRID_SIZE)
+      expect(rect.y + rect.h).toBeLessThanOrEqual(PIXEL_PET_GRID_SIZE)
+    }
+
+    // 3. Slime squish (action_0, domeTop=36) & teardrop (action_1, domeTop=24): crown & refraction arcs align cleanly
+    const slimeManifest = getPixelPetManifest('slime')
+    const slimeBase = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'sad',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    // Narrow teardrop action_1 crown-slip perches on the upper-right gel shoulder (x <= 44, no overhang past 44)
+    const teardropSlip = createRecordingContext()
+    renderPixelPetToContext(teardropSlip.ctx, {
+      manifest: slimeManifest,
+      plan: {
+        ...slimeBase,
+        bodyFrame: 'action_1',
+        bodyOffsetX: 0,
+        bodyOffsetY: 0,
+        anatomyState: 'crown-slip:core-float',
+        visualSignature: computeVisualSignature({ ...slimeBase, bodyFrame: 'action_1' })
+      },
+      destX: 0,
+      destY: 0,
+      scale: 1,
+      spriteSheet: fakeSpriteSheet,
+      vfxSheet: fakeSpriteSheet
+    })
+    const slipCrownGold = teardropSlip.rects.filter((r) => r.color === '#FFE066')
+    expect(slipCrownGold.length).toBeGreaterThan(0)
+    expect(Math.max(...slipCrownGold.map((r) => r.x + r.w))).toBeLessThanOrEqual(42)
+
+    const expectedSlimeCrowns: ReadonlyArray<['action_0' | 'action_1', number, number]> = [
+      ['action_0', 26, 36],
+      ['action_1', 14, 24]
+    ]
+    for (const [frame, expectedCrownTop, domeTop] of expectedSlimeCrowns) {
+      const { ctx: maskCtx, rects: maskRects } = createRecordingContext()
+      drawBaseSpeciesAttachmentsForMask(maskCtx, slimeManifest, frame)
+      expect(Math.min(...maskRects.map((r) => r.y))).toBe(expectedCrownTop)
+
+      const plan: PixelPetFramePlan = {
+        ...slimeBase,
+        bodyFrame: frame,
+        bodyOffsetX: 0,
+        bodyOffsetY: 0,
+        visualSignature: computeVisualSignature({ ...slimeBase, bodyFrame: frame })
+      }
+      const rendered = createRecordingContext()
+      renderPixelPetToContext(rendered.ctx, {
+        manifest: slimeManifest,
+        plan,
+        destX: 0,
+        destY: 0,
+        scale: 1,
+        spriteSheet: fakeSpriteSheet,
+        vfxSheet: fakeSpriteSheet
+      })
+      const refractionRects = rendered.rects.filter(
+        (r) => r.color === 'rgba(216, 247, 255, 0.82)' && r.h === 1
+      )
+      expect(refractionRects.length).toBeGreaterThan(0)
+      for (const rect of refractionRects) {
+        expect(rect.y).toBeGreaterThanOrEqual(domeTop)
+      }
+    }
   })
 })

@@ -806,7 +806,7 @@ describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
     expect(slimeWake.getParticles().some((p) => p.kind === 'sparkle')).toBe(false)
 
     // 7. Pixel-level rendered bounds check across ALL species states × ALL emotions via renderPixelPetToContext
-    const fakeSheet = { complete: true, naturalWidth: 704, naturalHeight: 64 } as HTMLImageElement
+    const fakeSheet = { complete: true, naturalWidth: 832, naturalHeight: 64 } as HTMLImageElement
     for (const style of PIXEL_PET_STYLES) {
       const profile = getSpeciesProfile(style)
       const manifest = getPixelPetManifest(style)
@@ -892,5 +892,344 @@ describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
         }
       }
     }
+  })
+
+  it('wires Phase 4 native action frames across cat turnaway/crouch, dog play-bow/brace, and slime squish/teardrop', () => {
+    // 1. Cat: cat_ignore_turnaway -> native back-turned action_0 (<1500ms) then disappointed side-eye peek (>=1500ms)
+    const cat = new SpeciesStateMachine('cat', { rng: () => 0.5 })
+    cat.triggerBehavior('cat_ignore_turnaway')
+    const backTurned = cat.tick({ dtMs: 400, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(backTurned.bodyFrameOverride).toBe('action_0')
+    expect(backTurned.anatomyStateOverride).toContain('ears-airplane')
+    const sidePeek = cat.tick({ dtMs: 1200, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(sidePeek.bodyFrameOverride).toBe('disappointed')
+    expect(sidePeek.eyeStyleOverride).toBe('glance-flat')
+
+    // Cat stalk crouch & drop_bounce use native 4-paw crouch action_1
+    cat.reset()
+    cat.triggerBehavior('cat_stalk_butterfly')
+    cat.tick({ dtMs: 500, emotion: 'calm', activity: 'idle', hour: 14 })
+    const stalkCrouch = cat.tick({ dtMs: 600, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(stalkCrouch.bodyFrameOverride).toBe('action_1')
+
+    cat.reset()
+    cat.handleInteraction({ type: 'drag-end' })
+    const catDrop = cat.tick({ dtMs: 60, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(catDrop.bodyFrameOverride).toBe('action_1')
+
+    // 2. Dog: poke_play_bow & mini_stretch use native play-bow action_0; drop_bounce uses sturdy brace action_1
+    const dog = new SpeciesStateMachine('dog', { rng: () => 0.5 })
+    dog.handleInteraction({ type: 'poke', comboCount: 1 })
+    const playBow = dog.tick({ dtMs: 120, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(playBow.state).toBe('poke_play_bow')
+    expect(playBow.bodyFrameOverride).toBe('action_0')
+    expect(playBow.mouthStyleOverride).toBe('dog-smile')
+
+    dog.reset()
+    dog.triggerBehavior('mini_stretch')
+    const dogStretchBow = dog.tick({ dtMs: 250, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(dogStretchBow.bodyFrameOverride).toBe('action_0')
+
+    dog.reset()
+    dog.handleInteraction({ type: 'drag-end' })
+    const dogDrop = dog.tick({ dtMs: 60, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(dogDrop.bodyFrameOverride).toBe('action_1')
+
+    // 3. Slime: drag_teardrop_stretch & physics_fall use native teardrop action_1; poke_pancake_burst uses wide squish action_0
+    const slime = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    slime.handleInteraction({ type: 'drag-start' })
+    const slimeDrag = slime.tick({ dtMs: 80, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(slimeDrag.bodyFrameOverride).toBe('action_1')
+
+    slime.reset()
+    slime.handleInteraction({
+      type: 'physics-event',
+      phase: 'fall',
+      impactSpeed: 0,
+      vx: 100,
+      vy: 420
+    })
+    const slimeFall = slime.tick({ dtMs: 50, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(slimeFall.bodyFrameOverride).toBe('action_1')
+
+    slime.reset()
+    slime.handleInteraction({ type: 'poke', comboCount: 3 })
+    const slimePancake = slime.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(slimePancake.bodyFrameOverride).toBe('action_0')
+  })
+
+  it('closes the desktop wall-bonk -> landing -> slime_jiggle_settle & feline 4-paw landing physics loop', () => {
+    // 1. Slime: high-speed right wall-bonk -> low-speed floor land remembers wall impulse into physics_land & slime_jiggle_settle
+    const slimeWall = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    slimeWall.handleInteraction({
+      type: 'physics-event',
+      phase: 'fall',
+      impactSpeed: 0,
+      vx: 1100,
+      vy: 120
+    })
+    slimeWall.handleInteraction({
+      type: 'physics-event',
+      phase: 'wall-bonk',
+      impactSpeed: 1050,
+      vx: -840,
+      vy: 90
+    })
+    const wallBounce = slimeWall.tick({ dtMs: 80, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(wallBounce.state).toBe('physics_bounce')
+    expect(wallBounce.bodyFrameOverride).toBe('action_1')
+    expect(wallBounce.extraOffsetX).toBe(2) // Compressed vertically against right wall (+1 * 2)
+    expect(slimeWall.getParticles().some((p) => p.kind === 'gel_drop')).toBe(true)
+
+    // Subsequent gentle touchdown (impactSpeed=30) STILL carries wall impulse into physics_land -> slime_jiggle_settle!
+    slimeWall.handleInteraction({
+      type: 'physics-event',
+      phase: 'land',
+      impactSpeed: 30,
+      vx: 0,
+      vy: 0
+    })
+    const slimeWallLand = slimeWall.tick({ dtMs: 70, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(slimeWallLand.state).toBe('physics_land')
+    expect(slimeWallLand.bodyFrameOverride).toBe('action_0')
+
+    // Compare against a gentle wall-free drop for slime
+    const slimeGentle = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    slimeGentle.handleInteraction({
+      type: 'physics-event',
+      phase: 'land',
+      impactSpeed: 30,
+      vx: 0,
+      vy: 0
+    })
+    const slimeGentleLand = slimeGentle.tick({
+      dtMs: 70,
+      emotion: 'calm',
+      activity: 'idle',
+      hour: 14
+    })
+    expect(Math.abs(slimeWallLand.scaleX - 1)).toBeGreaterThan(Math.abs(slimeGentleLand.scaleX - 1))
+
+    // Complete physics_land (520ms) -> enters slime_jiggle_settle with extended wall-impulse duration (>480ms), unclamped lateral shear, and trailing gel_drop
+    slimeWall.tick({ dtMs: 460, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(slimeWall.getState()).toBe('slime_jiggle_settle')
+    const slimeManifest = getPixelPetManifest('slime')
+    const slimeCalmBase = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    let sawLateralShear = false
+    let sawUnclampedRenderedShearOnAction0 = false
+    let settleElapsed = 0
+    for (let i = 0; i < 16; i += 1) {
+      const ov = slimeWall.tick({ dtMs: 50, emotion: 'calm', activity: 'idle', hour: 14 })
+      settleElapsed += 50
+      if (ov.state === 'slime_jiggle_settle' && ov.extraOffsetX < 0) {
+        sawLateralShear = true
+        const clamped = clampPixelPetTransform(
+          slimeManifest,
+          applyIdleOverlayToPlan(slimeCalmBase, ov),
+          ov.scaleX,
+          ov.scaleY
+        )
+        if (ov.bodyFrameOverride === 'action_0' && clamped.offsetX < -0.5) {
+          sawUnclampedRenderedShearOnAction0 = true
+        }
+      }
+      if (ov.state === 'base_jiggle') break
+    }
+    expect(sawLateralShear).toBe(true)
+    expect(sawUnclampedRenderedShearOnAction0).toBe(true)
+    expect(settleElapsed).toBeGreaterThan(480)
+    expect(settleElapsed).toBeLessThanOrEqual(700)
+    expect(slimeWall.getState()).toBe('base_jiggle')
+
+    // Gentle wall-free slime drop skips slime_jiggle_settle cleanly
+    slimeGentle.tick({ dtMs: 500, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(slimeGentle.getState()).toBe('base_jiggle')
+
+    // 2. Cat: hard wall-bonk -> land enters deeper native action_1 4-paw crouch with counter-brace & airplane ears, then poised upright recovery
+    const catHard = new SpeciesStateMachine('cat', { rng: () => 0.5 })
+    catHard.handleInteraction({
+      type: 'physics-event',
+      phase: 'fall',
+      impactSpeed: 0,
+      vx: -950,
+      vy: 200
+    })
+    catHard.handleInteraction({
+      type: 'physics-event',
+      phase: 'wall-bonk',
+      impactSpeed: 950,
+      vx: 513,
+      vy: -140
+    })
+    catHard.handleInteraction({
+      type: 'physics-event',
+      phase: 'land',
+      impactSpeed: 40,
+      vx: 0,
+      vy: 0
+    })
+    const catHardCrouch = catHard.tick({ dtMs: 60, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(catHardCrouch.state).toBe('physics_land')
+    expect(catHardCrouch.bodyFrameOverride).toBe('action_1')
+    expect(catHardCrouch.extraOffsetX).toBe(1) // Counter-braced away from left wall (-(-1) = +1)
+    expect(catHardCrouch.anatomyStateOverride).toContain('ears-airplane')
+    // Rendered transform must preserve rightward counter-brace (+1) without clamping drift
+    const catManifest = getPixelPetManifest('cat')
+    const catCalmBase = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const catHardClamped = clampPixelPetTransform(
+      catManifest,
+      applyIdleOverlayToPlan(catCalmBase, catHardCrouch),
+      catHardCrouch.scaleX,
+      catHardCrouch.scaleY
+    )
+    expect(catHardClamped.offsetX).toBeCloseTo(1, 2)
+
+    const catGentle = new SpeciesStateMachine('cat', { rng: () => 0.5 })
+    catGentle.handleInteraction({
+      type: 'physics-event',
+      phase: 'land',
+      impactSpeed: 40,
+      vx: 0,
+      vy: 0
+    })
+    const catGentleCrouch = catGentle.tick({
+      dtMs: 60,
+      emotion: 'calm',
+      activity: 'idle',
+      hour: 14
+    })
+    expect(catHardCrouch.scaleX).toBeGreaterThan(catGentleCrouch.scaleX)
+
+    // Cat recovers cleanly to upright normal_0 poise -> base_aloof without jelly aftershock
+    const catRecover = catHard.tick({ dtMs: 120, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(catRecover.bodyFrameOverride).toBe('normal_0')
+    expect(catRecover.mouthStyleOverride).toBe('cat-w')
+    expect(catRecover.anatomyStateOverride).toContain('ears-upright')
+    catHard.tick({ dtMs: 150, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(catHard.getState()).toBe('base_aloof')
+
+    // 3. Ceiling bonk (straight up AND angled diagonal throws): triggers vertical tuck (extraOffsetX === 0, extraOffsetY === -1) without fake wall shear
+    for (const style of PIXEL_PET_STYLES) {
+      const profile = getSpeciesProfile(style)
+      const fsm = new SpeciesStateMachine(style, { rng: () => 0.5 })
+      fsm.handleInteraction({
+        type: 'physics-event',
+        phase: 'wall-bonk',
+        impactSpeed: 700,
+        vx: 0,
+        vy: 300
+      })
+      const ov = fsm.tick({ dtMs: 80, emotion: 'calm', activity: 'idle', hour: 14 })
+      expect(ov.state).toBe('physics_bounce')
+      expect(ov.extraOffsetX).toBe(0)
+      expect(ov.extraOffsetY).toBe(-1)
+      expect(ov.scaleX).toBeGreaterThan(1)
+      expect(ov.scaleY).toBeLessThan(1)
+
+      // Angled upward throw (vx=600, vy=-1100) hitting ceiling (|vx| >= 45) still classifies as ceiling, NOT side wall
+      const angled = new SpeciesStateMachine(style, { rng: () => 0.5 })
+      angled.handleInteraction({
+        type: 'physics-event',
+        phase: 'fall',
+        impactSpeed: 0,
+        vx: 600,
+        vy: -1100
+      })
+      angled.handleInteraction({
+        type: 'physics-event',
+        phase: 'wall-bonk',
+        impactSpeed: 1050,
+        vx: Math.round(1050 * profile.motion.wallRestitution), // Even at magic angle where |vx| == impact*wallRestitution, same-sign vx proves ceiling!
+        vy: Math.round(1050 * profile.motion.ceilingRestitution)
+      })
+      const angledOv = angled.tick({ dtMs: 80, emotion: 'calm', activity: 'idle', hour: 14 })
+      expect(angledOv.state).toBe('physics_bounce')
+      expect(angledOv.extraOffsetX).toBe(0)
+      expect(angledOv.extraOffsetY).toBe(-1)
+      expect(angledOv.scaleX).toBeGreaterThan(1)
+      expect(angledOv.scaleY).toBeLessThan(1)
+    }
+
+    // 4. Floor-sliding side-wall bonk (vy === 0) transitions into grounded floor-skid posture instead of vertical falling stretch
+    for (const style of PIXEL_PET_STYLES) {
+      const slideFsm = new SpeciesStateMachine(style, { rng: () => 0.5 })
+      slideFsm.handleInteraction({
+        type: 'physics-event',
+        phase: 'wall-bonk',
+        impactSpeed: 650,
+        vx: -480,
+        vy: 0
+      })
+      slideFsm.tick({ dtMs: 120, emotion: 'calm', activity: 'idle', hour: 14 })
+      const skid = slideFsm.tick({ dtMs: 120, emotion: 'calm', activity: 'idle', hour: 14 })
+      expect(skid.state).toBe('physics_fall')
+      expect(skid.scaleX).toBeGreaterThan(1)
+      expect(skid.scaleY).toBeLessThan(1)
+      if (style === 'slime') {
+        expect(skid.bodyFrameOverride).toBe('normal_1')
+      } else {
+        expect(skid.bodyFrameOverride).toBe('action_1')
+      }
+    }
+
+    // 5. Catching a thrown pet mid-air (drag-start) or completing physics_land while talking clears flight memory cleanly (no stale wall recoil/settle)
+    const caughtSlime = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    caughtSlime.handleInteraction({
+      type: 'physics-event',
+      phase: 'wall-bonk',
+      impactSpeed: 1050,
+      vx: -840,
+      vy: 80
+    })
+    caughtSlime.handleInteraction({ type: 'drag-start' })
+    caughtSlime.handleInteraction({
+      type: 'physics-event',
+      phase: 'land',
+      impactSpeed: 0,
+      vx: 0,
+      vy: 0
+    })
+    caughtSlime.tick({ dtMs: 560, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(caughtSlime.getState()).toBe('base_jiggle')
+
+    const talkingSlime = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    talkingSlime.handleInteraction({
+      type: 'physics-event',
+      phase: 'wall-bonk',
+      impactSpeed: 1050,
+      vx: -840,
+      vy: 80
+    })
+    talkingSlime.handleInteraction({
+      type: 'physics-event',
+      phase: 'land',
+      impactSpeed: 40,
+      vx: 0,
+      vy: 0
+    })
+    talkingSlime.tick({ dtMs: 560, emotion: 'calm', activity: 'talking', hour: 14 })
+    expect(talkingSlime.getState()).toBe('base_jiggle')
+    // Subsequent motionless idle touchdown must NOT inherit stale 1050 px/s impact from the talking throw
+    talkingSlime.handleInteraction({
+      type: 'physics-event',
+      phase: 'land',
+      impactSpeed: 0,
+      vx: 0,
+      vy: 0
+    })
+    talkingSlime.tick({ dtMs: 560, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(talkingSlime.getState()).toBe('base_jiggle')
   })
 })

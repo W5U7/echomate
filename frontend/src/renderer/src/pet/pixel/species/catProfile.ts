@@ -143,18 +143,21 @@ function buildCatOverlay(
   }
 
   if (state === 'cat_ignore_turnaway') {
+    const isBackTurned = elapsedMs < 1500
     return {
       ...neutral,
-      bodyFrameOverride: 'disappointed',
-      eyeStyleOverride: elapsedMs < 1500 ? 'disappointed' : 'glance-flat',
+      bodyFrameOverride: isBackTurned ? 'action_0' : 'disappointed',
+      eyeStyleOverride: isBackTurned ? 'disappointed' : 'glance-flat',
       browStyleOverride: ctx.affinity.annoyance > 0.35 ? 'angry' : 'disappointed',
       mouthStyleOverride: 'flat',
       pupilOffsetX: -1,
-      extraOffsetX: -1,
+      extraOffsetX: isBackTurned ? 0 : -1,
       scaleX: 1.01,
       scaleY: 0.99,
       suppressAmbientVfx: true,
-      anatomyStateOverride: 'ears-airplane:whiskers-droop:pupil-sharp'
+      anatomyStateOverride: isBackTurned
+        ? 'ears-airplane:whiskers-droop:pupil-sharp'
+        : 'ears-droop:whiskers-droop:pupil-sharp'
     }
   }
 
@@ -215,7 +218,7 @@ function buildCatOverlay(
       const p = easeInOut(elapsedMs / 620)
       return {
         ...neutral,
-        bodyFrameOverride: isAngry ? 'angry' : 'normal_0',
+        bodyFrameOverride: isAngry ? 'angry' : 'action_1',
         eyeStyleOverride: isAngry ? 'angry' : 'blink',
         browStyleOverride: isAngry ? 'angry' : isSad ? 'sad' : null,
         mouthStyleOverride: isAngry ? 'flat' : 'cat-w',
@@ -303,7 +306,7 @@ function buildCatOverlay(
       const crouch = easeInOut((elapsedMs - 850) / 950)
       return {
         ...neutral,
-        bodyFrameOverride: 'normal_1',
+        bodyFrameOverride: 'action_1',
         eyeStyleOverride: 'normal',
         mouthStyleOverride: 'flat',
         pupilOffsetX: elapsedMs < 1350 ? 0 : 1,
@@ -421,21 +424,22 @@ function buildCatOverlay(
   }
 
   if (state === 'drop_bounce') {
-    // Agile 4-paw feline crouch landing (280ms)
+    // Agile 4-paw feline crouch landing (280ms) using native 4-paw crouch frame (action_1)
     const p = Math.min(1, elapsedMs / 280)
-    if (p < 0.45) {
-      const impact = Math.sin((p / 0.45) * Math.PI)
+    if (p < 0.48) {
+      const impact = Math.sin((p / 0.48) * Math.PI)
       return {
         ...neutral,
-        bodyFrameOverride: 'normal_1',
+        bodyFrameOverride: 'action_1',
         eyeStyleOverride: 'blink',
         mouthStyleOverride: 'flat',
-        scaleX: 1 + impact * 0.12,
-        scaleY: 1 - impact * 0.12,
-        suppressAmbientVfx: true
+        scaleX: 1 + impact * 0.11,
+        scaleY: 1 - impact * 0.11,
+        suppressAmbientVfx: true,
+        anatomyStateOverride: 'ears-airplane:whiskers-bristle:pupil-dilated'
       }
     }
-    const recover = Math.sin(((p - 0.45) / 0.55) * Math.PI)
+    const recover = Math.sin(((p - 0.48) / 0.52) * Math.PI)
     return {
       ...neutral,
       bodyFrameOverride: 'normal_0',
@@ -443,11 +447,28 @@ function buildCatOverlay(
       mouthStyleOverride: 'cat-w',
       scaleX: 1 - recover * 0.04,
       scaleY: 1 + recover * 0.04,
-      suppressAmbientVfx: true
+      suppressAmbientVfx: true,
+      anatomyStateOverride: 'ears-upright:whiskers-level:pupil-slit'
     }
   }
 
   if (state === 'physics_fall') {
+    if (ctx.physicsOnFloorSlide) {
+      const skidDir = ctx.physicsVx > 0 ? 1 : ctx.physicsVx < 0 ? -1 : 0
+      return {
+        ...neutral,
+        bodyFrameOverride: 'action_1',
+        eyeStyleOverride: 'disappointed',
+        mouthStyleOverride: 'flat',
+        pupilOffsetX: skidDir,
+        extraOffsetX: skidDir,
+        scaleX: 1.06,
+        scaleY: 0.94,
+        suppressAmbientVfx: true,
+        suppressReactionVfx: true,
+        anatomyStateOverride: 'ears-airplane:whiskers-bristle:pupil-dilated'
+      }
+    }
     const speedRatio = Math.min(1, Math.abs(ctx.physicsVy) / 1100)
     const stretch = 0.04 + speedRatio * 0.06
     return {
@@ -470,44 +491,87 @@ function buildCatOverlay(
     const p = Math.min(1, elapsedMs / 180)
     const pulse = Math.sin(p * Math.PI)
     const strength = Math.min(1, Math.max(0.35, ctx.physicsImpactSpeed / 920))
-    if (ctx.physicsImpactKind === 'wall') {
-      const amp = strength * 0.13
+    if (ctx.physicsImpactKind === 'ceiling') {
+      const amp = strength * 0.12
       return {
         ...neutral,
-        bodyFrameOverride: 'normal_1',
+        bodyFrameOverride: 'action_1',
         eyeStyleOverride: 'error-wide',
         mouthStyleOverride: 'small-o',
-        extraOffsetX: ctx.physicsVx >= 0 ? -2 : 2,
+        extraOffsetY: -1,
+        scaleX: 1 + pulse * amp,
+        scaleY: 1 - pulse * amp,
+        suppressAmbientVfx: true,
+        suppressReactionVfx: true,
+        anatomyStateOverride: 'ears-airplane:whiskers-bristle:pupil-dilated'
+      }
+    }
+    if (ctx.physicsImpactKind === 'wall') {
+      const amp = strength * 0.13
+      const wallPush =
+        ctx.physicsWallSide !== 0 ? ctx.physicsWallSide * 2 : ctx.physicsVx >= 0 ? -2 : 2
+      return {
+        ...neutral,
+        bodyFrameOverride: ctx.physicsImpactSpeed >= 450 ? 'action_1' : 'normal_1',
+        eyeStyleOverride: 'error-wide',
+        mouthStyleOverride: ctx.physicsImpactSpeed >= 650 ? 'flat' : 'small-o',
+        extraOffsetX: wallPush,
         scaleX: 1 - pulse * amp,
         scaleY: 1 + pulse * (amp * 0.85),
         suppressAmbientVfx: true,
-        suppressReactionVfx: true
+        suppressReactionVfx: true,
+        anatomyStateOverride: 'ears-airplane:whiskers-bristle:pupil-dilated'
       }
     }
     const amp = strength * 0.15
     return {
       ...neutral,
-      bodyFrameOverride: 'normal_1',
+      bodyFrameOverride: 'action_1',
       eyeStyleOverride: 'blink',
       mouthStyleOverride: 'small-o',
       scaleX: 1 + pulse * amp,
       scaleY: 1 - pulse * amp,
       suppressAmbientVfx: true,
-      suppressReactionVfx: true
+      suppressReactionVfx: true,
+      anatomyStateOverride: 'ears-airplane:whiskers-bristle:pupil-dilated'
     }
   }
 
   if (state === 'physics_land') {
+    // Feline 4-paw shock-absorbing landing closed-loop scaled by flight & wall impulse (280ms)
     const p = Math.min(1, elapsedMs / 280)
-    const wave = Math.sin(p * Math.PI) * Math.exp(-p * 3.5)
+    const impulse = ctx.physicsImpulseNormalized
+    const hasWallRecoil = ctx.physicsWallSide !== 0 && ctx.physicsWallImpulseSpeed >= 200
+    if (p < 0.45) {
+      const crouch = Math.sin((p / 0.45) * Math.PI)
+      const amp = 0.06 + impulse * 0.1
+      return {
+        ...neutral,
+        bodyFrameOverride: 'action_1',
+        eyeStyleOverride: impulse > 0.35 ? 'blink' : 'normal',
+        mouthStyleOverride: impulse > 0.45 ? 'flat' : 'cat-w',
+        extraOffsetX: hasWallRecoil && p < 0.3 ? -ctx.physicsWallSide : 0,
+        scaleX: 1 + crouch * amp,
+        scaleY: 1 - crouch * amp,
+        suppressAmbientVfx: true,
+        anatomyStateOverride:
+          impulse > 0.4
+            ? 'ears-airplane:whiskers-bristle:pupil-dilated'
+            : 'ears-perked:whiskers-level:pupil-slit'
+      }
+    }
+    const settleP = (p - 0.45) / 0.55
+    const wave = Math.sin(settleP * Math.PI) * Math.exp(-settleP * 2.8)
+    const settleAmp = 0.03 + impulse * 0.04
     return {
       ...neutral,
-      bodyFrameOverride: p < 0.35 ? 'normal_1' : 'normal_0',
-      eyeStyleOverride: p < 0.35 ? 'blink' : 'normal',
+      bodyFrameOverride: 'normal_0',
+      eyeStyleOverride: 'normal',
       mouthStyleOverride: 'cat-w',
-      scaleX: 1 + wave * 0.09,
-      scaleY: 1 - wave * 0.09,
-      suppressAmbientVfx: true
+      scaleX: 1 - wave * settleAmp,
+      scaleY: 1 + wave * settleAmp,
+      suppressAmbientVfx: true,
+      anatomyStateOverride: 'ears-upright:whiskers-level:pupil-slit'
     }
   }
 
@@ -699,6 +763,8 @@ export const catProfile: SpeciesProfile = {
     dragDangleSwayBlendMs: 65,
     dragDangleMaxSwayPx: 1.5,
     floorRestitution: 0.46,
+    wallRestitution: 0.54,
+    ceilingRestitution: 0.35,
     gravityPreviewAccel: 220,
     landSettleDurationMs: 280,
     landOscillationHalfCycles: 1.0
@@ -789,9 +855,17 @@ export const catProfile: SpeciesProfile = {
       y: isAngry ? 12 : 14
     })
   },
-  spawnImpactParticles(kind, vxAfterImpact, spawn) {
+  spawnImpactParticles(kind, vxAfterImpact, spawn, impactSpeed = 0) {
+    if (kind === 'ceiling') {
+      spawn({ kind: 'sparkle', x: 30, y: 8 })
+      return
+    }
     if (kind === 'wall') {
-      spawn({ kind: 'sparkle', x: vxAfterImpact >= 0 ? 10 : 50, y: 24 })
+      const wallX = vxAfterImpact >= 0 ? 10 : 50
+      spawn({ kind: 'sparkle', x: wallX, y: 24 })
+      if (impactSpeed >= 650) {
+        spawn({ kind: 'sparkle', x: wallX, y: 40 })
+      }
       return
     }
     spawn({ kind: 'sparkle', x: 16, y: 50 })

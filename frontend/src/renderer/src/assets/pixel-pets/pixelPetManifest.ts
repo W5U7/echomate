@@ -20,7 +20,9 @@ export const PIXEL_BODY_FRAME_KEYS = [
   'thinking',
   'special_0',
   'special_1',
-  'sleep'
+  'sleep',
+  'action_0',
+  'action_1'
 ] as const
 
 export type PixelPetBodyFrameKey = (typeof PIXEL_BODY_FRAME_KEYS)[number]
@@ -102,7 +104,9 @@ const STANDARD_FRAME_INDEX: Readonly<Record<PixelPetBodyFrameKey, number>> = {
   thinking: 7,
   special_0: 8,
   special_1: 9,
-  sleep: 10
+  sleep: 10,
+  action_0: 11,
+  action_1: 12
 }
 
 export const PIXEL_VFX_SHEET_URL = vfxSheetUrl
@@ -159,7 +163,9 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       thinking: { left: 14, top: 8, right: 57, bottom: 61 },
       special_0: { left: 12, top: 8, right: 59, bottom: 61 },
       special_1: { left: 12, top: 6, right: 59, bottom: 59 },
-      sleep: { left: 6, top: 20, right: 59, bottom: 61 }
+      sleep: { left: 6, top: 20, right: 59, bottom: 61 },
+      action_0: { left: 2, top: 16, right: 55, bottom: 61 },
+      action_1: { left: 8, top: 14, right: 57, bottom: 61 }
     }
   },
   dog: {
@@ -204,7 +210,9 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       thinking: { left: 8, top: 10, right: 59, bottom: 61 },
       special_0: { left: 10, top: 10, right: 59, bottom: 61 },
       special_1: { left: 10, top: 8, right: 63, bottom: 59 },
-      sleep: { left: 6, top: 20, right: 57, bottom: 61 }
+      sleep: { left: 6, top: 20, right: 57, bottom: 61 },
+      action_0: { left: 4, top: 14, right: 59, bottom: 61 },
+      action_1: { left: 8, top: 14, right: 59, bottom: 61 }
     }
   },
   slime: {
@@ -249,7 +257,9 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       thinking: { left: 10, top: 18, right: 53, bottom: 61 },
       special_0: { left: 6, top: 24, right: 57, bottom: 61 },
       special_1: { left: 8, top: 20, right: 55, bottom: 61 },
-      sleep: { left: 4, top: 32, right: 59, bottom: 61 }
+      sleep: { left: 4, top: 32, right: 59, bottom: 61 },
+      action_0: { left: 6, top: 26, right: 57, bottom: 61 },
+      action_1: { left: 10, top: 14, right: 53, bottom: 61 }
     }
   }
 }

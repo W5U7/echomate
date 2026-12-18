@@ -21,6 +21,7 @@ import {
   drawMouth,
   drawSpeciesAnatomyLayer,
   drawSpeciesCheeks,
+  isBackFacingFrame,
   resolveFaceAnchors,
   resolveFaceXShift,
   resolveFaceYShift,
@@ -141,7 +142,7 @@ export function clampPixelPetTransform(
         left = Math.min(left, 8 + xShift)
       }
     }
-    if (tokens.includes('nose-wag') && plan.activity !== 'error') {
+    if (tokens.includes('nose-wag') && plan.activity !== 'error' && plan.bodyFrame !== 'action_0') {
       right = Math.max(right, 61)
     }
   } else {
@@ -503,6 +504,11 @@ function drawFacialExpressionLayer(
 
   // Species anatomical attachments (dynamic ears, whiskers, dog bean brows & nose, slime crown & gel core)
   drawSpeciesAnatomyLayer(px, manifest, plan, anchors, pupilOffsetX, pupilOffsetY)
+
+  // Back-turned poses (e.g. cat back-turned refusal action_0) render only back-view anatomy and omit front facial features
+  if (isBackFacingFrame(manifest.style, plan.bodyFrame)) {
+    return
+  }
 
   // Soft pixel blush cheeks
   drawSpeciesCheeks(px, manifest, plan, anchors)

@@ -30,18 +30,27 @@ export interface ResolvedFaceAnchors {
   crownY: number
 }
 
+export function isBackFacingFrame(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey): boolean {
+  return style === 'cat' && bodyFrame === 'action_0'
+}
+
 export function resolveFaceYShift(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey): number {
   if (style === 'slime') {
     if (bodyFrame === 'happy_0') return -6
+    if (bodyFrame === 'action_1') return -4
     if (bodyFrame === 'angry' || bodyFrame === 'thinking') return -2
     if (bodyFrame === 'normal_1' || bodyFrame === 'special_0') return 2
-    if (bodyFrame === 'happy_1' || bodyFrame === 'disappointed') return 4
+    if (bodyFrame === 'happy_1' || bodyFrame === 'disappointed' || bodyFrame === 'action_0') {
+      return 4
+    }
     if (bodyFrame === 'sad') return 5
     if (bodyFrame === 'sleep') return 6
     return 0
   }
   if (bodyFrame === 'happy_1' || bodyFrame === 'special_1') return -2
   if (bodyFrame === 'disappointed') return 2
+  if (bodyFrame === 'action_0') return style === 'dog' ? 4 : 2
+  if (bodyFrame === 'action_1') return style === 'cat' ? 4 : 2
   if (bodyFrame === 'sleep') return 4
   return 0
 }
@@ -49,15 +58,16 @@ export function resolveFaceYShift(style: PixelPetStyle, bodyFrame: PixelPetBodyF
 export function resolveFaceXShift(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey): number {
   if (bodyFrame === 'thinking' && style === 'cat') return 2
   if (bodyFrame === 'special_0' && style === 'dog') return 2
+  if (bodyFrame === 'action_0' && style === 'dog') return -2
   return 0
 }
 
 export function resolveSlimeCrownY(baseCrownY: number, bodyFrame: PixelPetBodyFrameKey): number {
-  if (bodyFrame === 'happy_0') return baseCrownY - 6
+  if (bodyFrame === 'happy_0' || bodyFrame === 'action_1') return baseCrownY - 6
   if (bodyFrame === 'angry' || bodyFrame === 'thinking') return baseCrownY - 2
   if (bodyFrame === 'normal_1' || bodyFrame === 'special_0') return baseCrownY + 2
   if (bodyFrame === 'happy_1') return baseCrownY + 4
-  if (bodyFrame === 'disappointed') return baseCrownY + 6
+  if (bodyFrame === 'disappointed' || bodyFrame === 'action_0') return baseCrownY + 6
   if (bodyFrame === 'sad') return baseCrownY + 8
   if (bodyFrame === 'sleep') return baseCrownY + 10
   return baseCrownY
@@ -151,7 +161,7 @@ export function drawBaseSpeciesAttachmentsForMask(
 
   if (manifest.style === 'cat') {
     const earPose =
-      bodyFrame === 'angry'
+      bodyFrame === 'angry' || bodyFrame === 'action_0'
         ? 'ears-airplane'
         : bodyFrame === 'sad' || bodyFrame === 'disappointed' || bodyFrame === 'sleep'
           ? 'ears-droop'
@@ -160,7 +170,14 @@ export function drawBaseSpeciesAttachmentsForMask(
             : bodyFrame === 'normal_1' || bodyFrame === 'thinking' || bodyFrame === 'special_0'
               ? 'ears-twitch'
               : 'ears-upright'
-    drawCatEars(px, earPose, bodyFrame, anchors.xShift, anchors.yShift)
+    drawCatEars(
+      px,
+      earPose,
+      bodyFrame,
+      anchors.xShift,
+      anchors.yShift,
+      isBackFacingFrame('cat', bodyFrame)
+    )
     return
   }
 
@@ -172,7 +189,10 @@ export function drawBaseSpeciesAttachmentsForMask(
           ? 'shiba-ears-droop'
           : bodyFrame === 'thinking' || bodyFrame === 'special_0'
             ? 'shiba-ears-tilt'
-            : bodyFrame === 'happy_0' || bodyFrame === 'happy_1' || bodyFrame === 'special_1'
+            : bodyFrame === 'happy_0' ||
+                bodyFrame === 'happy_1' ||
+                bodyFrame === 'special_1' ||
+                bodyFrame === 'action_0'
               ? 'shiba-ears-perk'
               : bodyFrame === 'normal_1'
                 ? 'shiba-ears-twitch'
@@ -212,7 +232,13 @@ function drawCatAnatomyLayer(
         : tokens.has('ears-twitch')
           ? 'ears-twitch'
           : 'ears-upright'
-  drawCatEars(px, earPose, plan.bodyFrame, anchors.xShift, anchors.yShift)
+  const backFacing = isBackFacingFrame('cat', plan.bodyFrame)
+  drawCatEars(px, earPose, plan.bodyFrame, anchors.xShift, anchors.yShift, backFacing)
+
+  // Back-turned refusal pose faces away from the viewer: omit front cheek whiskers
+  if (backFacing) {
+    return
+  }
 
   // Delicate 3x1 cheek whiskers placed strictly below blush (ey+5..6) in verified white cheeks
   const { lx, rx, ey } = anchors
@@ -247,16 +273,24 @@ function drawCatEars(
   pose: string,
   bodyFrame: PixelPetBodyFrameKey,
   xShift: number,
-  yShift: number
+  yShift: number,
+  backFacing = false
 ): void {
   const headTop = 16 + yShift
   const outline = '#3B2830'
   const brown = '#7A5348'
+  const brownMid = '#9B6E60'
   const orange = '#F6AC63'
   const orangeShade = '#DF8540'
-  const innerLight = '#FFA5BB'
-  const innerPink = '#F07F9B'
-  const cream = bodyFrame === 'angry' ? '#FFF1F4' : '#FFF9F0'
+  // When facing away, mirror calico colors (orange on left-back, brown on right-back) and replace pink ear canals with fur
+  const leftFur = backFacing ? orange : brown
+  const leftAccent = backFacing ? orangeShade : creamColor(bodyFrame)
+  const leftInnerLight = backFacing ? orangeShade : '#FFA5BB'
+  const leftInnerPink = backFacing ? orange : '#F07F9B'
+  const rightFur = backFacing ? brown : orange
+  const rightShade = backFacing ? brownMid : orangeShade
+  const rightInnerLight = backFacing ? brownMid : '#FFA5BB'
+  const rightInnerPink = backFacing ? brown : '#F07F9B'
 
   if (pose === 'ears-airplane') {
     const lx = xShift
@@ -264,24 +298,24 @@ function drawCatEars(
     // Left airplane ear
     px(10 + lx, headTop - 2, 4, 2, outline)
     px(8 + lx, headTop, 2, 2, outline)
-    px(10 + lx, headTop, 4, 2, brown)
+    px(10 + lx, headTop, 4, 2, leftFur)
     px(14 + lx, headTop, 6, 2, outline)
     px(10 + lx, headTop + 2, 2, 2, outline)
-    px(12 + lx, headTop + 2, 4, 2, brown)
-    px(16 + lx, headTop + 2, 4, 2, cream)
+    px(12 + lx, headTop + 2, 4, 2, leftFur)
+    px(16 + lx, headTop + 2, 4, 2, leftAccent)
     px(12 + lx, headTop + 4, 2, 2, outline)
-    px(14 + lx, headTop + 4, 2, 2, brown)
-    px(16 + lx, headTop + 4, 2, 2, innerLight)
+    px(14 + lx, headTop + 4, 2, 2, leftFur)
+    px(16 + lx, headTop + 4, 2, 2, leftInnerLight)
     // Right airplane ear
     px(50 + lx, headTop - 2, 4, 2, outline)
     px(44 + lx, headTop, 6, 2, outline)
-    px(50 + lx, headTop, 4, 2, orange)
+    px(50 + lx, headTop, 4, 2, rightFur)
     px(54 + lx, headTop, 2, 2, outline)
-    px(44 + lx, headTop + 2, 4, 2, orange)
-    px(48 + lx, headTop + 2, 4, 2, orangeShade)
+    px(44 + lx, headTop + 2, 4, 2, rightFur)
+    px(48 + lx, headTop + 2, 4, 2, rightShade)
     px(52 + lx, headTop + 2, 2, 2, outline)
-    px(46 + lx, headTop + 4, 2, 2, innerPink)
-    px(48 + lx, headTop + 4, 2, 2, orange)
+    px(46 + lx, headTop + 4, 2, 2, rightInnerPink)
+    px(48 + lx, headTop + 4, 2, 2, rightFur)
     px(50 + lx, headTop + 4, 2, 2, outline)
     return
   }
@@ -291,23 +325,23 @@ function drawCatEars(
     // Left drooped soft calico ear
     px(12 + lx, headTop + 2, 4, 2, outline)
     px(8 + lx, headTop + 4, 4, 2, outline)
-    px(12 + lx, headTop + 4, 4, 2, brown)
+    px(12 + lx, headTop + 4, 4, 2, leftFur)
     px(6 + lx, headTop + 6, 2, 2, outline)
-    px(8 + lx, headTop + 6, 4, 2, brown)
-    px(12 + lx, headTop + 6, 2, 2, innerLight)
+    px(8 + lx, headTop + 6, 4, 2, leftFur)
+    px(12 + lx, headTop + 6, 2, 2, leftInnerLight)
     px(6 + lx, headTop + 8, 2, 2, outline)
-    px(8 + lx, headTop + 8, 4, 2, brown)
-    px(12 + lx, headTop + 8, 2, 2, innerPink)
+    px(8 + lx, headTop + 8, 4, 2, leftFur)
+    px(12 + lx, headTop + 8, 2, 2, leftInnerPink)
     px(8 + lx, headTop + 10, 4, 2, outline)
     // Right drooped soft calico ear
     px(48 + lx, headTop + 2, 4, 2, outline)
-    px(48 + lx, headTop + 4, 4, 2, orange)
+    px(48 + lx, headTop + 4, 4, 2, rightFur)
     px(52 + lx, headTop + 4, 4, 2, outline)
-    px(50 + lx, headTop + 6, 2, 2, innerLight)
-    px(52 + lx, headTop + 6, 4, 2, orange)
+    px(50 + lx, headTop + 6, 2, 2, rightInnerLight)
+    px(52 + lx, headTop + 6, 4, 2, rightFur)
     px(56 + lx, headTop + 6, 2, 2, outline)
-    px(50 + lx, headTop + 8, 2, 2, innerPink)
-    px(52 + lx, headTop + 8, 4, 2, orangeShade)
+    px(50 + lx, headTop + 8, 2, 2, rightInnerPink)
+    px(52 + lx, headTop + 8, 4, 2, rightShade)
     px(56 + lx, headTop + 8, 2, 2, outline)
     px(52 + lx, headTop + 10, 4, 2, outline)
     return
@@ -318,54 +352,58 @@ function drawCatEars(
   const ly = Math.max(4, headTop - 6 - leftLift)
   const ry = Math.max(4, headTop - 6 - rightLift)
 
-  // Left upright/perked pointed ear (brown calico)
+  // Left upright/perked pointed ear
   px(18 + xShift, ly, 2, 2, outline)
   px(16 + xShift, ly + 2, 2, 2, outline)
-  px(18 + xShift, ly + 2, 2, 2, brown)
+  px(18 + xShift, ly + 2, 2, 2, leftFur)
   px(20 + xShift, ly + 2, 2, 2, outline)
   px(14 + xShift, ly + 4, 2, 2, outline)
-  px(16 + xShift, ly + 4, 4, 2, brown)
-  px(20 + xShift, ly + 4, 2, 2, cream)
+  px(16 + xShift, ly + 4, 4, 2, leftFur)
+  px(20 + xShift, ly + 4, 2, 2, leftAccent)
   px(22 + xShift, ly + 4, 2, 2, outline)
   px(14 + xShift, headTop, 2, 2, outline)
-  px(16 + xShift, headTop, 2, 2, brown)
-  px(18 + xShift, headTop, 2, 2, innerLight)
-  px(20 + xShift, headTop, 4, 2, cream)
+  px(16 + xShift, headTop, 2, 2, leftFur)
+  px(18 + xShift, headTop, 2, 2, leftInnerLight)
+  px(20 + xShift, headTop, 4, 2, leftAccent)
   px(14 + xShift, headTop + 2, 2, 2, outline)
-  px(16 + xShift, headTop + 2, 2, 2, cream)
-  px(18 + xShift, headTop + 2, 2, 2, innerPink)
+  px(16 + xShift, headTop + 2, 2, 2, leftAccent)
+  px(18 + xShift, headTop + 2, 2, 2, leftInnerPink)
   if (leftLift > 0) {
     // Extend lower ear base seamlessly into crown with closed inner outline
     px(14 + xShift, headTop - 2, 2, 2, outline)
-    px(16 + xShift, headTop - 2, 2, 2, brown)
-    px(18 + xShift, headTop - 2, 2, 2, innerLight)
-    px(20 + xShift, headTop - 2, 2, 2, cream)
+    px(16 + xShift, headTop - 2, 2, 2, leftFur)
+    px(18 + xShift, headTop - 2, 2, 2, leftInnerLight)
+    px(20 + xShift, headTop - 2, 2, 2, leftAccent)
     px(22 + xShift, headTop - 2, 2, 2, outline)
   }
 
-  // Right upright/twitch/perked pointed ear (orange calico)
+  // Right upright/twitch/perked pointed ear
   px(44 + xShift, ry, 2, 2, outline)
   px(42 + xShift, ry + 2, 2, 2, outline)
-  px(44 + xShift, ry + 2, 2, 2, orange)
+  px(44 + xShift, ry + 2, 2, 2, rightFur)
   px(46 + xShift, ry + 2, 2, 2, outline)
   px(40 + xShift, ry + 4, 2, 2, outline)
-  px(42 + xShift, ry + 4, 4, 2, orange)
-  px(46 + xShift, ry + 4, 2, 2, orangeShade)
+  px(42 + xShift, ry + 4, 4, 2, rightFur)
+  px(46 + xShift, ry + 4, 2, 2, rightShade)
   px(48 + xShift, ry + 4, 2, 2, outline)
-  px(40 + xShift, headTop, 4, 2, orange)
-  px(44 + xShift, headTop, 2, 2, innerPink)
-  px(46 + xShift, headTop, 2, 2, orange)
+  px(40 + xShift, headTop, 4, 2, rightFur)
+  px(44 + xShift, headTop, 2, 2, rightInnerPink)
+  px(46 + xShift, headTop, 2, 2, rightFur)
   px(48 + xShift, headTop, 2, 2, outline)
-  px(44 + xShift, headTop + 2, 2, 2, innerPink)
-  px(46 + xShift, headTop + 2, 2, 2, orange)
+  px(44 + xShift, headTop + 2, 2, 2, rightInnerPink)
+  px(46 + xShift, headTop + 2, 2, 2, rightFur)
   px(48 + xShift, headTop + 2, 2, 2, outline)
   if (rightLift > 0) {
     px(40 + xShift, headTop - 2, 2, 2, outline)
-    px(42 + xShift, headTop - 2, 2, 2, orange)
-    px(44 + xShift, headTop - 2, 2, 2, innerLight)
-    px(46 + xShift, headTop - 2, 2, 2, orange)
+    px(42 + xShift, headTop - 2, 2, 2, rightFur)
+    px(44 + xShift, headTop - 2, 2, 2, rightInnerLight)
+    px(46 + xShift, headTop - 2, 2, 2, rightFur)
     px(48 + xShift, headTop - 2, 2, 2, outline)
   }
+}
+
+function creamColor(bodyFrame: PixelPetBodyFrameKey): string {
+  return bodyFrame === 'angry' ? '#FFF1F4' : '#FFF9F0'
 }
 
 function drawDogAnatomyLayer(
@@ -415,9 +453,15 @@ function drawDogAnatomyLayer(
     plan.activity !== 'error' &&
     plan.bodyOffsetX + 62 <= PIXEL_PET_GRID_SIZE
   ) {
-    const wagY = plan.bodyFrame === 'happy_1' ? 29 : 33
-    px(60, wagY, 2, 1, '#FFE3A8')
-    px(61, wagY + 2, 1, 1, '#F4A950')
+    if (plan.bodyFrame === 'action_0') {
+      // Raised Shiba play-bow tail motion glint cleanly above tucked tail arch (inside silhouette bounds)
+      px(50, 22, 2, 1, '#FFE3A8')
+      px(53, 21, 1, 1, '#F4A950')
+    } else {
+      const wagY = plan.bodyFrame === 'happy_1' ? 29 : 33
+      px(60, wagY, 2, 1, '#FFE3A8')
+      px(61, wagY + 2, 1, 1, '#F4A950')
+    }
   }
 }
 
@@ -678,8 +722,15 @@ function drawSlimeCrown(
     cx = 23
     tilt = 1
   } else if (pose === 'crown-slip') {
-    cx = 26
-    cy = baseCrownY + 2
+    if (bodyFrame === 'action_1') {
+      // Narrow gravity teardrop tip: slip +2px with 1px tilt so crown stays perched on upper-right gel shoulder
+      cx = 24
+      cy = baseCrownY + 2
+      tilt = 1
+    } else {
+      cx = 26
+      cy = baseCrownY + 2
+    }
   } else if (pose === 'crown-low') {
     cy = baseCrownY + 2
   }

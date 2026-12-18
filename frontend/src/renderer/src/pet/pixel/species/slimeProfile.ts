@@ -128,7 +128,7 @@ function buildSlimeOverlay(
       const sy = 1 + inhale * 0.15
       return {
         ...neutral,
-        bodyFrameOverride: elapsedMs < 500 ? 'normal_0' : 'happy_0',
+        bodyFrameOverride: elapsedMs < 450 ? 'normal_0' : 'action_1',
         eyeStyleOverride: ctx.emotion === 'angry' ? 'angry' : 'disappointed',
         mouthStyleOverride: 'slime-o-jelly',
         scaleX: 1 / sy,
@@ -303,18 +303,40 @@ function buildSlimeOverlay(
   }
 
   if (state === 'slime_jiggle_settle') {
-    // Mandatory 480ms viscoelastic damped aftershock settling period after big deformations
-    const p = Math.min(1, elapsedMs / 480)
-    const wave = Math.sin(p * Math.PI * 3.2) * Math.exp(-p * 3.2)
+    // Viscoelastic damped aftershock closed-loop driven by flight & wall-bonk collision impulse (480..620ms)
+    const settleDur = Math.max(480, ctx.physicsSettleDurationMs)
+    const p = Math.min(1, elapsedMs / settleDur)
+    const impulse = ctx.physicsImpulseNormalized
+    const wallRatio = clamp01(ctx.physicsWallImpulseSpeed / 950)
+    const hasWallShear = ctx.physicsWallSide !== 0 && wallRatio > 0.15
+    if (wallRatio >= 0.5 && p >= 0.12) {
+      ctx.spawnOnce('wall_settle_gel', {
+        kind: 'gel_drop',
+        x: ctx.physicsWallSide < 0 ? 16 : 46,
+        y: 34,
+        vx: -ctx.physicsWallSide * 4,
+        vy: -9
+      })
+    }
+    const wave = Math.sin(p * Math.PI * 3.2) * Math.exp(-p * 3.0)
+    const amp = 0.09 + impulse * 0.1
+    const shearOffsetX = hasWallShear
+      ? Math.round(
+          Math.sin(p * Math.PI * 2.5) * Math.exp(-p * 3.2) * -ctx.physicsWallSide * (1 + wallRatio)
+        )
+      : 0
     return {
       ...neutral,
-      bodyFrameOverride: p < 0.4 ? 'normal_1' : 'normal_0',
+      bodyFrameOverride:
+        p < 0.28 && impulse >= 0.55 ? 'action_0' : p < 0.48 ? 'normal_1' : 'normal_0',
       eyeStyleOverride: p < 0.25 ? 'blink' : 'normal',
-      mouthStyleOverride: p < 0.45 ? 'slime-wavy' : 'slime-o-jelly',
-      scaleX: 1 + wave * 0.12,
-      scaleY: 1 - wave * 0.11,
+      mouthStyleOverride: p < 0.45 + wallRatio * 0.15 ? 'slime-wavy' : 'slime-o-jelly',
+      extraOffsetX: shearOffsetX,
+      scaleX: 1 + wave * amp,
+      scaleY: 1 - wave * (amp * 0.92),
       suppressAmbientVfx: true,
-      anatomyStateOverride: 'crown-bob:core-float'
+      anatomyStateOverride:
+        wallRatio >= 0.45 && p < 0.45 ? 'crown-slip:core-jitter' : 'crown-bob:core-float'
     }
   }
 
@@ -366,10 +388,10 @@ function buildSlimeOverlay(
     if (p < 0.36) {
       return {
         ...neutral,
-        bodyFrameOverride: 'sad',
+        bodyFrameOverride: 'action_0',
         eyeStyleOverride: 'error-x',
         mouthStyleOverride: 'slime-wavy',
-        scaleX: 1.24,
+        scaleX: 1.22,
         scaleY: 0.72,
         suppressAmbientVfx: true,
         anatomyStateOverride: 'crown-low:core-pulse'
@@ -406,12 +428,12 @@ function buildSlimeOverlay(
   }
 
   if (state === 'drag_teardrop_stretch') {
-    // Gravity teardrop elongation (scaleX: 0.84, scaleY: 1.18+) with viscous lagging sway
+    // Gravity teardrop elongation (native action_1 teardrop + scaleY: 1.18+) with viscous lagging sway
     const swing = Math.sin(elapsedMs / 160) * 1.0
     const velocityBoost = Math.min(0.03, Math.abs(ctx.dragVelocityX) * 0.0008)
     return {
       ...neutral,
-      bodyFrameOverride: 'special_0',
+      bodyFrameOverride: 'action_1',
       eyeStyleOverride: 'error-wide',
       mouthStyleOverride: 'slime-o-jelly',
       extraOffsetX: Math.round(ctx.dragSwayX + swing),
@@ -429,7 +451,7 @@ function buildSlimeOverlay(
     const wave = Math.sin(p * Math.PI * 2.5) * Math.exp(-p * 2.8)
     return {
       ...neutral,
-      bodyFrameOverride: p < 0.4 ? 'happy_1' : 'normal_0',
+      bodyFrameOverride: p < 0.4 ? 'action_0' : 'normal_0',
       eyeStyleOverride: p < 0.35 ? 'blink' : 'happy',
       mouthStyleOverride: p < 0.4 ? 'slime-wavy' : 'slime-grin',
       scaleX: 1 + wave * 0.2,
@@ -439,11 +461,28 @@ function buildSlimeOverlay(
   }
 
   if (state === 'physics_fall') {
+    if (ctx.physicsOnFloorSlide) {
+      const glideDir = ctx.physicsVx > 0 ? 1 : ctx.physicsVx < 0 ? -1 : 0
+      const ripple = Math.sin(elapsedMs / 85) * 0.03
+      return {
+        ...neutral,
+        bodyFrameOverride: 'normal_1',
+        eyeStyleOverride: 'normal',
+        mouthStyleOverride: 'slime-wavy',
+        pupilOffsetX: glideDir,
+        extraOffsetX: glideDir,
+        scaleX: 1.09 + ripple,
+        scaleY: 0.91 - ripple,
+        suppressAmbientVfx: true,
+        suppressReactionVfx: true,
+        anatomyStateOverride: 'crown-slip:core-jitter'
+      }
+    }
     const speedRatio = Math.min(1, Math.abs(ctx.physicsVy) / 1100)
     const stretch = 0.07 + speedRatio * 0.12
     return {
       ...neutral,
-      bodyFrameOverride: 'happy_0',
+      bodyFrameOverride: 'action_1',
       eyeStyleOverride: 'error-wide',
       mouthStyleOverride: 'slime-o-jelly',
       pupilOffsetX: Math.abs(ctx.physicsVx) < 90 ? 0 : ctx.physicsVx > 0 ? 1 : -1,
@@ -452,7 +491,8 @@ function buildSlimeOverlay(
       scaleX: 1 - stretch * 0.72,
       scaleY: 1 + stretch,
       suppressAmbientVfx: true,
-      suppressReactionVfx: true
+      suppressReactionVfx: true,
+      anatomyStateOverride: 'crown-slip:core-float'
     }
   }
 
@@ -460,46 +500,75 @@ function buildSlimeOverlay(
     const p = Math.min(1, elapsedMs / 200)
     const pulse = Math.sin(p * Math.PI)
     const strength = Math.min(1, Math.max(0.35, ctx.physicsImpactSpeed / 920))
-    if (ctx.physicsImpactKind === 'wall') {
-      const amp = strength * 0.21
+    if (ctx.physicsImpactKind === 'ceiling') {
+      const amp = strength * 0.2
       return {
         ...neutral,
-        bodyFrameOverride: 'normal_1',
+        bodyFrameOverride: 'action_0',
         eyeStyleOverride: 'error-wide',
         mouthStyleOverride: 'slime-wavy',
-        extraOffsetX: ctx.physicsVx >= 0 ? -2 : 2,
-        scaleX: 1 - pulse * amp,
-        scaleY: 1 + pulse * (amp * 0.85),
+        extraOffsetY: -1,
+        scaleX: 1 + pulse * amp,
+        scaleY: 1 - pulse * amp,
         suppressAmbientVfx: true,
-        suppressReactionVfx: true
+        suppressReactionVfx: true,
+        anatomyStateOverride: 'crown-low:core-jitter'
+      }
+    }
+    if (ctx.physicsImpactKind === 'wall') {
+      const amp = strength * 0.18
+      const wallPush =
+        ctx.physicsWallSide !== 0 ? ctx.physicsWallSide * 2 : ctx.physicsVx >= 0 ? -2 : 2
+      return {
+        ...neutral,
+        bodyFrameOverride: 'action_1',
+        eyeStyleOverride: 'error-wide',
+        mouthStyleOverride: 'slime-wavy',
+        extraOffsetX: wallPush,
+        scaleX: 1 - pulse * amp,
+        scaleY: 1 + pulse * (amp * 0.45),
+        suppressAmbientVfx: true,
+        suppressReactionVfx: true,
+        anatomyStateOverride: 'crown-slip:core-jitter'
       }
     }
     const amp = strength * 0.25
     return {
       ...neutral,
-      bodyFrameOverride: 'happy_1',
+      bodyFrameOverride: 'action_0',
       eyeStyleOverride: strength > 0.68 ? 'blink' : 'happy',
       mouthStyleOverride: 'slime-wavy',
       scaleX: 1 + pulse * amp,
       scaleY: 1 - pulse * amp,
       suppressAmbientVfx: true,
-      suppressReactionVfx: true
+      suppressReactionVfx: true,
+      anatomyStateOverride: 'crown-low:core-pulse'
     }
   }
 
   if (state === 'physics_land') {
-    // 3.2 half-cycle damped standing wave oscillation (520ms)
+    // 3.2 half-cycle damped standing wave oscillation (520ms) coupled with wall & floor impact impulse
     const p = Math.min(1, elapsedMs / 520)
-    const wave = Math.sin(p * Math.PI * 3.2) * Math.exp(-p * 3.4)
+    const impulse = ctx.physicsImpulseNormalized
+    const wallRatio = clamp01(ctx.physicsWallImpulseSpeed / 950)
+    const wave = Math.sin(p * Math.PI * 3.2) * Math.exp(-p * 3.2)
+    const amp = 0.11 + impulse * 0.11
+    const shearX =
+      ctx.physicsWallSide !== 0 && wallRatio > 0.15
+        ? Math.round(Math.sin(p * Math.PI * 2.2) * Math.exp(-p * 3.0) * -ctx.physicsWallSide * 2)
+        : 0
     return {
       ...neutral,
-      bodyFrameOverride: p < 0.35 ? 'happy_1' : 'normal_0',
+      bodyFrameOverride: p < 0.35 ? 'action_0' : 'normal_0',
       eyeStyleOverride: p < 0.3 ? 'blink' : p < 0.72 ? 'happy' : 'normal',
-      mouthStyleOverride: 'slime-grin',
+      mouthStyleOverride: p < 0.35 && impulse > 0.5 ? 'slime-wavy' : 'slime-grin',
       showCheeksOverride: p < 0.72 ? true : null,
-      scaleX: 1 + wave * 0.18,
-      scaleY: 1 - wave * 0.17,
-      suppressAmbientVfx: true
+      extraOffsetX: shearX,
+      scaleX: 1 + wave * amp,
+      scaleY: 1 - wave * (amp * 0.94),
+      suppressAmbientVfx: true,
+      anatomyStateOverride:
+        p < 0.35 && wallRatio >= 0.4 ? 'crown-slip:core-jitter' : 'crown-bob:core-droplets'
     }
   }
 
@@ -688,6 +757,8 @@ export const slimeProfile: SpeciesProfile = {
     dragDangleSwayBlendMs: 140,
     dragDangleMaxSwayPx: 3.5,
     floorRestitution: 0.72,
+    wallRestitution: 0.8,
+    ceilingRestitution: 0.54,
     gravityPreviewAccel: 195,
     landSettleDurationMs: 520,
     landOscillationHalfCycles: 3.2
@@ -757,11 +828,20 @@ export const slimeProfile: SpeciesProfile = {
       vy: isAngry ? -14 : -10
     })
   },
-  spawnImpactParticles(kind, vxAfterImpact, spawn) {
+  spawnImpactParticles(kind, vxAfterImpact, spawn, impactSpeed = 0) {
+    if (kind === 'ceiling') {
+      spawn({ kind: 'bubble', x: 30, y: 18 })
+      spawn({ kind: 'gel_drop', x: 34, y: 20, vx: 3, vy: 2 })
+      return
+    }
     if (kind === 'wall') {
       const sideX = vxAfterImpact >= 0 ? 10 : 50
+      const dir = vxAfterImpact >= 0 ? 1 : -1
       spawn({ kind: 'bubble', x: sideX, y: 36 })
-      spawn({ kind: 'gel_drop', x: sideX, y: 38, vx: vxAfterImpact >= 0 ? 5 : -5, vy: -11 })
+      spawn({ kind: 'gel_drop', x: sideX, y: 38, vx: dir * 5, vy: -11 })
+      if (impactSpeed >= 650) {
+        spawn({ kind: 'gel_drop', x: sideX, y: 46, vx: dir * 7, vy: -7 })
+      }
       return
     }
     spawn({ kind: 'bubble', x: 14, y: 44 })

@@ -128,13 +128,21 @@ export class SpeciesStateMachine {
   private filteredLookX = 0
   private filteredLookY = 0
 
-  // Drag & Gravity Physics state
+  // Drag & Gravity Physics state (with flight-level wall/floor impulse tracking)
   private dragVelocityX = 0
   private dragSwayX = 0
   private physicsVx = 0
   private physicsVy = 0
   private physicsImpactSpeed = 0
-  private physicsImpactKind: 'floor' | 'wall' = 'floor'
+  private physicsImpactKind: 'floor' | 'wall' | 'ceiling' = 'floor'
+  private physicsOnFloorSlide = false
+  private physicsPeakImpactSpeed = 0
+  private physicsWallImpulseSpeed = 0
+  private physicsWallSide: -1 | 0 | 1 = 0
+  private physicsLandImpulseSpeed = 0
+  private physicsSettleImpulseSpeed = 0
+  private physicsSettleWallImpulseSpeed = 0
+  private physicsSettleWallSide: -1 | 0 | 1 = 0
   private hadSignificantPhysicsImpact = false
 
   // Workbench gravity_drop preview state
@@ -257,8 +265,11 @@ export class SpeciesStateMachine {
     }
 
     // Clear lingering irritation, sleep, or interaction states so character A never leaks into character B
-    if (!isPhysicalIdleState(this.state) && this.state !== this.profile.roles.base) {
-      this.enterState(this.profile.roles.base)
+    if (!isPhysicalIdleState(this.state)) {
+      this.clearAllPhysicsImpactMemory()
+      if (this.state !== this.profile.roles.base) {
+        this.enterState(this.profile.roles.base)
+      }
     }
   }
 
@@ -305,6 +316,7 @@ export class SpeciesStateMachine {
       this.previewForcedSleep = false
       this.sleepRetainedThroughEmotion = false
       this.sleepMicroAction = null
+      this.clearAllPhysicsImpactMemory()
       const wakeState = this.profile.roles.powerWakeAction
       if (wakeState) {
         this.enterState(wakeState, { explicit: true })
@@ -468,6 +480,7 @@ export class SpeciesStateMachine {
       this.sleepMicroAction = null
       this.activeMicroAction = null
       this.suspendedMicroAction = null
+      this.clearAllPhysicsImpactMemory()
       this.dragVelocityX = 0
       this.dragSwayX = 0
       this.enterState(this.profile.roles.drag)
@@ -485,6 +498,7 @@ export class SpeciesStateMachine {
 
     if (event.type === 'drag-end') {
       this.inactivityMs = 0
+      this.clearAllPhysicsImpactMemory()
       this.dragVelocityX = 0
       this.dragSwayX = 0
       this.enterState('drop_bounce')
@@ -493,6 +507,7 @@ export class SpeciesStateMachine {
     }
 
     if (event.type === 'physics-event') {
+      const prevPhysicsVx = this.physicsVx
       this.inactivityMs = 0
       this.previewForcedSleep = false
       this.sleepRetainedThroughEmotion = false
@@ -507,29 +522,88 @@ export class SpeciesStateMachine {
       this.physicsImpactSpeed = event.impactSpeed
 
       if (event.phase === 'fall') {
+        if (this.state !== 'physics_fall' && this.state !== 'physics_bounce') {
+          this.resetPhysicsFlightMemory()
+        }
+        this.physicsOnFloorSlide = false
         this.enterState('physics_fall')
         return
       }
       if (event.phase === 'bounce') {
         this.physicsImpactKind = 'floor'
+        this.physicsOnFloorSlide = false
+        this.physicsPeakImpactSpeed = Math.max(this.physicsPeakImpactSpeed, event.impactSpeed)
         this.hadSignificantPhysicsImpact = true
-        this.recentBounceEnergy = 1
+        this.recentBounceEnergy = clamp01(
+          Math.max(this.recentBounceEnergy, 0.3 + (event.impactSpeed / 1100) * 0.7)
+        )
         this.enterState('physics_bounce')
-        this.profile.spawnImpactParticles('floor', event.vx, (p) => this.spawnParticle(p))
+        this.profile.spawnImpactParticles(
+          'floor',
+          event.vx,
+          (p) => this.spawnParticle(p),
+          event.impactSpeed
+        )
         return
       }
       if (event.phase === 'wall-bonk') {
-        this.physicsImpactKind = 'wall'
+        const expectedCeilingVy = event.impactSpeed * this.profile.motion.ceilingRestitution
+        const expectedWallAbsVx = event.impactSpeed * this.profile.motion.wallRestitution
+        const matchesCeilingVy =
+          event.vy > 0 &&
+          Math.abs(event.vy - expectedCeilingVy) <= Math.max(4, event.impactSpeed * 0.03)
+        const deviatesFromWallVx =
+          Math.abs(Math.abs(event.vx) - expectedWallAbsVx) > Math.max(12, event.impactSpeed * 0.05)
+        const preservesHorizontalDir =
+          prevPhysicsVx !== 0 && event.vx !== 0 && Math.sign(event.vx) === Math.sign(prevPhysicsVx)
+        const isCeiling =
+          event.impactSpeed > 0 &&
+          event.vy > 0 &&
+          (Math.abs(event.vx) < 45 ||
+            (matchesCeilingVy && (deviatesFromWallVx || preservesHorizontalDir)))
+        this.physicsImpactKind = isCeiling ? 'ceiling' : 'wall'
+        this.physicsOnFloorSlide = !isCeiling && Math.abs(event.vy) < 1
+        this.physicsPeakImpactSpeed = Math.max(this.physicsPeakImpactSpeed, event.impactSpeed)
+        if (!isCeiling) {
+          this.physicsWallImpulseSpeed = Math.max(this.physicsWallImpulseSpeed, event.impactSpeed)
+          this.physicsWallSide = event.vx > 0 ? -1 : event.vx < 0 ? 1 : 0
+        }
         this.hadSignificantPhysicsImpact = true
-        this.recentBounceEnergy = 1
+        this.recentBounceEnergy = clamp01(
+          Math.max(this.recentBounceEnergy, 0.35 + (event.impactSpeed / 1100) * 0.65)
+        )
         this.enterState('physics_bounce')
-        this.profile.spawnImpactParticles('wall', event.vx, (p) => this.spawnParticle(p))
+        this.profile.spawnImpactParticles(
+          this.physicsImpactKind,
+          event.vx,
+          (p) => this.spawnParticle(p),
+          event.impactSpeed
+        )
         return
       }
-      if (event.impactSpeed >= 60) {
+      this.physicsOnFloorSlide = false
+      const effectiveLandImpulse = Math.max(
+        event.impactSpeed,
+        Math.round(this.physicsPeakImpactSpeed * 0.72),
+        Math.round(this.physicsWallImpulseSpeed * 0.85)
+      )
+      this.physicsLandImpulseSpeed = effectiveLandImpulse
+      this.physicsSettleImpulseSpeed = effectiveLandImpulse
+      this.physicsSettleWallImpulseSpeed = this.physicsWallImpulseSpeed
+      this.physicsSettleWallSide = this.physicsWallSide
+      if (effectiveLandImpulse >= 60) {
         this.hadSignificantPhysicsImpact = true
-        this.recentBounceEnergy = Math.max(this.recentBounceEnergy, 0.7)
-        this.profile.spawnImpactParticles('floor', 0, (p) => this.spawnParticle(p))
+        this.recentBounceEnergy = clamp01(
+          Math.max(this.recentBounceEnergy, 0.25 + (effectiveLandImpulse / 1100) * 0.75)
+        )
+      }
+      if (event.impactSpeed >= 60) {
+        this.profile.spawnImpactParticles(
+          'floor',
+          0,
+          (p) => this.spawnParticle(p),
+          event.impactSpeed
+        )
       }
       this.enterState('physics_land')
       return
@@ -636,6 +710,7 @@ export class SpeciesStateMachine {
           this.profile.roles.postImpactSettle !== null &&
           this.state === this.profile.roles.postImpactSettle
         ) {
+          this.clearAllPhysicsImpactMemory()
           this.enterState(this.profile.roles.base)
         }
       }
@@ -753,8 +828,7 @@ export class SpeciesStateMachine {
     this.physicsVx = 0
     this.physicsVy = 0
     this.physicsImpactSpeed = 0
-    this.physicsImpactKind = 'floor'
-    this.hadSignificantPhysicsImpact = false
+    this.clearAllPhysicsImpactMemory()
     this.previewDropY = 0
     this.previewDropVy = 0
     this.previewBounceFlashMs = 0
@@ -824,6 +898,9 @@ export class SpeciesStateMachine {
         })
       }
       if (!isPhysicalIdleState(this.state) && this.state !== this.profile.roles.base) {
+        if (this.state === this.profile.roles.postImpactSettle) {
+          this.clearAllPhysicsImpactMemory()
+        }
         this.enterState(this.profile.roles.base)
       }
       if (this.state === this.profile.roles.drag) {
@@ -910,6 +987,11 @@ export class SpeciesStateMachine {
         const nextAfterAngry =
           this.profile.roles.postAngryCooldown ?? this.profile.roles.postImpactSettle
         if (nextAfterAngry) {
+          if (nextAfterAngry === this.profile.roles.postImpactSettle) {
+            this.physicsSettleImpulseSpeed = 720
+            this.physicsSettleWallImpulseSpeed = 0
+            this.physicsSettleWallSide = 0
+          }
           this.enterState(nextAfterAngry)
         } else {
           this.enterBaseOrSuspendedReaction()
@@ -923,8 +1005,12 @@ export class SpeciesStateMachine {
       this.profile.roles.postImpactSettle !== null &&
       this.state === this.profile.roles.postImpactSettle
     ) {
-      const dur = this.profile.stateDurationsMs[this.state] ?? 480
+      const dur = this.resolvePostImpactSettleDurationMs()
       if (this.stateElapsedMs >= dur) {
+        this.physicsSettleImpulseSpeed = 0
+        this.physicsSettleWallImpulseSpeed = 0
+        this.physicsSettleWallSide = 0
+        this.resetPhysicsFlightMemory()
         this.enterBaseOrSuspendedReaction()
       } else {
         return this.buildOverlayForState(this.state, dt, input.emotion, input.activity)
@@ -1241,12 +1327,15 @@ export class SpeciesStateMachine {
         this.profile.stateDurationsMs.physics_land ?? this.profile.motion.landSettleDurationMs
       if (this.stateElapsedMs >= dur) {
         const shouldSettle =
-          this.hadSignificantPhysicsImpact && this.profile.roles.postImpactSettle !== null
+          activity === 'idle' &&
+          this.hadSignificantPhysicsImpact &&
+          this.profile.roles.postImpactSettle !== null
         this.hadSignificantPhysicsImpact = false
         if (shouldSettle && this.profile.roles.postImpactSettle) {
           this.enterState(this.profile.roles.postImpactSettle)
           return this.buildOverlayForState(this.state, dtMs, emotion, activity)
         }
+        this.clearAllPhysicsImpactMemory()
         this.enterState(this.profile.roles.base)
         return createNeutralSpeciesOverlay(this.profile.roles.base)
       }
@@ -1254,7 +1343,7 @@ export class SpeciesStateMachine {
     }
 
     if (this.stateElapsedMs >= MAX_PHYSICS_FALL_MS) {
-      this.hadSignificantPhysicsImpact = false
+      this.resetPhysicsFlightMemory()
       this.enterState(this.profile.roles.base)
       return createNeutralSpeciesOverlay(this.profile.roles.base)
     }
@@ -1282,6 +1371,9 @@ export class SpeciesStateMachine {
       if (this.previewDropSettledMs >= settleDur) {
         if (this.profile.roles.postImpactSettle) {
           this.recentBounceEnergy = 1
+          this.physicsSettleImpulseSpeed = 680
+          this.physicsSettleWallImpulseSpeed = 0
+          this.physicsSettleWallSide = 0
           this.enterState(this.profile.roles.postImpactSettle)
           return this.buildOverlayForState(this.state, dtMs, emotion, activity)
         }
@@ -1294,7 +1386,7 @@ export class SpeciesStateMachine {
       const amp = style === 'slime' ? 0.17 : 0.1
       return {
         ...neutral,
-        bodyFrameOverride: p < 0.3 ? 'normal_1' : 'normal_0',
+        bodyFrameOverride: p < 0.35 ? (style === 'slime' ? 'action_0' : 'action_1') : 'normal_0',
         eyeStyleOverride: p < 0.3 ? 'blink' : 'happy',
         mouthStyleOverride:
           style === 'dog' ? 'dog-smile' : style === 'slime' ? 'slime-grin' : 'cat-w',
@@ -1327,7 +1419,7 @@ export class SpeciesStateMachine {
       const amp = style === 'slime' ? 0.22 : 0.15
       return {
         ...neutral,
-        bodyFrameOverride: style === 'slime' ? 'happy_1' : 'normal_1',
+        bodyFrameOverride: style === 'slime' ? 'action_0' : 'action_1',
         eyeStyleOverride: 'happy',
         mouthStyleOverride:
           style === 'dog' ? 'dog-muzzle-o' : style === 'slime' ? 'slime-wavy' : 'small-o',
@@ -1341,7 +1433,7 @@ export class SpeciesStateMachine {
     const stretch = Math.min(0.14, 0.04 + (Math.abs(this.previewDropVy) / 110) * 0.09)
     return {
       ...neutral,
-      bodyFrameOverride: 'happy_0',
+      bodyFrameOverride: style === 'slime' ? 'action_1' : 'happy_0',
       eyeStyleOverride: 'error-wide',
       mouthStyleOverride:
         style === 'dog' ? 'dog-muzzle-o' : style === 'slime' ? 'slime-o-jelly' : 'small-o',
@@ -1382,12 +1474,55 @@ export class SpeciesStateMachine {
     }
   }
 
+  private resetPhysicsFlightMemory(): void {
+    this.physicsPeakImpactSpeed = 0
+    this.physicsWallImpulseSpeed = 0
+    this.physicsWallSide = 0
+    this.physicsLandImpulseSpeed = 0
+    this.physicsOnFloorSlide = false
+    this.hadSignificantPhysicsImpact = false
+  }
+
+  private clearAllPhysicsImpactMemory(): void {
+    this.physicsImpactKind = 'floor'
+    this.resetPhysicsFlightMemory()
+    this.physicsSettleImpulseSpeed = 0
+    this.physicsSettleWallImpulseSpeed = 0
+    this.physicsSettleWallSide = 0
+  }
+
+  private resolvePostImpactSettleDurationMs(): number {
+    const settleState = this.profile.roles.postImpactSettle
+    const baseDur = (settleState ? this.profile.stateDurationsMs[settleState] : undefined) ?? 480
+    if (this.physicsSettleWallImpulseSpeed <= 0) {
+      return baseDur
+    }
+    const wallBonus = Math.round(clamp01(this.physicsSettleWallImpulseSpeed / 1000) * 140)
+    return baseDur + wallBonus
+  }
+
   private buildOverlayContext(
     dtMs: number,
     emotion: PetEmotion,
     activity: PetActivity
   ): OverlayBuildContext {
     const quantizedLook = this.getQuantizedLook()
+    const isSettle =
+      this.profile.roles.postImpactSettle !== null &&
+      this.state === this.profile.roles.postImpactSettle
+    const effectiveImpulseSpeed =
+      this.state === 'physics_bounce'
+        ? this.physicsImpactSpeed
+        : this.state === 'physics_land'
+          ? this.physicsLandImpulseSpeed
+          : isSettle
+            ? this.physicsSettleImpulseSpeed
+            : this.physicsPeakImpactSpeed
+    const effectiveWallImpulse = isSettle
+      ? this.physicsSettleWallImpulseSpeed
+      : this.physicsWallImpulseSpeed
+    const effectiveWallSide = isSettle ? this.physicsSettleWallSide : this.physicsWallSide
+
     return {
       dtMs,
       emotion,
@@ -1404,6 +1539,11 @@ export class SpeciesStateMachine {
       physicsVy: this.physicsVy,
       physicsImpactSpeed: this.physicsImpactSpeed,
       physicsImpactKind: this.physicsImpactKind,
+      physicsOnFloorSlide: this.physicsOnFloorSlide,
+      physicsImpulseNormalized: clamp01(effectiveImpulseSpeed / 950),
+      physicsWallImpulseSpeed: effectiveWallImpulse,
+      physicsWallSide: effectiveWallSide,
+      physicsSettleDurationMs: this.resolvePostImpactSettleDurationMs(),
       headpatSustainedMs: this.headpatSustainedMs,
       affinity: this.getAffinitySnapshot(),
       spawnOnce: (key, particle) => {

@@ -13,15 +13,23 @@ const MAX_THROW_SPEED_DOWN = 1900
 const VELOCITY_SAMPLE_WINDOW_MS = 130
 const VELOCITY_STALE_HOLD_MS = 100
 const MIN_VELOCITY_SPAN_MS = 8
-const WALL_BONK_EVENT_MIN_SPEED = 110
+const WALL_KICK_MIN_IMPACT_SPEED = 260
 
 export interface GravityPhysicsProfile {
   gravity: number
   floorRestitution: number
   wallRestitution: number
   ceilingRestitution: number
+  /** Tangential vertical velocity retention on side-wall contact (0..1; lower = stronger wall grip/viscous shear) */
+  wallTangentialDamping: number
+  /** Upward paw-brace push-off velocity (px/s, <= 0) on high-speed airborne side-wall contact */
+  wallKickVy: number
+  /** Minimum normal impact speed (px/s) required to emit a wall-bonk collision impulse */
+  wallBonkMinSpeed: number
   airDrag: number
   groundFriction: number
+  /** Per-second horizontal slide velocity retention along the floor (lower = crisper braking) */
+  floorSlideDecay: number
   stopSpeedY: number
   stopSpeedX: number
 }
@@ -58,30 +66,42 @@ const SPECIES_PHYSICS_PROFILES: Readonly<Record<PixelPetStyle, GravityPhysicsPro
   cat: {
     gravity: 2300,
     floorRestitution: 0.46,
-    wallRestitution: 0.56,
+    wallRestitution: 0.54,
     ceilingRestitution: 0.35,
+    wallTangentialDamping: 0.72,
+    wallKickVy: -140,
+    wallBonkMinSpeed: 110,
     airDrag: 0.996,
-    groundFriction: 0.78,
+    groundFriction: 0.72,
+    floorSlideDecay: 0.015,
     stopSpeedY: 95,
-    stopSpeedX: 32
+    stopSpeedX: 36
   },
   dog: {
     gravity: 2420,
     floorRestitution: 0.52,
     wallRestitution: 0.62,
     ceilingRestitution: 0.4,
+    wallTangentialDamping: 0.88,
+    wallKickVy: 0,
+    wallBonkMinSpeed: 110,
     airDrag: 0.996,
     groundFriction: 0.8,
+    floorSlideDecay: 0.04,
     stopSpeedY: 95,
     stopSpeedX: 32
   },
   slime: {
     gravity: 2050,
     floorRestitution: 0.72,
-    wallRestitution: 0.76,
-    ceilingRestitution: 0.52,
+    wallRestitution: 0.8,
+    ceilingRestitution: 0.54,
+    wallTangentialDamping: 0.66,
+    wallKickVy: 0,
+    wallBonkMinSpeed: 85,
     airDrag: 0.997,
     groundFriction: 0.88,
+    floorSlideDecay: 0.16,
     stopSpeedY: 85,
     stopSpeedX: 25
   }
@@ -138,21 +158,34 @@ export function stepGravityBody(
   x += vx * dt
   y += vy * dt
 
-  // Horizontal wall collisions
+  // Horizontal wall collisions (with species tangential shear damping & feline airborne paw-brace kick)
+  const applySideWallContact = (reboundSign: 1 | -1, impact: number): void => {
+    vx = reboundSign * impact * profile.wallRestitution
+    vy *= profile.wallTangentialDamping
+    if (
+      y < bounds.maxY - 4 &&
+      profile.wallKickVy < 0 &&
+      impact >= WALL_KICK_MIN_IMPACT_SPEED &&
+      vy > profile.wallKickVy
+    ) {
+      vy = Math.min(vy, profile.wallKickVy)
+    }
+    if (y >= bounds.maxY && vy >= 0 && vy <= profile.stopSpeedY) {
+      vy = 0
+    }
+    if (impact >= profile.wallBonkMinSpeed) {
+      events.push({ phase: 'wall-bonk', impactSpeed: Math.round(impact), vx, vy })
+    }
+  }
+
   if (x < bounds.minX) {
     const impact = Math.abs(vx)
     x = bounds.minX
-    vx = impact * profile.wallRestitution
-    if (impact >= WALL_BONK_EVENT_MIN_SPEED) {
-      events.push({ phase: 'wall-bonk', impactSpeed: Math.round(impact), vx, vy })
-    }
+    applySideWallContact(1, impact)
   } else if (x > bounds.maxX) {
     const impact = Math.abs(vx)
     x = bounds.maxX
-    vx = -impact * profile.wallRestitution
-    if (impact >= WALL_BONK_EVENT_MIN_SPEED) {
-      events.push({ phase: 'wall-bonk', impactSpeed: Math.round(impact), vx, vy })
-    }
+    applySideWallContact(-1, impact)
   }
 
   // Ceiling collision
@@ -160,15 +193,17 @@ export function stepGravityBody(
     const impact = Math.abs(vy)
     y = bounds.minY
     vy = impact * profile.ceilingRestitution
-    if (impact >= WALL_BONK_EVENT_MIN_SPEED) {
+    vx *= 0.5 + 0.5 * profile.wallTangentialDamping
+    if (impact >= profile.wallBonkMinSpeed) {
       events.push({ phase: 'wall-bonk', impactSpeed: Math.round(impact), vx, vy })
     }
   }
 
-  // Floor collision & elastic bounce / rolling friction
+  // Floor collision & elastic bounce / species rolling friction
   let settled = false
   if (y >= bounds.maxY) {
     const impact = Math.abs(vy)
+    const vxBeforeFloor = Math.abs(vx)
     y = bounds.maxY
 
     if (impact > profile.stopSpeedY) {
@@ -177,11 +212,12 @@ export function stepGravityBody(
       events.push({ phase: 'bounce', impactSpeed: Math.round(impact), vx, vy })
     } else {
       vy = 0
-      vx *= Math.pow(0.04, dt)
+      vx *= Math.pow(profile.floorSlideDecay, dt)
       if (Math.abs(vx) <= profile.stopSpeedX) {
+        const landImpact = Math.round(Math.hypot(impact, vxBeforeFloor))
         vx = 0
         settled = true
-        events.push({ phase: 'land', impactSpeed: Math.round(impact), vx: 0, vy: 0 })
+        events.push({ phase: 'land', impactSpeed: landImpact, vx: 0, vy: 0 })
       }
     }
   }

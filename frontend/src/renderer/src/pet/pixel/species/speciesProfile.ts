@@ -145,6 +145,8 @@ export interface SpeciesMotionProfile {
   dragDangleSwayBlendMs: number
   dragDangleMaxSwayPx: number
   floorRestitution: number
+  wallRestitution: number
+  ceilingRestitution: number
   gravityPreviewAccel: number
   landSettleDurationMs: number
   landOscillationHalfCycles: number
@@ -184,7 +186,17 @@ export interface OverlayBuildContext {
   physicsVx: number
   physicsVy: number
   physicsImpactSpeed: number
-  physicsImpactKind: 'floor' | 'wall'
+  physicsImpactKind: 'floor' | 'wall' | 'ceiling'
+  /** True when sliding horizontally along the desktop floor (e.g. after a floor-level side-wall bonk) */
+  physicsOnFloorSlide: boolean
+  /** Normalized impact impulse intensity [0..1] preserved across flight -> land -> settle */
+  physicsImpulseNormalized: number
+  /** Peak horizontal wall-bonk impulse speed (px/s) accumulated during the active physics flight */
+  physicsWallImpulseSpeed: number
+  /** Side of last side-wall collision: -1 = left wall, +1 = right wall, 0 = none/ceiling */
+  physicsWallSide: -1 | 0 | 1
+  /** Effective duration (ms) of post-impact settle state (scaled by wall impulse for slime) */
+  physicsSettleDurationMs: number
   headpatSustainedMs: number
   affinity: SessionAffinitySnapshot
   /** Helper to spawn one-shot particles per state entry using string keys */
@@ -261,9 +273,10 @@ export interface SpeciesProfile {
   ): void
   spawnPokeParticles(isAngry: boolean, spawn: (input: SpawnPixelParticleInput) => void): void
   spawnImpactParticles(
-    kind: 'floor' | 'wall',
+    kind: 'floor' | 'wall' | 'ceiling',
     vxAfterImpact: number,
-    spawn: (input: SpawnPixelParticleInput) => void
+    spawn: (input: SpawnPixelParticleInput) => void,
+    impactSpeed?: number
   ): void
   spawnNapExtraParticle(rng: () => number, spawn: (input: SpawnPixelParticleInput) => void): void
   expressions: SpeciesExpressionHooks
