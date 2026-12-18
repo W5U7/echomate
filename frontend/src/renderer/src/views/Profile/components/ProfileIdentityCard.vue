@@ -104,6 +104,51 @@ const genderBadge = computed(() => {
   --identity-ink: #1f4d6b;
 }
 
+:global(html[data-theme='dark']) .identity-card {
+  --identity-from: rgba(82, 119, 255, 0.24);
+  --identity-to: var(--em-panel);
+  --identity-ink: var(--em-accent-strong);
+  box-shadow: var(--em-shadow);
+}
+
+:global(html[data-theme='dark']) .identity-card[data-element='fire'] {
+  --identity-from: rgba(196, 92, 44, 0.26);
+  --identity-to: var(--em-panel);
+  --identity-accent: #f08a5d;
+  --identity-ink: #ffb490;
+}
+
+:global(html[data-theme='dark']) .identity-card[data-element='earth'] {
+  --identity-from: rgba(107, 143, 58, 0.26);
+  --identity-to: var(--em-panel);
+  --identity-accent: #95be5e;
+  --identity-ink: #c1e390;
+}
+
+:global(html[data-theme='dark']) .identity-card[data-element='air'] {
+  --identity-from: rgba(176, 138, 42, 0.26);
+  --identity-to: var(--em-panel);
+  --identity-accent: #dfb755;
+  --identity-ink: #f3d482;
+}
+
+:global(html[data-theme='dark']) .identity-card[data-element='water'] {
+  --identity-from: rgba(58, 126, 168, 0.26);
+  --identity-to: var(--em-panel);
+  --identity-accent: #67b6e3;
+  --identity-ink: #9ad4f5;
+}
+
+:global(html[data-theme='dark']) .identity-avatar,
+:global(html[data-theme='dark']) .identity-body :deep(.avatar-image) {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: color-mix(in srgb, var(--em-panel) 64%, var(--identity-from));
+}
+
+:global(html[data-theme='dark']) .badge {
+  background: color-mix(in srgb, var(--em-panel) 66%, var(--identity-from));
+}
+
 .identity-body {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr) 108px;

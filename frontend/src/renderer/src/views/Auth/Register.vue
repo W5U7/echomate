@@ -220,6 +220,7 @@ import { ApiServerError } from '@renderer/types/common'
 import { getErrorMessage } from '@renderer/utils'
 import { MIN_PASSWORD_LENGTH } from '@renderer/utils/authPolicy'
 import { resolvePostAuthRedirect } from '@renderer/utils/authRedirect'
+import { notifyWelcomeNewUser } from '@renderer/utils/companionFeedback'
 
 import {
   nextRegisterStep,
@@ -364,6 +365,7 @@ async function handleFormSubmit(): Promise<void> {
     const session = await register(payload)
     activateSession(session.user)
     await router.push(resolvePostAuthRedirect(route.query.redirect))
+    notifyWelcomeNewUser(session.user)
   } catch (error) {
     if (error instanceof ApiServerError && error.code === 'ACCOUNT_ALREADY_EXISTS') {
       step.value = 'account'

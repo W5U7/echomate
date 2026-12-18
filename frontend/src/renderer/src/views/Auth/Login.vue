@@ -92,6 +92,7 @@ import { login } from '@renderer/services/authService'
 import { activateSession } from '@renderer/services/sessionCoordinator'
 import { getErrorMessage } from '@renderer/utils'
 import { resolvePostAuthRedirect } from '@renderer/utils/authRedirect'
+import { notifyWelcomeBack } from '@renderer/utils/companionFeedback'
 import { formatClockTime, resolveLoginHello } from '@renderer/views/Auth/loginGreeting'
 
 const router = useRouter()
@@ -164,6 +165,7 @@ async function handleSubmit(): Promise<void> {
     })
     activateSession(session.user)
     await router.push(resolvePostAuthRedirect(route.query.redirect))
+    notifyWelcomeBack(session.user)
   } catch (error) {
     errorMessage.value = getErrorMessage(error, '登录验证失败，请重试')
   } finally {

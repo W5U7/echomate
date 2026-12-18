@@ -75,11 +75,14 @@
           aria-label="应用设置菜单"
         >
           <button class="dropdown-item" type="button" role="menuitem" @click="goAppSettings">
-            应用设置
+            <Setting class="dropdown-icon" />
+            <span>应用设置</span>
           </button>
           <button class="dropdown-item" type="button" role="menuitem" @click="goMyHome">
-            我的主页
+            <User class="dropdown-icon" />
+            <span>我的主页</span>
           </button>
+          <div class="dropdown-divider" role="separator"></div>
           <button
             class="dropdown-item danger"
             type="button"
@@ -87,7 +90,8 @@
             :disabled="loggingOut"
             @click="handleLogout"
           >
-            {{ loggingOut ? '正在退出登录...' : '退出登录' }}
+            <SwitchButton class="dropdown-icon" />
+            <span>{{ loggingOut ? '正在退出...' : '退出登录' }}</span>
           </button>
         </div>
       </div>
@@ -98,13 +102,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChatDotRound, Hide, Monitor, Setting, User, View } from '@element-plus/icons-vue'
+import {
+  ChatDotRound,
+  Hide,
+  Monitor,
+  Setting,
+  SwitchButton,
+  User,
+  View
+} from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
 import { logout } from '@renderer/services/authService'
+import { getCachedCurrentUser } from '@renderer/services/authSessionStateStore'
 import { expireSession } from '@renderer/services/sessionCoordinator'
 import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import { getErrorMessage } from '@renderer/utils'
+import { confirmLogout, notifyFarewell } from '@renderer/utils/companionFeedback'
 
 const route = useRoute()
 const router = useRouter()
@@ -168,16 +182,25 @@ function handleKeyDown(event: KeyboardEvent): void {
 
 async function handleLogout(): Promise<void> {
   if (loggingOut.value) return
+  isSettingsMenuVisible.value = false
+
+  const confirmed = await confirmLogout()
+  if (!confirmed) return
 
   loggingOut.value = true
+  const currentUser = getCachedCurrentUser()
+  let logoutWarned = false
   try {
     try {
       await logout()
     } catch (error) {
+      logoutWarned = true
       ElMessage.warning(`${getErrorMessage(error, '退出登录请求失败')}，已清除本地登录状态`)
     }
-    isSettingsMenuVisible.value = false
     await expireSession({ reason: 'logout' })
+    if (!logoutWarned) {
+      notifyFarewell(currentUser)
+    }
   } finally {
     loggingOut.value = false
   }
@@ -262,6 +285,11 @@ onBeforeUnmount(() => {
   color: #9b5a17;
 }
 
+:global(html[data-theme='dark']) .privacy-btn.paused {
+  background-color: rgba(251, 191, 36, 0.16);
+  color: #fbbf24;
+}
+
 .privacy-dot {
   position: absolute;
   right: 5px;
@@ -308,43 +336,77 @@ onBeforeUnmount(() => {
   position: absolute;
   left: calc(100% + 10px);
   bottom: calc(100% - 4px);
-  min-width: 138px;
-  background: var(--em-panel);
+  min-width: 152px;
+  background: color-mix(in srgb, var(--em-panel) 92%, transparent);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  box-shadow: var(--em-shadow);
-  padding: 8px;
+  border-radius: 12px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.65) inset,
+    0 16px 38px rgba(24, 34, 62, 0.14);
+  padding: 6px;
   opacity: 0;
   visibility: hidden;
-  transform: translateY(6px);
-  transition: 0.16s ease;
+  transform: translateY(6px) scale(0.98);
+  transform-origin: left bottom;
+  transition:
+    opacity 0.16s ease,
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0.16s ease;
   z-index: 200;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
 
+:global(html[data-theme='dark']) .settings-dropdown {
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.08) inset,
+    0 18px 42px rgba(0, 0, 0, 0.52);
+}
+
 .settings-dropdown.visible {
   opacity: 1;
   visibility: visible;
-  transform: translateY(0);
+  transform: translateY(0) scale(1);
 }
 
 .dropdown-item {
   width: 100%;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
   padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   color: var(--em-text-soft);
   text-align: left;
   font: inherit;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.dropdown-icon {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  opacity: 0.85;
+}
+
+.dropdown-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--em-border);
 }
 
 .dropdown-item:hover:not(:disabled) {
   background: var(--em-panel-soft);
+  color: var(--em-text);
 }
 
 .dropdown-item.danger {

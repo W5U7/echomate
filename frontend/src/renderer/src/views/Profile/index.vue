@@ -152,9 +152,9 @@ onMounted(() => {
 .profile-panel,
 .account-strip {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 12px 30px rgba(31, 38, 54, 0.07);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--em-panel) 94%, transparent);
+  box-shadow: var(--em-shadow);
 }
 
 .account-strip {
@@ -251,7 +251,7 @@ onMounted(() => {
   padding: 0 13px;
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--em-panel-soft);
   color: var(--em-text-soft);
   display: inline-flex;
   align-items: center;
@@ -260,6 +260,10 @@ onMounted(() => {
   font: inherit;
   font-weight: 700;
   cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .action-list button:hover {

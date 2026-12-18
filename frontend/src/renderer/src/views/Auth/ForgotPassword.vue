@@ -181,6 +181,7 @@ import { Check, Hide, Lock, User, View } from '@element-plus/icons-vue'
 import AuthLayout from '@renderer/views/Auth/components/AuthLayout.vue'
 import { confirmPasswordReset, getPasswordResetQuestion } from '@renderer/services/authService'
 import { getErrorMessage } from '@renderer/utils'
+import { notifyPasswordResetDone } from '@renderer/utils/companionFeedback'
 import {
   ACCOUNT_PATTERN,
   MIN_PASSWORD_LENGTH,
@@ -320,6 +321,7 @@ async function handleResetSubmit(): Promise<void> {
       confirm_password: form.confirmPassword
     })
     step.value = 'done'
+    notifyPasswordResetDone()
   } catch (error) {
     errorMessage.value = getErrorMessage(error, '重置密码失败')
   } finally {

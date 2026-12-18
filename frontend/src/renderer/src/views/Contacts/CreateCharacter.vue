@@ -121,6 +121,7 @@ import {
   uploadCharacterAvatar
 } from '@renderer/services/characterService'
 import { getErrorMessage } from '@renderer/utils'
+import { notifyCharacterCreated } from '@renderer/utils/companionFeedback'
 import {
   CHARACTER_PERSONA_TEMPLATES,
   type CharacterPersonaTemplate
@@ -261,6 +262,7 @@ async function handleSubmit(): Promise<void> {
       }
     }
     await router.push({ name: 'character-profile-create', params: { characterId: created.id } })
+    notifyCharacterCreated(created.name || form.name.trim())
   } catch (error) {
     errorMessage.value = getErrorMessage(error, '创建伙伴失败')
   } finally {
@@ -297,12 +299,13 @@ onBeforeUnmount(() => {
   display: grid;
   align-content: end;
   padding: 26px 28px;
-  border: 1px solid rgba(197, 208, 234, 0.84);
-  border-radius: 8px;
+  border: 1px solid var(--em-border);
+  border-radius: 10px;
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.14), transparent 42%),
-    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), rgba(255, 255, 255, 0.9);
-  box-shadow: 0 16px 36px rgba(31, 38, 54, 0.08);
+    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%),
+    color-mix(in srgb, var(--em-panel) 94%, transparent);
+  box-shadow: var(--em-shadow);
   box-sizing: border-box;
 }
 
@@ -331,10 +334,10 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 16px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--em-panel) 94%, transparent);
   padding: 22px;
-  box-shadow: 0 12px 30px rgba(31, 38, 54, 0.07);
+  box-shadow: var(--em-shadow);
 }
 
 .template-section {
@@ -420,7 +423,7 @@ input {
   border-radius: 8px;
   padding: 0 12px;
   outline: none;
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text);
 }
 
@@ -473,7 +476,7 @@ input:focus {
   height: 32px;
   border: 1px solid var(--em-border);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
   padding: 0 10px;
   cursor: pointer;
@@ -527,7 +530,7 @@ input:focus {
 
 .btn.ghost {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
 }
 

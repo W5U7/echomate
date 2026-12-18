@@ -6,6 +6,7 @@ import { setSessionExpiredNavigator } from '@renderer/services/sessionCoordinato
 import { ensureBackendReady } from '@renderer/services/startupService'
 import { getErrorMessage } from '@renderer/utils'
 import { loginRouteForRedirect } from '@renderer/utils/authRedirect'
+import { notifySessionExpired } from '@renderer/utils/companionFeedback'
 
 const appWindowMode = new URLSearchParams(window.location.search).get('window')
 const isStartupWindow = appWindowMode === 'startup'
@@ -83,12 +84,17 @@ const router = createRouter({
 
 setSessionExpiredNavigator(async (reason) => {
   if (isStartupWindow || isLive2DPetWindow) return
-  if (router.currentRoute.value.name !== 'login') {
+  const currentRoute = router.currentRoute.value
+  if (currentRoute.name !== 'login') {
     if (reason === 'logout') {
       await router.push({ name: 'login' })
       return
     }
-    await router.push(loginRouteForRedirect(router.currentRoute.value.fullPath))
+    const wasGuestRoute = currentRoute.matched.some((record) => record.meta.guestOnly)
+    await router.push(loginRouteForRedirect(currentRoute.fullPath))
+    if (!wasGuestRoute) {
+      notifySessionExpired()
+    }
   }
 })
 
