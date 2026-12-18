@@ -66,4 +66,73 @@ describe('screenFrameEncoder (pure-memory WebP/JPEG budget)', () => {
     expect(jpegEncoded.mimeType).toBe('image/jpeg')
     expect(jpegEncoded.byteLength).toBeLessThanOrEqual(CURRENT_FRAME_BUDGET_BYTES)
   })
+
+  it('fast-paths pre-budgeted SIMD JPEG frames and decodes PNG only once across fallbacks', async () => {
+    const jpeg = await encodeCapturedRawFrame(
+      {
+        pixelFormat: 'jpeg',
+        bytes: new Uint8Array(90_000),
+        width: 1280,
+        height: 720,
+        capturedAt: new Date().toISOString()
+      },
+      { maxBytes: CURRENT_FRAME_BUDGET_BYTES, filePrefix: 'screen-current' }
+    )
+    expect(jpeg).toMatchObject({
+      mimeType: 'image/jpeg',
+      byteLength: 90_000,
+      width: 1280,
+      height: 720
+    })
+    expect(jpeg.file.name).toMatch(/^screen-current-\d+\.jpg$/)
+
+    const orig = {
+      createImageBitmap: globalThis.createImageBitmap,
+      OffscreenCanvas: globalThis.OffscreenCanvas
+    }
+    const createBitmapSpy = vi.fn(async () => ({ width: 1280, height: 720, close: vi.fn() }))
+    const drawImageSpy = vi.fn()
+    const convertToBlobSpy = vi.fn(
+      async (opts?: { type?: string; quality?: number }) =>
+        new Blob(
+          [
+            new Uint8Array(
+              opts?.type === 'image/webp' && (opts.quality ?? 1) > 0.6 ? 500_000 : 120_000
+            )
+          ],
+          {
+            type: opts?.type ?? 'image/webp'
+          }
+        )
+    )
+    Object.assign(globalThis, {
+      createImageBitmap: createBitmapSpy,
+      OffscreenCanvas: class {
+        constructor(
+          public width: number,
+          public height: number
+        ) {}
+        getContext = (): { drawImage: typeof drawImageSpy } => ({ drawImage: drawImageSpy })
+        convertToBlob = convertToBlobSpy
+      }
+    })
+    try {
+      const encoded = await encodeCapturedRawFrame(
+        {
+          pixelFormat: 'png',
+          bytes: new Uint8Array(64_000),
+          width: 1280,
+          height: 720,
+          capturedAt: new Date().toISOString()
+        },
+        { maxBytes: CURRENT_FRAME_BUDGET_BYTES }
+      )
+      expect(encoded).toMatchObject({ mimeType: 'image/webp', byteLength: 120_000 })
+      expect(createBitmapSpy).toHaveBeenCalledTimes(1)
+      expect(drawImageSpy).toHaveBeenCalledTimes(1)
+      expect(convertToBlobSpy.mock.calls.length).toBeGreaterThanOrEqual(3)
+    } finally {
+      Object.assign(globalThis, orig)
+    }
+  })
 })

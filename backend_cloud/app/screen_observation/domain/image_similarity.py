@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from typing import Literal, TypeAlias
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError
 
 from app.screen_observation.domain.image import detect_screen_observation_image_type
 
@@ -30,6 +30,8 @@ _PILLOW_FORMAT_CONTENT_TYPES = {
     "PNG": "image/png",
     "WEBP": "image/webp",
 }
+_EXIF_ORIENTATION_TAG = 0x0112
+_EXIF_TRANSPOSE_DIMENSIONS = frozenset({5, 6, 7, 8})
 
 
 class ScreenObservationImageError(ValueError):
@@ -41,12 +43,14 @@ class ScreenObservationImageError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class CanonicalRGBImage:
-    """纠正方向并转换为 RGB 后的确定性像素表示。"""
+class CanonicalImageInfo:
+    """安全单帧解码并按 EXIF 方向规范化后的图像尺寸元数据（不分配全帧 RGB 缓冲）。"""
 
     width: int
     height: int
-    rgb_bytes: bytes
+
+
+CanonicalRGBImage = CanonicalImageInfo
 
 
 def canonicalize_image(
@@ -55,8 +59,8 @@ def canonicalize_image(
     expected_content_type: str | None = None,
     expected_width: int | None = None,
     expected_height: int | None = None,
-) -> CanonicalRGBImage:
-    """把 Pillow 图片或编码图片字节规范化为完整 RGB 像素。"""
+) -> CanonicalImageInfo:
+    """安全校验图片容器与边界并完成单次解码，返回 EXIF 纠正后的尺寸。"""
 
     if isinstance(source, Image.Image):
         if source.format is not None:
@@ -69,17 +73,16 @@ def canonicalize_image(
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
-                # Pillow.Image.copy() 会先 load；必须在 copy 前校验尺寸、格式和帧数。
                 _validate_opened_image_boundaries(
                     source,
                     expected_content_type=expected_content_type,
                 )
-                with source.copy() as opened:
-                    return _canonicalize_opened_image(
-                        opened,
-                        expected_width=expected_width,
-                        expected_height=expected_height,
-                    )
+                source.load()
+                return _extract_validated_dimensions(
+                    source,
+                    expected_width=expected_width,
+                    expected_height=expected_height,
+                )
         except ScreenObservationImageError:
             raise
         except (Image.DecompressionBombError, Image.DecompressionBombWarning):
@@ -120,7 +123,7 @@ def _decode_encoded_image(
     expected_content_type: str | None,
     expected_width: int | None,
     expected_height: int | None,
-) -> CanonicalRGBImage:
+) -> CanonicalImageInfo:
     detected = detect_screen_observation_image_type(content)
     if detected is None:
         raise ScreenObservationImageError("decode_failed")
@@ -147,15 +150,8 @@ def _decode_encoded_image(
                     opened,
                     expected_content_type=detected_content_type,
                 )
-                opened.verify()
-
-            with Image.open(BytesIO(content)) as opened:
-                _validate_opened_image_boundaries(
-                    opened,
-                    expected_content_type=detected_content_type,
-                )
                 opened.load()
-                return _canonicalize_opened_image(
+                return _extract_validated_dimensions(
                     opened,
                     expected_width=expected_width,
                     expected_height=expected_height,
@@ -306,33 +302,29 @@ def _validate_opened_image_boundaries(
     _validate_image_dimensions(*opened.size)
 
 
-def _canonicalize_opened_image(
+def _extract_validated_dimensions(
     opened: Image.Image,
     *,
     expected_width: int | None = None,
     expected_height: int | None = None,
-) -> CanonicalRGBImage:
+) -> CanonicalImageInfo:
+    width, height = opened.size
     try:
-        transposed = ImageOps.exif_transpose(opened)
-    except (OSError, SyntaxError, ValueError):
+        exif = opened.getexif()
+        orientation = exif.get(_EXIF_ORIENTATION_TAG) if exif else None
+    except (OSError, SyntaxError, ValueError, TypeError):
         raise ScreenObservationImageError("decode_failed") from None
-    try:
-        _validate_image_dimensions(*transposed.size)
-        if (
-            (expected_width is not None and transposed.width != expected_width)
-            or (expected_height is not None and transposed.height != expected_height)
-        ):
-            raise ScreenObservationImageError("dimension_mismatch")
-        with transposed.convert("RGB") as rgb_image:
-            rgb_image.load()
-            width, height = rgb_image.size
-            rgb_bytes = rgb_image.tobytes()
-    finally:
-        if transposed is not opened:
-            transposed.close()
+    if orientation in _EXIF_TRANSPOSE_DIMENSIONS:
+        width, height = height, width
 
-    _validate_canonical_rgb(rgb_bytes, width=width, height=height)
-    return CanonicalRGBImage(width=width, height=height, rgb_bytes=rgb_bytes)
+    _validate_image_dimensions(width, height)
+    if (
+        (expected_width is not None and width != expected_width)
+        or (expected_height is not None and height != expected_height)
+    ):
+        raise ScreenObservationImageError("dimension_mismatch")
+
+    return CanonicalImageInfo(width=width, height=height)
 
 
 def _validate_image_dimensions(width: int, height: int) -> None:
@@ -353,24 +345,8 @@ def _validate_image_dimensions(width: int, height: int) -> None:
         raise ScreenObservationImageError("limit_exceeded")
 
 
-def _validate_canonical_rgb(rgb_bytes: bytes, *, width: int, height: int) -> None:
-    if (
-        not isinstance(width, int)
-        or isinstance(width, bool)
-        or not 1 <= width <= 0xFFFFFFFF
-    ):
-        raise ValueError("width must be a positive unsigned 32-bit integer")
-    if (
-        not isinstance(height, int)
-        or isinstance(height, bool)
-        or not 1 <= height <= 0xFFFFFFFF
-    ):
-        raise ValueError("height must be a positive unsigned 32-bit integer")
-    if len(rgb_bytes) != width * height * 3:
-        raise ValueError("RGB byte length does not match width and height")
-
-
 __all__ = [
+    "CanonicalImageInfo",
     "CanonicalRGBImage",
     "SCREEN_OBSERVATION_MAX_HEIGHT",
     "SCREEN_OBSERVATION_MAX_PIXELS",

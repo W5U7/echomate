@@ -50,3 +50,19 @@ def test_contract_errors_are_not_retried(no_jitter: None) -> None:
         )
         assert decision.retryable is False
         assert decision.reason == "non_retryable_contract_error"
+
+
+def test_llm_client_errors_are_not_retried_at_worker_layer(no_jitter: None) -> None:
+    from app.llm_gateway.public import LLMAuthenticationError, LLMTimeoutError
+
+    for exc in (
+        LLMAuthenticationError("invalid key"),
+        LLMTimeoutError("gateway already retried"),
+    ):
+        decision = decide_proactive_retry(
+            exc,
+            attempt_count=1,
+            max_attempts=3,
+        )
+        assert decision.retryable is False
+        assert decision.reason == "non_retryable_llm_error"

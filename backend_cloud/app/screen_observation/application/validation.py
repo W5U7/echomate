@@ -30,8 +30,19 @@ async def read_limited_screen_observation(
     if not content:
         raise ValidationError("屏幕截图不能为空", code="EMPTY_SCREEN_OBSERVATION_FILE")
     if len(content) > max_bytes:
-        raise ValidationError("屏幕截图不能超过 8MB", code="SCREEN_OBSERVATION_TOO_LARGE")
+        raise ValidationError(
+            f"屏幕截图不能超过 {_format_byte_limit(max_bytes)}",
+            code="SCREEN_OBSERVATION_TOO_LARGE",
+        )
     return content
+
+
+def _format_byte_limit(max_bytes: int) -> str:
+    if max_bytes >= 1024 * 1024 and max_bytes % (1024 * 1024) == 0:
+        return f"{max_bytes // (1024 * 1024)}MB"
+    if max_bytes >= 1024 and max_bytes % 1024 == 0:
+        return f"{max_bytes // 1024}KB"
+    return f"{max_bytes}B"
 
 
 def validate_captured_at(value: datetime | None) -> datetime:

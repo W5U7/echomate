@@ -649,3 +649,72 @@ async def test_accept_proactive_observe_enforces_quiet_hours_and_crud_preserves_
     assert response.skip_reason == "quiet_hours"
     assert response.retry_after_seconds == 1800
     assert response.next_check_after_seconds == 1800
+
+
+@pytest.mark.asyncio
+async def test_accept_proactive_observe_skips_image_decode_and_keeps_kv_cache_stable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _SpyUpload(_BytesUpload):
+        read_calls = 0
+
+        async def read(self, size: int = -1) -> bytes:
+            self.read_calls += 1
+            return await super().read(size)
+
+    mem_calls: list[object] = []
+    silent = ScreenProactiveReply(
+        action="silent", change_level="unchanged", activity="coding", confidence=70, scene_summary="画面静止"
+    )
+    llm_client = _FakeLLMClient(silent)
+    executor, _, state = _wire_executor_harness(monkeypatch, llm_client=llm_client)
+    executor.configure(
+        memory_capture_dispatcher=SimpleNamespace(dispatch_turn=lambda **kw: mem_calls.append(kw))
+    )
+
+    # 1) 被门禁拦截时 0 字节读图 / 0 解码
+    cur_spy, anc_spy = _SpyUpload(_webp_bytes()), _SpyUpload(_webp_bytes())
+    gated = await executor.accept_proactive_observe(
+        db=_FakeDb(), user_id=2, character_id=3, trace_id="trace-gated",  # type: ignore[arg-type]
+        current_image=cur_spy, anchor_image=anc_spy, candidate_id="cand-gated",
+        source_name="VS Code", captured_at=datetime.now(timezone.utc), width=320, height=180,
+        last_chat_activity_at=datetime.now(timezone.utc) - timedelta(seconds=15),
+    )
+    assert (gated.status, gated.skip_reason, cur_spy.read_calls, anc_spy.read_calls) == (
+        "skipped_cooldown", "chat_active_suppressed", 0, 0
+    )
+
+    # 2) silent + unchanged（默认 confidence=70）不派发后台 DeepSeek 记忆抽取
+    r1 = await executor.accept_proactive_observe(
+        db=_FakeDb(), user_id=2, character_id=3, trace_id="trace-kv-1",  # type: ignore[arg-type]
+        current_image=_BytesUpload(_webp_bytes((10, 20, 30))), candidate_id="cand-kv-1",
+        source_name="VS Code - a.py", app_name="Code.exe",
+        captured_at=datetime.now(timezone.utc), width=320, height=180,
+    )
+    assert r1.status == "accepted"
+    await executor.wait_for_idle(timeout_seconds=5.0)
+    assert mem_calls == []
+
+    # 3) bubble_comment：system 前缀字节稳定、动态上下文位于 user、派发记忆且单气泡 timing=None
+    state["profile"].proactive_policy_state["last_screen_triggered_at"] = (  # type: ignore[attr-defined]
+        datetime.now(timezone.utc) - timedelta(minutes=20)
+    ).isoformat()
+    llm_client.reply = ScreenProactiveReply(
+        action="bubble_comment", change_level="major", activity="coding", topic_tag="bug_fixed",
+        app_category="ide", confidence=90, scene_summary="测试全部通过", visual_evidence="pytest passed",
+        bubble_text="测试全绿了，真棒！", compact_text="测试全绿了！", emotion="happy", micro_action="cheer",
+    )
+    r2 = await executor.accept_proactive_observe(
+        db=_FakeDb(), user_id=2, character_id=3, trace_id="trace-kv-2",  # type: ignore[arg-type]
+        current_image=_BytesUpload(_webp_bytes((50, 60, 70))), candidate_id="cand-kv-2",
+        source_name="VS Code - b.py", app_name="Code.exe",
+        captured_at=datetime.now(timezone.utc), width=320, height=180,
+    )
+    assert r2.status == "accepted"
+    await executor.wait_for_idle(timeout_seconds=5.0)
+
+    sys1, sys2 = llm_client.calls[0]["messages"][0].content, llm_client.calls[1]["messages"][0].content  # type: ignore[index]
+    user2 = "\n".join(getattr(p, "text", "") for p in llm_client.calls[1]["messages"][1].content)  # type: ignore[index]
+    assert sys1 == sys2 and "工作记忆轨迹" not in sys2 and "工作记忆轨迹" in user2
+    assert len(mem_calls) == 1
+    assert state["sent_plans"][0]["plan"].timing is None  # type: ignore[index]

@@ -509,3 +509,33 @@ async def test_send_reply_plan_retries_on_turn_index_integrity_race(
     assert db.commit_count == 2
     assert len(db.executed) == 2
     assert "FOR UPDATE" in str(db.executed[0])
+
+
+@pytest.mark.asyncio
+async def test_send_existing_reply_skips_delay_for_first_chunk_and_paces_subsequent_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr(message_sender_module.asyncio, "sleep", lambda d: _record_sleep(sleeps, d))
+
+    sender = MessageSender(FakePublisher())  # type: ignore[arg-type]
+    now = datetime.now(timezone.utc)
+    assistant_messages = [
+        SimpleNamespace(
+            id=700 + i, conversation_id=100, sender_type=MessageSenderType.ASSISTANT,
+            content=text, emotion="calm", merge_history_id=900, turn_sequence=1,
+            message_group_type="assistant_chunk", created_at=now,
+        )
+        for i, text in enumerate(("first chunk", "second chunk"), start=1)
+    ]
+
+    await sender.send_existing_reply(
+        user_id=1, character_id=10, conversation_id=100, request_ids=["req-pace"],
+        trace_id="trace-pace", merge_history_id=900, assistant_messages=assistant_messages,
+        timing=ChunkTimingConfig(seconds_per_char=0.1, min_delay_seconds=0.5, max_delay_seconds=2.0),
+    )
+    assert sleeps == [pytest.approx(1.2)]
+
+
+async def _record_sleep(bucket: list[float], delay: float) -> None:
+    bucket.append(delay)

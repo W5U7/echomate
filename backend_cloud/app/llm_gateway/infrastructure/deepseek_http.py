@@ -120,8 +120,12 @@ class DeepSeekHTTPProvider:
             payload["temperature"] = request.temperature
         if request.max_output_tokens is not None:
             payload["max_tokens"] = request.max_output_tokens
-        if self._thinking_mode is not None:
-            payload["thinking"] = {"type": self._thinking_mode}
+        request_thinking_mode = getattr(request, "thinking_mode", None)
+        effective_thinking_mode = (
+            request_thinking_mode if request_thinking_mode is not None else self._thinking_mode
+        )
+        if effective_thinking_mode is not None:
+            payload["thinking"] = {"type": effective_thinking_mode}
         return payload
 
 

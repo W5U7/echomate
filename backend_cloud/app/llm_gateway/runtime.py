@@ -242,11 +242,13 @@ def build_llm_runtime(
         max_retries=3,
         default_max_output_tokens=DEFAULT_CHARACTER_RUNTIME_MAX_OUTPUT_TOKENS,
         structured_repair_retries=1,
+        thinking_mode=effective_thinking_mode,
     )
     screen_vision_policy = LLMPurposePolicy(
         model=effective_vision_model,
         timeout_seconds=25.0,
         max_retries=1,
+        structured_repair_retries=1,
     )
     policies = {
         "character_runtime": default_policy,
@@ -256,6 +258,7 @@ def build_llm_runtime(
             max_retries=0,
             default_max_output_tokens=DEFAULT_BACKGROUND_MAX_OUTPUT_TOKENS,
             structured_repair_retries=1,
+            thinking_mode="disabled",
         ),
         "history_conversation_summary": LLMPurposePolicy(
             model=effective_model,
@@ -263,6 +266,7 @@ def build_llm_runtime(
             max_retries=1,
             default_max_output_tokens=DEFAULT_BACKGROUND_MAX_OUTPUT_TOKENS,
             structured_repair_retries=1,
+            thinking_mode="disabled",
         ),
         SCREEN_PROACTIVE_PURPOSE: screen_vision_policy,
         **dict(purpose_policies or {}),

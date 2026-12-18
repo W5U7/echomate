@@ -101,10 +101,11 @@ class ConversationHistoryCompressor:
         if summary is None:
             return ConversationCompressionResult(compressed=False)
 
-        summary_text = _summary_text(summary)
-        if not summary_text:
+        summary_doc = conversation_summary_doc_from_payload(summary.get("json"))
+        if summary_doc is None:
             return ConversationCompressionResult(compressed=False)
 
+        summary_text = _summary_text(summary)
         compressed_at = datetime.now(timezone.utc)
         compressed_count = await mark_merge_histories_compressed(
             db=db,
@@ -114,17 +115,18 @@ class ConversationHistoryCompressor:
         if compressed_count <= 0:
             return ConversationCompressionResult(compressed=False)
 
-        summary_json = _summary_json(summary)
-        await self._memory_repository.upsert_conversation_summary(
-            db,
-            conversation_id=conversation_id,
-            user_id=user_id if user_id is not None else int(getattr(conversation, "user_id", 0) or 0),
-            character_id=character_id,
-            summary_text=summary_text,
-            summary_json=summary_json,
-            covered_message_ids=_covered_message_ids(histories),
-            token_estimate=max(1, len(summary_text) // 4),
-        )
+        if summary_text:
+            summary_json = cast(dict[str, object], summary_doc.model_dump(mode="json"))
+            await self._memory_repository.upsert_conversation_summary(
+                db,
+                conversation_id=conversation_id,
+                user_id=user_id if user_id is not None else int(getattr(conversation, "user_id", 0) or 0),
+                character_id=character_id,
+                summary_text=summary_text,
+                summary_json=summary_json,
+                covered_message_ids=_covered_message_ids(histories),
+                token_estimate=max(1, len(summary_text) // 4),
+            )
         conversation.context_compressed_at = compressed_at
         await db.flush()
         return ConversationCompressionResult(
@@ -157,14 +159,6 @@ def _summary_text(value: SummaryJSONObject) -> str:
     """从摘要图输出中读取可持久化的摘要文本。"""
     text = value.get("text")
     return text.strip() if isinstance(text, str) else ""
-
-
-def _summary_json(value: SummaryJSONObject) -> dict[str, object]:
-    """从摘要图输出中读取并校验结构化摘要 JSON。"""
-    doc = conversation_summary_doc_from_payload(value.get("json"))
-    if doc is None:
-        raise ValueError("conversation_summary.json must match ConversationSummaryDoc")
-    return cast(dict[str, object], doc.model_dump(mode="json"))
 
 
 def _covered_message_ids(histories: list[MergeHistory]) -> list[int]:

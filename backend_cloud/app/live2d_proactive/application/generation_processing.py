@@ -27,6 +27,7 @@ from app.live2d_proactive.application._processing_ports import (
 )
 from app.contracts.message import PendingMessageBatch, ProcessedReplyResult
 from app.contracts.runtime import RuntimeReplyResult
+from app.memory.screen_observation_capture import build_screen_observation_capture_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,11 +149,13 @@ def dispatch_proactive_memory_capture(
     processed: ProcessedReplyResult,
     dispatcher: MemoryCaptureDispatcherPort | None,
 ) -> None:
-    """新主动回复发送成功后异步触发记忆捕获，不影响桌宠气泡已经发出。"""
+    """新主动回复发送成功后异步触发记忆捕获，仅对含屏幕观察上下文的轮次派发。"""
     if dispatcher is None:
         return
     runtime_result = processed.runtime_result
     if not isinstance(runtime_result, RuntimeReplyResult):
+        return
+    if build_screen_observation_capture_text(batch) is None:
         return
     dispatcher.dispatch_turn(
         batch=batch,

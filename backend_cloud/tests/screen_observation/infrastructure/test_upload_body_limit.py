@@ -218,5 +218,5 @@ async def test_allowed_or_unrelated_requests_pass_through(
     assert received == b"".join(chunks)
 
 
-def test_default_upload_limit_is_tightened_to_4mb_plus_overhead() -> None:
-    assert SCREEN_OBSERVATION_MAX_REQUEST_BYTES == 4 * 1024 * 1024 + 64 * 1024
+def test_default_upload_limit_aligns_with_dual_frame_4mb_current_plus_2mb_anchor() -> None:
+    assert SCREEN_OBSERVATION_MAX_REQUEST_BYTES == 6 * 1024 * 1024 + 128 * 1024

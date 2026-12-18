@@ -274,4 +274,46 @@ describe('desktopCapturer Tier-1 zero-pixel short-circuit', () => {
       expect(ready.diffMetrics.dwellMs).toBe(8000)
     }
   })
+
+  it('prefers fast SIMD toJPEG within budget over PNG when thumbnail provides toJPEG', async () => {
+    const base = createSyntheticThumbnail(1280, 720)
+    const toPNG = vi.fn(() => new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+    const toJPEG = vi.fn((q: number) => Buffer.alloc(q >= 85 ? 400_000 : 120_000))
+    const thumb: ScreenCaptureThumbnail = {
+      ...base,
+      resize: (opts) => ({ ...base.resize!(opts), toJPEG: () => Buffer.alloc(50_000), toPNG }),
+      toJPEG,
+      toPNG
+    }
+    const dwellTracker = new WindowDwellTracker()
+    dwellTracker.observe('4096', 100_000)
+
+    const ready = await captureAndDiff({
+      desktopCapturer: {
+        getSources: vi.fn(async () => [
+          { id: 'window:4096:0', display_id: '', name: 'VS Code', thumbnail: thumb }
+        ])
+      },
+      getCaptureContext: () => ({
+        settings: { ...DEFAULT_SCREEN_OBSERVATION_CAPTURE_SETTINGS },
+        observationSessionId: 'sess-jpeg'
+      }),
+      getSelfSourceIds: () => [],
+      getForegroundWindowMetadata: async () => makeForeground(),
+      availabilityMonitor: createCaptureAvailabilityMonitor({ platform: 'win32' }),
+      dwellTracker,
+      anchorCache: new MemoryAnchorRingCache(),
+      platform: 'win32',
+      now: () => 108_000
+    })
+
+    expect(ready.kind).toBe('ready')
+    if (ready.kind === 'ready') {
+      expect(ready.currentFrame.pixelFormat).toBe('jpeg')
+      expect(ready.currentFrame.bytes.byteLength).toBe(120_000)
+    }
+    expect(toJPEG).toHaveBeenCalledWith(85)
+    expect(toJPEG).toHaveBeenCalledWith(72)
+    expect(toPNG).not.toHaveBeenCalled()
+  })
 })

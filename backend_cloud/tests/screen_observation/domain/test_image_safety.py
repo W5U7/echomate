@@ -53,7 +53,7 @@ def test_static_supported_images_are_strictly_decoded(
     )
 
     assert (canonical.width, canonical.height) == (3, 2)
-    assert len(canonical.rgb_bytes) == 3 * 2 * 3
+    assert not hasattr(canonical, "rgb_bytes")
 
 
 @pytest.mark.parametrize(
@@ -285,7 +285,7 @@ def test_pillow_decompression_bombs_map_to_the_stable_limit_error(
     assert str(exc_info.value) == "limit_exceeded"
 
 
-def test_encoded_image_is_opened_separately_for_verify_and_load(
+def test_encoded_image_is_decoded_in_single_pass_without_double_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     real_open = image_safety.Image.open
@@ -298,10 +298,10 @@ def test_encoded_image_is_opened_separately_for_verify_and_load(
 
     monkeypatch.setattr(image_safety.Image, "open", track_open)
 
-    canonicalize_image(_encode_static_image("PNG"))
+    canonical = canonicalize_image(_encode_static_image("PNG"))
 
-    assert len(opened_images) == 2
-    assert opened_images[0] is not opened_images[1]
+    assert (canonical.width, canonical.height) == (3, 2)
+    assert len(opened_images) == 1
 
 
 def test_pillow_image_is_validated_before_copy_or_load(

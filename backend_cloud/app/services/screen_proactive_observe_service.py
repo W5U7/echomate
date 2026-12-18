@@ -21,7 +21,6 @@ from app.character_runtime.service import (
     ScreenProactiveRuntimeInput,
 )
 from app.contracts.message import (
-    ChunkTimingConfig,
     InboundUserMessageCommand,
     PendingMessageBatch,
     ProactiveRuntimeContext,
@@ -76,7 +75,6 @@ from app.message.public import (
     MessageSender,
     ReplySanitizer,
     SSEEventPublisher,
-    resolve_chunk_timing,
 )
 from app.models.chat import Message
 from app.models.enums import MessageSenderType
@@ -307,7 +305,7 @@ class ProactiveObserveExecutor:
         local_diff_json: str | None = None,
         last_chat_activity_at: datetime | None = None,
     ) -> Live2DProactiveObserveAcceptedResponse:
-        """<150ms 快速受理：纯内存校验图像 → 短事务核验冷却/抑制/占位 → 派生后台任务 → 返回 202。"""
+        """<150ms 快速受理：前置鉴权/幂等/冷却/抑制/拿锁 → 通过后再纯内存解码图像 → 派生后台任务 → 返回 202。"""
         effective_trace_id = normalize_trace_id(trace_id)
         effective_candidate_id = _normalize_candidate_id(candidate_id)
         normalized_session_id = validate_capture_session_id(capture_session_id)
@@ -316,21 +314,8 @@ class ProactiveObserveExecutor:
         safe_app_name = _normalize_optional_label(app_name, 120)
         parsed_diff = _parse_local_diff_json(local_diff_json)
 
-        # 1. 在专用 2 并发线程池内做纯内存图像安全解码，生产与测试默认 0 磁盘写入
-        validated_current = await validate_screen_observation_bytes(
-            file=current_image,
-            width=width,
-            height=height,
-            max_bytes=SCREEN_OBSERVE_CURRENT_MAX_BYTES,
-        )
-        validated_anchor: ValidatedScreenImageBytes | None = None
-        if anchor_image is not None:
-            validated_anchor = await validate_screen_observation_bytes(
-                file=anchor_image,
-                max_bytes=SCREEN_OBSERVE_ANCHOR_MAX_BYTES,
-            )
-
-        # 2. 短事务鉴权、幂等、统一冷却、聊天活跃抑制与初始记录写入
+        # 1. 短事务前置鉴权、幂等、静默/免打扰、统一冷却、聊天活跃抑制与租约锁
+        #    被拒绝的请求无需读取或解码任何图片字节
         await get_owned_character(db=db, user_id=user_id, character_id=character_id)
         candidate_key = (user_id, character_id, effective_candidate_id)
         if candidate_key in self._seen_candidates:
@@ -430,6 +415,20 @@ class ProactiveObserveExecutor:
 
         observation_id = uuid4().hex
         try:
+            # 2. 通过全部门禁后，在专用 2 并发线程池内做纯内存图像安全解码，生产与测试默认 0 磁盘写入
+            validated_current = await validate_screen_observation_bytes(
+                file=current_image,
+                width=width,
+                height=height,
+                max_bytes=SCREEN_OBSERVE_CURRENT_MAX_BYTES,
+            )
+            validated_anchor: ValidatedScreenImageBytes | None = None
+            if anchor_image is not None:
+                validated_anchor = await validate_screen_observation_bytes(
+                    file=anchor_image,
+                    max_bytes=SCREEN_OBSERVE_ANCHOR_MAX_BYTES,
+                )
+
             conversation, _ = await get_or_create_conversation(
                 db=db,
                 user_id=user_id,
@@ -618,9 +617,6 @@ class ProactiveObserveExecutor:
                 for item in recent_histories
                 if item.id is not None and item.assistant_content and item.assistant_content.strip()
             ]
-            timing: ChunkTimingConfig = resolve_chunk_timing(
-                profile.reply_strategy if profile is not None else None
-            )
             policy_snapshot = normalize_policy_state(
                 getattr(profile, "proactive_policy_state", None),
                 base_interval_seconds=job.base_interval_seconds,
@@ -630,7 +626,6 @@ class ProactiveObserveExecutor:
                 db=read_db,
                 user_id=job.user_id,
                 character_id=job.character_id,
-                recent_live2d_replies=recent_replies[:4],
             )
             retrieved_memory_lines = await self._load_recalled_memories(
                 db=read_db,
@@ -894,7 +889,7 @@ class ProactiveObserveExecutor:
                         chunk_list=[sanitized_bubble],
                         chunk_count=1,
                         chunk_strategy="single",
-                        timing=timing,
+                        timing=None,
                         request_ids=[job.candidate_id],
                         trace_id=job.trace_id,
                         source="proactive_screen_observation",
@@ -924,11 +919,20 @@ class ProactiveObserveExecutor:
                         },
                     )
 
-        # L2 屏幕记忆闭环：不仅限 bubble_comment，对置信度 >= 60 的有效观察也沉淀至每日纪要
+        # L2 屏幕记忆闭环：气泡互动必沉淀；非气泡仅在画面存在实质变化且高置信度时沉淀，
+        # 避免 silent/unchanged 帧因默认 confidence=70 触发无意义的后台 DeepSeek 抽取
+        should_capture_memory = action == "bubble_comment" or (
+            reply.change_level != "unchanged"
+            and reply.confidence >= 70
+            and (
+                action == "react_only"
+                or (reply.change_level in {"initial", "major"} and bool(reply.memory_draft))
+            )
+        )
         if (
             self._memory_capture_dispatcher is not None
             and (sanitized_memory_draft or sanitized_summary)
-            and (action == "bubble_comment" or reply.confidence >= 60)
+            and should_capture_memory
         ):
             self._dispatch_memory(
                 job=job,
@@ -1109,9 +1113,8 @@ async def _load_cross_channel_readonly_context(
     db: AsyncSession,
     user_id: int,
     character_id: int,
-    recent_live2d_replies: list[tuple[int, str]],
 ) -> tuple[str, ...]:
-    """单向只读聚合主聊天最近 6 条消息与桌宠最近 4 条气泡（清空主聊天后自动为空，不回带旧数据）。"""
+    """单向只读聚合主聊天最近 6 条消息（桌宠气泡由 recent_proactive_replies 单独注入，避免重复）。"""
     lines: list[str] = []
     if hasattr(db, "execute"):
         chat_conv = await get_conversation_by_user_character(
@@ -1132,10 +1135,6 @@ async def _load_cross_channel_readonly_context(
                     continue
                 speaker = "用户" if msg.sender_type == MessageSenderType.USER else "你"
                 lines.append(f"[主聊天-{speaker}] {content}")
-    for _, bubble_text in recent_live2d_replies[:4]:
-        cleaned = " ".join(bubble_text.split()).strip()[:80]
-        if cleaned:
-            lines.append(f"[桌宠气泡] {cleaned}")
     return tuple(lines)
 
 

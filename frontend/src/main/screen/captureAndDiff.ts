@@ -217,7 +217,7 @@ export async function captureAndDiff(
   }
 
   const capturedAt = new Date(nowMs).toISOString()
-  const currentFrame = buildRawPngFrame(source, capturedAt)
+  const currentFrame = buildCapturedFrame(source.thumbnail, capturedAt, CURRENT_JPEG_BUDGET_BYTES)
   const previousAnchorFrame = existingAnchor?.frame ?? null
 
   // Stage anchor in RAM; promote to committed anchor only after backend accepts upload
@@ -225,7 +225,7 @@ export async function captureAndDiff(
     sourceKey: decision.sourceId,
     foregroundHandle: foreground?.handle ?? null,
     features,
-    frame: buildAnchorRawPngFrame(source, currentFrame, capturedAt),
+    frame: buildAnchorCapturedFrame(source, currentFrame, capturedAt),
     createdAtMs: nowMs,
     suppressedCount: 0
   })
@@ -255,12 +255,48 @@ function extractDiffFeaturesFromThumbnail(thumbnail: ScreenCaptureThumbnail): Lo
   return extractLocalDiffFeaturesFromBgra(bgra, actualSize.width, actualSize.height)
 }
 
-function buildRawPngFrame(source: ScreenCaptureSource, capturedAt: string): CapturedRawFrame {
-  const size = source.thumbnail.getSize()
-  if (!source.thumbnail.toPNG) {
+const CURRENT_JPEG_BUDGET_BYTES = 350 * 1024
+const ANCHOR_JPEG_BUDGET_BYTES = 150 * 1024
+const MAIN_JPEG_QUALITY_LADDER = [85, 72, 60] as const
+
+function buildCapturedFrame(
+  thumbnail: ScreenCaptureThumbnail,
+  capturedAt: string,
+  budgetBytes: number
+): CapturedRawFrame {
+  const size = thumbnail.getSize()
+  if (thumbnail.toJPEG) {
+    let smallest: Uint8Array | null = null
+    for (const quality of MAIN_JPEG_QUALITY_LADDER) {
+      const encoded = toUint8Array(thumbnail.toJPEG(quality))
+      if (encoded.byteLength === 0) continue
+      if (!smallest || encoded.byteLength < smallest.byteLength) {
+        smallest = encoded
+      }
+      if (encoded.byteLength <= budgetBytes) {
+        return {
+          pixelFormat: 'jpeg',
+          bytes: encoded,
+          width: size.width,
+          height: size.height,
+          capturedAt
+        }
+      }
+    }
+    if (smallest) {
+      return {
+        pixelFormat: 'jpeg',
+        bytes: smallest,
+        width: size.width,
+        height: size.height,
+        capturedAt
+      }
+    }
+  }
+  if (!thumbnail.toPNG) {
     throw new Error('THUMBNAIL_PNG_UNAVAILABLE')
   }
-  const bytes = toUint8Array(source.thumbnail.toPNG())
+  const bytes = toUint8Array(thumbnail.toPNG())
   return {
     pixelFormat: 'png',
     bytes,
@@ -270,13 +306,13 @@ function buildRawPngFrame(source: ScreenCaptureSource, capturedAt: string): Capt
   }
 }
 
-function buildAnchorRawPngFrame(
+function buildAnchorCapturedFrame(
   source: ScreenCaptureSource,
   currentFrame: CapturedRawFrame,
   capturedAt: string
 ): CapturedRawFrame {
-  // Downscale memory anchor frame to <= 640x360 to keep anchor RAM & WebP payload <= 150 KB
-  if (!source.thumbnail.resize || !source.thumbnail.toPNG) {
+  // Downscale memory anchor frame to <= 640x360 to keep anchor RAM & upload payload <= 150 KB
+  if (!source.thumbnail.resize || (!source.thumbnail.toJPEG && !source.thumbnail.toPNG)) {
     return currentFrame
   }
   const size = source.thumbnail.getSize()
@@ -289,17 +325,10 @@ function buildAnchorRawPngFrame(
     height: Math.max(1, Math.round(size.height * scale)),
     quality: 'good'
   })
-  const anchorSize = anchorThumb.getSize()
-  if (!anchorThumb.toPNG) {
+  if (!anchorThumb.toJPEG && !anchorThumb.toPNG) {
     return currentFrame
   }
-  return {
-    pixelFormat: 'png',
-    bytes: toUint8Array(anchorThumb.toPNG()),
-    width: anchorSize.width,
-    height: anchorSize.height,
-    capturedAt
-  }
+  return buildCapturedFrame(anchorThumb, capturedAt, ANCHOR_JPEG_BUDGET_BYTES)
 }
 
 function toUint8Array(value: Uint8Array): Uint8Array {

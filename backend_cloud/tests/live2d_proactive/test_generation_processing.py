@@ -106,3 +106,38 @@ def test_dispatch_proactive_memory_capture_skips_non_runtime_result() -> None:
         dispatcher=dispatcher,  # type: ignore[arg-type]
     )
     assert dispatcher.calls == []
+
+
+def test_dispatch_proactive_memory_capture_skips_text_only_proactive_batch() -> None:
+    dispatcher = FakeDispatcher()
+    now = datetime(2026, 8, 21, 12, 0, tzinfo=timezone.utc)
+    text_batch = PendingMessageBatch(
+        user_id=1,
+        character_id=2,
+        conversation_id=3,
+        request_ids=["req-text-1"],
+        messages=[],
+        merged_text="主动问候",
+        window_started_at=now,
+        window_closed_at=now,
+        trace_id="trace-text-1",
+        source="proactive_idle",
+        display_target="live2d",
+        trigger_type="idle",
+        companion_mode=True,
+        turn_kind="proactive",
+        observation_id=None,
+        proactive_context=None,
+    )
+    dispatch_proactive_memory_capture(
+        batch=text_batch,
+        processed=_processed(
+            runtime_result=RuntimeReplyResult(
+                raw_output_text="raw",
+                visible_text="raw",
+                emotion="calm",
+            )
+        ),
+        dispatcher=dispatcher,  # type: ignore[arg-type]
+    )
+    assert dispatcher.calls == []

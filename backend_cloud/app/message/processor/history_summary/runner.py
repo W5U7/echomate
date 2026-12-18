@@ -9,7 +9,7 @@ from app.core.errors import ValidationError
 from app.llm_gateway.public import LLMCallContext, LLMMessage
 from app.message.processor.history_summary.documents import (
     ConversationSummaryDoc,
-    conversation_summary_doc_to_text,
+    conversation_summary_doc_from_blob,
     merge_conversation_summary,
 )
 from app.message.processor.history_summary.prompts import HISTORY_CONVERSATION_SUMMARY_PROMPT
@@ -42,8 +42,6 @@ class SummaryRunner:
             context=LLMCallContext(purpose="history_conversation_summary"),
         )
         addition = _parse_summary(response.parsed)
-        if not conversation_summary_doc_to_text(addition):
-            return None
         return merge_conversation_summary(summary_input.conversation_summary, addition)
 
 
@@ -71,7 +69,7 @@ def _build_messages(summary_input: SummaryInput) -> list[LLMMessage]:
         "- SELF_BOT -> CONTACT_USER 表示角色回复用户的消息。\n"
         "- 摘要 event 必须显式使用 CONTACT_USER 和 SELF_BOT 标明事实归属，避免角色混淆。\n\n"
         "Existing conversation summary JSON：\n"
-        f"{_json(summary_input.conversation_summary)}\n\n"
+        f"{_existing_summary_prompt_json(summary_input.conversation_summary)}\n\n"
         f"新增对话片段：\n{_history_text(summary_input.histories)}"
     )
     return [
@@ -104,5 +102,8 @@ def _format_time(value: datetime | None) -> str:
     return value.isoformat()
 
 
-def _json(value: SummaryJSONObject | None) -> str:
-    return "{}" if not value else json.dumps(value, ensure_ascii=False)
+def _existing_summary_prompt_json(value: SummaryJSONObject | None) -> str:
+    doc = conversation_summary_doc_from_blob(value)
+    if not doc.items:
+        return "{}"
+    return json.dumps(doc.model_dump(mode="json"), ensure_ascii=False)

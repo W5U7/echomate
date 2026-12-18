@@ -422,6 +422,7 @@ def _extract_model_name(response_metadata: dict[str, RuntimeJSON]) -> str | None
 
 
 def _build_screen_proactive_system_prompt(runtime_input: ScreenProactiveRuntimeInput) -> str:
+    """构建帧间字节稳定的 system 前缀，以最大化多模态模型前缀 KV-Cache 命中率。"""
     lines = [
         "你是用户的桌面陪伴伙伴，现在正在通过一次轻量屏幕观察判断是否需要互动。",
         "<untrusted_visual_observation>",
@@ -443,28 +444,6 @@ def _build_screen_proactive_system_prompt(runtime_input: ScreenProactiveRuntimeI
     if identity_parts:
         lines.append(trim_text_to_estimated_tokens("\n".join(identity_parts), 300))
 
-    if runtime_input.retrieved_memory_lines:
-        mem_text = "\n".join(f"- {item}" for item in runtime_input.retrieved_memory_lines[:4])
-        lines.append("可参考的长期记忆（系统曾观察到或过往记录，非用户刚刚口述）：")
-        lines.append(trim_text_to_estimated_tokens(mem_text, 300))
-    if runtime_input.working_memory_lines:
-        wm_text = "\n".join(f"- {item}" for item in runtime_input.working_memory_lines[:12])
-        lines.append("本次连续观察工作记忆轨迹：")
-        lines.append(trim_text_to_estimated_tokens(wm_text, 250))
-    if runtime_input.cross_channel_recent_lines:
-        cc_text = "\n".join(f"- {item}" for item in runtime_input.cross_channel_recent_lines[:10])
-        lines.append("近期主聊天与桌宠交互只读摘要（避免重复刚聊过的话题）：")
-        lines.append(trim_text_to_estimated_tokens(cc_text, 250))
-    if runtime_input.recent_topic_tags:
-        lines.append(
-            "近期已吐槽过的 topic_tag 冷却列表（同话题无新视觉进展时请勿再次 bubble_comment）："
-            + ", ".join(runtime_input.recent_topic_tags[:5])
-        )
-    if runtime_input.topic_affinity_hint:
-        lines.append(f"用户对当前场景的反馈偏好：{runtime_input.topic_affinity_hint}")
-    if runtime_input.recent_proactive_replies:
-        lines.append("近期桌宠已说过的台词（严禁重复或换词复述相同吐槽）：")
-        lines.extend(f"- {item}" for item in runtime_input.recent_proactive_replies[:6])
     lines.append(
         "必须只输出严格 JSON 对象，包含字段："
         "action (silent|react_only|bubble_comment), skip_reason, change_level (initial|unchanged|minor|major), "
@@ -477,6 +456,7 @@ def _build_screen_proactive_system_prompt(runtime_input: ScreenProactiveRuntimeI
 
 
 def _build_screen_proactive_user_instruction(runtime_input: ScreenProactiveRuntimeInput) -> str:
+    """将每帧变化的动态上下文放入 user 消息，避免污染 system 前缀缓存。"""
     parts = ["请结合屏幕画面中的真实可见细节与角色人设做出三态决策："]
     if runtime_input.app_name:
         parts.append(f"- 前台应用：{runtime_input.app_name}")
@@ -484,6 +464,28 @@ def _build_screen_proactive_user_instruction(runtime_input: ScreenProactiveRunti
         parts.append(f"- 窗口标题：{runtime_input.source_name}")
     if runtime_input.local_diff_summary:
         parts.append(f"- 本地变化摘要：{runtime_input.local_diff_summary}")
+    if runtime_input.retrieved_memory_lines:
+        mem_text = "\n".join(f"- {item}" for item in runtime_input.retrieved_memory_lines[:4])
+        parts.append("可参考的长期记忆（系统曾观察到或过往记录，非用户刚刚口述）：")
+        parts.append(trim_text_to_estimated_tokens(mem_text, 300))
+    if runtime_input.working_memory_lines:
+        wm_text = "\n".join(f"- {item}" for item in runtime_input.working_memory_lines[:12])
+        parts.append("本次连续观察工作记忆轨迹：")
+        parts.append(trim_text_to_estimated_tokens(wm_text, 250))
+    if runtime_input.cross_channel_recent_lines:
+        cc_text = "\n".join(f"- {item}" for item in runtime_input.cross_channel_recent_lines[:10])
+        parts.append("近期主聊天只读摘要（避免重复刚聊过的话题）：")
+        parts.append(trim_text_to_estimated_tokens(cc_text, 250))
+    if runtime_input.recent_topic_tags:
+        parts.append(
+            "近期已吐槽过的 topic_tag 冷却列表（同话题无新视觉进展时请勿再次 bubble_comment）："
+            + ", ".join(runtime_input.recent_topic_tags[:5])
+        )
+    if runtime_input.topic_affinity_hint:
+        parts.append(f"用户对当前场景的反馈偏好：{runtime_input.topic_affinity_hint}")
+    if runtime_input.recent_proactive_replies:
+        parts.append("近期桌宠已说过的台词（严禁重复或换词复述相同吐槽）：")
+        parts.extend(f"- {item}" for item in runtime_input.recent_proactive_replies[:6])
     parts.extend(
         [
             "- 若画面无实质变化、属于常规干扰或话题刚聊过：输出 action='silent'。",

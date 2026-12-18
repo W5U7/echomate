@@ -298,15 +298,30 @@ export function evaluateFrameAgainstAnchor(options: {
     anchor.features.width === current.width &&
     anchor.features.height === current.height &&
     buffersEqual(prevLuma, current.luma)
-  const similarity = dhashSimilarity(anchor.features.dhashFingerprint, current.dhashFingerprint)
-  const grid = computeGridBlockDiff(prevLuma, current.luma, current.width, current.height)
-  const classification = classifyLocalDiff({
-    exactEqual,
-    hashSimilarity: similarity,
-    changedPixelRatio: grid.changedPixelRatio,
-    maxBlockChangedRatio: grid.maxBlockChangedRatio,
-    activeBlockCount: grid.activeBlockCount
-  })
+
+  let similarity: number
+  let changedPixelRatio: number
+  let maxBlockChangedRatio: number
+  let classification: LocalDiffClassification
+
+  if (exactEqual) {
+    similarity = 1
+    changedPixelRatio = 0
+    maxBlockChangedRatio = 0
+    classification = 'unchanged'
+  } else {
+    similarity = dhashSimilarity(anchor.features.dhashFingerprint, current.dhashFingerprint)
+    const grid = computeGridBlockDiff(prevLuma, current.luma, current.width, current.height)
+    changedPixelRatio = grid.changedPixelRatio
+    maxBlockChangedRatio = grid.maxBlockChangedRatio
+    classification = classifyLocalDiff({
+      exactEqual: false,
+      hashSimilarity: similarity,
+      changedPixelRatio,
+      maxBlockChangedRatio,
+      activeBlockCount: grid.activeBlockCount
+    })
+  }
 
   if (contextSwitched || classification === 'candidate_major') {
     return {
@@ -315,8 +330,8 @@ export function evaluateFrameAgainstAnchor(options: {
       metrics: {
         dhashFingerprint: current.dhashFingerprint,
         hashSimilarity: similarity,
-        changedPixelRatio: grid.changedPixelRatio,
-        maxBlockChangedRatio: grid.maxBlockChangedRatio,
+        changedPixelRatio,
+        maxBlockChangedRatio,
         localChangeLevel: 'candidate_major',
         localSuppressedCount: anchor.suppressedCount,
         contextSwitched,
@@ -339,8 +354,8 @@ export function evaluateFrameAgainstAnchor(options: {
       metrics: {
         dhashFingerprint: current.dhashFingerprint,
         hashSimilarity: similarity,
-        changedPixelRatio: grid.changedPixelRatio,
-        maxBlockChangedRatio: grid.maxBlockChangedRatio,
+        changedPixelRatio,
+        maxBlockChangedRatio,
         localChangeLevel: 'anchor_refresh',
         localSuppressedCount: anchor.suppressedCount,
         contextSwitched,
@@ -355,8 +370,8 @@ export function evaluateFrameAgainstAnchor(options: {
     metrics: {
       dhashFingerprint: current.dhashFingerprint,
       hashSimilarity: similarity,
-      changedPixelRatio: grid.changedPixelRatio,
-      maxBlockChangedRatio: grid.maxBlockChangedRatio,
+      changedPixelRatio,
+      maxBlockChangedRatio,
       localChangeLevel: 'candidate_major',
       localSuppressedCount: nextSuppressedCount,
       contextSwitched,

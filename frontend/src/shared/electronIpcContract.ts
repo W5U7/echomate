@@ -208,7 +208,7 @@ export type ScreenObservationCaptureSettingsInput =
   | PartialScreenObservationCaptureSettingsInput
 
 export type CapturedRawFrame = {
-  pixelFormat: 'png'
+  pixelFormat: 'png' | 'jpeg'
   bytes: Uint8Array
   width: number
   height: number

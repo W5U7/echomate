@@ -10,6 +10,7 @@ from app.core.errors import NotFoundError, ValidationError
 from app.live2d_proactive.application.execution_payload import (
     ProactiveExecutionPayloadError,
 )
+from app.llm_gateway.public import LLMClientError
 
 
 RETRY_DELAYS_SECONDS: Final[tuple[float, ...]] = (5.0, 30.0, 120.0)
@@ -45,6 +46,8 @@ def decide_proactive_retry(
         ),
     ):
         return ProactiveRetryDecision(False, None, "non_retryable_contract_error")
+    if isinstance(exc, LLMClientError):
+        return ProactiveRetryDecision(False, None, "non_retryable_llm_error")
     if attempt_count >= max_attempts:
         return ProactiveRetryDecision(False, None, "attempts_exhausted")
 

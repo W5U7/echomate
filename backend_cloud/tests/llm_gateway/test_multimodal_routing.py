@@ -318,3 +318,65 @@ async def test_multimodal_provider_treats_null_content_with_content_filter_as_in
     finally:
         await runtime.shutdown()
         await async_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_deepseek_thinking_mode_is_disabled_for_background_purposes_and_vision_repairs_json() -> None:
+    from pydantic import BaseModel
+
+    class _MiniVisionSchema(BaseModel):
+        action: str
+
+    captured_bodies: list[tuple[str, dict[str, object]]] = []
+    vision_attempt = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal vision_attempt
+        body = json.loads(request.content.decode("utf-8"))
+        captured_bodies.append((str(request.url), body))
+        if "dashscope" in str(request.url):
+            vision_attempt += 1
+            if vision_attempt == 1:
+                return _completion_response("not-json-at-all", model="qwen3-vl-flash")
+            return _completion_response('{"action":"silent"}', model="qwen3-vl-flash")
+        return _completion_response("ok", model="deepseek-chat")
+
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    runtime = build_llm_runtime(
+        api_key="sk-deepseek",
+        base_url="https://api.deepseek.com/v1",
+        model="deepseek-chat",
+        vision_api_key="sk-qwen",
+        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        vision_model="qwen3-vl-flash",
+        http_async_client=async_client,
+    )
+    await runtime.startup()
+    try:
+        for purpose in ("character_runtime", "memory_extraction", "history_conversation_summary"):
+            await runtime.client.complete(
+                [LLMMessage(role="user", content="ping")],
+                context=LLMCallContext(purpose=purpose),
+            )
+        repaired = await runtime.client.complete_structured(
+            [
+                LLMMessage(
+                    role="user",
+                    content=(
+                        LLMTextPart(text="分析画面"),
+                        LLMImagePart(url="data:image/webp;base64,UklGRh4AAABXRUJQVlA4", detail="high"),
+                    ),
+                )
+            ],
+            schema=_MiniVisionSchema,
+            context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+        )
+    finally:
+        await runtime.shutdown()
+        await async_client.aclose()
+
+    assert captured_bodies[0][1]["thinking"] == {"type": "enabled"}
+    assert captured_bodies[1][1]["thinking"] == {"type": "disabled"}
+    assert captured_bodies[2][1]["thinking"] == {"type": "disabled"}
+    assert repaired.parsed.action == "silent"
+    assert vision_attempt == 2

@@ -326,9 +326,10 @@ class MessageSender:
 
         for index, message in enumerate(assistant_messages, start=1):
             chunk = message.content
-            delay_seconds = self._resolve_delay_seconds(timing, chunk)
-            if delay_seconds > 0:
-                await asyncio.sleep(delay_seconds)
+            if index > 1:
+                delay_seconds = self._resolve_delay_seconds(timing, chunk)
+                if delay_seconds > 0:
+                    await asyncio.sleep(delay_seconds)
             await self._publisher.publish(
                 user_id,
                 event="reply_chunk",

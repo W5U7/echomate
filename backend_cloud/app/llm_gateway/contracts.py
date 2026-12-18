@@ -19,6 +19,7 @@ type JSONValue = (
 type LLMRole = Literal["system", "user", "assistant"]
 type LLMOutputMode = Literal["text", "json_object"]
 type LLMImageDetail = Literal["low", "high"]
+type LLMThinkingMode = Literal["enabled", "disabled"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +94,7 @@ class LLMPurposePolicy:
     max_retries: int
     default_max_output_tokens: int | None = None
     structured_repair_retries: int = 0
+    thinking_mode: LLMThinkingMode | None = None
 
     def __post_init__(self) -> None:
         if not self.model.strip():
@@ -105,6 +107,8 @@ class LLMPurposePolicy:
             raise ValueError("LLM policy default_max_output_tokens must be positive")
         if not 0 <= self.structured_repair_retries <= 2:
             raise ValueError("LLM policy structured_repair_retries must be between 0 and 2")
+        if self.thinking_mode not in {None, "enabled", "disabled"}:
+            raise ValueError("LLM policy thinking_mode must be 'enabled', 'disabled', or None")
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +118,7 @@ class LLMProviderRequest:
     output_mode: LLMOutputMode
     temperature: float | None = None
     max_output_tokens: int | None = None
+    thinking_mode: LLMThinkingMode | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +194,7 @@ __all__ = [
     "LLMResponse",
     "LLMRole",
     "LLMTextPart",
+    "LLMThinkingMode",
     "LLMUsage",
     "StructuredLLMResponse",
 ]

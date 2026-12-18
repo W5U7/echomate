@@ -217,6 +217,7 @@ class ResilientLLMClient:
             output_mode=output_mode,
             temperature=effective_options.temperature,
             max_output_tokens=effective_max_output_tokens,
+            thinking_mode=policy.thinking_mode,
         )
 
     async def _execute(
