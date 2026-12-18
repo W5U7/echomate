@@ -25,6 +25,33 @@ describe('windowStateContract', () => {
     })
   })
 
+  it('migrates legacy live2d rendererPreferences fields on disk without losing state', () => {
+    const parsed = parseLive2DPetWindowState(
+      JSON.stringify({
+        alwaysOnTop: true,
+        scaleMultiplier: 1.2,
+        rendererPreferences: {
+          rendererMode: 'live2d',
+          defaultPixelStyle: 'dog',
+          pixelStyleOverride: null,
+          preferredLive2DModelId: 'haru'
+        }
+      })
+    )
+
+    expect(parsed).toEqual({
+      bounds: undefined,
+      alwaysOnTop: true,
+      gravityEnabled: undefined,
+      scaleMultiplier: 1.2,
+      rendererPreferences: {
+        rendererMode: 'auto',
+        defaultPixelStyle: 'dog',
+        pixelStyleOverride: null
+      }
+    })
+  })
+
   it('round-trips live2d pet window state with gravityEnabled and rendererPreferences', () => {
     const serialized = serializeLive2DPetWindowState({
       alwaysOnTop: true,
@@ -33,8 +60,7 @@ describe('windowStateContract', () => {
       rendererPreferences: {
         rendererMode: 'pixel',
         defaultPixelStyle: 'dog',
-        pixelStyleOverride: 'slime',
-        preferredLive2DModelId: 'haru'
+        pixelStyleOverride: 'slime'
       }
     })
 
@@ -46,8 +72,7 @@ describe('windowStateContract', () => {
       rendererPreferences: {
         rendererMode: 'pixel',
         defaultPixelStyle: 'dog',
-        pixelStyleOverride: 'slime',
-        preferredLive2DModelId: 'haru'
+        pixelStyleOverride: 'slime'
       }
     })
   })
@@ -65,9 +90,8 @@ describe('windowStateContract', () => {
       decodeLive2DPetWindowState({
         rendererPreferences: {
           rendererMode: 'pixel',
-          defaultPixelStyle: 'cat',
-          pixelStyleOverride: null,
-          preferredLive2DModelId: 'pixel-cat'
+          defaultPixelStyle: 'dragon',
+          pixelStyleOverride: null
         }
       })
     ).toThrow('INVALID_LIVE2D_PET_RENDERER_PREFERENCES')

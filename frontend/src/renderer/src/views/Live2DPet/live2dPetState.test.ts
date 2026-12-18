@@ -101,8 +101,7 @@ describe('live2dPetState', () => {
         preferences: {
           rendererMode: 'pixel',
           defaultPixelStyle: 'dog',
-          pixelStyleOverride: 'dog',
-          preferredLive2DModelId: null
+          pixelStyleOverride: 'dog'
         }
       })
     ).toBe('applied')

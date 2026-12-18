@@ -49,7 +49,6 @@ export interface PixelPetStylePalette {
   outline: string
   body: string
   shade: string
-  accent: string
   eye: string
   cheek: string
   mouth: string
@@ -121,7 +120,6 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       outline: '#3B2830',
       body: '#FFF9F0',
       shade: '#ECDBC9',
-      accent: '#EB5B70',
       eye: '#2D202C',
       cheek: '#FF9AB2',
       mouth: '#3B2830',
@@ -164,7 +162,6 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       outline: '#3D261C',
       body: '#F4A950',
       shade: '#DA7F35',
-      accent: '#43B398',
       eye: '#2B1B14',
       cheek: '#FF9494',
       mouth: '#3D261C',
@@ -207,7 +204,6 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       outline: '#163973',
       body: '#57D0FF',
       shade: '#2FA3F7',
-      accent: '#FFE066',
       eye: '#142952',
       cheek: '#FF86BA',
       mouth: '#142952',

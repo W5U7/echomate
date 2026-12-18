@@ -8,12 +8,6 @@ import {
   resolveBoundsRect
 } from './petPointerGestures'
 
-const PET_MODEL_HIT_CENTER_X_RATIO = 0.5
-const PET_MODEL_HIT_RADIUS_X_RATIO = 0.43
-const PET_MODEL_HIT_RADIUS_Y_RATIO = 0.48
-const DOUBLE_CLICK_MAX_INTERVAL_MS = 340
-const DOUBLE_CLICK_MAX_DISTANCE_PX = 18
-
 interface PendingPointerPress {
   pointerId: number
   startClientX: number
@@ -28,13 +22,11 @@ interface PendingPointerPress {
 interface UseLive2DPetPointerOptions {
   getBubbleElement: () => HTMLElement | null
   getExtraInteractiveElements?: () => ReadonlyArray<HTMLElement | null>
-  getModelYOffset?: () => number
-  hitTestPet?: (clientX: number, clientY: number) => boolean
+  hitTestPet: (clientX: number, clientY: number) => boolean
   getInteractiveBounds?: () => PetInteractiveBounds | null
   isGravityEnabled?: () => boolean
   onInteraction?: (event: PetInteractionEvent) => void
   onBubbleClick?: () => void
-  onPetDoubleClick?: () => void
 }
 
 export interface Live2DPetPointerController {
@@ -54,7 +46,6 @@ export function useLive2DPetPointer(
   let pendingPress: PendingPointerPress | null = null
   let mouseEventsIgnored: boolean | null = null
   let forceInteractive = false
-  let lastPetTap: { timeMs: number; clientX: number; clientY: number } | null = null
 
   function setForceInteractive(forced: boolean): void {
     forceInteractive = forced
@@ -165,11 +156,7 @@ export function useLive2DPetPointer(
     const interactive = isInteractivePoint(event.clientX, event.clientY)
     setMouseEventsIgnored(!interactive)
 
-    const rect = resolveBoundsRect(
-      options.getInteractiveBounds?.(),
-      window.innerWidth,
-      window.innerHeight
-    )
+    const rect = resolveBoundsRect(options.getInteractiveBounds?.())
     const hoverResult = gestureTracker.recordHoverMove(
       event.clientX,
       event.clientY,
@@ -211,8 +198,7 @@ export function useLive2DPetPointer(
   }
 
   function isPointOnPet(clientX: number, clientY: number): boolean {
-    if (options.hitTestPet) return options.hitTestPet(clientX, clientY)
-    return isPointInPetModelRegion(clientX, clientY)
+    return options.hitTestPet(clientX, clientY)
   }
 
   function isPointInBubble(clientX: number, clientY: number): boolean {
@@ -224,19 +210,6 @@ export function useLive2DPetPointer(
     return (
       clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom
     )
-  }
-
-  function isPointInPetModelRegion(clientX: number, clientY: number): boolean {
-    const width = window.innerWidth
-    const height = window.innerHeight
-    if (width <= 0 || height <= 0) return false
-
-    const normalizedX =
-      (clientX - width * PET_MODEL_HIT_CENTER_X_RATIO) / (width * PET_MODEL_HIT_RADIUS_X_RATIO)
-    const normalizedY =
-      (clientY - height * (options.getModelYOffset?.() ?? 0.52)) /
-      (height * PET_MODEL_HIT_RADIUS_Y_RATIO)
-    return normalizedX * normalizedX + normalizedY * normalizedY <= 1
   }
 
   function beginWindowDrag(press: PendingPointerPress, emitDangle: boolean): void {
@@ -294,21 +267,8 @@ export function useLive2DPetPointer(
     } else if (press.startedOnBubble && event.type === 'pointerup') {
       options.onBubbleClick?.()
     } else if (!press.startedOnBubble && event.type === 'pointerup') {
-      const now = performance.now()
-      const isDoubleClick =
-        lastPetTap !== null &&
-        now - lastPetTap.timeMs <= DOUBLE_CLICK_MAX_INTERVAL_MS &&
-        Math.hypot(event.clientX - lastPetTap.clientX, event.clientY - lastPetTap.clientY) <=
-          DOUBLE_CLICK_MAX_DISTANCE_PX
-
-      if (options.onPetDoubleClick && isDoubleClick) {
-        lastPetTap = null
-        options.onPetDoubleClick()
-      } else {
-        lastPetTap = { timeMs: now, clientX: event.clientX, clientY: event.clientY }
-        const comboCount = gestureTracker.recordPoke(now)
-        options.onInteraction?.({ type: 'poke', comboCount })
-      }
+      const comboCount = gestureTracker.recordPoke(performance.now())
+      options.onInteraction?.({ type: 'poke', comboCount })
     }
 
     setMouseEventsIgnored(!isInteractivePoint(event.clientX, event.clientY))

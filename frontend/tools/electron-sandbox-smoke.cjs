@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type, @typescript-eslint/no-require-imports */
 
 const assert = require('node:assert/strict')
-const { existsSync, readdirSync, readFileSync } = require('node:fs')
+const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { app, BrowserWindow, desktopCapturer, ipcMain, screen } = require('electron')
 
@@ -9,9 +9,6 @@ const ROOT = join(__dirname, '..')
 const PRELOAD_PATH = join(ROOT, 'out', 'preload', 'index.js')
 const RENDERER_DIR = join(ROOT, 'out', 'renderer')
 const RENDERER_PATH = join(RENDERER_DIR, 'index.html')
-const CUBISM_CORE_PATH = join(RENDERER_DIR, 'Core', 'cubism4', 'live2dcubismcore.min.js')
-const LIVE2D_DIR = join(RENDERER_DIR, 'live2d')
-const REQUIRE_LIVE2D = process.argv.includes('--require-live2d')
 const TIMEOUT_MS = 60000
 
 const CHANNELS = {
@@ -25,10 +22,8 @@ const CHANNELS = {
   getPetRendererPreferences: 'live2d-pet:get-renderer-preferences',
   setPetRendererPreferences: 'live2d-pet:set-renderer-preferences',
   captureAndDiff: 'screen-observation:capture-and-diff',
-  getCapturePermissionStatus: 'screen-observation:get-capture-permission-status',
   clearScreenObservationGrants: 'screen-observation:clear-session-grants',
   reportChatActivity: 'screen-observation:report-chat-activity',
-  getScreenObservationPaused: 'screen-observation:get-paused',
   setScreenObservationPaused: 'screen-observation:set-paused',
   dragStart: 'live2d-pet:drag-start',
   dragMove: 'live2d-pet:drag-move',
@@ -46,15 +41,14 @@ const LIVE2D_CONTEXT = {
 const LIVE2D_COMMAND = {
   type: 'select-character',
   characterId: 1,
-  modelId: 'example-char',
+  modelId: 'pixel-cat',
   emotion: 'happy'
 }
 
 const DEFAULT_RENDERER_PREFERENCES = {
   rendererMode: 'auto',
   defaultPixelStyle: 'cat',
-  pixelStyleOverride: null,
-  preferredLive2DModelId: null
+  pixelStyleOverride: null
 }
 
 const windows = new Map()
@@ -94,17 +88,6 @@ app
   })
 
 async function run() {
-  const live2dAssets = detectLive2DAssets()
-  if (
-    REQUIRE_LIVE2D &&
-    (!live2dAssets.hasCubismCore || live2dAssets.installedModelIds.length === 0)
-  ) {
-    throw new Error(
-      `--require-live2d requires both Core/cubism4/live2dcubismcore.min.js (present=${live2dAssets.hasCubismCore}) ` +
-        `and at least one out/renderer/live2d/<model-id>/manifest.json (found=${live2dAssets.installedModelIds.length})`
-    )
-  }
-
   assertSandboxCompatiblePreloadBundle()
   registerIpc()
 
@@ -117,24 +100,7 @@ async function run() {
   await verifyCrossWindowIpc()
   await verifyScreenCapture()
   await verifyDrag()
-  await verifyCubismAndPixi(live2dAssets)
-}
-
-function detectLive2DAssets() {
-  return {
-    hasCubismCore: existsSync(CUBISM_CORE_PATH),
-    installedModelIds: discoverInstalledModelIds(LIVE2D_DIR)
-  }
-}
-
-function discoverInstalledModelIds(live2dDir) {
-  if (!existsSync(live2dDir)) return []
-  return readdirSync(live2dDir, { withFileTypes: true })
-    .filter(
-      (entry) => entry.isDirectory() && existsSync(join(live2dDir, entry.name, 'manifest.json'))
-    )
-    .map((entry) => entry.name)
-    .sort()
+  await verifyPixelPetRenderer()
 }
 
 function assertSandboxCompatiblePreloadBundle() {
@@ -194,14 +160,8 @@ function registerIpc() {
     senderIds.set('capture-and-diff', event.sender.id)
     return captureSmokeDiffFrame()
   })
-  ipcMain.handle(CHANNELS.getCapturePermissionStatus, () => ({
-    granted: true,
-    platform: process.platform,
-    canOpenSettings: process.platform === 'darwin'
-  }))
   ipcMain.handle(CHANNELS.clearScreenObservationGrants, () => undefined)
   ipcMain.on(CHANNELS.reportChatActivity, () => undefined)
-  ipcMain.handle(CHANNELS.getScreenObservationPaused, () => screenObservationPaused)
   ipcMain.handle(CHANNELS.setScreenObservationPaused, (_event, paused) => {
     screenObservationPaused = Boolean(paused)
     return screenObservationPaused
@@ -404,8 +364,8 @@ async function verifyCrossWindowIpc() {
 }
 
 async function verifyScreenCapture() {
-  const mainWindow = windows.get('main')
-  const diffResult = await mainWindow.webContents.executeJavaScript(
+  const petWindow = windows.get('live2d-pet')
+  const diffResult = await petWindow.webContents.executeJavaScript(
     'window.api.screenObservation.captureAndDiff().then(async function (value) {' +
       ' if (value.kind !== "ready") return { kind: value.kind };' +
       ' const copy = new Uint8Array(value.currentFrame.bytes.byteLength);' +
@@ -434,7 +394,7 @@ async function verifyScreenCapture() {
   assert.ok(diffResult.webpBytes > 0 && diffResult.webpBytes <= 350 * 1024)
   assert.ok(diffResult.width > 0 && diffResult.width <= 1280)
   assert.ok(diffResult.height > 0 && diffResult.height <= 720)
-  assert.equal(senderIds.get('capture-and-diff'), mainWindow.webContents.id)
+  assert.equal(senderIds.get('capture-and-diff'), petWindow.webContents.id)
   checks.push('screen-capture-through-preload-ipc')
 }
 
@@ -457,7 +417,7 @@ async function verifyDrag() {
   checks.push('main-process-window-drag-ipc')
 }
 
-async function verifyCubismAndPixi({ hasCubismCore, installedModelIds }) {
+async function verifyPixelPetRenderer() {
   const petWindow = windows.get('live2d-pet')
   const pageErrors = []
   const onPageError = (error) => {
@@ -466,7 +426,6 @@ async function verifyCubismAndPixi({ hasCubismCore, installedModelIds }) {
   petWindow.webContents.on('pageerror', onPageError)
 
   try {
-    // 1. Verify default Pixel Pet renderer mounts cleanly with modelId='default' and zero Cubism Core
     live2dContext = { ...LIVE2D_CONTEXT }
     rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
     await petWindow.loadFile(RENDERER_PATH, { query: { window: 'live2d-pet' } })
@@ -485,9 +444,7 @@ async function verifyCubismAndPixi({ hasCubismCore, installedModelIds }) {
         ' hasPage: Boolean(page),' +
         ' hasHitLayer: Boolean(hitLayer),' +
         ' canvasWidth: canvas.width,' +
-        ' canvasHeight: canvas.height,' +
-        ' live2dStageExists: document.querySelector(".live2d-stage") !== null,' +
-        ' cubismCoreType: typeof window.Live2DCubismCore' +
+        ' canvasHeight: canvas.height' +
         ' };' +
         '})()',
       (value) => value && value.canvasWidth > 0 && value.canvasHeight > 0
@@ -498,50 +455,8 @@ async function verifyCubismAndPixi({ hasCubismCore, installedModelIds }) {
     assert.equal(pixelRuntime.hasHitLayer, true)
     assert.ok(pixelRuntime.canvasWidth > 0)
     assert.ok(pixelRuntime.canvasHeight > 0)
-    assert.equal(pixelRuntime.live2dStageExists, false)
-    assert.equal(pixelRuntime.cubismCoreType, 'undefined')
     assert.deepEqual(pageErrors, [])
     checks.push('default-pixel-pet-production-renderer')
-
-    // 2. Preserve --require-live2d verification when local Cubism 4 Core and model manifests are present
-    if (hasCubismCore && installedModelIds.length > 0) {
-      live2dContext = {
-        ...live2dContext,
-        modelId: installedModelIds[0]
-      }
-      await petWindow.loadFile(RENDERER_PATH, { query: { window: 'live2d-pet' } })
-
-      const runtime = await waitForRendererValue(
-        petWindow,
-        '(function () {' +
-          ' const stage = document.querySelector(".live2d-stage");' +
-          ' const canvas = document.querySelector(".live2d-canvas-host canvas");' +
-          ' const core = window.Live2DCubismCore;' +
-          ' const pixi = window.PIXI;' +
-          ' if (!stage || stage.classList.contains("loading") || !canvas || !core || !pixi) return null;' +
-          ' return {' +
-          ' coreVersion: core.Version.csmGetVersion(),' +
-          ' pixiVersion: pixi.VERSION,' +
-          ' canvasWidth: canvas.width,' +
-          ' canvasHeight: canvas.height' +
-          ' };' +
-          '})()',
-        (value) => value && value.canvasWidth > 0 && value.canvasHeight > 0
-      )
-
-      assert.equal(runtime.coreVersion >>> 24, 4)
-      assert.match(runtime.pixiVersion, /^6\.5\./)
-      assert.ok(runtime.canvasWidth > 0)
-      assert.ok(runtime.canvasHeight > 0)
-      assert.deepEqual(pageErrors, [])
-      checks.push('cubism4-pixi-production-renderer')
-      return
-    }
-
-    skipped.push('cubism4-pixi-production-renderer')
-    console.log(
-      '[smoke] skipped cubism4-pixi-production-renderer: Live2D Cubism Core or model manifests not installed'
-    )
   } finally {
     petWindow.webContents.removeListener('pageerror', onPageError)
   }
@@ -580,7 +495,6 @@ async function captureSmokeDiffFrame() {
       capturedAt: new Date().toISOString()
     },
     anchorFrame: null,
-    anchorObservationId: null,
     diffMetrics: {
       dhashFingerprint: 'dhash256-v1:' + '0'.repeat(64),
       hashSimilarity: null,

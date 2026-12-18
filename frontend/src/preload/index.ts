@@ -31,6 +31,7 @@ import {
   type RendererToMainEventContract,
   type ScreenObservationCaptureSettingsInput
 } from '../shared/electronIpcContract'
+import { isRecord } from '../shared/guards'
 import {
   isLive2DPetScaleMultiplier,
   type Live2DPetScaleMultiplier
@@ -39,10 +40,6 @@ import {
   isPetRendererPreferencesPatch,
   type PetRendererPreferencesPatch
 } from '../shared/petRendererContract'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function invokeMain<TChannel extends keyof IpcInvokeContract>(
   channel: TChannel,
@@ -269,8 +266,6 @@ const api = {
   screenObservation: {
     captureAndDiff: (options?: CaptureAndDiffOptions) =>
       invokeMain(IPC_CHANNELS.screenObservation.captureAndDiff, options),
-    getCapturePermissionStatus: () =>
-      invokeMain(IPC_CHANNELS.screenObservation.getCapturePermissionStatus),
     listCaptureWindows: () => invokeMain(IPC_CHANNELS.screenObservation.listCaptureWindows),
     getCaptureSettings: () => invokeMain(IPC_CHANNELS.screenObservation.getCaptureSettings),
     setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) =>
@@ -278,7 +273,6 @@ const api = {
     clearSessionGrants: () => invokeMain(IPC_CHANNELS.screenObservation.clearSessionGrants),
     reportChatActivity: (timestampMs?: number) =>
       sendToMain(IPC_CHANNELS.screenObservation.reportChatActivity, timestampMs),
-    getPaused: () => invokeMain(IPC_CHANNELS.screenObservation.getPaused),
     setPaused: (paused: boolean) => {
       if (typeof paused !== 'boolean') {
         throw new Error('INVALID_SCREEN_OBSERVATION_PAUSED')

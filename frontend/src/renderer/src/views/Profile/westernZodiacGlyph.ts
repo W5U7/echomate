@@ -1,20 +1,5 @@
 import type { WesternSunSign } from '@renderer/types/authServiceType'
 
-export const WESTERN_SUN_SIGNS = [
-  'aries',
-  'taurus',
-  'gemini',
-  'cancer',
-  'leo',
-  'virgo',
-  'libra',
-  'scorpio',
-  'sagittarius',
-  'capricorn',
-  'aquarius',
-  'pisces'
-] as const satisfies readonly WesternSunSign[]
-
 export type ZodiacGlyphNode =
   | { type: 'path'; d: string }
   | { type: 'circle'; cx: number; cy: number; r: number }

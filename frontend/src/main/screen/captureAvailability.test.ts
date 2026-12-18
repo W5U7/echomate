@@ -57,14 +57,12 @@ describe('captureAvailability', () => {
     expect(monitor.checkAvailability({ nowMs: 500_000 })).toEqual({ available: true })
 
     listeners.get('lock-screen')?.()
-    expect(monitor.isLockedOrSuspended()).toBe(true)
     expect(monitor.checkAvailability({ nowMs: 500_000 })).toEqual({
       available: false,
       reason: 'os_locked_or_idle'
     })
 
     listeners.get('unlock-screen')?.()
-    expect(monitor.isLockedOrSuspended()).toBe(false)
     expect(monitor.checkAvailability({ nowMs: 500_000 })).toEqual({ available: true })
 
     listeners.get('suspend')?.()

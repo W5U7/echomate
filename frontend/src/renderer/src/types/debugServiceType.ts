@@ -84,8 +84,6 @@ export interface ScreenObservationDebugReport {
   user_id: number
   character_id: number
   conversation_id: number
-  file_url?: string | null
-  image_available: boolean
   content_type: string
   size: number
   width?: number | null
@@ -109,21 +107,13 @@ export interface ScreenObservationDebugReport {
   confidence?: number | null
   suggested_topic?: string | null
   should_comment?: boolean | null
-  exact_fingerprint?: string | null
   perceptual_fingerprint?: string | null
   reference_observation_id?: string | null
-  comparison_anchor_observation_id?: string | null
-  provider_reference_observation_id?: string | null
-  semantic_anchor_observation_id?: string | null
   hash_similarity?: number | null
   changed_pixel_ratio?: number | null
   max_block_changed_ratio?: number | null
   local_suppressed_count?: number
-  anchor_hash_similarity?: number | null
-  anchor_changed_pixel_ratio?: number | null
   change_level?: string | null
-  similar_streak: number
-  semantic_reuse_count: number
   analysis_mode?: string | null
   change_summary?: string | null
   status: string
@@ -132,12 +122,6 @@ export interface ScreenObservationDebugReport {
   latency_ms?: number | null
   created_at?: string | null
   updated_at?: string | null
-}
-
-export interface ScreenObservationImageDeleteResult {
-  observation_id: string
-  deleted: boolean
-  error_code?: string | null
 }
 
 export interface Live2DProactiveTaskSummaryDebug {

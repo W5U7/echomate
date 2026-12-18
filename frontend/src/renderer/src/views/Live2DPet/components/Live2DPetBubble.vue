@@ -61,8 +61,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   handoff: []
   dismiss: []
-  hoverStart: []
-  hoverEnd: []
   hoverChange: [hovered: boolean]
   bubblePointerDown: [event: PointerEvent]
   bubbleContextMenu: [event: MouseEvent]
@@ -82,14 +80,10 @@ const displayText = computed(() =>
 
 function handleMouseEnter(): void {
   emit('hoverChange', true)
-  if (!props.interactive) return
-  emit('hoverStart')
 }
 
 function handleMouseLeave(): void {
   emit('hoverChange', false)
-  if (!props.interactive) return
-  emit('hoverEnd')
 }
 
 function handleBubbleClick(): void {
@@ -222,35 +216,6 @@ defineExpose({
 .pet-bubble.is-error {
   border-color: rgba(226, 105, 105, 0.8);
   color: #8c2929;
-}
-
-.bubble-close-btn {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 18px;
-  height: 18px;
-  border: 0;
-  border-radius: 999px;
-  background: rgba(23, 55, 95, 0.08);
-  color: #466185;
-  font-size: 13px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  cursor: pointer;
-  opacity: 0.72;
-  transition:
-    opacity 0.12s ease,
-    background-color 0.12s ease;
-}
-
-.pet-bubble:hover .bubble-close-btn,
-.bubble-close-btn:hover {
-  opacity: 1;
-  background: rgba(23, 55, 95, 0.15);
 }
 
 .pet-bubble p {

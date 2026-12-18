@@ -3,8 +3,7 @@ import type {
   Live2DProactiveFeedbackRequest,
   Live2DProactiveFeedbackResponse,
   Live2DProactiveObserveAcceptedResponse,
-  ScreenObservationObservePayload,
-  ScreenObservationPrivacyCleanupResponse
+  ScreenObservationObservePayload
 } from '@renderer/types/screenObservationContract'
 
 export const PROACTIVE_OBSERVE_TIMEOUT_MS = 60_000
@@ -29,14 +28,8 @@ export async function observeScreenProactiveByCharacter(
   formData.append('captured_at', payload.capturedAt)
   formData.append('width', String(payload.width))
   formData.append('height', String(payload.height))
-  if (payload.anchorObservationId) {
-    formData.append('anchor_observation_id', payload.anchorObservationId)
-  }
   if (payload.localDiff) {
     formData.append('local_diff_json', JSON.stringify(payload.localDiff))
-  }
-  if (payload.lastChatActivityAt) {
-    formData.append('last_chat_activity_at', payload.lastChatActivityAt)
   }
 
   return apiRequest<Live2DProactiveObserveAcceptedResponse>(
@@ -59,14 +52,5 @@ export async function reportLive2DProactiveFeedbackByCharacter(
       method: 'POST',
       body: payload
     }
-  )
-}
-
-export async function deleteScreenObservationImagesByCharacter(
-  characterId: number
-): Promise<ScreenObservationPrivacyCleanupResponse> {
-  return apiRequest<ScreenObservationPrivacyCleanupResponse>(
-    `/aichat/conversations/by-character/${characterId}/screen-observations/images`,
-    { method: 'DELETE' }
   )
 }

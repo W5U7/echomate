@@ -4,8 +4,7 @@ import type {
   Live2DProactiveTaskSummaryDebug,
   LLMRawOutputDebug,
   PromptDebugReport,
-  ScreenObservationDebugReport,
-  ScreenObservationImageDeleteResult
+  ScreenObservationDebugReport
 } from '@renderer/types/debugServiceType'
 
 type PromptReportChannel = 'chat' | 'live2d'
@@ -45,18 +44,6 @@ export async function getCharacterScreenObservationDebugReports(
   if (options.beforeId) params.set('before_id', String(options.beforeId))
   return apiRequest<ScreenObservationDebugReport[]>(
     `/debug/characters/${characterId}/screen-observations?${params.toString()}`
-  )
-}
-
-export async function deleteScreenObservationImages(
-  observationIds: string[]
-): Promise<ScreenObservationImageDeleteResult[]> {
-  return apiRequest<ScreenObservationImageDeleteResult[], { observation_ids: string[] }>(
-    '/debug/screen-observations/images/delete',
-    {
-      method: 'POST',
-      body: { observation_ids: observationIds }
-    }
   )
 }
 

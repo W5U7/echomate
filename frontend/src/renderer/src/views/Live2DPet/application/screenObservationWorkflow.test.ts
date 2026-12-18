@@ -162,7 +162,6 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
         appName: 'Code.exe',
         currentFrame: sampleFrame,
         anchorFrame: sampleFrame,
-        anchorObservationId: 'obs-prev',
         diffMetrics: sampleDiff
       }),
       encodeFrame,
@@ -185,8 +184,7 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
       anchorImage: anchorFile,
       candidateId: 'cand-dual',
       captureSessionId: 'session-1',
-      appName: 'Code.exe',
-      anchorObservationId: 'obs-prev'
+      appName: 'Code.exe'
     })
   })
 
@@ -203,7 +201,6 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
           appName: 'Code.exe',
           currentFrame: sampleFrame,
           anchorFrame: null,
-          anchorObservationId: null,
           diffMetrics: sampleDiff
         }
       }),

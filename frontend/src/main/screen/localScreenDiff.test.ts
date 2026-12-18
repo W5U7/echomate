@@ -1,13 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
+import { DEFAULT_DWELL_THRESHOLD_MS } from '../persistence/screenObservationSettingsRepository'
 import {
-  ANCHOR_FRAME_MAX_BYTES,
   bgraToLuma,
   classifyLocalDiff,
   computeDhash256FromLuma,
   computeGridBlockDiff,
-  CURRENT_FRAME_MAX_BYTES,
-  DWELL_THRESHOLD_MS,
   dhashSimilarity,
   evaluateFrameAgainstAnchor,
   extractLocalDiffFeaturesFromBgra,
@@ -45,12 +43,12 @@ describe('localScreenDiff', () => {
     clock += 7_900
     const at7900 = tracker.observe('win-a', clock)
     expect(at7900.dwellMs).toBe(7_900)
-    expect(at7900.dwellMs < DWELL_THRESHOLD_MS).toBe(true)
+    expect(at7900.dwellMs < DEFAULT_DWELL_THRESHOLD_MS).toBe(true)
 
     clock += 100
     const at8000 = tracker.observe('win-a', clock)
     expect(at8000.dwellMs).toBe(8_000)
-    expect(at8000.dwellMs >= DWELL_THRESHOLD_MS).toBe(true)
+    expect(at8000.dwellMs >= DEFAULT_DWELL_THRESHOLD_MS).toBe(true)
     tracker.markCaptured('win-a')
 
     // Rapid Alt-Tab bounce: win-a -> win-b (3s) -> win-a resets dwell
@@ -134,7 +132,6 @@ describe('localScreenDiff', () => {
     const base = extractLocalDiffFeaturesFromBgra(baseBgra, width, height)
 
     cache.set('sess-1', {
-      observationId: 'obs-1',
       sourceKey: 'window:1:0',
       features: base,
       frame: {
@@ -163,11 +160,6 @@ describe('localScreenDiff', () => {
     expect(cache.get('sess-2')).toBeNull()
     cache.clear()
     expect(cache.get('sess-1')).toBeNull()
-  })
-
-  it('enforces pure-memory frame budget constants (<=350KB current, <=150KB anchor)', () => {
-    expect(CURRENT_FRAME_MAX_BYTES).toBe(350 * 1024)
-    expect(ANCHOR_FRAME_MAX_BYTES).toBe(150 * 1024)
   })
 
   it('stays well under P95 <= 45ms latency and <= 30MB RSS delta across 100 local diff iterations', () => {

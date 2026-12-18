@@ -1,6 +1,6 @@
 <template>
   <main class="live2d-pet-page" :class="{ dragging: isDragging }">
-    <Live2DPetCharacter ref="characterComponentRef" :scale-multiplier="scaleMultiplier" />
+    <Live2DPetCharacter ref="characterComponentRef" />
 
     <Live2DPetBubble
       ref="bubbleComponentRef"
@@ -75,7 +75,6 @@ const petState = live2DPetState
 const characterComponentRef = ref<Live2DPetCharacterExposed | null>(null)
 const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
 const quickReplyComponentRef = ref<Live2DPetQuickReplyExposed | null>(null)
-const scaleMultiplier = ref(1)
 const gravityEnabled = ref(false)
 const bubbleMaxBottomPx = ref<number | null>(null)
 const quickReplyVisible = ref(false)
@@ -354,7 +353,6 @@ async function initializePetRuntime(): Promise<void> {
       window.api.live2dPet.getSettings()
     ])
     if (!mounted) return
-    scaleMultiplier.value = settings.scaleMultiplier
     gravityEnabled.value = settings.gravityEnabled
     dispatchLive2DPetEvent({ type: 'set-renderer-preference', preferences })
     if (!receivedSelectionCommand) applySelection(context)
@@ -408,15 +406,6 @@ function syncBubbleAnchor(): void {
 
 function handleWindowResize(): void {
   syncBubbleAnchor()
-  void window.api.live2dPet
-    .getSettings()
-    .then((settings) => {
-      if (mounted) {
-        scaleMultiplier.value = settings.scaleMultiplier
-        gravityEnabled.value = settings.gravityEnabled
-      }
-    })
-    .catch(() => undefined)
 }
 
 watch(
@@ -436,7 +425,6 @@ onMounted(() => {
   window.addEventListener('resize', handleWindowResize)
   removeCommandListener = window.api.live2dPet.onCommand(handleCommand)
   removeStateSyncListener = window.api.live2dPet.onStateSync((snapshot) => {
-    scaleMultiplier.value = snapshot.scaleMultiplier
     gravityEnabled.value = snapshot.gravityEnabled
   })
   unsubscribeChatStream = window.api.chatStream.onEvent((event, rawData) => {

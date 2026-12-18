@@ -99,7 +99,6 @@ export function createScreenObservationWorkflow(
       capturedAt: capture.currentFrame.capturedAt,
       width: encodedCurrent.width,
       height: encodedCurrent.height,
-      anchorObservationId: capture.anchorObservationId,
       localDiff: capture.diffMetrics
     })
     assertCurrent(isCurrent)

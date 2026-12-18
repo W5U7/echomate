@@ -3,6 +3,7 @@ import {
   isPositiveInteger,
   type MainWindowCloseDecision
 } from '../../shared/electronIpcContract'
+import { isRecord } from '../../shared/guards'
 import type { MainWindowCloseBehavior } from '../persistence/windowStateContract'
 
 export const MAIN_WINDOW_CLOSE_RENDERER_FALLBACK_MS = 1500
@@ -170,8 +171,4 @@ export class MainWindowCloseCoordinator {
       this.dependencies.renderer.sendCloseRequest(requestId)
     })
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

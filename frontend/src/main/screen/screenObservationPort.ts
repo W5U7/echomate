@@ -25,6 +25,7 @@ export type ScreenObservationPortDependencies = {
 }
 
 export type DisposableScreenObservationIpcPort = ScreenObservationIpcPort & {
+  getPaused(): boolean
   dispose(): void
 }
 
@@ -71,7 +72,6 @@ export function createScreenObservationPort(
         }
       )
     },
-    getCapturePermissionStatus: () => availabilityMonitor.getPermissionStatus(),
     listCaptureWindows: () =>
       listCaptureWindows({
         desktopCapturer: dependencies.desktopCapturer,

@@ -15,28 +15,14 @@ export interface RectBounds {
 }
 
 export function resolveBoundsRect(
-  bounds: PetInteractiveBounds | null | undefined,
-  viewportWidth: number,
-  viewportHeight: number
+  bounds: PetInteractiveBounds | null | undefined
 ): RectBounds | null {
   if (!bounds) return null
-  if (bounds.kind === 'rect') {
-    return {
-      left: bounds.left,
-      top: bounds.top,
-      right: bounds.right,
-      bottom: bounds.bottom
-    }
-  }
-  const cx = viewportWidth * bounds.centerXRatio
-  const cy = viewportHeight * bounds.centerYRatio
-  const rx = viewportWidth * bounds.radiusXRatio
-  const ry = viewportHeight * bounds.radiusYRatio
   return {
-    left: cx - rx,
-    top: cy - ry,
-    right: cx + rx,
-    bottom: cy + ry
+    left: bounds.left,
+    top: bounds.top,
+    right: bounds.right,
+    bottom: bounds.bottom
   }
 }
 

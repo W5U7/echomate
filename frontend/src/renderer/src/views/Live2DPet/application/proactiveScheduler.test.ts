@@ -54,41 +54,6 @@ describe('createLive2DProactiveScheduler', () => {
     scheduler.stop()
   })
 
-  it('suppresses capture for 180s when main chat is recently active', async () => {
-    const reportWithScreenObservation = vi.fn().mockResolvedValue({ status: 'queued' })
-    let chatActive = true
-
-    const scheduler = createLive2DProactiveScheduler({
-      getCharacterDetail: vi.fn().mockResolvedValue(createCharacter(2)),
-      getPetSettings: vi.fn().mockResolvedValue({ visible: true }),
-      isStreamReady: vi.fn().mockResolvedValue(true),
-      isChatRecentlyActive: () => chatActive,
-      reportWithScreenObservation,
-      reportSignal: vi.fn().mockResolvedValue({ status: 'queued' }),
-      resolveFrequencyConfig: () => ({
-        mode: 'custom',
-        interval_minutes: 1,
-        probability: 100
-      }),
-      resolveScreenObservationConfig: () => ({ enabled: true })
-    })
-
-    scheduler.start()
-    await scheduler.setCharacter(2)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(reportWithScreenObservation).not.toHaveBeenCalled()
-
-    // 180s 抑制期内不会提前触发
-    await vi.advanceTimersByTimeAsync(120_000)
-    expect(reportWithScreenObservation).not.toHaveBeenCalled()
-
-    // 超过 180s 且主聊天不再活跃后恢复触发
-    chatActive = false
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(reportWithScreenObservation).toHaveBeenCalledTimes(1)
-    scheduler.stop()
-  })
-
   it('honors backend retry_after_seconds AIMD backoff delay and cancels stale generation on character switch', async () => {
     const inFlight: {
       resolve: ((value: { status: 'skipped'; retry_after_seconds: number }) => void) | null

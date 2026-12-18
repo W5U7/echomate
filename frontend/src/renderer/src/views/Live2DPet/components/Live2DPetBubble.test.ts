@@ -28,7 +28,7 @@ describe('Live2DPetBubble compact & interactive compatibility', () => {
     expect(wrapper.find('.pet-bubble-footer').exists()).toBe(true)
   })
 
-  it('emits hoverStart, hoverEnd, handoff, and stops propagation on dismiss button click', async () => {
+  it('emits hoverChange, handoff, and stops propagation on dismiss button click', async () => {
     const wrapper = mount(Live2DPetBubble, {
       props: {
         visible: true,
@@ -43,8 +43,7 @@ describe('Live2DPetBubble compact & interactive compatibility', () => {
     const bubble = wrapper.find('.pet-bubble')
     await bubble.trigger('mouseenter')
     await bubble.trigger('mouseleave')
-    expect(wrapper.emitted('hoverStart')).toHaveLength(1)
-    expect(wrapper.emitted('hoverEnd')).toHaveLength(1)
+    expect(wrapper.emitted('hoverChange')).toEqual([[true], [false]])
 
     await wrapper.find('.pet-bubble-close').trigger('click')
     expect(wrapper.emitted('dismiss')).toHaveLength(1)

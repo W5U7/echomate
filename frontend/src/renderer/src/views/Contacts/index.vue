@@ -107,9 +107,11 @@ import { ChatDotRound, Monitor, Search, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
 
-import { getCharacterList } from '@renderer/services/characterService'
+import {
+  getCharacterList,
+  resolveCharacterLive2DModelId
+} from '@renderer/services/characterService'
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
-import { resolveCharacterLive2DModelId } from '@renderer/services/live2dModelRegistry'
 import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import AvatarImage from '@renderer/components/AvatarImage.vue'
 import type { CharacterItem } from '@renderer/types/characterServiceType'

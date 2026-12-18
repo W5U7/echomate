@@ -18,12 +18,10 @@ import {
   DEFAULT_LIVE2D_MODEL_ID,
   DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER,
   LIVE2D_PET_SCALE_OPTIONS,
-  assertLive2DPetScaleMultiplier,
-  type Live2DModelId
+  assertLive2DPetScaleMultiplier
 } from '../../shared/live2dModelContract'
 import {
   DEFAULT_PET_RENDERER_PREFERENCES,
-  LIVE2D_UI_ENABLED,
   PIXEL_PET_STYLES,
   normalizePetRendererPreferences,
   resolvePetRenderTarget,
@@ -73,7 +71,6 @@ export interface Live2DPetWindowControllerDependencies {
   createBrowserWindow(options: BrowserWindowConstructorOptions): BrowserWindow
   loadRenderer(window: BrowserWindow): void
   buildMenu(template: MenuItemConstructorOptions[]): Menu
-  listInstalledLive2DModelIds?(): Live2DModelId[]
   showMainWindow(): void
   openChatForCharacter?(characterId: number | null): void
   isScreenObservationPaused?(): boolean
@@ -211,15 +208,6 @@ export class Live2DPetWindowController {
     return this.result()
   }
 
-  close(): Live2DPetWindowResult {
-    if (this.window && !this.window.isDestroyed()) {
-      this.stopGravitySimulation(false)
-      this.saveState()
-      this.window.close()
-    }
-    return this.result()
-  }
-
   resetForSessionEnd(): void {
     this.context = {
       characterId: null,
@@ -240,11 +228,6 @@ export class Live2DPetWindowController {
       return
     }
     this.dependencies.showMainWindow()
-  }
-
-  showMainWindow(): Live2DPetWindowResult {
-    this.dependencies.showMainWindow()
-    return this.result()
   }
 
   resetPosition(): Live2DPetWindowResult {
@@ -415,100 +398,32 @@ export class Live2DPetWindowController {
     if (!this.window || this.window.isDestroyed()) return
 
     const preferences = this.getRendererPreferences()
-    const installedLive2DModelIds = LIVE2D_UI_ENABLED
-      ? (this.dependencies.listInstalledLive2DModelIds?.() ?? [])
-      : []
-    const effectivePreferences =
-      !LIVE2D_UI_ENABLED && preferences.rendererMode === 'live2d'
-        ? { ...preferences, rendererMode: 'pixel' as const }
-        : preferences
     const resolvedTarget = resolvePetRenderTarget(this.context.modelId, {
-      preferences: effectivePreferences,
-      installedLive2DModelIds
+      preferences
     })
 
     const pixelStyleItems: MenuItemConstructorOptions[] = PIXEL_PET_STYLES.map((style) => ({
       label: PIXEL_STYLE_MENU_LABELS[style],
       type: 'radio',
-      checked: resolvedTarget.renderer === 'pixel' && resolvedTarget.pixelStyle === style,
+      checked: resolvedTarget.pixelStyle === style,
       click: () => this.selectPixelStyleFromMenu(style)
     }))
 
-    const styleSubmenu: MenuItemConstructorOptions[] = LIVE2D_UI_ENABLED
-      ? [
-          ...pixelStyleItems,
-          { type: 'separator' },
-          ...(installedLive2DModelIds.length > 0
-            ? installedLive2DModelIds.map(
-                (modelId): MenuItemConstructorOptions => ({
-                  label: `Live2D · ${modelId}`,
-                  type: 'radio',
-                  checked:
-                    resolvedTarget.renderer === 'live2d' &&
-                    resolvedTarget.live2dModelId === modelId,
-                  click: () => {
-                    this.setRendererPreferences({
-                      rendererMode: 'live2d',
-                      preferredLive2DModelId: modelId
-                    })
-                  }
-                })
-              )
-            : [{ label: 'Live2D（未安装模型）', enabled: false }])
-        ]
-      : [
-          ...pixelStyleItems,
-          { type: 'separator' },
-          {
-            label: '跟随伙伴配置',
-            type: 'checkbox',
-            checked: preferences.pixelStyleOverride === null,
-            click: () => {
-              this.setRendererPreferences({
-                rendererMode: 'auto',
-                pixelStyleOverride: null
-              })
-            }
-          }
-        ]
-
-    const rendererModeMenuItems: MenuItemConstructorOptions[] = LIVE2D_UI_ENABLED
-      ? [
-          {
-            label: '渲染模式',
-            submenu: [
-              {
-                label: '自动（随伙伴配置）',
-                type: 'radio',
-                checked:
-                  preferences.rendererMode === 'auto' && preferences.pixelStyleOverride === null,
-                click: () => {
-                  this.setRendererPreferences({
-                    rendererMode: 'auto',
-                    pixelStyleOverride: null
-                  })
-                }
-              },
-              {
-                label: '强制像素桌宠',
-                type: 'radio',
-                checked: preferences.rendererMode === 'pixel',
-                click: () => {
-                  this.setRendererPreferences({ rendererMode: 'pixel' })
-                }
-              },
-              {
-                label: 'Live2D 模式',
-                type: 'radio',
-                checked: preferences.rendererMode === 'live2d',
-                click: () => {
-                  this.setRendererPreferences({ rendererMode: 'live2d' })
-                }
-              }
-            ]
-          }
-        ]
-      : []
+    const styleSubmenu: MenuItemConstructorOptions[] = [
+      ...pixelStyleItems,
+      { type: 'separator' },
+      {
+        label: '跟随伙伴配置',
+        type: 'checkbox',
+        checked: preferences.pixelStyleOverride === null,
+        click: () => {
+          this.setRendererPreferences({
+            rendererMode: 'auto',
+            pixelStyleOverride: null
+          })
+        }
+      }
+    ]
 
     const scaleItems: MenuItemConstructorOptions[] = LIVE2D_PET_SCALE_OPTIONS.map((option) => ({
       label: option.label,
@@ -549,7 +464,6 @@ export class Live2DPetWindowController {
         label: '桌宠风格',
         submenu: styleSubmenu
       },
-      ...rendererModeMenuItems,
       { type: 'separator' },
       ...proactiveAndQuickReplyItems,
       { label: '打开聊天', click: () => this.openChat() },

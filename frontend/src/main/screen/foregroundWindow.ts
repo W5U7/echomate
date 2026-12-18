@@ -53,11 +53,6 @@ export async function getForegroundWindowMetadata(
   }
 }
 
-export async function getForegroundWindowHandle(): Promise<string | null> {
-  const metadata = await getForegroundWindowMetadata({ allowScreenRecordingMetadata: false })
-  return metadata?.handle ?? null
-}
-
 export function desktopCaptureSourceMatchesWindowHandle(
   sourceId: string,
   foregroundWindowHandle: string,

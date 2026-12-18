@@ -8,7 +8,6 @@ import {
   isPetRendererMode,
   isPetRendererPreferences,
   isPetRendererPreferencesPatch,
-  isPetRendererType,
   isPixelPetModelId,
   isPixelPetStyle,
   modelIdToPixelStyle,
@@ -34,19 +33,18 @@ describe('petRendererContract', () => {
   it('validates type guards and preference normalization', () => {
     expect(isPixelPetStyle('cat')).toBe(true)
     expect(isPixelPetStyle('dragon')).toBe(false)
-    expect(isPetRendererType('pixel')).toBe(true)
-    expect(isPetRendererType('live2d')).toBe(true)
-    expect(isPetRendererType('webgl')).toBe(false)
     expect(isPetRendererMode('auto')).toBe(true)
+    expect(isPetRendererMode('pixel')).toBe(true)
+    expect(isPetRendererMode('live2d')).toBe(false)
     expect(isPetRendererMode('force')).toBe(false)
 
     expect(isPetRendererPreferences(DEFAULT_PET_RENDERER_PREFERENCES)).toBe(true)
     expect(
       isPetRendererPreferences({
-        rendererMode: 'live2d',
+        rendererMode: 'pixel',
         defaultPixelStyle: 'dog',
         pixelStyleOverride: null,
-        preferredLive2DModelId: 'pixel-cat'
+        extraKey: true
       })
     ).toBe(false)
     expect(
@@ -64,21 +62,19 @@ describe('petRendererContract', () => {
     expect(
       normalizePetRendererPreferences({
         rendererMode: 'pixel',
-        preferredLive2DModelId: 'pixel-dog'
+        defaultPixelStyle: 'dog'
       })
     ).toEqual({
       rendererMode: 'pixel',
-      defaultPixelStyle: 'cat',
-      pixelStyleOverride: null,
-      preferredLive2DModelId: null
+      defaultPixelStyle: 'dog',
+      pixelStyleOverride: null
     })
   })
 
-  it('resolves default and pixel model IDs to pixel renderer in auto mode', () => {
+  it('resolves default, pixel, and legacy non-pixel model IDs cleanly to pixel renderer', () => {
     expect(resolvePetRenderTarget('default')).toEqual({
       renderer: 'pixel',
       pixelStyle: 'cat',
-      live2dModelId: null,
       effectiveModelId: 'pixel-cat',
       resolutionSource: 'default-pixel-fallback'
     })
@@ -90,7 +86,6 @@ describe('petRendererContract', () => {
     ).toEqual({
       renderer: 'pixel',
       pixelStyle: 'slime',
-      live2dModelId: null,
       effectiveModelId: 'pixel-slime',
       resolutionSource: 'default-pixel-fallback'
     })
@@ -98,7 +93,6 @@ describe('petRendererContract', () => {
     expect(resolvePetRenderTarget('pixel-dog')).toEqual({
       renderer: 'pixel',
       pixelStyle: 'dog',
-      live2dModelId: null,
       effectiveModelId: 'pixel-dog',
       resolutionSource: 'pixel-model-id'
     })
@@ -110,23 +104,23 @@ describe('petRendererContract', () => {
     ).toEqual({
       renderer: 'pixel',
       pixelStyle: 'slime',
-      live2dModelId: null,
       effectiveModelId: 'pixel-slime',
       resolutionSource: 'renderer-override'
     })
-  })
 
-  it('preserves explicit Live2D model IDs in auto mode', () => {
-    expect(resolvePetRenderTarget('my-char')).toEqual({
-      renderer: 'live2d',
-      pixelStyle: 'cat',
-      live2dModelId: 'my-char',
-      effectiveModelId: 'my-char',
-      resolutionSource: 'live2d-model-id'
+    expect(
+      resolvePetRenderTarget('my-char', {
+        preferences: { defaultPixelStyle: 'dog' }
+      })
+    ).toEqual({
+      renderer: 'pixel',
+      pixelStyle: 'dog',
+      effectiveModelId: 'pixel-dog',
+      resolutionSource: 'default-pixel-fallback'
     })
   })
 
-  it('respects forced pixel mode override even for explicit Live2D or persisted pixel characters', () => {
+  it('respects forced pixel mode override', () => {
     expect(
       resolvePetRenderTarget('my-char', {
         preferences: { rendererMode: 'pixel', defaultPixelStyle: 'dog' }
@@ -134,7 +128,6 @@ describe('petRendererContract', () => {
     ).toEqual({
       renderer: 'pixel',
       pixelStyle: 'dog',
-      live2dModelId: null,
       effectiveModelId: 'pixel-dog',
       resolutionSource: 'renderer-override'
     })
@@ -146,61 +139,7 @@ describe('petRendererContract', () => {
     ).toEqual({
       renderer: 'pixel',
       pixelStyle: 'slime',
-      live2dModelId: null,
       effectiveModelId: 'pixel-slime',
-      resolutionSource: 'renderer-override'
-    })
-  })
-
-  it('never leaks pixel-* IDs into live2dModelId when forced into live2d mode', () => {
-    expect(
-      resolvePetRenderTarget('pixel-cat', {
-        preferences: { rendererMode: 'live2d' },
-        installedLive2DModelIds: []
-      })
-    ).toEqual({
-      renderer: 'live2d',
-      pixelStyle: 'cat',
-      live2dModelId: null,
-      effectiveModelId: 'default',
-      resolutionSource: 'renderer-override'
-    })
-
-    expect(
-      resolvePetRenderTarget('pixel-cat', {
-        preferences: { rendererMode: 'live2d' },
-        installedLive2DModelIds: ['haru', 'shizuku']
-      })
-    ).toEqual({
-      renderer: 'live2d',
-      pixelStyle: 'cat',
-      live2dModelId: 'haru',
-      effectiveModelId: 'haru',
-      resolutionSource: 'renderer-override'
-    })
-
-    expect(
-      resolvePetRenderTarget('default', {
-        preferences: { rendererMode: 'live2d', preferredLive2DModelId: 'shizuku' },
-        installedLive2DModelIds: ['haru', 'shizuku']
-      })
-    ).toEqual({
-      renderer: 'live2d',
-      pixelStyle: 'cat',
-      live2dModelId: 'shizuku',
-      effectiveModelId: 'shizuku',
-      resolutionSource: 'renderer-override'
-    })
-
-    expect(
-      resolvePetRenderTarget('my-char', {
-        preferences: { rendererMode: 'live2d', preferredLive2DModelId: 'shizuku' }
-      })
-    ).toEqual({
-      renderer: 'live2d',
-      pixelStyle: 'cat',
-      live2dModelId: 'my-char',
-      effectiveModelId: 'my-char',
       resolutionSource: 'renderer-override'
     })
   })

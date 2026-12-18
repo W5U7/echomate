@@ -115,7 +115,6 @@ export interface ChatWorkspaceStore {
   setDraft: (characterId: number | null, text: string) => void
   getUnreadCount: (characterId: number) => number
   getLive2DUnreadCount: (characterId: number) => number
-  clearUnread: (characterId: number, channel?: ConversationChannel) => void
   markCharacterThinking: (characterId: number, thinking: boolean, timeoutMs?: number) => void
   isCharacterThinking: (characterId: number | null) => boolean
   handleStreamEvent: (event: ChatStreamEvent) => void
@@ -378,7 +377,6 @@ export function createChatWorkspaceStore(options?: {
     setDraft,
     getUnreadCount,
     getLive2DUnreadCount,
-    clearUnread,
     markCharacterThinking,
     isCharacterThinking,
     handleStreamEvent,

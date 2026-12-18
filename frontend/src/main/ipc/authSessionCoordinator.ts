@@ -41,10 +41,6 @@ export class AuthSessionCoordinator {
     this.clearTimeoutFn = options.clearTimeoutFn ?? ((timer) => clearTimeout(timer))
   }
 
-  getGeneration(): number {
-    return this.generation
-  }
-
   beginRefresh(seenGeneration: number, ownerId: number): Promise<AuthRefreshTurnResult> {
     if (seenGeneration < this.generation) {
       return Promise.resolve({

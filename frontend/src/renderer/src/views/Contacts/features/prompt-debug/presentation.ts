@@ -1,4 +1,5 @@
 import type { LLMRawOutputDebug } from '@renderer/types/debugServiceType'
+import { isRecord } from '@shared/guards'
 
 export function stringifyDebugValue(value: unknown): string {
   if (value === null || value === undefined) return '-'
@@ -75,8 +76,4 @@ function readString(source: unknown, path: string[]): string | null {
     current = current[key]
   }
   return typeof current === 'string' && current.trim() ? current.trim() : null
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

@@ -1,3 +1,4 @@
+import { isRecord } from './guards'
 import {
   isLive2DEmotion,
   isLive2DModelId,
@@ -62,75 +63,13 @@ export const IPC_CHANNELS = {
   },
   screenObservation: {
     captureAndDiff: 'screen-observation:capture-and-diff',
-    getCapturePermissionStatus: 'screen-observation:get-capture-permission-status',
     listCaptureWindows: 'screen-observation:list-capture-windows',
     getCaptureSettings: 'screen-observation:get-capture-settings',
     setCaptureSettings: 'screen-observation:set-capture-settings',
     clearSessionGrants: 'screen-observation:clear-session-grants',
     reportChatActivity: 'screen-observation:report-chat-activity',
-    getPaused: 'screen-observation:get-paused',
     setPaused: 'screen-observation:set-paused'
   }
-} as const
-
-export const IPC_CHANNEL_GROUPS = {
-  invoke: [
-    IPC_CHANNELS.auth.beginRefresh,
-    IPC_CHANNELS.auth.finishRefresh,
-    IPC_CHANNELS.auth.notifySessionEnded,
-    IPC_CHANNELS.chatStream.getStatus,
-    IPC_CHANNELS.mainWindow.completeStartup,
-    IPC_CHANNELS.mainWindow.minimize,
-    IPC_CHANNELS.mainWindow.toggleMaximize,
-    IPC_CHANNELS.mainWindow.close,
-    IPC_CHANNELS.mainWindow.getState,
-    IPC_CHANNELS.mainWindow.getCloseBehavior,
-    IPC_CHANNELS.mainWindow.setCloseBehavior,
-    IPC_CHANNELS.mainWindow.resolveCloseRequest,
-    IPC_CHANNELS.mainWindow.ackCloseRequest,
-    IPC_CHANNELS.live2dPet.open,
-    IPC_CHANNELS.live2dPet.toggle,
-    IPC_CHANNELS.live2dPet.getSettings,
-    IPC_CHANNELS.live2dPet.setGravityEnabled,
-    IPC_CHANNELS.live2dPet.setScale,
-    IPC_CHANNELS.live2dPet.setAlwaysOnTop,
-    IPC_CHANNELS.live2dPet.resetPosition,
-    IPC_CHANNELS.live2dPet.getSyncSnapshot,
-    IPC_CHANNELS.live2dPet.getContext,
-    IPC_CHANNELS.live2dPet.getRendererPreferences,
-    IPC_CHANNELS.live2dPet.setRendererPreferences,
-    IPC_CHANNELS.screenObservation.captureAndDiff,
-    IPC_CHANNELS.screenObservation.getCapturePermissionStatus,
-    IPC_CHANNELS.screenObservation.listCaptureWindows,
-    IPC_CHANNELS.screenObservation.getCaptureSettings,
-    IPC_CHANNELS.screenObservation.setCaptureSettings,
-    IPC_CHANNELS.screenObservation.clearSessionGrants,
-    IPC_CHANNELS.screenObservation.getPaused,
-    IPC_CHANNELS.screenObservation.setPaused
-  ],
-  rendererToMain: [
-    IPC_CHANNELS.chatStream.event,
-    IPC_CHANNELS.chatStream.status,
-    IPC_CHANNELS.live2dPet.setIgnoreMouseEvents,
-    IPC_CHANNELS.live2dPet.showContextMenu,
-    IPC_CHANNELS.live2dPet.openChat,
-    IPC_CHANNELS.live2dPet.dragStart,
-    IPC_CHANNELS.live2dPet.dragMove,
-    IPC_CHANNELS.live2dPet.dragEnd,
-    IPC_CHANNELS.live2dPet.command,
-    IPC_CHANNELS.live2dPet.openMainChat,
-    IPC_CHANNELS.screenObservation.reportChatActivity
-  ],
-  mainToRenderer: [
-    IPC_CHANNELS.auth.sessionEnded,
-    IPC_CHANNELS.chatStream.event,
-    IPC_CHANNELS.mainWindow.closeRequested,
-    IPC_CHANNELS.mainWindow.stateChanged,
-    IPC_CHANNELS.mainWindow.navigate,
-    IPC_CHANNELS.live2dPet.command,
-    IPC_CHANNELS.live2dPet.openMainChat,
-    IPC_CHANNELS.live2dPet.stateSync
-  ]
 } as const
 
 export type MainWindowCloseBehavior = 'ask' | 'minimize-to-tray' | 'quit'
@@ -205,8 +144,6 @@ export type ScreenObservationCaptureMode = 'follow_foreground' | 'pinned_window'
 
 export type ScreenObservationCanonicalCaptureMode = ScreenObservationCaptureMode
 
-export type ScreenObservationLegacyCaptureMode = 'active_window' | 'allowed_windows'
-
 export type ScreenObservationForegroundScope = 'all' | 'allowlist'
 
 export type ScreenCaptureSkipReason =
@@ -229,12 +166,6 @@ export type ScreenObservationCaptureRule = {
   appKey: string
   titlePattern?: string | null
   displayLabel: string
-}
-
-export type ScreenObservationPermissionStatus = {
-  granted: boolean
-  platform: string
-  canOpenSettings: boolean
 }
 
 export type CaptureWindowInfo = {
@@ -268,15 +199,9 @@ export type PartialScreenObservationCaptureSettingsInput = {
   dwellThresholdMs?: number
 }
 
-export type LegacyScreenObservationCaptureSettings = {
-  mode: ScreenObservationLegacyCaptureMode
-  allowlist: string[]
-}
-
 export type ScreenObservationCaptureSettingsInput =
   | ScreenObservationCaptureSettings
   | PartialScreenObservationCaptureSettingsInput
-  | LegacyScreenObservationCaptureSettings
 
 export type CapturedRawFrame = {
   pixelFormat: 'png'
@@ -299,7 +224,6 @@ export type LocalDiffMetrics = {
 
 export type CaptureAndDiffOptions = {
   lastChatActivityAtMs?: number | null
-  forceAnchorRefresh?: boolean
 }
 
 export type CaptureAndDiffResult =
@@ -315,7 +239,6 @@ export type CaptureAndDiffResult =
       appName: string
       currentFrame: CapturedRawFrame
       anchorFrame: CapturedRawFrame | null
-      anchorObservationId: string | null
       diffMetrics: LocalDiffMetrics
     }
 
@@ -447,10 +370,6 @@ export type IpcInvokeContract = {
     args: [options?: CaptureAndDiffOptions]
     result: CaptureAndDiffResult
   }
-  [IPC_CHANNELS.screenObservation.getCapturePermissionStatus]: {
-    args: []
-    result: ScreenObservationPermissionStatus
-  }
   [IPC_CHANNELS.screenObservation.listCaptureWindows]: {
     args: []
     result: CaptureWindowInfo[]
@@ -466,10 +385,6 @@ export type IpcInvokeContract = {
   [IPC_CHANNELS.screenObservation.clearSessionGrants]: {
     args: []
     result: void
-  }
-  [IPC_CHANNELS.screenObservation.getPaused]: {
-    args: []
-    result: boolean
   }
   [IPC_CHANNELS.screenObservation.setPaused]: {
     args: [paused: boolean]
@@ -556,13 +471,11 @@ export type EchoMatePreloadApi = {
   }
   screenObservation: {
     captureAndDiff: (options?: CaptureAndDiffOptions) => Promise<CaptureAndDiffResult>
-    getCapturePermissionStatus: () => Promise<ScreenObservationPermissionStatus>
     listCaptureWindows: () => Promise<CaptureWindowInfo[]>
     getCaptureSettings: () => Promise<ScreenObservationCaptureSettings>
     setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) => Promise<void>
     clearSessionGrants: () => Promise<void>
     reportChatActivity: (timestampMs?: number) => void
-    getPaused: () => Promise<boolean>
     setPaused: (paused: boolean) => Promise<boolean>
   }
 }
@@ -674,8 +587,4 @@ export function isProactiveContextAnchor(value: unknown): value is ProactiveCont
     typeof value.bubbleText === 'string' &&
     value.bubbleText.trim().length > 0
   )
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

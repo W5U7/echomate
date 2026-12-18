@@ -7,6 +7,7 @@ import type {
   ScreenObservationCaptureSettingsInput,
   ScreenObservationForegroundScope
 } from '../../shared/electronIpcContract'
+import { isRecord } from '../../shared/guards'
 import {
   DEFAULT_PRIVACY_DENYLIST_PATTERNS,
   normalizeAppKey,
@@ -52,7 +53,6 @@ export type ScreenObservationSettingsRepositoryOptions = {
   fileSystem?: SyncFileSystem
   warn?: PersistenceWarningLogger
   createObservationSessionId?: () => string
-  onSessionRotated?: (nextSessionId: string) => void
 }
 
 export class ScreenObservationSettingsRepository {
@@ -61,7 +61,6 @@ export class ScreenObservationSettingsRepository {
   private readonly repository: JsonFileRepository<PersistedScreenObservationSettings>
   private readonly warn: PersistenceWarningLogger
   private readonly createObservationSessionId: () => string
-  private readonly onSessionRotated?: (nextSessionId: string) => void
   private sessionAllowlist: string[] = []
   private sessionPinnedSourceId: string | null = null
   private observationSessionId: string
@@ -82,7 +81,6 @@ export class ScreenObservationSettingsRepository {
     this.filePath = this.repository.filePath
     this.warn = options.warn ?? ((message, error) => console.warn(message, error))
     this.createObservationSessionId = options.createObservationSessionId ?? randomUUID
-    this.onSessionRotated = options.onSessionRotated
     this.observationSessionId = this.createObservationSessionId()
   }
 
@@ -132,17 +130,12 @@ export class ScreenObservationSettingsRepository {
     this.sessionPinnedSourceId =
       normalized.mode === 'pinned_window' ? normalized.pinnedSourceId : null
     this.observationSessionId = nextObservationSessionId
-    if (rotated) {
-      this.onSessionRotated?.(nextObservationSessionId)
-    }
   }
 
   clearSessionGrants(): void {
-    const nextObservationSessionId = this.createObservationSessionId()
     this.sessionAllowlist = []
     this.sessionPinnedSourceId = null
-    this.observationSessionId = nextObservationSessionId
-    this.onSessionRotated?.(nextObservationSessionId)
+    this.observationSessionId = this.createObservationSessionId()
   }
 }
 
@@ -389,8 +382,4 @@ function ruleEqual(
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

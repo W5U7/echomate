@@ -204,8 +204,7 @@ export async function captureAndDiff(
     anchor: existingAnchor,
     nowMs,
     dwellMs,
-    contextSwitched: effectiveContextSwitched,
-    forceAnchorRefresh: options.forceAnchorRefresh
+    contextSwitched: effectiveContextSwitched
   })
 
   if (!diffEvaluation.shouldPass) {
@@ -220,7 +219,6 @@ export async function captureAndDiff(
   const capturedAt = new Date(nowMs).toISOString()
   const currentFrame = buildRawPngFrame(source, capturedAt)
   const previousAnchorFrame = existingAnchor?.frame ?? null
-  const previousAnchorObservationId = existingAnchor?.observationId ?? null
 
   if (foreground) {
     dwellTracker.markCaptured(foreground.handle)
@@ -228,7 +226,6 @@ export async function captureAndDiff(
 
   // Update in-memory anchor cache with the newly accepted frame (zero disk I/O)
   anchorCache.set(context.observationSessionId, {
-    observationId: null,
     sourceKey: decision.sourceId,
     features,
     frame: buildAnchorRawPngFrame(source, currentFrame, capturedAt),
@@ -243,7 +240,6 @@ export async function captureAndDiff(
     appName: foreground?.appName || source.name,
     currentFrame,
     anchorFrame: previousAnchorFrame,
-    anchorObservationId: previousAnchorObservationId,
     diffMetrics: diffEvaluation.metrics
   }
 }

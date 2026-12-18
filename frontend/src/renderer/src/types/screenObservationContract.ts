@@ -1,12 +1,5 @@
 import type { LocalDiffMetrics } from '@shared/electronIpcContract'
 
-export interface ScreenObservationPrivacyCleanupResponse {
-  character_id: number
-  deleted_images: number
-}
-
-export type ScreenObservationChangeLevel = 'initial' | 'unchanged' | 'minor' | 'major'
-
 export type Live2DProactiveObserveStatus = 'accepted' | 'skipped_cooldown' | 'skipped_busy'
 
 export interface Live2DProactiveObserveAcceptedResponse {
@@ -29,9 +22,7 @@ export interface ScreenObservationObservePayload {
   capturedAt: string
   width: number
   height: number
-  anchorObservationId?: string | null
   localDiff?: LocalDiffMetrics | null
-  lastChatActivityAt?: string | null
 }
 
 export type ProactiveFeedbackSignal =

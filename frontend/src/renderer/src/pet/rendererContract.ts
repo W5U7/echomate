@@ -1,9 +1,5 @@
-import type {
-  Live2DExpressionId,
-  Live2DModelId,
-  Live2DMotionRequest
-} from '@renderer/services/live2dModelRegistry'
 import type { Live2DPetPhysicsPhase } from '@shared/electronIpcContract'
+import type { Live2DModelId } from '@shared/live2dModelContract'
 import type {
   PetActivity,
   PetEmotion,
@@ -11,12 +7,7 @@ import type {
   PixelPetStyle
 } from '@shared/petRendererContract'
 
-export interface PetRendererCapabilities {
-  supportsPixelHitMask: boolean
-  supportsLipSync: boolean
-  supportsCustomExpressions: boolean
-  supportsMotions: boolean
-}
+export type PetStageBackdropMode = 'studio' | 'dark' | 'checker'
 
 export interface PetBubbleAnchor {
   /** Horizontal center ratio in viewport [0..1] */
@@ -27,21 +18,13 @@ export interface PetBubbleAnchor {
   maxBubbleBottomPx: number
 }
 
-export type PetInteractiveBounds =
-  | {
-      kind: 'rect'
-      left: number
-      top: number
-      right: number
-      bottom: number
-    }
-  | {
-      kind: 'ellipse'
-      centerXRatio: number
-      centerYRatio: number
-      radiusXRatio: number
-      radiusYRatio: number
-    }
+export interface PetInteractiveBounds {
+  kind: 'rect'
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
 
 export interface PetRenderState {
   variant: 'pet' | 'preview'
@@ -50,19 +33,12 @@ export interface PetRenderState {
   pixelStyle: PixelPetStyle
   emotion: PetEmotion
   activity: PetActivity
-  /** Incrementing pulse or [0..1] energy updated on `reply_chunk` to drive talking sync */
-  talkingSignal: { sequence: number; energy: number }
+  /** Incrementing pulse updated on `reply_chunk` to drive talking lip-sync */
+  talkingSequence: number
   /** Lightweight pet_reaction micro-action (nod | peek | cheer | sigh | none) */
   microAction?: string | null
   /** Incrementing pulse when a new pet_reaction arrives */
   reactionSequence?: number
-  /** Optional scale multiplier from pet window settings (0.25..1.5) */
-  scaleMultiplier: number
-  /** Live2D-only passthrough props */
-  expression: Live2DExpressionId | null
-  motionRequest: Live2DMotionRequest | null
-  showOverlay: boolean
-  showStatusMessage: boolean
 }
 
 export interface PetRendererStatus {
@@ -100,7 +76,6 @@ export type PetInteractionEvent =
 
 export interface PetRendererAdapter {
   readonly type: PetRendererType
-  readonly capabilities: PetRendererCapabilities
   mount(host: HTMLElement, initialState: PetRenderState): Promise<void> | void
   updateState(nextState: PetRenderState): void
   resize(width: number, height: number, dpr: number): void

@@ -46,7 +46,6 @@ export interface ConversationHistory {
   hasMoreMessages: Ref<boolean>
   loadFailed: Ref<boolean>
   olderLoadFailed: Ref<boolean>
-  nextBeforeMessageId: Ref<number | null>
   load: (characterId: number) => Promise<void>
   reconcile: (characterId: number) => Promise<void>
   loadOlder: (characterId: number, options?: { manual?: boolean }) => Promise<void>
@@ -232,7 +231,6 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
     hasMoreMessages,
     loadFailed,
     olderLoadFailed,
-    nextBeforeMessageId,
     load,
     reconcile,
     loadOlder,

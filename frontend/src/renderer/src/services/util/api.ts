@@ -12,6 +12,7 @@ import {
   type ApiMeta
 } from '@renderer/types/common'
 import type { AuthSessionResponse } from '@renderer/types/authServiceType'
+import { isRecord } from '@shared/guards'
 
 type HttpMethod = Extract<Method, 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'>
 type RequestBody = object | FormData | string | number | boolean | null
@@ -481,8 +482,4 @@ function networkErrorMessage(error: AxiosError<unknown>): string {
 
 function hasOwn(source: Record<string, unknown>, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(source, key)
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

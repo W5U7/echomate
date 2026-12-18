@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import type { SyncFileSystem } from './jsonFileRepository'
 import {
@@ -55,12 +55,10 @@ describe('ScreenObservationSettingsRepository (v2 -> v3 migration & session isol
   it('persists v3 allowlistRules/denylistPatterns/pinnedAppHint while keeping pinnedSourceId strictly in memory', () => {
     const { fs, files } = createMemoryFs()
     let sessionCounter = 0
-    const onSessionRotated = vi.fn()
     const repo = new ScreenObservationSettingsRepository({
       userDataRoot: '/userData',
       fileSystem: fs,
-      createObservationSessionId: () => `session-${++sessionCounter}`,
-      onSessionRotated
+      createObservationSessionId: () => `session-${++sessionCounter}`
     })
 
     repo.write({
@@ -91,7 +89,7 @@ describe('ScreenObservationSettingsRepository (v2 -> v3 migration & session isol
     // In-memory read returns sessionPinnedSourceId and sessionAllowlist
     expect(repo.read().pinnedSourceId).toBe('window:555:0')
     expect(repo.read().allowlist).toEqual(['window:111:0'])
-    expect(onSessionRotated).toHaveBeenCalledWith('session-2')
+    expect(repo.readContext().observationSessionId).toBe('session-2')
 
     // Simulated restart: new repository instance reads persisted v3 rules but starts with empty session grants
     const restarted = new ScreenObservationSettingsRepository({
@@ -115,12 +113,10 @@ describe('ScreenObservationSettingsRepository (v2 -> v3 migration & session isol
   it('clears memory grants and rotates observationSessionId on clearSessionGrants()', () => {
     const { fs } = createMemoryFs()
     let sessionCounter = 0
-    const onSessionRotated = vi.fn()
     const repo = new ScreenObservationSettingsRepository({
       userDataRoot: '/userData',
       fileSystem: fs,
-      createObservationSessionId: () => `session-${++sessionCounter}`,
-      onSessionRotated
+      createObservationSessionId: () => `session-${++sessionCounter}`
     })
 
     repo.write({
@@ -137,6 +133,5 @@ describe('ScreenObservationSettingsRepository (v2 -> v3 migration & session isol
     expect(afterClear.settings.pinnedSourceId).toBeNull()
     expect(afterClear.settings.allowlist).toEqual([])
     expect(afterClear.observationSessionId).not.toBe(beforeClear.observationSessionId)
-    expect(onSessionRotated).toHaveBeenLastCalledWith(afterClear.observationSessionId)
   })
 })

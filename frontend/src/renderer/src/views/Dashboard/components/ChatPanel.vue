@@ -123,10 +123,8 @@ import {
 } from '@renderer/services/proactiveChatHandoffStore'
 import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import StateBlock from '@renderer/components/StateBlock.vue'
-import {
-  DEFAULT_LIVE2D_MODEL_ID,
-  resolveCharacterLive2DModelId
-} from '@renderer/services/live2dModelRegistry'
+import { resolveCharacterLive2DModelId } from '@renderer/services/characterService'
+import { DEFAULT_LIVE2D_MODEL_ID } from '@shared/live2dModelContract'
 import type {
   ConversationChannel,
   ConversationSummary,

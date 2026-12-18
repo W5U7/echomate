@@ -22,13 +22,10 @@ import {
   type ScreenObservationWorkflowRequest
 } from './screenObservationWorkflow'
 
-const CHAT_ACTIVE_SUPPRESS_DELAY_MS = 180_000
-
 export interface ProactiveSchedulerDependencies {
   getCharacterDetail: typeof getCharacterDetail
   getPetSettings: () => Promise<{ visible: boolean }>
   isStreamReady: () => Promise<boolean>
-  isChatRecentlyActive?: () => boolean
   reportSignal: typeof reportLive2DProactiveSignalByCharacter
   reportWithScreenObservation: (
     request: ScreenObservationWorkflowRequest
@@ -214,11 +211,6 @@ export function createLive2DProactiveScheduler(
       if (!isCurrent(signalGeneration, character.id)) return
       if (!petSettings.visible) {
         nextDelayMs = PET_PERIODIC_RECHECK_MS
-        return
-      }
-
-      if (dependencies.isChatRecentlyActive?.()) {
-        nextDelayMs = CHAT_ACTIVE_SUPPRESS_DELAY_MS
         return
       }
 

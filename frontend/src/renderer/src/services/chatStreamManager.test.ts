@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ChatStreamManager } from '@renderer/services/chatStreamManager'
-import { ApiAuthenticationExpiredError } from '@renderer/types/common'
 
 class FakeEventSource {
   static readonly CONNECTING = 0
@@ -56,8 +55,7 @@ describe('ChatStreamManager auth refresh on reconnect', () => {
 
   it('refreshes auth token before reopening EventSource after a closed error', async () => {
     const opened: Array<{ source: FakeEventSource; lastEventId: string | null | undefined }> = []
-    const refreshAuth = vi.fn(async () => {})
-    const onAuthExpired = vi.fn(async () => {})
+    const authRecoveryHandler = vi.fn(async () => 'recovered' as const)
 
     const manager = new ChatStreamManager({
       openEventSource: (lastEventId) => {
@@ -65,8 +63,7 @@ describe('ChatStreamManager auth refresh on reconnect', () => {
         opened.push({ source, lastEventId })
         return source as unknown as EventSource
       },
-      refreshAuth,
-      onAuthExpired
+      authRecoveryHandler
     })
 
     manager.connect()
@@ -83,25 +80,16 @@ describe('ChatStreamManager auth refresh on reconnect', () => {
 
     await vi.advanceTimersByTimeAsync(1000)
 
-    expect(refreshAuth).toHaveBeenCalledTimes(1)
-    expect(onAuthExpired).not.toHaveBeenCalled()
+    expect(authRecoveryHandler).toHaveBeenCalledTimes(1)
     expect(opened).toHaveLength(2)
     expect(opened[1].lastEventId).toBe('100-0')
 
     manager.disconnect()
   })
 
-  it('expires session and stops reconnecting when auth refresh reports 401 expiry', async () => {
+  it('expires session and stops reconnecting when auth recovery reports expired', async () => {
     const opened: FakeEventSource[] = []
-    const refreshAuth = vi.fn(async () => {
-      throw new ApiAuthenticationExpiredError('expired', {
-        code: 'TOKEN_EXPIRED',
-        details: null,
-        traceId: null,
-        status: 401
-      })
-    })
-    const onAuthExpired = vi.fn(async () => {})
+    const authRecoveryHandler = vi.fn(async () => 'expired' as const)
 
     const manager = new ChatStreamManager({
       openEventSource: () => {
@@ -109,8 +97,7 @@ describe('ChatStreamManager auth refresh on reconnect', () => {
         opened.push(source)
         return source as unknown as EventSource
       },
-      refreshAuth,
-      onAuthExpired
+      authRecoveryHandler
     })
 
     manager.connect()
@@ -118,8 +105,7 @@ describe('ChatStreamManager auth refresh on reconnect', () => {
 
     await vi.advanceTimersByTimeAsync(1000)
 
-    expect(refreshAuth).toHaveBeenCalledTimes(1)
-    expect(onAuthExpired).toHaveBeenCalledTimes(1)
+    expect(authRecoveryHandler).toHaveBeenCalledTimes(1)
     expect(manager.getState()).toBe('closed')
     expect(opened).toHaveLength(1)
   })
@@ -162,20 +148,6 @@ describe('ChatStreamManager auth refresh on reconnect', () => {
     opened[0].emitEvent('reply_chunk', chunkPayload, '10-0')
     opened[0].emitEvent('reply_chunk', chunkPayload, '10-0')
     expect(received).toEqual(['reply_chunk:evt-dup-1'])
-
-    manager.disconnect()
-  })
-
-  it('rejects ensureConnected with timeout instead of hanging indefinitely', async () => {
-    const manager = new ChatStreamManager({
-      openEventSource: () => new FakeEventSource() as unknown as EventSource,
-      ensureConnectTimeoutMs: 500
-    })
-
-    const promise = manager.ensureConnected()
-    const assertion = expect(promise).rejects.toThrow('超时')
-    await vi.advanceTimersByTimeAsync(500)
-    await assertion
 
     manager.disconnect()
   })

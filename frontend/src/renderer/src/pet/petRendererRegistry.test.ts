@@ -11,28 +11,15 @@ function createSampleState(overrides: Partial<PetRenderState> = {}): PetRenderSt
     pixelStyle: 'cat',
     emotion: 'calm',
     activity: 'idle',
-    talkingSignal: { sequence: 0, energy: 0 },
-    scaleMultiplier: 1,
-    expression: null,
-    motionRequest: null,
-    showOverlay: false,
-    showStatusMessage: false,
+    talkingSequence: 0,
     ...overrides
   }
 }
 
 describe('petRendererRegistry', () => {
-  it('pre-registers pixel and live2d renderers by default', () => {
-    expect(petRendererRegistry.has('pixel')).toBe(true)
-    expect(petRendererRegistry.has('live2d')).toBe(true)
-    expect(petRendererRegistry.listTypes()).toEqual(['pixel', 'live2d'])
-
+  it('pre-registers the pixel renderer by default', () => {
     const pixelAdapter = petRendererRegistry.create('pixel')
-    const live2dAdapter = petRendererRegistry.create('live2d')
     expect(pixelAdapter.type).toBe('pixel')
-    expect(pixelAdapter.capabilities.supportsPixelHitMask).toBe(true)
-    expect(live2dAdapter.type).toBe('live2d')
-    expect(live2dAdapter.capabilities.supportsCustomExpressions).toBe(true)
   })
 
   it('supports mounting, updating, hit-testing, and unmounting PixelPetRendererAdapter', () => {
@@ -54,7 +41,7 @@ describe('petRendererRegistry', () => {
         pixelStyle: 'slime',
         emotion: 'happy',
         activity: 'talking',
-        talkingSignal: { sequence: 1, energy: 1 }
+        talkingSequence: 1
       })
     )
     expect(adapter.getStatus().activity).toBe('talking')
@@ -68,12 +55,6 @@ describe('petRendererRegistry', () => {
     const customRegistry = new PetRendererRegistry()
     const stubAdapter: PetRendererAdapter = {
       type: 'pixel',
-      capabilities: {
-        supportsPixelHitMask: false,
-        supportsLipSync: false,
-        supportsCustomExpressions: false,
-        supportsMotions: false
-      },
       mount: () => undefined,
       updateState: () => undefined,
       resize: () => undefined,

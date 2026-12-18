@@ -112,7 +112,7 @@ describe('useLive2DPetPointer multi-pointer and blur safety', () => {
     controller.stop()
   })
 
-  it('treats rapid taps as poke combos when onPetDoubleClick is disabled', () => {
+  it('treats rapid taps on the pet as poke combos', () => {
     const onInteraction = vi.fn()
     const controller = useLive2DPetPointer({
       getBubbleElement: () => null,

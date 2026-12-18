@@ -1,8 +1,6 @@
 :root {
   --app-titlebar-height: 40px;
   --app-window-radius: 12px;
-  --em-control-height-sm: 34px;
-  --em-control-height-md: 40px;
 
   --em-bg: #f6f8ff;
   --em-panel: #ffffff;
@@ -21,7 +19,6 @@
   --em-pink-soft: #fff0f7;
   --em-violet: #9477ff;
   --em-cyan: #54c8ff;
-  --em-blue: #5277ff;
   --em-danger: #c64242;
   --em-danger-soft: #fff4f2;
   --em-danger-border: #f1c9c4;
@@ -59,7 +56,6 @@ html[data-theme='dark'] {
   --em-pink-soft: rgba(255, 126, 184, 0.16);
   --em-violet: #a78bfa;
   --em-cyan: #67d4ff;
-  --em-blue: #6c8eff;
   --em-danger: #f06d6d;
   --em-danger-soft: rgba(240, 109, 109, 0.15);
   --em-danger-border: rgba(240, 109, 109, 0.38);

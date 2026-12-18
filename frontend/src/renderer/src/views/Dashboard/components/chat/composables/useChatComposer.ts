@@ -55,7 +55,6 @@ export interface ChatComposer {
   pendingRequests: Ref<number>
   dispose: () => void
   reset: () => void
-  syncDraft: () => void
   sendMessage: () => Promise<void>
   retryFailedMessage: (tempId: number) => Promise<void>
   restoreFailedMessage: (tempId: number) => void
@@ -254,7 +253,6 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
     pendingRequests,
     dispose,
     reset,
-    syncDraft,
     sendMessage,
     retryFailedMessage,
     restoreFailedMessage,

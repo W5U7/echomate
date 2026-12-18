@@ -1,6 +1,5 @@
 import type { PetRendererType } from '@shared/petRendererContract'
 
-import { Live2DRendererAdapter } from './live2d/Live2DRendererAdapter'
 import { PixelPetRendererAdapter } from './pixel/PixelPetRendererAdapter'
 import type { PetRendererAdapter } from './rendererContract'
 
@@ -11,19 +10,10 @@ export class PetRendererRegistry {
 
   constructor() {
     this.register('pixel', () => new PixelPetRendererAdapter())
-    this.register('live2d', () => new Live2DRendererAdapter())
   }
 
   register(type: PetRendererType, factory: PetRendererAdapterFactory): void {
     this.factories.set(type, factory)
-  }
-
-  has(type: PetRendererType): boolean {
-    return this.factories.has(type)
-  }
-
-  listTypes(): PetRendererType[] {
-    return [...this.factories.keys()]
   }
 
   create(type: PetRendererType): PetRendererAdapter {

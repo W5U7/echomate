@@ -5,8 +5,7 @@ import {
   reactive,
   ref,
   type ComputedRef,
-  type Ref,
-  type WritableComputedRef
+  type Ref
 } from 'vue'
 import { ElMessage } from 'element-plus'
 import 'element-plus/es/components/message/style/css'
@@ -16,43 +15,30 @@ import {
   getPixelPetManifest,
   type PixelPetStyleManifest
 } from '@renderer/assets/pixel-pets/pixelPetManifest'
-import {
-  DEFAULT_INSTALLED_LIVE2D_MODEL_ID,
-  DEFAULT_LIVE2D_MODEL_ID,
-  LIVE2D_MODEL_OPTIONS,
-  tryResolveLive2DModelConfig,
-  type Live2DModelConfig,
-  type Live2DModelId
-} from '@renderer/services/live2dModelRegistry'
 import type { Live2DPetSyncSnapshot } from '@shared/electronIpcContract'
 import {
   DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER,
   LIVE2D_PET_SCALE_OPTIONS,
   type Live2DActivity,
   type Live2DEmotion,
+  type Live2DModelId,
   type Live2DPetScaleMultiplier
 } from '@shared/live2dModelContract'
 import {
   DEFAULT_PIXEL_PET_STYLE,
-  LIVE2D_UI_ENABLED,
   pixelStyleToModelId,
   type PetRendererPreferences,
-  type PetRendererType,
   type PixelPetStyle
 } from '@shared/petRendererContract'
 
 import {
   LIVE2D_ACTIVITY_OPTIONS,
   LIVE2D_EMOTION_OPTIONS,
-  PET_RENDERER_OPTIONS,
-  formatLive2DPreviewStatus,
   formatPixelPreviewStatus
 } from './presentation'
 
 interface Live2DPreviewState {
-  renderer: PetRendererType
   pixelStyle: PixelPetStyle
-  live2dModelId: Live2DModelId | null
   activity: Live2DActivity
   emotion: Live2DEmotion
   talkingSequence: number
@@ -61,21 +47,15 @@ interface Live2DPreviewState {
 interface Live2DPreview {
   activityOptions: typeof LIVE2D_ACTIVITY_OPTIONS
   alwaysOnTop: Ref<boolean>
-  boundCharacterId: Ref<number | null>
-  currentLive2DModel: ComputedRef<Live2DModelConfig | null>
   defaultPixelStyle: Ref<PixelPetStyle>
   emotionOptions: typeof LIVE2D_EMOTION_OPTIONS
   gravityEnabled: Ref<boolean>
-  live2DModelIdModel: WritableComputedRef<string>
-  live2DModelOptions: typeof LIVE2D_MODEL_OPTIONS
-  live2dUiEnabled: boolean
   petVisible: Ref<boolean>
   pixelStyleOptions: readonly PixelPetStyleManifest[]
   pixelStyleOverride: Ref<PixelPetStyle | null>
   previewModelId: ComputedRef<Live2DModelId>
   previewRendererPreferences: ComputedRef<Partial<PetRendererPreferences>>
   previewState: Live2DPreviewState
-  rendererOptions: typeof PET_RENDERER_OPTIONS
   resetPetPosition: () => Promise<void>
   savingAlwaysOnTop: Ref<boolean>
   savingDefaultStyle: Ref<boolean>
@@ -88,9 +68,7 @@ interface Live2DPreview {
   setEmotion: (emotion: Live2DEmotion) => void
   setPetScale: (scale: Live2DPetScaleMultiplier) => Promise<void>
   setPixelStyle: (style: PixelPetStyle) => void
-  setRenderer: (renderer: PetRendererType) => void
   statusText: ComputedRef<string>
-  talkingSignal: ComputedRef<{ sequence: number; energy: number }>
   toggleAlwaysOnTop: () => Promise<void>
   toggleDesktopPet: () => Promise<void>
   toggleGravityEnabled: () => Promise<void>
@@ -107,114 +85,48 @@ export function useLive2DPreview(): Live2DPreview {
   const savingGravityEnabled = ref(false)
   const scaleMultiplier = ref<Live2DPetScaleMultiplier>(DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER)
   const savingScale = ref(false)
-  const boundCharacterId = ref<number | null>(null)
   const previewState = reactive<Live2DPreviewState>({
-    renderer: 'pixel',
     pixelStyle: DEFAULT_PIXEL_PET_STYLE,
-    live2dModelId: DEFAULT_INSTALLED_LIVE2D_MODEL_ID,
     activity: 'idle',
     emotion: 'calm',
     talkingSequence: 0
   })
 
-  const live2DModelOptions = LIVE2D_MODEL_OPTIONS
   const pixelStyleOptions = PIXEL_PET_STYLE_OPTIONS
-  const rendererOptions = PET_RENDERER_OPTIONS
   const activityOptions = LIVE2D_ACTIVITY_OPTIONS
   const emotionOptions = LIVE2D_EMOTION_OPTIONS
   const scaleOptions = LIVE2D_PET_SCALE_OPTIONS
 
   let cleanupStateSync: (() => void) | null = null
 
-  const currentLive2DModel = computed(() =>
-    previewState.live2dModelId ? tryResolveLive2DModelConfig(previewState.live2dModelId) : null
-  )
+  const previewModelId = computed<Live2DModelId>(() => pixelStyleToModelId(previewState.pixelStyle))
 
-  const live2DModelIdModel = computed({
-    get: () => previewState.live2dModelId ?? '',
-    set: (value: string) => {
-      previewState.live2dModelId = value ? (value as Live2DModelId) : null
-    }
-  })
-
-  const previewModelId = computed<Live2DModelId>(() => {
-    if (previewState.renderer === 'pixel') {
-      return pixelStyleToModelId(previewState.pixelStyle)
-    }
-    return previewState.live2dModelId ?? DEFAULT_LIVE2D_MODEL_ID
-  })
-
-  const previewRendererPreferences = computed<Partial<PetRendererPreferences>>(() => {
-    if (previewState.renderer === 'pixel') {
-      return {
-        rendererMode: 'pixel',
-        defaultPixelStyle: defaultPixelStyle.value,
-        pixelStyleOverride: previewState.pixelStyle,
-        preferredLive2DModelId: previewState.live2dModelId
-      }
-    }
-    return {
-      rendererMode: 'live2d',
-      defaultPixelStyle: defaultPixelStyle.value,
-      pixelStyleOverride: null,
-      preferredLive2DModelId: previewState.live2dModelId
-    }
-  })
-
-  const talkingSignal = computed(() => ({
-    sequence: previewState.talkingSequence,
-    energy: previewState.activity === 'talking' ? 1 : 0
+  const previewRendererPreferences = computed<Partial<PetRendererPreferences>>(() => ({
+    rendererMode: 'pixel',
+    defaultPixelStyle: defaultPixelStyle.value,
+    pixelStyleOverride: previewState.pixelStyle
   }))
 
-  const statusText = computed(() => {
-    if (previewState.renderer === 'pixel') {
-      return formatPixelPreviewStatus({
-        activity: previewState.activity,
-        emotion: previewState.emotion,
-        styleName: getPixelPetManifest(previewState.pixelStyle).name
-      })
-    }
-
-    if (!currentLive2DModel.value) {
-      return live2DModelOptions.length
-        ? `未找到模型 ${previewState.live2dModelId ?? ''} · 请按 docs/live2d-setup.md 安装`
-        : '未安装 Live2D 模型 · 请按 docs/live2d-setup.md 安装 Core 与模型'
-    }
-    const expressionId = currentLive2DModel.value.expressionByEmotion[previewState.emotion]
-    return formatLive2DPreviewStatus({
+  const statusText = computed(() =>
+    formatPixelPreviewStatus({
       activity: previewState.activity,
-      expressionId: expressionId ?? null,
-      expressionLabel: expressionId
-        ? currentLive2DModel.value.expressionLabels[expressionId]
-        : null,
-      modelName: currentLive2DModel.value.name
+      emotion: previewState.emotion,
+      styleName: getPixelPetManifest(previewState.pixelStyle).name
     })
-  })
+  )
 
   function applySyncSnapshot(snapshot: Live2DPetSyncSnapshot, hydratePreviewStyle = false): void {
     petVisible.value = snapshot.visible
     alwaysOnTop.value = snapshot.alwaysOnTop
     gravityEnabled.value = snapshot.gravityEnabled
     scaleMultiplier.value = snapshot.scaleMultiplier
-    boundCharacterId.value = snapshot.context.characterId
     defaultPixelStyle.value = snapshot.rendererPreferences.defaultPixelStyle
     pixelStyleOverride.value = snapshot.rendererPreferences.pixelStyleOverride
     if (hydratePreviewStyle) {
       previewState.pixelStyle =
         snapshot.rendererPreferences.pixelStyleOverride ??
         snapshot.rendererPreferences.defaultPixelStyle
-      if (snapshot.rendererPreferences.preferredLive2DModelId && !previewState.live2dModelId) {
-        previewState.live2dModelId = snapshot.rendererPreferences.preferredLive2DModelId
-      }
     }
-  }
-
-  function setRenderer(nextRenderer: PetRendererType): void {
-    if (!LIVE2D_UI_ENABLED) {
-      previewState.renderer = 'pixel'
-      return
-    }
-    previewState.renderer = nextRenderer
   }
 
   function setPixelStyle(nextStyle: PixelPetStyle): void {
@@ -269,18 +181,11 @@ export function useLive2DPreview(): Live2DPreview {
         return
       }
 
-      if (previewState.renderer === 'live2d') {
-        await window.api.live2dPet.setRendererPreferences({
-          rendererMode: 'live2d',
-          preferredLive2DModelId: previewState.live2dModelId
-        })
-      } else {
-        await window.api.live2dPet.setRendererPreferences({
-          rendererMode: 'auto',
-          defaultPixelStyle: previewState.pixelStyle,
-          pixelStyleOverride: null
-        })
-      }
+      await window.api.live2dPet.setRendererPreferences({
+        rendererMode: 'auto',
+        defaultPixelStyle: previewState.pixelStyle,
+        pixelStyleOverride: null
+      })
 
       const opened = await window.api.live2dPet.open({
         characterId: null,
@@ -402,21 +307,15 @@ export function useLive2DPreview(): Live2DPreview {
   return {
     activityOptions,
     alwaysOnTop,
-    boundCharacterId,
-    currentLive2DModel,
     defaultPixelStyle,
     emotionOptions,
     gravityEnabled,
-    live2DModelIdModel,
-    live2DModelOptions,
-    live2dUiEnabled: LIVE2D_UI_ENABLED,
     petVisible,
     pixelStyleOptions,
     pixelStyleOverride,
     previewModelId,
     previewRendererPreferences,
     previewState,
-    rendererOptions,
     resetPetPosition,
     savingAlwaysOnTop,
     savingDefaultStyle,
@@ -429,9 +328,7 @@ export function useLive2DPreview(): Live2DPreview {
     setEmotion,
     setPetScale,
     setPixelStyle,
-    setRenderer,
     statusText,
-    talkingSignal,
     toggleAlwaysOnTop,
     toggleDesktopPet,
     toggleGravityEnabled

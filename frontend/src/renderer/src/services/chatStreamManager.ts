@@ -1,5 +1,4 @@
 import { openGlobalChatEventsSSE } from '@renderer/services/chatEventSource'
-import { ApiAuthenticationExpiredError } from '@renderer/types/common'
 import type {
   ChatDisplayTarget,
   ChatEventSource,
@@ -12,6 +11,7 @@ import {
   type ChatStreamEventName
 } from '@renderer/types/chatStreamContract'
 import type { ChatStreamStatus } from '@shared/electronIpcContract'
+import { isRecord } from '@shared/guards'
 import { isLive2DEmotion } from '@shared/live2dModelContract'
 
 export type ChatStreamConnectionState = ChatStreamStatus
@@ -20,11 +20,6 @@ export type ChatStreamAuthRecoveryHandler = () => Promise<ChatStreamAuthRecovery
 
 type EventHandler = (event: ChatStreamEvent) => void
 type StateChangeHandler = (state: ChatStreamConnectionState) => void
-type OpenWaiter = {
-  resolve: () => void
-  reject: (error: Error) => void
-  timer: ReturnType<typeof setTimeout>
-}
 
 export interface ChatStreamEventSourceLike {
   readonly readyState: number
@@ -35,19 +30,13 @@ export interface ChatStreamEventSourceLike {
 }
 
 export interface ChatStreamManagerOptions {
-  openSource?: (lastEventId?: string | null) => ChatStreamEventSourceLike
   openEventSource?: (lastEventId?: string | null) => ChatStreamEventSourceLike
   reconnectDelaysMs?: readonly number[]
-  ensureConnectTimeoutMs?: number
   authRecoveryHandler?: ChatStreamAuthRecoveryHandler | null
-  refreshAuth?: () => Promise<void>
-  onAuthExpired?: () => Promise<void> | void
 }
 
 const DEFAULT_RECONNECT_DELAYS_MS = [1000, 2000, 5000, 10000, 30000] as const
-const DEFAULT_ENSURE_CONNECT_TIMEOUT_MS = 8000
 const MAX_SEEN_EVENT_IDS = 500
-const EVENT_SOURCE_OPEN = 1
 
 export class ChatStreamManager {
   private source: ChatStreamEventSourceLike | null = null
@@ -58,39 +47,16 @@ export class ChatStreamManager {
   private state: ChatStreamConnectionState = 'idle'
   private listeners = new Set<EventHandler>()
   private stateListeners = new Set<StateChangeHandler>()
-  private openWaiters = new Set<OpenWaiter>()
   private seenEventIds = new Set<string>()
   private lastEventId: string | null = null
   private readonly openEventSource: (lastEventId?: string | null) => ChatStreamEventSourceLike
   private readonly reconnectDelaysMs: readonly number[]
-  private readonly ensureConnectTimeoutMs: number
   private authRecoveryHandler: ChatStreamAuthRecoveryHandler | null
 
   constructor(options: ChatStreamManagerOptions = {}) {
-    this.openEventSource = options.openEventSource ?? options.openSource ?? openGlobalChatEventsSSE
+    this.openEventSource = options.openEventSource ?? openGlobalChatEventsSSE
     this.reconnectDelaysMs = options.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS
-    this.ensureConnectTimeoutMs =
-      options.ensureConnectTimeoutMs ?? DEFAULT_ENSURE_CONNECT_TIMEOUT_MS
-    if (options.authRecoveryHandler !== undefined) {
-      this.authRecoveryHandler = options.authRecoveryHandler
-    } else if (options.refreshAuth) {
-      const refreshAuth = options.refreshAuth
-      const onAuthExpired = options.onAuthExpired
-      this.authRecoveryHandler = async () => {
-        try {
-          await refreshAuth()
-          return 'recovered'
-        } catch (error) {
-          if (error instanceof ApiAuthenticationExpiredError) {
-            await onAuthExpired?.()
-            return 'expired'
-          }
-          return 'transient'
-        }
-      }
-    } else {
-      this.authRecoveryHandler = null
-    }
+    this.authRecoveryHandler = options.authRecoveryHandler ?? null
   }
 
   setAuthRecoveryHandler(handler: ChatStreamAuthRecoveryHandler | null): void {
@@ -117,31 +83,6 @@ export class ChatStreamManager {
     this.lastEventId = null
     this.seenEventIds.clear()
     this.setState('closed')
-    this.rejectOpenWaiters(new Error('实时消息通道已断开'))
-  }
-
-  async ensureConnected(timeoutMs = this.ensureConnectTimeoutMs): Promise<void> {
-    if (this.source?.readyState === EVENT_SOURCE_OPEN && this.state === 'open') return
-
-    this.connect()
-
-    return new Promise((resolve, reject) => {
-      const waiter: OpenWaiter = {
-        resolve: () => {
-          clearTimeout(waiter.timer)
-          resolve()
-        },
-        reject: (error) => {
-          clearTimeout(waiter.timer)
-          reject(error)
-        },
-        timer: setTimeout(() => {
-          this.openWaiters.delete(waiter)
-          reject(new Error('实时消息通道连接超时，请稍后重试'))
-        }, timeoutMs)
-      }
-      this.openWaiters.add(waiter)
-    })
   }
 
   subscribe(handler: EventHandler): () => void {
@@ -185,13 +126,11 @@ export class ChatStreamManager {
       if (this.source !== source) return
       this.reconnectAttempts = 0
       this.setState('open')
-      this.resolveOpenWaiters()
     }
 
     source.onerror = () => {
       if (this.source !== source || this.manualClose) return
       this.setState('retrying')
-      this.rejectOpenWaiters(new Error('实时消息通道连接中断，正在尝试重连'))
       this.handleConnectionError(source)
     }
 
@@ -227,7 +166,6 @@ export class ChatStreamManager {
 
       if (outcome === 'expired') {
         this.setState('closed')
-        this.rejectOpenWaiters(new Error('登录状态已过期，请重新登录'))
         return
       }
 
@@ -272,22 +210,6 @@ export class ChatStreamManager {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
-    }
-  }
-
-  private resolveOpenWaiters(): void {
-    const waiters = [...this.openWaiters]
-    this.openWaiters.clear()
-    for (const waiter of waiters) {
-      waiter.resolve()
-    }
-  }
-
-  private rejectOpenWaiters(error: Error): void {
-    const waiters = [...this.openWaiters]
-    this.openWaiters.clear()
-    for (const waiter of waiters) {
-      waiter.reject(error)
     }
   }
 
@@ -341,7 +263,7 @@ export function parseChatStreamEvent(event: ChatStreamEventName, rawData: string
     )
   }
 
-  if (!isPlainObject(data)) {
+  if (!isRecord(data)) {
     return buildClientErrorEvent(
       event,
       'CLIENT_INVALID_SSE_PAYLOAD',
@@ -383,7 +305,7 @@ function buildClientErrorEvent(
 function isConnectedData(
   data: unknown
 ): data is Extract<ChatStreamEvent, { event: 'connected' }>['data'] {
-  if (!isPlainObject(data)) return false
+  if (!isRecord(data)) return false
   return (
     isNonEmptyString(data.event_id) && isNonEmptyString(data.ts) && isNonEmptyString(data.message)
   )
@@ -392,14 +314,14 @@ function isConnectedData(
 function isHeartbeatData(
   data: unknown
 ): data is Extract<ChatStreamEvent, { event: 'heartbeat' }>['data'] {
-  if (!isPlainObject(data)) return false
+  if (!isRecord(data)) return false
   return isNonEmptyString(data.event_id) && isNonEmptyString(data.ts)
 }
 
 function isProcessingData(
   data: unknown
 ): data is Extract<ChatStreamEvent, { event: 'processing' }>['data'] {
-  if (!isPlainObject(data)) return false
+  if (!isRecord(data)) return false
   return (
     hasBaseReplyFields(data) &&
     isNonEmptyString(data.request_id) &&
@@ -413,7 +335,7 @@ function isProcessingData(
 function isReplyChunkData(
   data: unknown
 ): data is Extract<ChatStreamEvent, { event: 'reply_chunk' }>['data'] {
-  if (!isPlainObject(data)) return false
+  if (!isRecord(data)) return false
   return (
     hasBaseReplyFields(data) &&
     isNonEmptyString(data.request_id) &&
@@ -429,7 +351,7 @@ function isReplyChunkData(
 function isReplyDoneData(
   data: unknown
 ): data is Extract<ChatStreamEvent, { event: 'reply_done' }>['data'] {
-  if (!isPlainObject(data)) return false
+  if (!isRecord(data)) return false
   return (
     isNonEmptyString(data.event_id) &&
     isNonEmptyString(data.ts) &&
@@ -447,7 +369,7 @@ function isReplyDoneData(
 function isPetReactionData(
   data: unknown
 ): data is Extract<ChatStreamEvent, { event: 'pet_reaction' }>['data'] {
-  if (!isPlainObject(data)) return false
+  if (!isRecord(data)) return false
   return (
     isNonEmptyString(data.event_id) &&
     isNonEmptyString(data.ts) &&
@@ -462,7 +384,7 @@ function isPetReactionData(
 }
 
 function isErrorData(data: unknown): data is ChatErrorEventData {
-  if (!isPlainObject(data)) return false
+  if (!isRecord(data)) return false
   return (
     isNonEmptyString(data.event_id) &&
     isNonEmptyString(data.ts) &&
@@ -495,10 +417,6 @@ function hasValidDeliveryMetadata(data: Record<string, unknown>): boolean {
     isNullableStringOrMissing(data.observation_id) &&
     isBooleanOrMissing(data.companion_mode)
   )
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
 function isNonEmptyString(value: unknown): value is string {

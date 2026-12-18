@@ -1,6 +1,5 @@
 export const LIVE2D_MODEL_ID_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/
 export type Live2DModelId = string
-export type Live2DExpressionId = string
 
 export const DEFAULT_LIVE2D_MODEL_ID: Live2DModelId = 'default'
 
@@ -30,10 +29,6 @@ export function assertLive2DModelId(value: unknown): Live2DModelId {
     throw new Error(`INVALID_LIVE2D_MODEL_ID:${String(value)}`)
   }
   return value
-}
-
-export function isLive2DExpressionId(value: unknown): value is Live2DExpressionId {
-  return typeof value === 'string' && value.length > 0 && value.length <= 64
 }
 
 export function isLive2DEmotion(value: unknown): value is Live2DEmotion {

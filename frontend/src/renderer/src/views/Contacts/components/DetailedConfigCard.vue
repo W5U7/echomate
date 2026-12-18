@@ -55,31 +55,7 @@
     <div class="form-section">
       <h3>桌宠外观与互动</h3>
 
-      <div v-if="live2dUiEnabled" class="field">
-        <label>渲染模式</label>
-        <div class="renderer-mode-switch" role="tablist" aria-label="桌宠渲染模式">
-          <button
-            type="button"
-            class="renderer-mode-btn"
-            :class="{ active: rendererTab === 'pixel' }"
-            :aria-selected="rendererTab === 'pixel'"
-            @click="switchRendererTab('pixel')"
-          >
-            像素桌宠（默认）
-          </button>
-          <button
-            type="button"
-            class="renderer-mode-btn"
-            :class="{ active: rendererTab === 'live2d' }"
-            :aria-selected="rendererTab === 'live2d'"
-            @click="switchRendererTab('live2d')"
-          >
-            Live2D 模型
-          </button>
-        </div>
-      </div>
-
-      <div v-if="!live2dUiEnabled || rendererTab === 'pixel'" class="field">
+      <div class="field">
         <label>像素桌宠风格</label>
         <div class="pixel-style-grid" role="radiogroup" aria-label="像素桌宠风格">
           <button
@@ -109,29 +85,6 @@
         </div>
         <p v-if="isDefaultSentinel" class="field-hint">
           当前使用系统默认像素风格（未改动时将保持 default 配置，跟随桌宠工作台默认风格）。
-        </p>
-      </div>
-
-      <div v-else-if="live2dUiEnabled" class="field">
-        <label>Live2D 模型</label>
-        <select v-model="live2DSelectModel" :disabled="live2DModelOptions.length === 0">
-          <option v-if="uninstalledExplicitLive2DModelId" :value="uninstalledExplicitLive2DModelId">
-            {{ uninstalledExplicitLive2DModelId }}（未安装）
-          </option>
-          <option
-            v-if="live2DModelOptions.length === 0 && !uninstalledExplicitLive2DModelId"
-            value=""
-            disabled
-          >
-            未安装模型
-          </option>
-          <option v-for="option in live2DModelOptions" :key="option.id" :value="option.id">
-            {{ option.label }}
-          </option>
-        </select>
-        <p v-if="live2DModelOptions.length === 0" class="field-hint">
-          未安装 Live2D 模型；保存时将保留原桌宠配置。如需使用请按 docs/live2d-setup.md 放入 Cubism
-          Core 与 manifest.json。
         </p>
       </div>
 
@@ -221,16 +174,8 @@
           <div class="privacy-note-content">
             <span>
               截图仅用于 AI
-              屏幕内容与连续变化分析，不作其他用途。固定窗口模式会在目标位于后台时按主动消息频率截图，但不是实时录屏；目标最小化后若系统无法捕获，或已关闭、不可用时暂停。生产环境图像全程在内存中流转分析、零磁盘落盘，连续判断仅保留文本摘要与不可逆指纹。你也可以随时关闭观察，或清理历史开发调试原图。
+              屏幕内容与连续变化分析，不作其他用途。固定窗口模式会在目标位于后台时按主动消息频率截图，但不是实时录屏；目标最小化后若系统无法捕获，或已关闭、不可用时暂停。图像全程在内存中流转分析、零磁盘落盘，连续判断仅保留轻量文本摘要，你可以随时关闭观察。
             </span>
-            <button
-              class="screen-observation-toggle privacy-cleanup-button"
-              type="button"
-              :disabled="privacyCleanupPending"
-              @click="handlePrivacyCleanup"
-            >
-              {{ privacyCleanupPending ? '清理中…' : '删除已保留原图' }}
-            </button>
           </div>
         </div>
       </div>
@@ -239,36 +184,25 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, ref } from 'vue'
 import { Lock, Monitor } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
+import { ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/message-box/style/css'
 
 import { PIXEL_PET_STYLE_OPTIONS } from '@renderer/assets/pixel-pets/pixelPetManifest'
 import PixelPetThumbnail from '@renderer/components/pet/PixelPetThumbnail.vue'
 import { LIVE2D_PROACTIVE_FREQUENCY_OPTIONS } from '@renderer/services/live2dProactiveFrequency'
-import {
-  DEFAULT_INSTALLED_LIVE2D_MODEL_ID,
-  DEFAULT_LIVE2D_MODEL_ID,
-  LIVE2D_MODEL_OPTIONS,
-  type Live2DModelId
-} from '@renderer/services/live2dModelRegistry'
-import { deleteScreenObservationImagesByCharacter } from '@renderer/services/screenObservationService'
 import type { Live2DProactiveFrequencyMode } from '@renderer/types/characterServiceType'
+import { DEFAULT_LIVE2D_MODEL_ID, type Live2DModelId } from '@shared/live2dModelContract'
 import {
   DEFAULT_PIXEL_PET_STYLE,
-  LIVE2D_UI_ENABLED,
-  isPixelPetModelId,
   modelIdToPixelStyle,
   pixelStyleToModelId,
-  type PetRendererType,
   type PixelPetStyle
 } from '@shared/petRendererContract'
 import ScreenObservationWindowPicker from './ScreenObservationWindowPicker.vue'
 
 interface Props {
-  characterId: number
   personalityTraits: string
   speakingStyle: string
   systemPrompt: string
@@ -284,25 +218,9 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-const privacyCleanupPending = ref(false)
-const live2DModelOptions = LIVE2D_MODEL_OPTIONS
 const pixelPetStyleOptions = PIXEL_PET_STYLE_OPTIONS
 const live2DProactiveFrequencyOptions = LIVE2D_PROACTIVE_FREQUENCY_OPTIONS
-const live2dUiEnabled = LIVE2D_UI_ENABLED
 const defaultPixelStyle = ref<PixelPetStyle>(DEFAULT_PIXEL_PET_STYLE)
-
-function resolveTabForModelId(modelId: Live2DModelId): PetRendererType {
-  if (!LIVE2D_UI_ENABLED) return 'pixel'
-  return !isPixelPetModelId(modelId) && modelId !== DEFAULT_LIVE2D_MODEL_ID ? 'live2d' : 'pixel'
-}
-
-const rendererTab = ref<PetRendererType>(resolveTabForModelId(props.live2DModelId))
-const lastPixelStyle = ref<PixelPetStyle>(
-  modelIdToPixelStyle(props.live2DModelId) ?? DEFAULT_PIXEL_PET_STYLE
-)
-const lastLive2DModelId = ref<Live2DModelId | null>(
-  resolveTabForModelId(props.live2DModelId) === 'live2d' ? props.live2DModelId : null
-)
 
 const emit = defineEmits<{
   (event: 'update:personalityTraits', value: string): void
@@ -360,86 +278,15 @@ const activePixelStyle = computed<PixelPetStyle>(
   () => modelIdToPixelStyle(props.live2DModelId) ?? defaultPixelStyle.value
 )
 
-const uninstalledExplicitLive2DModelId = computed<Live2DModelId | null>(() => {
-  if (isPixelPetModelId(props.live2DModelId) || props.live2DModelId === DEFAULT_LIVE2D_MODEL_ID) {
-    return null
-  }
-  return live2DModelOptions.some((option) => option.id === props.live2DModelId)
-    ? null
-    : props.live2DModelId
-})
-
-const live2DSelectModel = computed({
-  get: () => {
-    if (isPixelPetModelId(props.live2DModelId) || props.live2DModelId === DEFAULT_LIVE2D_MODEL_ID) {
-      return ''
-    }
-    return props.live2DModelId
-  },
-  set: (value: string) => {
-    if (!value) return
-    lastLive2DModelId.value = value as Live2DModelId
-    emit('update:live2DModelId', value as Live2DModelId)
-  }
-})
-
 function selectPixelStyle(style: PixelPetStyle): void {
-  lastPixelStyle.value = style
   emit('update:live2DModelId', pixelStyleToModelId(style))
 }
-
-function switchRendererTab(nextTab: PetRendererType): void {
-  if (!LIVE2D_UI_ENABLED && nextTab === 'live2d') return
-  if (rendererTab.value === nextTab) return
-  rendererTab.value = nextTab
-
-  if (nextTab === 'pixel') {
-    emit('update:live2DModelId', pixelStyleToModelId(lastPixelStyle.value))
-    return
-  }
-
-  if (live2DModelOptions.length > 0) {
-    const candidate =
-      lastLive2DModelId.value ?? DEFAULT_INSTALLED_LIVE2D_MODEL_ID ?? live2DModelOptions[0].id
-    lastLive2DModelId.value = candidate
-    emit('update:live2DModelId', candidate)
-  }
-}
-
-watch(
-  () => props.characterId,
-  () => {
-    const nextTab = resolveTabForModelId(props.live2DModelId)
-    rendererTab.value = nextTab
-    lastPixelStyle.value = modelIdToPixelStyle(props.live2DModelId) ?? defaultPixelStyle.value
-    lastLive2DModelId.value = nextTab === 'live2d' ? props.live2DModelId : null
-  }
-)
-
-watch(
-  () => props.live2DModelId,
-  (nextModelId) => {
-    const parsedPixel = modelIdToPixelStyle(nextModelId)
-    if (parsedPixel) {
-      lastPixelStyle.value = parsedPixel
-      rendererTab.value = 'pixel'
-      return
-    }
-    if (nextModelId !== DEFAULT_LIVE2D_MODEL_ID) {
-      lastLive2DModelId.value = nextModelId
-      rendererTab.value = LIVE2D_UI_ENABLED ? 'live2d' : 'pixel'
-    }
-  }
-)
 
 onMounted(() => {
   void window.api?.live2dPet
     ?.getRendererPreferences()
     .then((preferences) => {
       defaultPixelStyle.value = preferences.defaultPixelStyle
-      if (isDefaultSentinel.value) {
-        lastPixelStyle.value = preferences.defaultPixelStyle
-      }
     })
     .catch(() => undefined)
 })
@@ -486,7 +333,7 @@ async function toggleScreenObservation(): Promise<void> {
         ),
         h(
           'p',
-          '生产环境会在每次分析结束、失败或取消后自动删除原图；后续连续判断使用已保存的摘要与不可逆指纹，不会再次发送旧原图。'
+          '图像全程在内存中流转分析，不会写入本地或服务端磁盘；后续连续判断仅保留轻量文本摘要，不会留存原始截图。'
         ),
         h('div', { class: 'screen-observation-consent-warning' }, [
           h('strong', '介意屏幕被截取时，请勿开启。'),
@@ -494,8 +341,8 @@ async function toggleScreenObservation(): Promise<void> {
         ]),
         h('ul', [
           h('li', '截图仅用于屏幕内容与连续变化分析，不会作为其他任何用途'),
-          h('li', '你可以随时关闭此开关暂停后续观察，也可以在本页立即删除此前保留的原图'),
-          h('li', '仅在明确启用的开发调试环境中，诊断负载和原图才会被保留供排查')
+          h('li', '你可以随时关闭此开关暂停后续观察'),
+          h('li', '服务端不落盘保存任何原始截图图像')
         ])
       ]),
       '开启屏幕观察？',
@@ -515,38 +362,6 @@ async function toggleScreenObservation(): Promise<void> {
   }
 
   emit('update:live2DProactiveScreenObservationEnabled', true)
-}
-
-async function handlePrivacyCleanup(): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      '将删除这位伙伴所有已完成屏幕观察所保留的原图。分析摘要会继续保留，是否继续？',
-      '删除屏幕观察原图',
-      {
-        confirmButtonText: '删除原图',
-        cancelButtonText: '取消',
-        type: 'warning'
-      }
-    )
-  } catch (error) {
-    if (error !== 'cancel' && error !== 'close') {
-      console.error('Failed to confirm screen observation image cleanup.', error)
-    }
-    return
-  }
-
-  privacyCleanupPending.value = true
-  try {
-    const result = await deleteScreenObservationImagesByCharacter(props.characterId)
-    ElMessage.success(
-      result.deleted_images > 0 ? `已删除 ${result.deleted_images} 张原图` : '没有需要删除的原图'
-    )
-  } catch (error) {
-    console.error('Failed to delete retained screen observation images.', error)
-    ElMessage.error('删除失败，请稍后重试')
-  } finally {
-    privacyCleanupPending.value = false
-  }
 }
 </script>
 
@@ -674,40 +489,6 @@ textarea {
   color: var(--em-muted);
   font-size: 12px;
   line-height: 1.45;
-}
-
-.renderer-mode-switch {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.renderer-mode-btn {
-  height: 36px;
-  border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: #ffffff;
-  color: var(--em-text-soft);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease,
-    color 0.16s ease;
-}
-
-.renderer-mode-btn:hover {
-  border-color: rgba(82, 119, 255, 0.36);
-  background: var(--em-accent-soft);
-  color: var(--em-accent-strong);
-}
-
-.renderer-mode-btn.active {
-  border-color: var(--em-accent);
-  background: var(--em-accent);
-  color: #ffffff;
 }
 
 .pixel-style-grid {
@@ -944,11 +725,6 @@ textarea {
 .privacy-note-content {
   display: grid;
   gap: 10px;
-}
-
-.privacy-cleanup-button {
-  color: var(--em-danger);
-  justify-self: start;
 }
 
 :global(.screen-observation-consent-dialog) {

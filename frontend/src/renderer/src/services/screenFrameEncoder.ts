@@ -75,10 +75,6 @@ export async function encodeCapturedRawFrame(
     }
   }
 
-  if (smallest && smallest.blob.size <= maxBytes) {
-    return finalizeEncodedFrame(smallest.blob, smallest.mimeType, frame, filePrefix)
-  }
-
   throw new Error(`SCREEN_FRAME_EXCEEDS_BUDGET:${smallest ? smallest.blob.size : 0}>${maxBytes}`)
 }
 

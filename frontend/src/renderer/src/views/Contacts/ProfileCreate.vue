@@ -74,7 +74,6 @@
           v-model:live2-d-proactive-screen-observation-enabled="
             profileForm.live2d_proactive_screen_observation_enabled
           "
-          :character-id="characterId"
         />
 
         <BasicConfigCard

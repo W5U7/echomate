@@ -1,4 +1,4 @@
-import { DEFAULT_LIVE2D_MODEL_ID, type Live2DModelId } from '@renderer/services/live2dModelRegistry'
+import { DEFAULT_LIVE2D_MODEL_ID, type Live2DModelId } from '@shared/live2dModelContract'
 import type {
   CharacterResponse,
   CharacterUpdatePayload,

@@ -18,7 +18,6 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.auth.notifySessionEnded,
     IPC_CHANNELS.chatStream.event,
     IPC_CHANNELS.chatStream.status,
-    IPC_CHANNELS.chatStream.getStatus,
     IPC_CHANNELS.mainWindow.minimize,
     IPC_CHANNELS.mainWindow.toggleMaximize,
     IPC_CHANNELS.mainWindow.close,
@@ -39,14 +38,11 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.live2dPet.getRendererPreferences,
     IPC_CHANNELS.live2dPet.setRendererPreferences,
     IPC_CHANNELS.live2dPet.command,
-    IPC_CHANNELS.screenObservation.captureAndDiff,
-    IPC_CHANNELS.screenObservation.getCapturePermissionStatus,
     IPC_CHANNELS.screenObservation.listCaptureWindows,
     IPC_CHANNELS.screenObservation.getCaptureSettings,
     IPC_CHANNELS.screenObservation.setCaptureSettings,
     IPC_CHANNELS.screenObservation.clearSessionGrants,
     IPC_CHANNELS.screenObservation.reportChatActivity,
-    IPC_CHANNELS.screenObservation.getPaused,
     IPC_CHANNELS.screenObservation.setPaused
   ],
   'live2d-pet': [
@@ -55,11 +51,8 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.auth.notifySessionEnded,
     IPC_CHANNELS.chatStream.getStatus,
     IPC_CHANNELS.live2dPet.getSettings,
-    IPC_CHANNELS.live2dPet.setGravityEnabled,
-    IPC_CHANNELS.live2dPet.getSyncSnapshot,
     IPC_CHANNELS.live2dPet.getContext,
     IPC_CHANNELS.live2dPet.getRendererPreferences,
-    IPC_CHANNELS.live2dPet.setRendererPreferences,
     IPC_CHANNELS.live2dPet.setIgnoreMouseEvents,
     IPC_CHANNELS.live2dPet.showContextMenu,
     IPC_CHANNELS.live2dPet.openChat,
@@ -68,10 +61,7 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.live2dPet.dragEnd,
     IPC_CHANNELS.live2dPet.openMainChat,
     IPC_CHANNELS.screenObservation.captureAndDiff,
-    IPC_CHANNELS.screenObservation.getCapturePermissionStatus,
-    IPC_CHANNELS.screenObservation.clearSessionGrants,
-    IPC_CHANNELS.screenObservation.getPaused,
-    IPC_CHANNELS.screenObservation.setPaused
+    IPC_CHANNELS.screenObservation.clearSessionGrants
   ]
 } as const satisfies Record<WindowKind, readonly IncomingIpcChannel[]>
 

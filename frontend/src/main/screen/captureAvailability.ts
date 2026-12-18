@@ -1,10 +1,13 @@
-import type {
-  ScreenCaptureSkipReason,
-  ScreenObservationPermissionStatus
-} from '../../shared/electronIpcContract'
+import type { ScreenCaptureSkipReason } from '../../shared/electronIpcContract'
+import { DEFAULT_IDLE_PAUSE_SECONDS } from '../persistence/screenObservationSettingsRepository'
 
-export const DEFAULT_IDLE_PAUSE_SECONDS = 180
 export const CHAT_ACTIVE_SUPPRESS_MS = 180_000
+
+export type ScreenObservationPermissionStatus = {
+  granted: boolean
+  platform: string
+  canOpenSettings: boolean
+}
 
 export type PowerMonitorEventName = 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume'
 
@@ -39,7 +42,6 @@ export type CheckAvailabilityOptions = {
 export interface CaptureAvailabilityMonitor {
   getPermissionStatus(): ScreenObservationPermissionStatus
   checkAvailability(options?: CheckAvailabilityOptions): CaptureAvailabilityResult
-  isLockedOrSuspended(): boolean
   dispose(): void
 }
 
@@ -152,10 +154,6 @@ export function createCaptureAvailabilityMonitor(
     return { available: true }
   }
 
-  function isLockedOrSuspended(): boolean {
-    return screenLocked || systemSuspended
-  }
-
   function dispose(): void {
     if (disposed || !powerMonitor) return
     disposed = true
@@ -168,7 +166,6 @@ export function createCaptureAvailabilityMonitor(
   return {
     getPermissionStatus,
     checkAvailability,
-    isLockedOrSuspended,
     dispose
   }
 }

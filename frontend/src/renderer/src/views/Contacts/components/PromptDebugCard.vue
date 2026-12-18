@@ -350,8 +350,7 @@ const {
 .debug-layout,
 .summary-grid,
 .block-row,
-.panel-title,
-.output-meta {
+.panel-title {
   display: flex;
 }
 
@@ -511,15 +510,6 @@ const {
 .overview-panel {
   min-height: 150px;
   align-content: start;
-}
-
-.output-status {
-  max-width: 52%;
-  overflow: hidden;
-  color: var(--em-muted);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .overview-facts {
@@ -748,10 +738,6 @@ pre,
 .metadata-grid > div {
   min-width: 0;
   display: grid;
-  gap: 8px;
-}
-
-.output-meta {
   gap: 8px;
 }
 

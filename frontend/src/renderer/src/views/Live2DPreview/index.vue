@@ -35,8 +35,7 @@
       <section class="stage-column" aria-label="桌宠实时预览舞台">
         <div
           ref="stageContainerRef"
-          class="stage-viewport-wrap"
-          :class="{ 'is-pixel-interactive': isPixelMode }"
+          class="stage-viewport-wrap is-pixel-interactive"
           @pointermove="handleStagePointerMove"
           @pointerleave="handleStagePointerLeave"
           @click="handleStageClick"
@@ -49,9 +48,7 @@
             :emotion="previewState.emotion"
             :model-id="previewModelId"
             :renderer-preferences="previewRendererPreferences"
-            :show-overlay="false"
-            :show-status-message="true"
-            :talking-signal="talkingSignal"
+            :talking-sequence="previewState.talkingSequence"
             variant="preview"
           />
         </div>
@@ -84,7 +81,6 @@
         </div>
 
         <div
-          v-if="isPixelMode"
           class="stage-action-dock"
           :class="{ 'on-dark': stageBackdrop === 'dark' }"
           role="toolbar"
@@ -130,26 +126,7 @@
 
         <div class="inspector-scroll">
           <template v-if="activeInspectorTab === 'appearance'">
-            <section v-if="live2dUiEnabled" class="inspector-section">
-              <div class="section-header">
-                <span class="section-title">渲染引擎</span>
-              </div>
-              <div class="recessed-track cols-2" role="radiogroup" aria-label="渲染引擎">
-                <button
-                  v-for="option in rendererOptions"
-                  :key="option.value"
-                  type="button"
-                  role="radio"
-                  :aria-checked="previewState.renderer === option.value"
-                  :class="{ active: previewState.renderer === option.value }"
-                  @click="setRenderer(option.value)"
-                >
-                  {{ option.label }}
-                </button>
-              </div>
-            </section>
-
-            <section v-if="isPixelMode" class="inspector-section">
+            <section class="inspector-section">
               <div class="section-header">
                 <span class="section-title">宠物外观</span>
                 <button
@@ -188,25 +165,6 @@
               </div>
 
               <p class="style-trait-caption">{{ activePixelManifest.trait }}</p>
-            </section>
-
-            <section v-else-if="live2dUiEnabled" class="inspector-section">
-              <div class="section-header">
-                <span class="section-title">Live2D 模型</span>
-              </div>
-              <select
-                v-model="live2DModelIdModel"
-                class="model-select"
-                :disabled="live2DModelOptions.length === 0"
-              >
-                <option v-if="live2DModelOptions.length === 0" value="">未安装模型</option>
-                <option v-for="option in live2DModelOptions" :key="option.id" :value="option.id">
-                  {{ option.label }}
-                </option>
-              </select>
-              <p v-if="live2DModelOptions.length === 0" class="section-hint">
-                未安装 Live2D 模型；请按 docs/live2d-setup.md 放入 Cubism Core 与 manifest.json。
-              </p>
             </section>
 
             <section class="inspector-section">
@@ -251,7 +209,7 @@
               </div>
             </section>
 
-            <div v-if="isPixelMode" class="inspector-tip-box">
+            <div class="inspector-tip-box">
               <strong>舞台支持直接互动</strong>
               <p>单击画布轻戳、连点触发彩蛋、来回轻抚头部触发摸头杀，或使用底部悬浮栏一键试玩。</p>
             </div>
@@ -305,7 +263,6 @@
                 </button>
 
                 <button
-                  v-if="isPixelMode"
                   type="button"
                   class="grouped-row"
                   :disabled="savingGravityEnabled"
@@ -339,10 +296,6 @@
               </div>
               <div class="shortcut-list">
                 <div class="shortcut-row">
-                  <kbd>双击桌宠</kbd>
-                  <span>打开当前伙伴聊天窗口</span>
-                </div>
-                <div class="shortcut-row">
                   <kbd>Alt + Space</kbd>
                   <span>呼出桌宠悬浮快捷回复</span>
                 </div>
@@ -366,11 +319,14 @@ import { Monitor, RefreshRight } from '@element-plus/icons-vue'
 import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifest'
 import PetViewport, { type PetViewportExposed } from '@renderer/components/pet/PetViewport.vue'
 import PixelPetThumbnail from '@renderer/components/pet/PixelPetThumbnail.vue'
-import type { PetPreviewAction } from '@renderer/pet/rendererContract'
+import type { PetPreviewAction, PetStageBackdropMode } from '@renderer/pet/rendererContract'
+import {
+  PetGestureTracker,
+  resolveBoundsRect
+} from '@renderer/views/Live2DPet/composables/petPointerGestures'
 import type { Live2DEmotion } from '@shared/live2dModelContract'
 
 import { useLive2DPreview } from './useLive2DPreview'
-import type { PetStageBackdropMode } from './useLive2DStage'
 
 type InspectorTab = 'appearance' | 'window'
 
@@ -422,12 +378,7 @@ const stageBackdrop = ref<PetStageBackdropMode>(readStoredBackdrop())
 const lastTriggeredAction = ref<PetPreviewAction | null>(null)
 
 let triggeredActionTimer: ReturnType<typeof setTimeout> | null = null
-let pokeComboCount = 0
-let lastPokeAtMs = 0
-let lastStrokeX: number | null = null
-let lastStrokeDir = 0
-let strokeReversals = 0
-let lastHeadpatAtMs = 0
+const gestureTracker = new PetGestureTracker()
 
 const {
   activityOptions,
@@ -435,16 +386,12 @@ const {
   defaultPixelStyle,
   emotionOptions,
   gravityEnabled,
-  live2DModelIdModel,
-  live2DModelOptions,
-  live2dUiEnabled,
   petVisible,
   pixelStyleOptions,
   pixelStyleOverride,
   previewModelId,
   previewRendererPreferences,
   previewState,
-  rendererOptions,
   resetPetPosition,
   savingAlwaysOnTop,
   savingDefaultStyle,
@@ -457,15 +404,12 @@ const {
   setEmotion,
   setPetScale,
   setPixelStyle,
-  setRenderer,
   statusText,
-  talkingSignal,
   toggleAlwaysOnTop,
   toggleDesktopPet,
   toggleGravityEnabled
 } = useLive2DPreview()
 
-const isPixelMode = computed(() => !live2dUiEnabled || previewState.renderer === 'pixel')
 const activePixelManifest = computed(() => getPixelPetManifest(previewState.pixelStyle))
 
 const isCurrentStyleSyncedDefault = computed(
@@ -523,76 +467,44 @@ function triggerPreviewAction(action: PetPreviewAction): void {
 }
 
 function handleStagePointerMove(event: PointerEvent): void {
-  if (!isPixelMode.value) return
   const host = stageContainerRef.value
   if (!host) return
   const rect = host.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return
 
-  const relX = (event.clientX - rect.left) / rect.width
-  const relY = (event.clientY - rect.top) / rect.height
-  const dx = Math.max(-1, Math.min(1, (relX - 0.5) * 2))
-  const dy = Math.max(-1, Math.min(1, (relY - 0.5) * 2))
-  viewportRef.value?.handleInteraction({ type: 'pointer-look', dx, dy })
-
-  const inHeadZone = relX >= 0.3 && relX <= 0.7 && relY >= 0.24 && relY <= 0.56
-  if (!inHeadZone) {
-    lastStrokeX = null
-    lastStrokeDir = 0
-    strokeReversals = 0
-    return
+  const localX = event.clientX - rect.left
+  const localY = event.clientY - rect.top
+  const bounds = resolveBoundsRect(viewportRef.value?.getInteractiveBounds())
+  const result = gestureTracker.recordHoverMove(localX, localY, bounds, performance.now())
+  if (result.look) {
+    viewportRef.value?.handleInteraction({
+      type: 'pointer-look',
+      dx: result.look.dx,
+      dy: result.look.dy
+    })
   }
-
-  if (lastStrokeX !== null) {
-    const deltaX = event.clientX - lastStrokeX
-    if (Math.abs(deltaX) >= 10) {
-      const dir = deltaX > 0 ? 1 : -1
-      if (lastStrokeDir !== 0 && dir !== lastStrokeDir) {
-        strokeReversals += 1
-        const now = performance.now()
-        if (strokeReversals >= 2 && now - lastHeadpatAtMs >= 950) {
-          lastHeadpatAtMs = now
-          strokeReversals = 0
-          viewportRef.value?.handleInteraction({ type: 'headpat' })
-        }
-      }
-      lastStrokeDir = dir
-      lastStrokeX = event.clientX
-    }
-  } else {
-    lastStrokeX = event.clientX
+  if (result.headpatTriggered) {
+    viewportRef.value?.handleInteraction({ type: 'headpat' })
   }
 }
 
 function handleStagePointerLeave(): void {
-  lastStrokeX = null
-  lastStrokeDir = 0
-  strokeReversals = 0
-  if (isPixelMode.value) {
-    viewportRef.value?.handleInteraction({ type: 'pointer-clear' })
-  }
+  gestureTracker.resetHeadStroke()
+  viewportRef.value?.handleInteraction({ type: 'pointer-clear' })
 }
 
 function handleStageClick(event: MouseEvent): void {
-  if (!isPixelMode.value) return
   const host = stageContainerRef.value
   if (!host) return
   const rect = host.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return
 
-  const relX = (event.clientX - rect.left) / rect.width
-  const relY = (event.clientY - rect.top) / rect.height
-  const inPetCenter = relX >= 0.24 && relX <= 0.76 && relY >= 0.2 && relY <= 0.8
-  if (!inPetCenter) return
+  const localX = event.clientX - rect.left
+  const localY = event.clientY - rect.top
+  if (!viewportRef.value?.hitTest(localX, localY)) return
 
-  const now = performance.now()
-  if (now - lastPokeAtMs <= 900) {
-    pokeComboCount += 1
-  } else {
-    pokeComboCount = 1
-  }
-  lastPokeAtMs = now
-  viewportRef.value?.handleInteraction({ type: 'poke', comboCount: pokeComboCount })
+  const comboCount = gestureTracker.recordPoke(performance.now())
+  viewportRef.value?.handleInteraction({ type: 'poke', comboCount })
 }
 
 onBeforeUnmount(() => {
@@ -1043,13 +955,6 @@ onBeforeUnmount(() => {
   letter-spacing: 0.03em;
 }
 
-.section-hint {
-  margin: 0;
-  color: var(--em-muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
 .inline-sync-btn {
   height: 24px;
   padding: 0 9px;
@@ -1156,10 +1061,6 @@ onBeforeUnmount(() => {
   background: var(--em-panel-soft);
 }
 
-.recessed-track.cols-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .recessed-track.cols-4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
@@ -1250,24 +1151,6 @@ onBeforeUnmount(() => {
 .emotion-emoji {
   font-size: 16px;
   line-height: 1.1;
-}
-
-.model-select {
-  width: 100%;
-  height: 36px;
-  border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: var(--em-panel-soft);
-  color: var(--em-text);
-  padding: 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-  outline: none;
-}
-
-.model-select:focus {
-  border-color: var(--em-accent);
-  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
 }
 
 .inspector-tip-box {

@@ -3,7 +3,7 @@
     class="app-titlebar"
     :class="{
       'has-window-controls': showWindowControls,
-      'is-maximized': isMaximized,
+      'is-maximized': props.maximized,
       'is-darwin': isMacPlatform
     }"
     aria-label="窗口拖拽区"
@@ -22,11 +22,11 @@
       <button
         class="window-control"
         type="button"
-        :title="isMaximized ? '还原' : '最大化'"
-        :aria-label="isMaximized ? '还原' : '最大化'"
+        :title="props.maximized ? '还原' : '最大化'"
+        :aria-label="props.maximized ? '还原' : '最大化'"
         @click="toggleMaximizeWindow"
       >
-        <CopyDocument v-if="isMaximized" />
+        <CopyDocument v-if="props.maximized" />
         <FullScreen v-else />
       </button>
       <button
@@ -43,35 +43,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Close, CopyDocument, FullScreen, Minus } from '@element-plus/icons-vue'
 
 const props = defineProps<{
-  maximized?: boolean
+  maximized: boolean
 }>()
 
 const showWindowControls = window.api.platform === 'win32'
 const isMacPlatform = window.api.platform === 'darwin'
-const localMaximized = ref(false)
-const isMaximized = computed(() =>
-  props.maximized !== undefined ? props.maximized : localMaximized.value
-)
-let cleanupWindowStateListener: (() => void) | null = null
-
-onMounted(() => {
-  if (!showWindowControls || props.maximized !== undefined) return
-
-  void window.api.mainWindow.getState().then((state) => {
-    localMaximized.value = state.maximized
-  })
-  cleanupWindowStateListener = window.api.mainWindow.onStateChanged((state) => {
-    localMaximized.value = state.maximized
-  })
-})
-
-onBeforeUnmount(() => {
-  cleanupWindowStateListener?.()
-})
 
 function minimizeWindow(): void {
   void window.api.mainWindow.minimize()

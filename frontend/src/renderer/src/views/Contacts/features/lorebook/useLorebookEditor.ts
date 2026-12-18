@@ -43,7 +43,6 @@ interface LorebookEditor {
   form: LorebookForm
   isDirty: ComputedRef<boolean>
   keywordChips: ComputedRef<string[]>
-  keysText: Ref<string>
   loadEntries: () => Promise<void>
   loading: Ref<boolean>
   previewEntries: Ref<LorebookPreviewEntry[]>
@@ -252,7 +251,6 @@ export function useLorebookEditor(
     form,
     isDirty,
     keywordChips,
-    keysText,
     loadEntries,
     loading,
     previewEntries,

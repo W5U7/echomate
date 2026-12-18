@@ -15,7 +15,6 @@ import type {
   PetInteractiveBounds,
   PetRenderState,
   PetRendererAdapter,
-  PetRendererCapabilities,
   PetRendererStatus
 } from '@renderer/pet/rendererContract'
 import type { PixelPetStyle } from '@shared/petRendererContract'
@@ -45,12 +44,6 @@ import {
 } from './pixelPetHitMask'
 
 const MAX_FRAME_DT_MS = 100
-const PIXEL_RENDERER_CAPABILITIES: Readonly<PetRendererCapabilities> = Object.freeze({
-  supportsPixelHitMask: true,
-  supportsLipSync: true,
-  supportsCustomExpressions: false,
-  supportsMotions: false
-})
 
 interface CachedMaskEntry {
   dilatedMask: Uint8Array
@@ -302,7 +295,6 @@ export function renderPixelPetThumbnail(
 
 export class PixelPetRendererAdapter implements PetRendererAdapter {
   readonly type = 'pixel' as const
-  readonly capabilities: PetRendererCapabilities = { ...PIXEL_RENDERER_CAPABILITIES }
 
   private host: HTMLElement | null = null
   private canvas: HTMLCanvasElement | null = null
@@ -326,7 +318,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
 
     this.host = host
     this.state = { ...initialState }
-    this.lastTalkingSequence = initialState.talkingSignal.sequence
+    this.lastTalkingSequence = initialState.talkingSequence
     this.lipSyncRemainingMs = initialState.activity === 'talking' ? PIXEL_PET_LIP_SYNC_WINDOW_MS : 0
     this.elapsedMs = 0
     this.lastTimestamp = null
@@ -379,7 +371,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
 
     const lipSync = advanceLipSyncWindow(
       this.lastTalkingSequence,
-      nextState.talkingSignal.sequence,
+      nextState.talkingSequence,
       this.lipSyncRemainingMs,
       0,
       nextState.activity
@@ -564,7 +556,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
 
       const lipSync = advanceLipSyncWindow(
         this.lastTalkingSequence,
-        this.state.talkingSignal.sequence,
+        this.state.talkingSequence,
         this.lipSyncRemainingMs,
         dt,
         this.state.activity

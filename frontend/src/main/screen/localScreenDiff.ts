@@ -1,6 +1,5 @@
 import type { CapturedRawFrame, LocalDiffMetrics } from '../../shared/electronIpcContract'
 
-export const DWELL_THRESHOLD_MS = 8_000
 export const DIFF_GRID_COLS = 8
 export const DIFF_GRID_ROWS = 6
 export const DHASH_SIZE = 16
@@ -15,8 +14,6 @@ export const MINOR_HASH_SIMILARITY = 0.9
 export const MINOR_CHANGED_PIXEL_RATIO = 0.08
 export const MAX_LOCAL_SUPPRESS_BEFORE_REFRESH = 5
 export const ANCHOR_MAX_AGE_MS = 30 * 60 * 1000
-export const CURRENT_FRAME_MAX_BYTES = 350 * 1024
-export const ANCHOR_FRAME_MAX_BYTES = 150 * 1024
 
 const DHASH_PREFIX = 'dhash256-v1:'
 const DHASH_HEX_LENGTH = DHASH_BITS / 4
@@ -38,7 +35,6 @@ export type LocalDiffFeatures = {
 }
 
 export type ScreenAnchorEntry = {
-  observationId: string | null
   sourceKey: string
   features: LocalDiffFeatures
   frame: CapturedRawFrame
@@ -62,22 +58,6 @@ export function bgraToLuma(bgra: Uint8Array, width: number, height: number): Uin
     const b = bgra[offset]
     const g = bgra[offset + 1]
     const r = bgra[offset + 2]
-    luma[i] = Math.round(0.299 * r + 0.587 * g + 0.114 * b)
-  }
-  return luma
-}
-
-export function rgbToLuma(rgb: Uint8Array, width: number, height: number): Uint8Array {
-  const pixelCount = width * height
-  if (width <= 0 || height <= 0 || rgb.length < pixelCount * 3) {
-    throw new Error('INVALID_RGB_BUFFER')
-  }
-  const luma = new Uint8Array(pixelCount)
-  for (let i = 0; i < pixelCount; i += 1) {
-    const offset = i * 3
-    const r = rgb[offset]
-    const g = rgb[offset + 1]
-    const b = rgb[offset + 2]
     luma[i] = Math.round(0.299 * r + 0.587 * g + 0.114 * b)
   }
   return luma
@@ -281,7 +261,6 @@ export function evaluateFrameAgainstAnchor(options: {
   nowMs: number
   dwellMs: number
   contextSwitched: boolean
-  forceAnchorRefresh?: boolean
   maxSuppressedBeforeRefresh?: number
   anchorMaxAgeMs?: number
 }): {
@@ -350,8 +329,7 @@ export function evaluateFrameAgainstAnchor(options: {
   const nextSuppressedCount = anchor.suppressedCount + 1
   const anchorExpired = nowMs - anchor.createdAtMs >= maxAgeMs
   const shouldRefresh =
-    options.forceAnchorRefresh === true ||
-    (classification === 'minor' && (nextSuppressedCount >= maxSuppressed || anchorExpired))
+    classification === 'minor' && (nextSuppressedCount >= maxSuppressed || anchorExpired)
 
   if (shouldRefresh) {
     return {

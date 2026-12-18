@@ -51,10 +51,10 @@
 <script setup lang="ts">
 import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 
+import startupIconUrl from '../../../resources/icon.png'
 import AppTitleBar from '@renderer/components/AppTitleBar.vue'
 import MainWindowCloseDialog from '@renderer/components/MainWindowCloseDialog.vue'
 import { appBootError, clearAppBootError } from '@renderer/services/bootErrorState'
-import { resolveRendererPublicAssetUrl } from '@renderer/services/rendererPublicAssetUrl'
 import { expireSession } from '@renderer/services/sessionCoordinator'
 import { ensureBackendReady } from '@renderer/services/startupService'
 import { applyThemeToDocument, chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
@@ -63,7 +63,6 @@ import type { MainWindowCloseDecision } from '@shared/electronIpcContract'
 type AppWindowMode = 'main' | 'startup' | 'live2d-pet'
 
 const appWindowMode = resolveAppWindowMode()
-const startupIconUrl = resolveRendererPublicAssetUrl('echomate-icon.png')
 const isStartupWindow = appWindowMode === 'startup'
 const isLive2DPetWindow = appWindowMode === 'live2d-pet'
 const isMainWindow = appWindowMode === 'main'

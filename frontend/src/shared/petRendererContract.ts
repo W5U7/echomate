@@ -1,21 +1,10 @@
-import {
-  DEFAULT_LIVE2D_MODEL_ID,
-  isLive2DModelId,
-  type Live2DActivity,
-  type Live2DEmotion,
-  type Live2DModelId
-} from './live2dModelContract'
+import { isRecord } from './guards'
+import type { Live2DActivity, Live2DEmotion, Live2DModelId } from './live2dModelContract'
 
-export const PET_RENDERER_TYPES = ['pixel', 'live2d'] as const
+export const PET_RENDERER_TYPES = ['pixel'] as const
 export type PetRendererType = (typeof PET_RENDERER_TYPES)[number]
 
-/**
- * Controls whether Live2D renderer UI entries (switches, model selectors, context menu items)
- * are exposed to users. Underlying Live2D rendering code remains preserved for future reuse.
- */
-export const LIVE2D_UI_ENABLED = false
-
-export const PET_RENDERER_MODES = ['auto', 'pixel', 'live2d'] as const
+export const PET_RENDERER_MODES = ['auto', 'pixel'] as const
 export type PetRendererMode = (typeof PET_RENDERER_MODES)[number]
 
 export const PIXEL_PET_STYLES = ['cat', 'dog', 'slime'] as const
@@ -42,7 +31,6 @@ export interface PetRendererPreferences {
   rendererMode: PetRendererMode
   defaultPixelStyle: PixelPetStyle
   pixelStyleOverride: PixelPetStyle | null
-  preferredLive2DModelId: Live2DModelId | null
 }
 
 export type PetRendererPreferencesPatch = Partial<PetRendererPreferences>
@@ -50,28 +38,18 @@ export type PetRendererPreferencesPatch = Partial<PetRendererPreferences>
 export const DEFAULT_PET_RENDERER_PREFERENCES: Readonly<PetRendererPreferences> = Object.freeze({
   rendererMode: 'auto',
   defaultPixelStyle: DEFAULT_PIXEL_PET_STYLE,
-  pixelStyleOverride: null,
-  preferredLive2DModelId: null
+  pixelStyleOverride: null
 })
 
 export interface ResolvedPetRenderTarget {
   renderer: PetRendererType
   pixelStyle: PixelPetStyle
-  live2dModelId: Live2DModelId | null
   effectiveModelId: Live2DModelId
-  resolutionSource:
-    | 'pixel-model-id'
-    | 'default-pixel-fallback'
-    | 'live2d-model-id'
-    | 'renderer-override'
+  resolutionSource: 'pixel-model-id' | 'default-pixel-fallback' | 'renderer-override'
 }
 
 export function isPixelPetStyle(value: unknown): value is PixelPetStyle {
   return typeof value === 'string' && PIXEL_PET_STYLES.includes(value as PixelPetStyle)
-}
-
-export function isPetRendererType(value: unknown): value is PetRendererType {
-  return typeof value === 'string' && PET_RENDERER_TYPES.includes(value as PetRendererType)
 }
 
 export function isPetRendererMode(value: unknown): value is PetRendererMode {
@@ -80,21 +58,12 @@ export function isPetRendererMode(value: unknown): value is PetRendererMode {
 
 export function isPetRendererPreferences(value: unknown): value is PetRendererPreferences {
   if (!isRecord(value)) return false
-  const allowedKeys = new Set([
-    'rendererMode',
-    'defaultPixelStyle',
-    'pixelStyleOverride',
-    'preferredLive2DModelId'
-  ])
+  const allowedKeys = new Set(['rendererMode', 'defaultPixelStyle', 'pixelStyleOverride'])
   if (Object.keys(value).some((key) => !allowedKeys.has(key))) return false
   return (
     isPetRendererMode(value.rendererMode) &&
     isPixelPetStyle(value.defaultPixelStyle) &&
-    (value.pixelStyleOverride === null || isPixelPetStyle(value.pixelStyleOverride)) &&
-    (value.preferredLive2DModelId === null ||
-      (isLive2DModelId(value.preferredLive2DModelId) &&
-        !isPixelPetModelId(value.preferredLive2DModelId) &&
-        value.preferredLive2DModelId !== DEFAULT_LIVE2D_MODEL_ID))
+    (value.pixelStyleOverride === null || isPixelPetStyle(value.pixelStyleOverride))
   )
 }
 
@@ -102,12 +71,7 @@ export function isPetRendererPreferencesPatch(
   value: unknown
 ): value is PetRendererPreferencesPatch {
   if (!isRecord(value)) return false
-  const allowedKeys = new Set([
-    'rendererMode',
-    'defaultPixelStyle',
-    'pixelStyleOverride',
-    'preferredLive2DModelId'
-  ])
+  const allowedKeys = new Set(['rendererMode', 'defaultPixelStyle', 'pixelStyleOverride'])
   if (Object.keys(value).some((key) => !allowedKeys.has(key))) return false
   if (value.rendererMode !== undefined && !isPetRendererMode(value.rendererMode)) return false
   if (value.defaultPixelStyle !== undefined && !isPixelPetStyle(value.defaultPixelStyle)) {
@@ -117,15 +81,6 @@ export function isPetRendererPreferencesPatch(
     value.pixelStyleOverride !== undefined &&
     value.pixelStyleOverride !== null &&
     !isPixelPetStyle(value.pixelStyleOverride)
-  ) {
-    return false
-  }
-  if (
-    value.preferredLive2DModelId !== undefined &&
-    value.preferredLive2DModelId !== null &&
-    (!isLive2DModelId(value.preferredLive2DModelId) ||
-      isPixelPetModelId(value.preferredLive2DModelId) ||
-      value.preferredLive2DModelId === DEFAULT_LIVE2D_MODEL_ID)
   ) {
     return false
   }
@@ -147,20 +102,11 @@ export function normalizePetRendererPreferences(
       : isPixelPetStyle(value?.pixelStyleOverride)
         ? value.pixelStyleOverride
         : DEFAULT_PET_RENDERER_PREFERENCES.pixelStyleOverride
-  const preferredLive2DModelId =
-    value?.preferredLive2DModelId === null
-      ? null
-      : isLive2DModelId(value?.preferredLive2DModelId) &&
-          !isPixelPetModelId(value.preferredLive2DModelId) &&
-          value.preferredLive2DModelId !== DEFAULT_LIVE2D_MODEL_ID
-        ? value.preferredLive2DModelId
-        : DEFAULT_PET_RENDERER_PREFERENCES.preferredLive2DModelId
 
   return {
     rendererMode,
     defaultPixelStyle,
-    pixelStyleOverride,
-    preferredLive2DModelId
+    pixelStyleOverride
   }
 }
 
@@ -180,50 +126,19 @@ export function resolvePetRenderTarget(
   modelId: Live2DModelId,
   options?: {
     preferences?: Partial<PetRendererPreferences>
-    installedLive2DModelIds?: readonly Live2DModelId[]
   }
 ): ResolvedPetRenderTarget {
   const preferences = normalizePetRendererPreferences(options?.preferences)
   const defaultStyle = preferences.defaultPixelStyle
   const styleOverride = preferences.pixelStyleOverride
-  const mode = preferences.rendererMode
   const parsedPixelStyle = modelIdToPixelStyle(modelId)
-  const installedLive2DIds = (options?.installedLive2DModelIds ?? []).filter(
-    (id) => isLive2DModelId(id) && !isPixelPetModelId(id) && id !== DEFAULT_LIVE2D_MODEL_ID
-  )
 
-  if (mode === 'pixel') {
+  if (preferences.rendererMode === 'pixel') {
     const pixelStyle = styleOverride ?? parsedPixelStyle ?? defaultStyle
     return {
       renderer: 'pixel',
       pixelStyle,
-      live2dModelId: null,
       effectiveModelId: pixelStyleToModelId(pixelStyle),
-      resolutionSource: 'renderer-override'
-    }
-  }
-
-  if (mode === 'live2d') {
-    const explicitLive2DId =
-      parsedPixelStyle === null && modelId !== DEFAULT_LIVE2D_MODEL_ID ? modelId : null
-    const candidateLive2dId =
-      explicitLive2DId ?? preferences.preferredLive2DModelId ?? installedLive2DIds[0] ?? null
-
-    if (candidateLive2dId === null) {
-      return {
-        renderer: 'live2d',
-        pixelStyle: defaultStyle,
-        live2dModelId: null,
-        effectiveModelId: DEFAULT_LIVE2D_MODEL_ID,
-        resolutionSource: 'renderer-override'
-      }
-    }
-
-    return {
-      renderer: 'live2d',
-      pixelStyle: defaultStyle,
-      live2dModelId: candidateLive2dId,
-      effectiveModelId: candidateLive2dId,
       resolutionSource: 'renderer-override'
     }
   }
@@ -233,32 +148,16 @@ export function resolvePetRenderTarget(
     return {
       renderer: 'pixel',
       pixelStyle,
-      live2dModelId: null,
       effectiveModelId: pixelStyleToModelId(pixelStyle),
       resolutionSource: styleOverride ? 'renderer-override' : 'pixel-model-id'
     }
   }
 
-  if (modelId === DEFAULT_LIVE2D_MODEL_ID) {
-    const pixelStyle = styleOverride ?? defaultStyle
-    return {
-      renderer: 'pixel',
-      pixelStyle,
-      live2dModelId: null,
-      effectiveModelId: pixelStyleToModelId(pixelStyle),
-      resolutionSource: 'default-pixel-fallback'
-    }
-  }
-
+  const pixelStyle = styleOverride ?? defaultStyle
   return {
-    renderer: 'live2d',
-    pixelStyle: defaultStyle,
-    live2dModelId: modelId,
-    effectiveModelId: modelId,
-    resolutionSource: 'live2d-model-id'
+    renderer: 'pixel',
+    pixelStyle,
+    effectiveModelId: pixelStyleToModelId(pixelStyle),
+    resolutionSource: styleOverride ? 'renderer-override' : 'default-pixel-fallback'
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

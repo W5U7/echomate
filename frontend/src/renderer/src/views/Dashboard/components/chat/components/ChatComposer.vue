@@ -31,6 +31,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
+import { MAX_CHAT_MESSAGE_LENGTH } from '../composables/useChatComposer'
+
 const props = withDefaults(
   defineProps<{
     modelValue: string
@@ -39,7 +41,7 @@ const props = withDefaults(
     maxLength?: number
   }>(),
   {
-    maxLength: 4000
+    maxLength: MAX_CHAT_MESSAGE_LENGTH
   }
 )
 
