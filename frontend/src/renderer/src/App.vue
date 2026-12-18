@@ -42,20 +42,20 @@
       </RouterView>
     </div>
     <MainWindowCloseDialog
+      v-if="closeDialogVisible"
       v-model:visible="closeDialogVisible"
       @confirm="handleMainWindowCloseConfirm"
     />
+    <AppToastHost />
+    <AppConfirmDialog />
   </div>
 </template>
 
 <script setup lang="ts">
 import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 
-import startupIconUrl from '../../../resources/icon.png'
-import AppTitleBar from '@renderer/components/AppTitleBar.vue'
-import MainWindowCloseDialog from '@renderer/components/MainWindowCloseDialog.vue'
+import startupIconUrl from '@renderer/assets/startup-icon.webp'
 import { appBootError, clearAppBootError } from '@renderer/services/bootErrorState'
-import { expireSession } from '@renderer/services/sessionCoordinator'
 import { ensureBackendReady } from '@renderer/services/startupService'
 import { applyThemeToDocument, chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import type { MainWindowCloseDecision } from '@shared/electronIpcContract'
@@ -67,6 +67,14 @@ const isStartupWindow = appWindowMode === 'startup'
 const isLive2DPetWindow = appWindowMode === 'live2d-pet'
 const isMainWindow = appWindowMode === 'main'
 const Live2DPet = defineAsyncComponent(() => import('@renderer/views/Live2DPet/index.vue'))
+const AppTitleBar = defineAsyncComponent(() => import('@renderer/components/AppTitleBar.vue'))
+const MainWindowCloseDialog = defineAsyncComponent(
+  () => import('@renderer/components/MainWindowCloseDialog.vue')
+)
+const AppToastHost = defineAsyncComponent(() => import('@renderer/components/AppToastHost.vue'))
+const AppConfirmDialog = defineAsyncComponent(
+  () => import('@renderer/components/AppConfirmDialog.vue')
+)
 const closeDialogVisible = ref(false)
 const windowMaximized = ref(false)
 const startupFailed = ref(false)
@@ -77,6 +85,7 @@ let cleanupMainWindowCloseRequest: (() => void) | null = null
 let cleanupMainWindowStateChanged: (() => void) | null = null
 let cleanupAuthSessionEnded: (() => void) | null = null
 let cleanupThemeMediaListener: (() => void) | null = null
+let unmounted = false
 
 if (isMainWindow || isStartupWindow) {
   applyThemeToDocument(chatWorkspaceStore.state.themeMode)
@@ -118,14 +127,18 @@ onMounted(() => {
       pendingCloseRequestId.value = requestId
       closeDialogVisible.value = true
     })
-    cleanupAuthSessionEnded =
-      window.api.auth?.onSessionEnded(() => {
-        void expireSession({ reason: 'expired', notifyMain: false })
-      }) ?? null
+    void import('@renderer/services/sessionCoordinator').then(({ expireSession }) => {
+      if (unmounted) return
+      cleanupAuthSessionEnded =
+        window.api.auth?.onSessionEnded(() => {
+          void expireSession({ reason: 'expired', notifyMain: false })
+        }) ?? null
+    })
   }
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   cleanupMainWindowCloseRequest?.()
   cleanupMainWindowStateChanged?.()
   cleanupAuthSessionEnded?.()

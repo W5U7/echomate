@@ -133,16 +133,10 @@
 
 <script setup lang="ts">
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { computed, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
-import 'element-plus/es/components/message-box/style/css'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
-import BasicConfigCard from '@renderer/views/Contacts/components/BasicConfigCard.vue'
-import DebugWorkspace from '@renderer/views/Contacts/components/DebugWorkspace.vue'
 import DetailedConfigCard from '@renderer/views/Contacts/components/DetailedConfigCard.vue'
-import LorebookCard from '@renderer/views/Contacts/components/LorebookCard.vue'
-import MemoryReviewCard from '@renderer/views/Contacts/components/MemoryReviewCard.vue'
 import StateBlock from '@renderer/components/StateBlock.vue'
 import { ensureBackendReady } from '@renderer/services/startupService'
 import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
@@ -151,6 +145,19 @@ import {
   type CharacterConfigTab
 } from '@renderer/views/Contacts/features/character-profile/rules'
 import { useCharacterProfileEditor } from '@renderer/views/Contacts/features/character-profile/useCharacterProfileEditor'
+
+const BasicConfigCard = defineAsyncComponent(
+  () => import('@renderer/views/Contacts/components/BasicConfigCard.vue')
+)
+const DebugWorkspace = defineAsyncComponent(
+  () => import('@renderer/views/Contacts/components/DebugWorkspace.vue')
+)
+const LorebookCard = defineAsyncComponent(
+  () => import('@renderer/views/Contacts/components/LorebookCard.vue')
+)
+const MemoryReviewCard = defineAsyncComponent(
+  () => import('@renderer/views/Contacts/components/MemoryReviewCard.vue')
+)
 
 const ALLOWED_TABS: readonly CharacterConfigTab[] = [
   'detail',
@@ -199,7 +206,7 @@ function goBack(): void {
 
 async function confirmDelete(): Promise<boolean> {
   try {
-    await ElMessageBox.confirm('删除后将同时删除该伙伴会话与消息，是否继续？', '删除确认', {
+    await confirmDialog('删除后将同时删除该伙伴会话与消息，是否继续？', '删除确认', {
       confirmButtonText: '删除',
       cancelButtonText: '取消',
       type: 'warning'
@@ -249,8 +256,8 @@ const {
       characterId: id
     })
   },
-  notifyError: (message) => ElMessage.error(message),
-  notifySuccess: (message) => ElMessage.success(message)
+  notifyError: (message) => notify.error(message),
+  notifySuccess: (message) => notify.success(message)
 })
 
 activeTab.value = resolveInitialTab(route.query.tab)
@@ -276,7 +283,7 @@ watch(debugEnabled, (enabled) => {
 onBeforeRouteLeave(async () => {
   if (!isDirty.value || deleting.value) return true
   try {
-    await ElMessageBox.confirm('当前伙伴配置有尚未保存的修改，确定离开吗？', '未保存的修改', {
+    await confirmDialog('当前伙伴配置有尚未保存的修改，确定离开吗？', '未保存的修改', {
       confirmButtonText: '放弃修改并离开',
       cancelButtonText: '留在本页',
       type: 'warning'

@@ -13,7 +13,9 @@ export default defineConfig(({ mode }) => {
     preload: {},
     renderer: {
       define: {
-        'import.meta.env.VITE_API_ORIGIN': JSON.stringify(apiOrigin)
+        'import.meta.env.VITE_API_ORIGIN': JSON.stringify(apiOrigin),
+        __VUE_OPTIONS_API__: false,
+        __VUE_PROD_DEVTOOLS__: false
       },
       resolve: {
         alias: {
@@ -22,17 +24,13 @@ export default defineConfig(({ mode }) => {
         }
       },
       build: {
+        minify: 'esbuild',
+        cssMinify: true,
         rollupOptions: {
           output: {
             manualChunks(id: string): string | undefined {
               const normalized = id.replace(/\\/g, '/')
               if (!normalized.includes('/node_modules/')) return undefined
-              if (
-                normalized.includes('/node_modules/element-plus/') ||
-                normalized.includes('/node_modules/@element-plus/')
-              ) {
-                return 'element-plus'
-              }
               if (
                 normalized.includes('/node_modules/vue/') ||
                 normalized.includes('/node_modules/@vue/') ||

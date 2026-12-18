@@ -279,9 +279,8 @@
 
 <script setup lang="ts">
 import { Refresh } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
 import { ref } from 'vue'
-import 'element-plus/es/components/message/style/css'
+import { notify } from '@renderer/utils/uiFeedback'
 
 import StateBlock from '@renderer/components/StateBlock.vue'
 import DebugDetailTabs from '@renderer/views/Contacts/components/DebugDetailTabs.vue'
@@ -331,7 +330,7 @@ const {
   selectReport,
   traceInput
 } = usePromptDebugExplorer(() => props.characterId, {
-  notifyError: (message) => ElMessage.error(message)
+  notifyError: (message) => notify.error(message)
 })
 </script>
 

@@ -63,44 +63,66 @@
         aria-label="打开桌面伙伴"
         @click="emit('showLive2D')"
       >
-        <el-icon><Monitor /></el-icon>
+        <Monitor class="header-action-icon" />
       </button>
-      <el-dropdown
-        trigger="click"
-        placement="bottom-end"
-        :disabled="clearingMessages"
-        @command="handleCommand"
-      >
+      <div ref="menuWrapRef" class="header-menu-wrap">
         <button
           type="button"
           class="header-action-btn"
+          :class="{ 'is-menu-open': menuOpen }"
           :disabled="clearingMessages"
           aria-label="更多操作"
+          aria-haspopup="menu"
+          :aria-expanded="menuOpen"
+          @click="toggleMenu"
         >
-          <el-icon><MoreFilled /></el-icon>
+          <MoreFilled class="header-action-icon" />
         </button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item command="openProfileDetail">伙伴设定</el-dropdown-item>
-            <el-dropdown-item command="openProfileMemory">记忆审核</el-dropdown-item>
-            <el-dropdown-item command="openProfileLorebook">世界观</el-dropdown-item>
-            <el-dropdown-item divided command="clearMessages" class="danger-menu-item">
+        <Transition name="header-menu-fade">
+          <div v-if="menuOpen" class="header-dropdown-menu" role="menu" aria-label="对话更多操作">
+            <button
+              type="button"
+              class="header-dropdown-item"
+              role="menuitem"
+              @click="handleCommand('openProfileDetail')"
+            >
+              伙伴设定
+            </button>
+            <button
+              type="button"
+              class="header-dropdown-item"
+              role="menuitem"
+              @click="handleCommand('openProfileMemory')"
+            >
+              记忆审核
+            </button>
+            <button
+              type="button"
+              class="header-dropdown-item"
+              role="menuitem"
+              @click="handleCommand('openProfileLorebook')"
+            >
+              世界观
+            </button>
+            <div class="header-dropdown-divider" role="separator"></div>
+            <button
+              type="button"
+              class="header-dropdown-item danger-menu-item"
+              role="menuitem"
+              @click="handleCommand('clearMessages')"
+            >
               {{ activeHistoryChannel === 'live2d' ? '清空桌宠记录' : '清空对话记录' }}
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
+            </button>
+          </div>
+        </Transition>
+      </div>
     </div>
   </header>
 </template>
 
 <script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Monitor, MoreFilled } from '@element-plus/icons-vue'
-import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElIcon } from 'element-plus'
-import 'element-plus/es/components/dropdown/style/css'
-import 'element-plus/es/components/dropdown-menu/style/css'
-import 'element-plus/es/components/dropdown-item/style/css'
-import 'element-plus/es/components/icon/style/css'
 
 import AvatarImage from '@renderer/components/AvatarImage.vue'
 import type { ConversationChannel } from '@renderer/types/conversationContract'
@@ -108,7 +130,7 @@ import type { CharacterItem } from '@renderer/types/characterServiceType'
 
 import type { ChatMood } from '../presentation'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
     activeCharacter: CharacterItem
     activeHistoryChannel: ConversationChannel
@@ -134,9 +156,53 @@ const historyChannelOptions: { value: ConversationChannel; label: string }[] = [
   { value: 'live2d', label: '桌宠记录' }
 ]
 
+const menuWrapRef = ref<HTMLElement | null>(null)
+const menuOpen = ref(false)
+
+function closeMenu(): void {
+  menuOpen.value = false
+}
+
+function toggleMenu(): void {
+  if (props.clearingMessages) return
+  menuOpen.value = !menuOpen.value
+}
+
 function handleCommand(command: string | number | object): void {
+  closeMenu()
   emit('command', command)
 }
+
+function handleDocumentPointerDown(event: MouseEvent): void {
+  if (!menuOpen.value) return
+  const target = event.target as Node | null
+  if (target && menuWrapRef.value?.contains(target)) return
+  closeMenu()
+}
+
+function handleDocumentKeyDown(event: KeyboardEvent): void {
+  if (!menuOpen.value) return
+  if (event.key === 'Escape') {
+    closeMenu()
+  }
+}
+
+watch(
+  () => props.clearingMessages,
+  (clearing) => {
+    if (clearing) closeMenu()
+  }
+)
+
+onMounted(() => {
+  document.addEventListener('pointerdown', handleDocumentPointerDown)
+  document.addEventListener('keydown', handleDocumentKeyDown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', handleDocumentPointerDown)
+  document.removeEventListener('keydown', handleDocumentKeyDown)
+})
 </script>
 
 <style scoped>
@@ -386,5 +452,90 @@ function handleCommand(command: string | number | object): void {
 .header-action-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.header-action-btn.is-menu-open {
+  background: var(--em-panel-soft);
+  border-color: var(--em-border-strong);
+}
+
+.header-action-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.header-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.header-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  min-width: 148px;
+  padding: 6px;
+  border-radius: var(--em-radius-md);
+  border: 1px solid var(--em-border);
+  background: color-mix(in srgb, var(--em-panel) 94%, transparent);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  box-shadow: var(--em-shadow-md);
+  display: grid;
+  gap: 2px;
+}
+
+.header-dropdown-item {
+  width: 100%;
+  border: 0;
+  border-radius: var(--em-radius-sm);
+  padding: 8px 12px;
+  background: transparent;
+  color: var(--em-text-soft);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.header-dropdown-item:hover,
+.header-dropdown-item:focus-visible {
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+  outline: none;
+}
+
+.header-dropdown-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--em-border);
+}
+
+.header-dropdown-item.danger-menu-item {
+  color: var(--em-danger);
+}
+
+.header-dropdown-item.danger-menu-item:hover,
+.header-dropdown-item.danger-menu-item:focus-visible {
+  background: var(--em-danger-soft);
+  color: var(--em-danger);
+}
+
+.header-menu-fade-enter-active,
+.header-menu-fade-leave-active {
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
+}
+
+.header-menu-fade-enter-from,
+.header-menu-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
 }
 </style>

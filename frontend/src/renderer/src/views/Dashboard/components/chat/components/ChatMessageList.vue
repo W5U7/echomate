@@ -181,8 +181,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { ChatLineSquare, Check, CopyDocument } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
+import { notify } from '@renderer/utils/uiFeedback'
 
 import AvatarImage from '@renderer/components/AvatarImage.vue'
 import StateBlock from '@renderer/components/StateBlock.vue'
@@ -254,7 +253,7 @@ async function copyMessage(message: ChatMessageItem): Promise<void> {
       copyResetTimer = null
     }, 1600)
   } catch {
-    ElMessage.error('复制失败，请手动选中复制')
+    notify.error('复制失败，请手动选中复制')
   }
 }
 

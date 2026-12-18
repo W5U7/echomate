@@ -189,8 +189,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
+import { notify } from '@renderer/utils/uiFeedback'
 
 import { chatWorkspaceStore, type AppThemeMode } from '@renderer/stores/chatWorkspaceStore'
 import { getErrorMessage } from '@renderer/utils'
@@ -250,9 +249,9 @@ async function updateCloseBehavior(nextBehavior: MainWindowCloseBehavior): Promi
   savingCloseBehavior.value = true
   try {
     closeBehavior.value = await window.api.mainWindow.setCloseBehavior(nextBehavior)
-    ElMessage.success('窗口关闭行为已更新')
+    notify.success('窗口关闭行为已更新')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '保存窗口关闭行为失败'))
+    notify.error(getErrorMessage(error, '保存窗口关闭行为失败'))
   } finally {
     savingCloseBehavior.value = false
   }
@@ -275,9 +274,9 @@ async function togglePetAlwaysOnTop(): Promise<void> {
   savingPetOption.value = true
   try {
     const updated = await window.api.live2dPet.setAlwaysOnTop(!petAlwaysOnTop.value)
-    ElMessage.success(updated.alwaysOnTop ? '桌宠已保持置顶' : '已取消桌宠置顶')
+    notify.success(updated.alwaysOnTop ? '桌宠已保持置顶' : '已取消桌宠置顶')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '更新置顶设置失败'))
+    notify.error(getErrorMessage(error, '更新置顶设置失败'))
   } finally {
     savingPetOption.value = false
   }
@@ -288,9 +287,9 @@ async function togglePetGravity(): Promise<void> {
   savingPetOption.value = true
   try {
     const updated = await window.api.live2dPet.setGravityEnabled(!petGravityEnabled.value)
-    ElMessage.success(updated.gravityEnabled ? '已开启重力模式' : '已关闭重力模式')
+    notify.success(updated.gravityEnabled ? '已开启重力模式' : '已关闭重力模式')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '更新重力模式失败'))
+    notify.error(getErrorMessage(error, '更新重力模式失败'))
   } finally {
     savingPetOption.value = false
   }
@@ -301,9 +300,9 @@ async function handleResetPetPosition(): Promise<void> {
   savingPetOption.value = true
   try {
     await window.api.live2dPet.resetPosition()
-    ElMessage.success('已重置桌宠位置')
+    notify.success('已重置桌宠位置')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '重置桌宠位置失败'))
+    notify.error(getErrorMessage(error, '重置桌宠位置失败'))
   } finally {
     savingPetOption.value = false
   }
@@ -315,9 +314,9 @@ async function toggleObservationPaused(): Promise<void> {
   try {
     const nextPaused = await window.api.screenObservation.setPaused(!screenObservationPaused.value)
     chatWorkspaceStore.setScreenObservationPausedLocal(nextPaused)
-    ElMessage.success(nextPaused ? '已全局暂停屏幕观察' : '已恢复屏幕观察')
+    notify.success(nextPaused ? '已全局暂停屏幕观察' : '已恢复屏幕观察')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '更新屏幕观察状态失败'))
+    notify.error(getErrorMessage(error, '更新屏幕观察状态失败'))
   } finally {
     savingPause.value = false
   }

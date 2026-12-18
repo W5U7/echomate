@@ -36,7 +36,6 @@
     "@electron-toolkit/utils": "^4.0.0",
     "@element-plus/icons-vue": "^2.3.2",
     "axios": "^1.13.6",
-    "element-plus": "^2.13.6",
     "get-windows": "9.3.0",
     "vue": "^3.5.25",
     "vue-router": "^5.0.3"

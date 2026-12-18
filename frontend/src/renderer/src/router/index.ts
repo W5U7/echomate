@@ -1,5 +1,4 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-import Layout from '@renderer/layouts/index.vue'
 import { resolveSessionState } from '@renderer/services/authSessionState'
 import { clearAppBootError, setAppBootError } from '@renderer/services/bootErrorState'
 import { setSessionExpiredNavigator } from '@renderer/services/sessionCoordinator'
@@ -8,16 +7,12 @@ import { getErrorMessage } from '@renderer/utils'
 import { loginRouteForRedirect } from '@renderer/utils/authRedirect'
 import { notifySessionExpired } from '@renderer/utils/companionFeedback'
 
-const appWindowMode = new URLSearchParams(window.location.search).get('window')
-const isStartupWindow = appWindowMode === 'startup'
-const isLive2DPetWindow = appWindowMode === 'live2d-pet'
-
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
     {
       path: '/',
-      component: Layout,
+      component: () => import('@renderer/layouts/index.vue'),
       redirect: '/login',
       children: [
         {
@@ -83,7 +78,6 @@ const router = createRouter({
 })
 
 setSessionExpiredNavigator(async (reason) => {
-  if (isStartupWindow || isLive2DPetWindow) return
   const currentRoute = router.currentRoute.value
   if (currentRoute.name !== 'login') {
     if (reason === 'logout') {
@@ -99,8 +93,6 @@ setSessionExpiredNavigator(async (reason) => {
 })
 
 router.beforeEach(async (to) => {
-  if (isStartupWindow || isLive2DPetWindow) return true
-
   try {
     await ensureBackendReady()
     const isGuestOnly = to.matched.some((record) => record.meta.guestOnly)

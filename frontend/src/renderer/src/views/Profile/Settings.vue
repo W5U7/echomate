@@ -96,9 +96,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
-import 'element-plus/es/components/message-box/style/css'
+import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
 import {
   changePassword,
@@ -200,7 +198,7 @@ watch(activeTab, (tab) => {
 onBeforeRouteLeave(async () => {
   if (!isProfileDirty.value || savingProfile.value) return true
   try {
-    await ElMessageBox.confirm('个人信息有尚未保存的修改，确定要离开当前页面吗？', '未保存的更改', {
+    await confirmDialog('个人信息有尚未保存的修改，确定要离开当前页面吗？', '未保存的更改', {
       confirmButtonText: '放弃更改',
       cancelButtonText: '继续编辑',
       type: 'warning'
@@ -278,9 +276,9 @@ async function handleAvatarCropConfirm(file: File): Promise<void> {
     rememberUserAvatarOnly(nextUser)
     avatarCropVisible.value = false
     avatarCropFile.value = null
-    ElMessage.success('头像已上传')
+    notify.success('头像已上传')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '上传头像失败'))
+    notify.error(getErrorMessage(error, '上传头像失败'))
   } finally {
     avatarBusy.value = false
   }
@@ -293,9 +291,9 @@ async function clearAvatar(): Promise<void> {
   try {
     const nextUser = await deleteCurrentUserAvatar()
     rememberUserAvatarOnly(nextUser)
-    ElMessage.success('头像已移除')
+    notify.success('头像已移除')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '移除头像失败'))
+    notify.error(getErrorMessage(error, '移除头像失败'))
   } finally {
     avatarBusy.value = false
   }
@@ -305,13 +303,13 @@ async function saveProfile(): Promise<void> {
   if (!user.value || savingProfile.value || avatarBusy.value) return
 
   if (birthdayIncomplete.value) {
-    ElMessage.error('请完整选择生日的年、月、日，或将三项全部留空')
+    notify.error('请完整选择生日的年、月、日，或将三项全部留空')
     return
   }
 
   const birthdayError = birthdayFieldError(profileForm.birthday)
   if (birthdayError) {
-    ElMessage.error(birthdayError)
+    notify.error(birthdayError)
     return
   }
 
@@ -323,9 +321,9 @@ async function saveProfile(): Promise<void> {
       birthday: profileForm.birthday || null
     })
     rememberUser(nextUser)
-    ElMessage.success('个人信息已保存')
+    notify.success('个人信息已保存')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '保存个人信息失败'))
+    notify.error(getErrorMessage(error, '保存个人信息失败'))
   } finally {
     savingProfile.value = false
   }
@@ -351,17 +349,17 @@ async function submitPassword(): Promise<void> {
     !passwordForm.new_password ||
     !passwordForm.confirm_password
   ) {
-    ElMessage.error('请完整填写密码')
+    notify.error('请完整填写密码')
     return
   }
 
   if (passwordForm.new_password !== passwordForm.confirm_password) {
-    ElMessage.error('两次输入的新密码不一致')
+    notify.error('两次输入的新密码不一致')
     return
   }
 
   if (violatesPasswordPolicy(passwordForm.new_password)) {
-    ElMessage.error(passwordPolicyMessage('新密码'))
+    notify.error(passwordPolicyMessage('新密码'))
     return
   }
 
@@ -369,10 +367,10 @@ async function submitPassword(): Promise<void> {
   try {
     await changePassword({ ...passwordForm })
     clearPasswordForm()
-    ElMessage.success('密码已更新，请重新登录')
+    notify.success('密码已更新，请重新登录')
     await expireSession({ reason: 'logout' })
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '修改密码失败'))
+    notify.error(getErrorMessage(error, '修改密码失败'))
   } finally {
     savingPassword.value = false
   }
@@ -386,7 +384,7 @@ async function submitResetSecurity(): Promise<void> {
     !resetSecurityForm.password_reset_question.trim() ||
     !resetSecurityForm.password_reset_answer.trim()
   ) {
-    ElMessage.error('请完整填写密保设置')
+    notify.error('请完整填写密保设置')
     return
   }
 
@@ -398,9 +396,9 @@ async function submitResetSecurity(): Promise<void> {
       password_reset_answer: resetSecurityForm.password_reset_answer.trim()
     })
     clearResetSecurityForm()
-    ElMessage.success('密码找回密保已保存')
+    notify.success('密码找回密保已保存')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '保存密保设置失败'))
+    notify.error(getErrorMessage(error, '保存密保设置失败'))
   } finally {
     savingResetSecurity.value = false
   }

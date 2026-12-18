@@ -123,9 +123,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowDown, Close } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
-import 'element-plus/es/components/message-box/style/css'
+import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
 import { ensureCurrentUser } from '@renderer/services/authSessionState'
@@ -243,7 +241,7 @@ const composer = useChatComposer({
   onMessageQueued: (characterId) => {
     chatWorkspaceStore.markCharacterThinking(characterId, true)
   },
-  onConnectionError: (message) => ElMessage.error(message),
+  onConnectionError: (message) => notify.error(message),
   setError: (message) => {
     errorMessage.value = message
   },
@@ -449,7 +447,7 @@ async function showActiveCharacterLive2D(): Promise<void> {
   } catch (error) {
     const message = getErrorMessage(error, '打开桌面伙伴失败')
     errorMessage.value = message
-    ElMessage.error(message)
+    notify.error(message)
   }
 }
 
@@ -490,14 +488,14 @@ async function clearMessages(): Promise<void> {
   const channelLabel = activeHistoryChannel.value === 'live2d' ? '桌宠记录' : '对话记录'
 
   try {
-    await ElMessageBox.confirm(
+    await confirmDialog(
       `确定要清空与「${character.name}」的全部${channelLabel}吗？`,
       `清空${channelLabel}`,
       {
         confirmButtonText: '清空',
         cancelButtonText: '取消',
         type: 'warning',
-        confirmButtonClass: 'el-button--danger'
+        confirmTone: 'danger'
       }
     )
   } catch (error) {
@@ -513,12 +511,12 @@ async function clearMessages(): Promise<void> {
     clearPendingProactiveAnchor()
     clearAssistantStreamDisplays()
     newMessagesBelowCount.value = 0
-    ElMessage.success(`${channelLabel}已清空`)
+    notify.success(`${channelLabel}已清空`)
     await scrollToBottom()
   } catch (error) {
     const message = getErrorMessage(error, `清空${channelLabel}失败`)
     errorMessage.value = message
-    ElMessage.error(message)
+    notify.error(message)
   }
 }
 
@@ -630,7 +628,7 @@ const unsubscribeStream = useChatStreamDelivery({
       }
     }
     errorMessage.value = payload.message
-    ElMessage.error(payload.message)
+    notify.error(payload.message)
   }
 })
 

@@ -52,8 +52,7 @@
 <script setup lang="ts">
 import { toRef } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
+import { notify } from '@renderer/utils/uiFeedback'
 
 import StateBlock from '@renderer/components/StateBlock.vue'
 
@@ -78,7 +77,7 @@ const {
   loadTasks,
   selectTask
 } = useLive2DProactiveTaskExplorer(toRef(props, 'characterId'), {
-  onListError: (message) => ElMessage.error(message)
+  onListError: (message) => notify.error(message)
 })
 </script>
 

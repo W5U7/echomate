@@ -228,9 +228,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { Delete, Hide, Plus, Refresh, Select, View } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
-import 'element-plus/es/components/message-box/style/css'
+import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
 import type { LorebookEntry } from '@renderer/types/lorebookServiceType'
 import { LOREBOOK_TRIGGER_TYPE_LABELS as triggerTypeLabels } from '@renderer/views/Contacts/features/lorebook/rules'
@@ -269,8 +267,8 @@ const {
   startCreate,
   toggleEntry
 } = useLorebookEditor(() => props.characterId, {
-  notifyError: (message) => ElMessage.error(message),
-  notifySuccess: (message) => ElMessage.success(message)
+  notifyError: (message) => notify.error(message),
+  notifySuccess: (message) => notify.success(message)
 })
 
 function commitKeywordInput(): void {
@@ -295,7 +293,7 @@ function handleKeywordKeydown(event: KeyboardEvent): void {
 async function confirmDiscardIfDirty(): Promise<boolean> {
   if (!isDirty.value) return true
   try {
-    await ElMessageBox.confirm('当前世界观条目有尚未保存的修改，是否放弃并切换？', '未保存的修改', {
+    await confirmDialog('当前世界观条目有尚未保存的修改，是否放弃并切换？', '未保存的修改', {
       confirmButtonText: '放弃修改',
       cancelButtonText: '继续编辑',
       type: 'warning'
@@ -326,7 +324,7 @@ async function handleSaveEntry(): Promise<void> {
 
 async function confirmRemoveEntry(entry: LorebookEntry): Promise<void> {
   try {
-    await ElMessageBox.confirm(`删除「${entry.title}」？`, '删除世界观', {
+    await confirmDialog(`删除「${entry.title}」？`, '删除世界观', {
       confirmButtonText: '删除',
       cancelButtonText: '取消',
       type: 'warning'

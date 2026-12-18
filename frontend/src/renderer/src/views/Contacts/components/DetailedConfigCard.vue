@@ -234,8 +234,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue'
 import { Lock, Monitor } from '@element-plus/icons-vue'
-import { ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/message-box/style/css'
+import { confirmDialog } from '@renderer/utils/uiFeedback'
 
 import { PIXEL_PET_STYLE_OPTIONS } from '@renderer/assets/pixel-pets/pixelPetManifest'
 import PixelPetThumbnail from '@renderer/components/pet/PixelPetThumbnail.vue'
@@ -396,7 +395,7 @@ async function toggleScreenObservation(): Promise<void> {
   }
 
   try {
-    await ElMessageBox.confirm(
+    await confirmDialog(
       h('div', { class: 'screen-observation-consent-content' }, [
         h(
           'p',

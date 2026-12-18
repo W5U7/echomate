@@ -177,7 +177,7 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessageBox } from 'element-plus'
+import { confirmDialog } from '@renderer/utils/uiFeedback'
 import { computed, ref, watch } from 'vue'
 
 import type {
@@ -349,7 +349,7 @@ async function clearPinnedWindow(): Promise<void> {
 
 async function confirmPinnedMode(): Promise<boolean> {
   try {
-    await ElMessageBox.confirm(
+    await confirmDialog(
       '切到其他应用后，EchoMate 仍会按主动消息频率截取你固定的目标窗口。这不是实时录屏；目标窗口最小化后若系统无法捕获，或已关闭、不可用时会暂停观察。',
       '启用固定窗口观察？',
       {

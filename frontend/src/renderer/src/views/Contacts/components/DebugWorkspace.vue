@@ -35,11 +35,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 
-import Live2DProactiveEventCard from './Live2DProactiveEventCard.vue'
 import PromptDebugCard from './PromptDebugCard.vue'
-import ScreenObservationDebugCard from './ScreenObservationDebugCard.vue'
+
+const Live2DProactiveEventCard = defineAsyncComponent(
+  () => import('./Live2DProactiveEventCard.vue')
+)
+const ScreenObservationDebugCard = defineAsyncComponent(
+  () => import('./ScreenObservationDebugCard.vue')
+)
 
 interface Props {
   characterId: number

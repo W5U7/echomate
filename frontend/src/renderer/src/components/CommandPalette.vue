@@ -57,8 +57,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
+import { notify } from '@renderer/utils/uiFeedback'
 
 import { getCharacterList } from '@renderer/services/characterService'
 import { chatWorkspaceStore, resolveEffectiveTheme } from '@renderer/stores/chatWorkspaceStore'
@@ -195,7 +194,7 @@ const allItems = computed<PaletteItem[]>(() => {
       keywords: 'reset position pet 重置 位置 桌宠',
       run: async () => {
         await window.api.live2dPet.resetPosition()
-        ElMessage.success('已重置桌宠位置')
+        notify.success('已重置桌宠位置')
       }
     },
     {
@@ -207,7 +206,7 @@ const allItems = computed<PaletteItem[]>(() => {
       run: async () => {
         const nextPaused = await window.api.screenObservation.setPaused(!obsPaused)
         chatWorkspaceStore.setScreenObservationPausedLocal(nextPaused)
-        ElMessage.success(nextPaused ? '已暂停屏幕观察' : '已恢复屏幕观察')
+        notify.success(nextPaused ? '已暂停屏幕观察' : '已恢复屏幕观察')
       }
     },
     {
@@ -218,7 +217,7 @@ const allItems = computed<PaletteItem[]>(() => {
       keywords: 'theme dark light appearance 主题 深色 浅色 外观',
       run: () => {
         const nextTheme = chatWorkspaceStore.toggleLightDarkTheme()
-        ElMessage.success(nextTheme === 'dark' ? '已切换为深色主题' : '已切换为浅色主题')
+        notify.success(nextTheme === 'dark' ? '已切换为深色主题' : '已切换为浅色主题')
       }
     }
   ]
@@ -262,7 +261,7 @@ async function executeItem(item: PaletteItem): Promise<void> {
     await item.run()
   } catch (error) {
     console.error('command palette action failed', error)
-    ElMessage.error('执行快捷操作失败')
+    notify.error('执行快捷操作失败')
   }
 }
 

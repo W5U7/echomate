@@ -1,6 +1,4 @@
-import { ElMessage, ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
-import 'element-plus/es/components/message-box/style/css'
+import { confirmDialog, notify } from './uiFeedback'
 
 import {
   buildCharacterCreatedMessage,
@@ -22,7 +20,7 @@ export {
 } from './companionFeedbackCopy'
 
 export function notifyWelcomeBack(user?: CompanionUserRef | null, now = new Date()): void {
-  ElMessage({
+  notify({
     message: buildWelcomeBackMessage(user, now),
     type: 'info',
     duration: 3200,
@@ -32,7 +30,7 @@ export function notifyWelcomeBack(user?: CompanionUserRef | null, now = new Date
 }
 
 export function notifyWelcomeNewUser(user?: CompanionUserRef | null): void {
-  ElMessage({
+  notify({
     message: buildWelcomeNewUserMessage(user),
     type: 'info',
     duration: 3600,
@@ -42,7 +40,7 @@ export function notifyWelcomeNewUser(user?: CompanionUserRef | null): void {
 }
 
 export function notifyFarewell(user?: CompanionUserRef | null, now = new Date()): void {
-  ElMessage({
+  notify({
     message: buildFarewellMessage(user, now),
     type: 'info',
     duration: 3200,
@@ -52,7 +50,7 @@ export function notifyFarewell(user?: CompanionUserRef | null, now = new Date())
 }
 
 export function notifyCharacterCreated(characterName?: string | null): void {
-  ElMessage({
+  notify({
     message: buildCharacterCreatedMessage(characterName),
     type: 'info',
     duration: 3200,
@@ -62,7 +60,7 @@ export function notifyCharacterCreated(characterName?: string | null): void {
 }
 
 export function notifyPasswordResetDone(): void {
-  ElMessage({
+  notify({
     message: '密码已重置，现在可以用新密码登录啦',
     type: 'success',
     duration: 3000,
@@ -71,7 +69,7 @@ export function notifyPasswordResetDone(): void {
 }
 
 export function notifySessionExpired(): void {
-  ElMessage({
+  notify({
     message: '登录状态已过期，重新登录后即可继续对话',
     type: 'warning',
     duration: 3600,
@@ -81,18 +79,14 @@ export function notifySessionExpired(): void {
 
 export async function confirmLogout(): Promise<boolean> {
   try {
-    await ElMessageBox.confirm(
-      '退出后会暂停桌面伙伴陪伴，随时回来继续你们的对话。',
-      '要暂时离开吗？',
-      {
-        confirmButtonText: '下次再见',
-        cancelButtonText: '先留下来',
-        customClass: 'em-farewell-dialog',
-        closeOnClickModal: true,
-        closeOnPressEscape: true,
-        autofocus: false
-      }
-    )
+    await confirmDialog('退出后会暂停桌面伙伴陪伴，随时回来继续你们的对话。', '要暂时离开吗？', {
+      confirmButtonText: '下次再见',
+      cancelButtonText: '先留下来',
+      customClass: 'em-farewell-dialog',
+      closeOnClickModal: true,
+      closeOnPressEscape: true,
+      autofocus: false
+    })
     return true
   } catch {
     return false

@@ -11,7 +11,7 @@
 <script setup lang="ts">
 import { onMounted, useTemplateRef, watch } from 'vue'
 
-import { renderPixelPetThumbnail } from '@renderer/pet/pixel/PixelPetRendererAdapter'
+import { renderPixelPetThumbnail } from '@renderer/pet/pixel/pixelPetDraw'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 const props = withDefaults(

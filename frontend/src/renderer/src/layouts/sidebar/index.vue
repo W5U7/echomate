@@ -111,8 +111,7 @@ import {
   User,
   View
 } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
+import { notify } from '@renderer/utils/uiFeedback'
 import { logout } from '@renderer/services/authService'
 import { getCachedCurrentUser } from '@renderer/services/authSessionStateStore'
 import { expireSession } from '@renderer/services/sessionCoordinator'
@@ -160,9 +159,9 @@ async function toggleScreenObservationPaused(): Promise<void> {
   try {
     const result = await window.api.screenObservation.setPaused(nextPaused)
     chatWorkspaceStore.setScreenObservationPausedLocal(result)
-    ElMessage.success(result ? '已全局暂停屏幕观察' : '已恢复屏幕观察')
+    notify.success(result ? '已全局暂停屏幕观察' : '已恢复屏幕观察')
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '切换屏幕观察状态失败'))
+    notify.error(getErrorMessage(error, '切换屏幕观察状态失败'))
   } finally {
     togglingObservation.value = false
   }
@@ -195,7 +194,7 @@ async function handleLogout(): Promise<void> {
       await logout()
     } catch (error) {
       logoutWarned = true
-      ElMessage.warning(`${getErrorMessage(error, '退出登录请求失败')}，已清除本地登录状态`)
+      notify.warning(`${getErrorMessage(error, '退出登录请求失败')}，已清除本地登录状态`)
     }
     await expireSession({ reason: 'logout' })
     if (!logoutWarned) {

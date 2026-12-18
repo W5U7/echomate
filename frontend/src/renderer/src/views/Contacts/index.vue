@@ -104,8 +104,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ChatDotRound, Monitor, Search, Setting } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
+import { notify } from '@renderer/utils/uiFeedback'
 
 import {
   getCharacterList,
@@ -172,9 +171,9 @@ async function openPetForCharacter(character: CharacterItem): Promise<void> {
       modelId: resolveCharacterLive2DModelId(character),
       emotion: 'calm'
     })
-    ElMessage.success(`已在桌面唤起「${character.name}」`)
+    notify.success(`已在桌面唤起「${character.name}」`)
   } catch (error) {
-    ElMessage.error(getErrorMessage(error, '唤起桌面伙伴失败'))
+    notify.error(getErrorMessage(error, '唤起桌面伙伴失败'))
   }
 }
 

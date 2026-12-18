@@ -7,8 +7,7 @@ import {
   type ComputedRef,
   type Ref
 } from 'vue'
-import { ElMessage } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
+import { notify } from '@renderer/utils/uiFeedback'
 
 import {
   PIXEL_PET_STYLE_OPTIONS,
@@ -156,10 +155,10 @@ export function useLive2DPreview(): Live2DPreview {
       defaultPixelStyle.value = updated.defaultPixelStyle
       pixelStyleOverride.value = updated.pixelStyleOverride
       const styleName = getPixelPetManifest(updated.defaultPixelStyle).name
-      ElMessage.success(`已将「${styleName}」设为默认桌宠风格并同步到桌面`)
+      notify.success(`已将「${styleName}」设为默认桌宠风格并同步到桌面`)
     } catch (error) {
       console.error('[PetWorkbench] failed to persist default pixel style', error)
-      ElMessage.error('保存默认风格失败，请稍后重试')
+      notify.error('保存默认风格失败，请稍后重试')
     } finally {
       savingDefaultStyle.value = false
     }
@@ -207,14 +206,14 @@ export function useLive2DPreview(): Live2DPreview {
     try {
       const updated = await window.api.live2dPet.setGravityEnabled(nextEnabled)
       gravityEnabled.value = updated.gravityEnabled
-      ElMessage.success(
+      notify.success(
         updated.gravityEnabled
           ? '已开启重力模式：拖拽抛掷桌面桌宠将自由下落并弹性反弹'
           : '已关闭重力模式：桌宠可自由悬浮在任意位置'
       )
     } catch (error) {
       console.error('[PetWorkbench] failed to toggle gravity mode', error)
-      ElMessage.error('切换重力模式失败，请稍后重试')
+      notify.error('切换重力模式失败，请稍后重试')
     } finally {
       savingGravityEnabled.value = false
     }
@@ -227,10 +226,10 @@ export function useLive2DPreview(): Live2DPreview {
     try {
       const updated = await window.api.live2dPet.setAlwaysOnTop(nextValue)
       alwaysOnTop.value = updated.alwaysOnTop
-      ElMessage.success(updated.alwaysOnTop ? '桌宠已保持置顶' : '已取消桌宠置顶')
+      notify.success(updated.alwaysOnTop ? '桌宠已保持置顶' : '已取消桌宠置顶')
     } catch (error) {
       console.error('[PetWorkbench] failed to toggle always on top', error)
-      ElMessage.error('切换置顶状态失败，请稍后重试')
+      notify.error('切换置顶状态失败，请稍后重试')
     } finally {
       savingAlwaysOnTop.value = false
     }
@@ -244,7 +243,7 @@ export function useLive2DPreview(): Live2DPreview {
       scaleMultiplier.value = updated.scaleMultiplier
     } catch (error) {
       console.error('[PetWorkbench] failed to set pet scale', error)
-      ElMessage.error('调整桌宠缩放失败，请稍后重试')
+      notify.error('调整桌宠缩放失败，请稍后重试')
     } finally {
       savingScale.value = false
     }
@@ -253,10 +252,10 @@ export function useLive2DPreview(): Live2DPreview {
   async function resetPetPosition(): Promise<void> {
     try {
       await window.api.live2dPet.resetPosition()
-      ElMessage.success('已重置桌宠位置到主屏幕右下角')
+      notify.success('已重置桌宠位置到主屏幕右下角')
     } catch (error) {
       console.error('[PetWorkbench] failed to reset pet position', error)
-      ElMessage.error('重置桌宠位置失败，请稍后重试')
+      notify.error('重置桌宠位置失败，请稍后重试')
     }
   }
 

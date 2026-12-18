@@ -218,9 +218,7 @@
 
 <script setup lang="ts">
 import { Box, Check, CircleClose, Clock, Delete, EditPen, Refresh } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
-import 'element-plus/es/components/message-box/style/css'
+import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 import { ref } from 'vue'
 
 import type { MemoryType } from '@renderer/types/memoryServiceType'
@@ -274,8 +272,8 @@ const {
   selectedType,
   snapshot
 } = useMemoryReview(() => props.characterId, {
-  notifyError: (message) => ElMessage.error(message),
-  notifySuccess: (message) => ElMessage.success(message)
+  notifyError: (message) => notify.error(message),
+  notifySuccess: (message) => notify.success(message)
 })
 
 interface EditDraft {
@@ -340,14 +338,14 @@ async function saveEdit(record: MemoryReviewRecord): Promise<void> {
 async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
   const label = memoryTypeLabels[record.memory_type]
   try {
-    await ElMessageBox.confirm('删除后无法恢复，是否继续？', `删除${label}`, {
+    await confirmDialog('删除后无法恢复，是否继续？', `删除${label}`, {
       confirmButtonText: '删除',
       cancelButtonText: '取消',
       type: 'warning'
     })
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
-      ElMessage.error('无法打开删除确认')
+      notify.error('无法打开删除确认')
     }
     return
   }

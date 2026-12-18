@@ -48,23 +48,6 @@
   --em-shadow: var(--em-shadow-md);
   --em-scrollbar-thumb: rgba(114, 123, 136, 0.28);
   --em-scrollbar-thumb-hover: rgba(82, 119, 255, 0.44);
-
-  /* Element Plus light surface alignment */
-  --el-color-primary: var(--em-accent);
-  --el-color-primary-light-9: var(--em-accent-soft);
-  --el-color-danger: var(--em-danger);
-  --el-bg-color: var(--em-panel);
-  --el-bg-color-overlay: var(--em-panel);
-  --el-fill-color-blank: var(--em-panel);
-  --el-fill-color-light: var(--em-panel-soft);
-  --el-text-color-primary: var(--em-text);
-  --el-text-color-regular: var(--em-text-soft);
-  --el-text-color-secondary: var(--em-muted);
-  --el-border-color: var(--em-border);
-  --el-border-color-light: var(--em-border);
-  --el-border-color-lighter: var(--em-border);
-  --el-border-radius-base: var(--em-radius-sm);
-  --el-popover-border-radius: var(--em-radius-md);
 }
 
 html[data-theme='dark'] {
@@ -102,19 +85,6 @@ html[data-theme='dark'] {
   --em-shadow: var(--em-shadow-md);
   --em-scrollbar-thumb: rgba(146, 160, 192, 0.24);
   --em-scrollbar-thumb-hover: rgba(108, 142, 255, 0.46);
-
-  --el-color-primary-light-9: rgba(108, 142, 255, 0.16);
-  --el-bg-color: var(--em-panel);
-  --el-bg-color-overlay: #1a2134;
-  --el-fill-color-blank: var(--em-panel);
-  --el-fill-color-light: var(--em-panel-soft);
-  --el-text-color-primary: var(--em-text);
-  --el-text-color-regular: var(--em-text-soft);
-  --el-text-color-secondary: var(--em-muted);
-  --el-border-color: var(--em-border);
-  --el-border-color-light: var(--em-border);
-  --el-border-color-lighter: var(--em-border);
-  --el-box-shadow-light: 0 14px 36px rgba(0, 0, 0, 0.48);
 }
 
 button,

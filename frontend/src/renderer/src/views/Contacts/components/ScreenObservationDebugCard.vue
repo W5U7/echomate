@@ -207,8 +207,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
+import { notify } from '@renderer/utils/uiFeedback'
 
 import { getCharacterScreenObservationDebugReports } from '@renderer/services/debugService'
 import StateBlock from '@renderer/components/StateBlock.vue'
@@ -262,7 +261,7 @@ async function loadReports(): Promise<void> {
   } catch (error) {
     if (disposed || epoch !== listEpoch) return
     errorMessage.value = getErrorMessage(error, '加载屏幕观察调试记录失败')
-    ElMessage.error(errorMessage.value)
+    notify.error(errorMessage.value)
   } finally {
     if (!disposed && epoch === listEpoch) {
       loadingList.value = false
@@ -287,7 +286,7 @@ async function loadMoreReports(): Promise<void> {
     hasMore.value = page.length === PAGE_SIZE
   } catch (error) {
     if (disposed || epoch !== listEpoch) return
-    ElMessage.error(getErrorMessage(error, '加载更多屏幕观察记录失败'))
+    notify.error(getErrorMessage(error, '加载更多屏幕观察记录失败'))
   } finally {
     if (!disposed && epoch === listEpoch) {
       loadingMore.value = false
