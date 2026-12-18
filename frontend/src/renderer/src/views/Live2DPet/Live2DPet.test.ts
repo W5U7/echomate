@@ -1,0 +1,252 @@
+// @vitest-environment jsdom
+import { mount } from '@vue/test-utils'
+import { defineComponent, h, nextTick } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifest'
+import {
+  computePixelInteractiveBounds,
+  computePixelPetLayout
+} from '@renderer/pet/pixel/pixelPetHitMask'
+import type { PetInteractionEvent, PetInteractiveBounds } from '@renderer/pet/rendererContract'
+import type { Live2DPetCommand } from '@shared/electronIpcContract'
+import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererContract'
+
+vi.mock('./application/proactiveScheduler', () => ({
+  createLive2DProactiveScheduler: () => ({
+    start: vi.fn(),
+    stop: vi.fn(),
+    setCharacter: vi.fn(),
+    setSystemPowerPaused: vi.fn(),
+    handleCharacterConfigChanged: vi.fn()
+  })
+}))
+
+vi.mock('./live2dPetEmotionHydration', () => ({
+  loadLatestAssistantEmotion: vi.fn().mockResolvedValue(null)
+}))
+
+import Live2DPet from './index.vue'
+
+describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wiring', () => {
+  const layout = computePixelPetLayout(360, 520, 'pet')
+  const interactionEvents: PetInteractionEvent[] = []
+  let commandHandler: ((command: Live2DPetCommand) => void) | null = null
+  const rafCallbacks: FrameRequestCallback[] = []
+
+  const PixelPetStageStub = defineComponent({
+    name: 'PixelPetStage',
+    props: {
+      modelId: { type: String, default: 'default' },
+      rendererPreferences: { type: Object, default: () => ({}) },
+      activity: { type: String, default: 'idle' },
+      emotion: { type: String, default: 'calm' },
+      microAction: { type: String, default: null },
+      reactionSequence: { type: Number, default: 0 },
+      talkingSequence: { type: Number, default: 0 },
+      variant: { type: String, default: 'pet' }
+    },
+    setup(props, { expose }) {
+      const resolveStyle = (): PixelPetStyle =>
+        resolvePetRenderTarget(props.modelId as 'default', {
+          preferences: props.rendererPreferences
+        }).pixelStyle
+
+      const getInteractiveBounds = (): PetInteractiveBounds => {
+        const style = resolveStyle()
+        return computePixelInteractiveBounds(
+          layout,
+          getPixelPetManifest(style).silhouetteByFrame.normal_0,
+          0
+        )
+      }
+
+      expose({
+        hitTest: () => true,
+        getInteractiveBounds,
+        getBubbleAnchor: () => ({ centerXRatio: 0.5, headTopPx: 140, maxBubbleBottomPx: 132 }),
+        handleInteraction: (event: PetInteractionEvent) => {
+          interactionEvents.push(event)
+        }
+      })
+      return () => h('div', { class: 'pixel-pet-stage-stub' })
+    }
+  })
+
+  const StubElementComponent = {
+    template: '<div />',
+    methods: {
+      getElement: () => null,
+      focus: () => undefined,
+      clear: () => undefined
+    }
+  }
+
+  beforeEach(() => {
+    interactionEvents.length = 0
+    commandHandler = null
+    rafCallbacks.length = 0
+
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        live2dPet: {
+          getSyncSnapshot: vi.fn().mockResolvedValue({
+            visible: true,
+            alwaysOnTop: true,
+            gravityEnabled: false,
+            scaleMultiplier: 1,
+            context: { characterId: 1, modelId: 'pixel-dog', emotion: 'calm' },
+            rendererPreferences: {
+              rendererMode: 'auto',
+              defaultPixelStyle: 'dog',
+              pixelStyleOverride: null
+            }
+          }),
+          onCommand: vi.fn((cb: (command: Live2DPetCommand) => void) => {
+            commandHandler = cb
+            return () => {
+              commandHandler = null
+            }
+          }),
+          onStateSync: vi.fn().mockReturnValue(() => undefined),
+          setIgnoreMouseEvents: vi.fn(),
+          startDrag: vi.fn(),
+          moveDrag: vi.fn(),
+          endDrag: vi.fn(),
+          showContextMenu: vi.fn(),
+          openChat: vi.fn(),
+          openMainChat: vi.fn()
+        },
+        chatStream: {
+          onEvent: vi.fn().mockReturnValue(() => undefined)
+        }
+      }
+    })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('resets poke combo on style override and character switch, and tracks slime sunken headpat zone', async () => {
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          Live2DPetBubble: StubElementComponent,
+          Live2DPetQuickReply: StubElementComponent
+        }
+      }
+    })
+
+    // Wait for initializePetRuntime snapshot to apply ('pixel-dog', characterId=1)
+    await Promise.resolve()
+    await nextTick()
+
+    const hitLayer = wrapper.find('.pet-hit-layer')
+    let pointerSeq = 1
+    const tapPet = async (): Promise<void> => {
+      const pointerId = pointerSeq++
+      const down = new MouseEvent('pointerdown', {
+        button: 0,
+        clientX: 180,
+        clientY: 320,
+        screenX: 180,
+        screenY: 320,
+        bubbles: true
+      }) as PointerEvent
+      Object.defineProperty(down, 'pointerId', { value: pointerId })
+      hitLayer.element.dispatchEvent(down)
+
+      const up = new MouseEvent('pointerup', {
+        button: 0,
+        clientX: 180,
+        clientY: 320,
+        screenX: 180,
+        screenY: 320
+      }) as PointerEvent
+      Object.defineProperty(up, 'pointerId', { value: pointerId })
+      window.dispatchEvent(up)
+      await nextTick()
+    }
+
+    // Two taps on dog -> comboCount 1, 2
+    await tapPet()
+    await tapPet()
+    expect(interactionEvents.filter((e) => e.type === 'poke')).toEqual([
+      { type: 'poke', comboCount: 1 },
+      { type: 'poke', comboCount: 2 }
+    ])
+
+    // Context menu switches renderer override to cat -> combo resets synchronously to 1
+    commandHandler?.({
+      type: 'set-renderer-preference',
+      preferences: {
+        rendererMode: 'auto',
+        defaultPixelStyle: 'dog',
+        pixelStyleOverride: 'cat'
+      }
+    })
+    interactionEvents.length = 0
+
+    await tapPet()
+    expect(interactionEvents.filter((e) => e.type === 'poke')).toEqual([
+      { type: 'poke', comboCount: 1 }
+    ])
+
+    // Switching to a different character with the SAME effective style ('cat') also resets combo
+    commandHandler?.({
+      type: 'select-character',
+      characterId: 2,
+      modelId: 'pixel-cat',
+      emotion: 'calm'
+    })
+    interactionEvents.length = 0
+
+    await tapPet()
+    expect(interactionEvents.filter((e) => e.type === 'poke')).toEqual([
+      { type: 'poke', comboCount: 1 }
+    ])
+
+    // Switch to slime -> stroking 60% InteractiveBounds height requires >= 32px to trigger headpat
+    commandHandler?.({
+      type: 'set-renderer-preference',
+      preferences: {
+        rendererMode: 'auto',
+        defaultPixelStyle: 'dog',
+        pixelStyleOverride: 'slime'
+      }
+    })
+    await nextTick()
+    interactionEvents.length = 0
+
+    const slimeBounds = computePixelInteractiveBounds(
+      layout,
+      getPixelPetManifest('slime').silhouetteByFrame.normal_0,
+      0
+    )
+    const slimeHeadY = slimeBounds.top + (slimeBounds.bottom - slimeBounds.top) * 0.6
+
+    const flushHover = (clientX: number, clientY: number): void => {
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX, clientY }))
+      const cb = rafCallbacks.shift()
+      cb?.(performance.now())
+    }
+
+    flushHover(150, slimeHeadY)
+    flushHover(175, slimeHeadY) // 25px < 32px
+    expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(false)
+
+    flushHover(186, slimeHeadY) // +11px -> 36px >= 32px
+    expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(true)
+
+    wrapper.unmount()
+  })
+})

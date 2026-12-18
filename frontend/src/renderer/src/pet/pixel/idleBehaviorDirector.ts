@@ -9,6 +9,7 @@ import {
   type PixelParticle,
   type SpawnPixelParticleInput
 } from './pixelPetParticles'
+import { getSpeciesGestureProfile } from './speciesGestureProfile'
 
 export type IdleBehaviorState =
   | 'base'
@@ -281,7 +282,8 @@ export class IdleBehaviorDirector {
     if (event.type === 'poke') {
       this.inactivityMs = 0
       if (this.state === 'drag_dangle') return
-      if (event.comboCount >= 3) {
+      const angryThreshold = getSpeciesGestureProfile(style).pokeAngryComboThreshold
+      if (event.comboCount >= angryThreshold) {
         this.enterState('poke_angry')
         this.spawnParticle({
           kind: style === 'slime' ? 'bubble' : 'sparkle',
@@ -399,7 +401,7 @@ export class IdleBehaviorDirector {
       }
       if (this.state === 'drag_dangle') {
         this.stateElapsedMs += dt
-        return this.buildDragDangleOverlay(dt)
+        return this.buildDragDangleOverlay(dt, input.style)
       }
       if (
         this.state === 'physics_fall' ||
@@ -418,7 +420,7 @@ export class IdleBehaviorDirector {
 
     // Interactive high-priority states run regardless of base emotion
     if (this.state === 'drag_dangle') {
-      return this.buildDragDangleOverlay(dt)
+      return this.buildDragDangleOverlay(dt, input.style)
     }
 
     if (
@@ -474,7 +476,7 @@ export class IdleBehaviorDirector {
       if (this.stateElapsedMs >= TIMED_STATE_DURATIONS_MS.startled_wake) {
         this.enterState('base')
       } else {
-        return this.buildStartledWakeOverlay()
+        return this.buildStartledWakeOverlay(input.style)
       }
     }
 
@@ -678,7 +680,7 @@ export class IdleBehaviorDirector {
       state: 'headpat',
       bodyFrameOverride: style === 'slime' ? 'happy_1' : 'normal_0',
       eyeStyleOverride: 'happy',
-      mouthStyleOverride: style === 'dog' ? 'tongue' : style === 'slime' ? 'smile-d' : 'cat-w',
+      mouthStyleOverride: style === 'dog' ? 'dog-pant' : style === 'slime' ? 'slime-grin' : 'cat-w',
       showCheeksOverride: true,
       extraOffsetY: 1,
       scaleX: 1.07 + wobble * 0.02,
@@ -696,7 +698,7 @@ export class IdleBehaviorDirector {
         state: 'poke',
         bodyFrameOverride: style === 'slime' ? 'happy_1' : 'normal_0',
         eyeStyleOverride: 'error-wide',
-        mouthStyleOverride: 'small-o',
+        mouthStyleOverride: resolveSpeciesSquishMouth(style),
         scaleX: 1 + sq * (style === 'slime' ? 0.16 : 0.1),
         scaleY: 1 - sq * (style === 'slime' ? 0.16 : 0.09),
         suppressAmbientVfx: true
@@ -708,7 +710,7 @@ export class IdleBehaviorDirector {
       state: 'poke',
       bodyFrameOverride: 'happy_0',
       eyeStyleOverride: p < 0.72 ? 'normal' : 'happy',
-      mouthStyleOverride: style === 'slime' ? 'smile-d' : 'cat-w',
+      mouthStyleOverride: resolveSpeciesSmileMouth(style),
       extraOffsetY: -Math.round(rebound * 2),
       scaleX: 1 - rebound * 0.06,
       scaleY: 1 + rebound * 0.08,
@@ -727,7 +729,7 @@ export class IdleBehaviorDirector {
           state: 'poke_angry',
           bodyFrameOverride: 'sad',
           eyeStyleOverride: 'error-x',
-          mouthStyleOverride: 'small-o',
+          mouthStyleOverride: 'slime-wavy',
           scaleX: 1.22,
           scaleY: 0.74,
           suppressAmbientVfx: true
@@ -754,7 +756,7 @@ export class IdleBehaviorDirector {
         bodyFrameOverride: 'happy_1',
         eyeStyleOverride: 'angry',
         browStyleOverride: 'angry',
-        mouthStyleOverride: 'fang',
+        mouthStyleOverride: 'slime-wavy',
         scaleX: 1 + settle * 0.09,
         scaleY: 1 - settle * 0.08,
         suppressAmbientVfx: true
@@ -770,7 +772,7 @@ export class IdleBehaviorDirector {
         bodyFrameOverride: p < 0.7 ? 'sad' : 'disappointed',
         eyeStyleOverride: p < 0.5 ? 'error-wide' : 'sad',
         browStyleOverride: 'sad',
-        mouthStyleOverride: 'small-o',
+        mouthStyleOverride: 'dog-muzzle-o',
         extraOffsetX: p < 0.6 ? shake : 0,
         scaleX: 1.05,
         scaleY: 0.95,
@@ -794,7 +796,7 @@ export class IdleBehaviorDirector {
     }
   }
 
-  private buildDragDangleOverlay(dtMs: number): IdleBehaviorOverlay {
+  private buildDragDangleOverlay(dtMs: number, style: PixelPetStyle): IdleBehaviorOverlay {
     // Damped spring sway responding to horizontal drag velocity
     const targetSway = Math.max(-3, Math.min(3, -this.dragVelocityX * 0.14))
     const blend = Math.min(1, dtMs / 90)
@@ -807,7 +809,7 @@ export class IdleBehaviorDirector {
       state: 'drag_dangle',
       bodyFrameOverride: 'happy_0',
       eyeStyleOverride: 'error-wide',
-      mouthStyleOverride: 'small-o',
+      mouthStyleOverride: resolveSpeciesSurprisedMouth(style),
       extraOffsetX: Math.round(this.dragSwayX + swing),
       extraOffsetY: -2,
       scaleX: 0.93,
@@ -901,7 +903,7 @@ export class IdleBehaviorDirector {
       state: 'physics_fall',
       bodyFrameOverride: 'happy_0',
       eyeStyleOverride: 'error-wide',
-      mouthStyleOverride: 'small-o',
+      mouthStyleOverride: resolveSpeciesSurprisedMouth(style),
       pupilOffsetX: lookX,
       pupilOffsetY: lookY,
       extraOffsetX: leanX,
@@ -923,7 +925,7 @@ export class IdleBehaviorDirector {
         state: 'physics_bounce',
         bodyFrameOverride: 'normal_1',
         eyeStyleOverride: 'error-wide',
-        mouthStyleOverride: 'small-o',
+        mouthStyleOverride: resolveSpeciesSquishMouth(style),
         extraOffsetX: this.physicsVx >= 0 ? -2 : 2,
         scaleX: 1 - pulse * amp,
         scaleY: 1 + pulse * (amp * 0.85),
@@ -937,7 +939,7 @@ export class IdleBehaviorDirector {
       state: 'physics_bounce',
       bodyFrameOverride: style === 'slime' ? 'happy_1' : 'normal_1',
       eyeStyleOverride: strength > 0.68 ? 'blink' : 'happy',
-      mouthStyleOverride: style === 'slime' ? 'smile-d' : 'small-o',
+      mouthStyleOverride: resolveSpeciesSquishMouth(style),
       scaleX: 1 + pulse * amp,
       scaleY: 1 - pulse * amp,
       suppressAmbientVfx: true
@@ -956,7 +958,7 @@ export class IdleBehaviorDirector {
       state: 'physics_land',
       bodyFrameOverride: p < 0.35 ? 'normal_1' : 'normal_0',
       eyeStyleOverride: p < 0.32 ? 'blink' : p < 0.72 ? 'happy' : 'normal',
-      mouthStyleOverride: style === 'slime' ? 'smile-d' : 'cat-w',
+      mouthStyleOverride: resolveSpeciesSmileMouth(style),
       showCheeksOverride: p < 0.72 ? true : null,
       scaleX: 1 + wave * amp,
       scaleY: 1 - wave * amp,
@@ -988,7 +990,7 @@ export class IdleBehaviorDirector {
         state: 'gravity_preview',
         bodyFrameOverride: p < 0.3 ? 'normal_1' : 'normal_0',
         eyeStyleOverride: p < 0.3 ? 'blink' : 'happy',
-        mouthStyleOverride: style === 'slime' ? 'smile-d' : 'cat-w',
+        mouthStyleOverride: resolveSpeciesSmileMouth(style),
         showCheeksOverride: true,
         scaleX: 1 + wave * amp,
         scaleY: 1 - wave * amp,
@@ -1021,7 +1023,7 @@ export class IdleBehaviorDirector {
         state: 'gravity_preview',
         bodyFrameOverride: style === 'slime' ? 'happy_1' : 'normal_1',
         eyeStyleOverride: 'happy',
-        mouthStyleOverride: style === 'slime' ? 'smile-d' : 'small-o',
+        mouthStyleOverride: resolveSpeciesSquishMouth(style),
         extraOffsetY: Math.round(this.previewDropY),
         scaleX: 1 + pulse * amp,
         scaleY: 1 - pulse * amp,
@@ -1035,7 +1037,7 @@ export class IdleBehaviorDirector {
       state: 'gravity_preview',
       bodyFrameOverride: 'happy_0',
       eyeStyleOverride: 'error-wide',
-      mouthStyleOverride: 'small-o',
+      mouthStyleOverride: resolveSpeciesSurprisedMouth(style),
       pupilOffsetY: this.previewDropVy < -10 ? -1 : 1,
       extraOffsetY: Math.round(this.previewDropY),
       scaleX: 1 - stretch * 0.7,
@@ -1139,7 +1141,7 @@ export class IdleBehaviorDirector {
         state: 'mini_stretch',
         bodyFrameOverride: 'happy_0',
         eyeStyleOverride: 'happy',
-        mouthStyleOverride: style === 'slime' ? 'smile-d' : 'cat-w',
+        mouthStyleOverride: resolveSpeciesSmileMouth(style),
         scaleX: 1 - p * 0.07,
         scaleY: 1 + p * 0.1
       }
@@ -1222,7 +1224,7 @@ export class IdleBehaviorDirector {
           state: 'species_a',
           bodyFrameOverride: 'special_0',
           eyeStyleOverride: 'normal',
-          mouthStyleOverride: 'small-o',
+          mouthStyleOverride: 'dog-muzzle-o',
           pupilOffsetX: 1,
           scaleX: 0.99,
           scaleY: 1.02,
@@ -1241,7 +1243,7 @@ export class IdleBehaviorDirector {
         state: 'species_b',
         bodyFrameOverride: wag ? 'special_1' : 'happy_0',
         eyeStyleOverride: 'happy',
-        mouthStyleOverride: 'tongue',
+        mouthStyleOverride: wag ? 'tongue' : 'dog-pant',
         showCheeksOverride: true,
         extraOffsetY: wag ? -1 : 0,
         scaleX: wag ? 0.96 : 1.04,
@@ -1259,7 +1261,7 @@ export class IdleBehaviorDirector {
           state: 'species_a',
           bodyFrameOverride: 'special_0',
           eyeStyleOverride: 'error-wide',
-          mouthStyleOverride: 'small-o',
+          mouthStyleOverride: 'slime-o-jelly',
           pupilOffsetX: 1,
           pupilOffsetY: -1,
           scaleX: 1.05,
@@ -1273,7 +1275,7 @@ export class IdleBehaviorDirector {
           state: 'species_a',
           bodyFrameOverride: 'happy_1',
           eyeStyleOverride: 'blink',
-          mouthStyleOverride: 'flat',
+          mouthStyleOverride: 'slime-wavy',
           scaleX: 1.15,
           scaleY: 0.84,
           suppressAmbientVfx: true
@@ -1289,7 +1291,7 @@ export class IdleBehaviorDirector {
         state: 'species_a',
         bodyFrameOverride: t < 2000 ? 'happy_0' : 'normal_0',
         eyeStyleOverride: 'happy',
-        mouthStyleOverride: 'smile-d',
+        mouthStyleOverride: 'slime-grin',
         showCheeksOverride: true,
         extraOffsetY: -Math.round(hop * 3),
         scaleX: 1 - hop * 0.08,
@@ -1306,7 +1308,7 @@ export class IdleBehaviorDirector {
         state: 'species_b',
         bodyFrameOverride: 'special_1',
         eyeStyleOverride: 'happy',
-        mouthStyleOverride: 'smile-d',
+        mouthStyleOverride: 'slime-grin',
         showCheeksOverride: true,
         scaleX: 1 + wobble * 0.04,
         scaleY: 1 - wobble * 0.04,
@@ -1324,7 +1326,7 @@ export class IdleBehaviorDirector {
       state: 'species_b',
       bodyFrameOverride: t < 2050 ? 'happy_0' : 'normal_0',
       eyeStyleOverride: 'happy',
-      mouthStyleOverride: 'small-o',
+      mouthStyleOverride: 'slime-o-jelly',
       showCheeksOverride: true,
       scaleX: 1 - pop * 0.06,
       scaleY: 1 + pop * 0.09,
@@ -1361,7 +1363,7 @@ export class IdleBehaviorDirector {
       state: 'napping',
       bodyFrameOverride: 'sleep',
       eyeStyleOverride: 'blink',
-      mouthStyleOverride: deepBreath > 0.65 ? 'small-o' : 'flat',
+      mouthStyleOverride: deepBreath > 0.65 ? resolveSpeciesSurprisedMouth(style) : 'flat',
       extraOffsetX: dogDreamTwitch,
       scaleX: 1 + deepBreath * 0.045,
       scaleY: 1 - deepBreath * 0.045,
@@ -1369,7 +1371,7 @@ export class IdleBehaviorDirector {
     }
   }
 
-  private buildStartledWakeOverlay(): IdleBehaviorOverlay {
+  private buildStartledWakeOverlay(style: PixelPetStyle): IdleBehaviorOverlay {
     const p = Math.min(1, this.stateElapsedMs / TIMED_STATE_DURATIONS_MS.startled_wake)
     const hop = Math.sin(p * Math.PI)
     return {
@@ -1377,7 +1379,7 @@ export class IdleBehaviorDirector {
       state: 'startled_wake',
       bodyFrameOverride: 'happy_0',
       eyeStyleOverride: p < 0.65 ? 'error-wide' : 'normal',
-      mouthStyleOverride: 'small-o',
+      mouthStyleOverride: resolveSpeciesSurprisedMouth(style),
       extraOffsetY: -Math.round(hop * 3),
       scaleX: 1 - hop * 0.07,
       scaleY: 1 + hop * 0.09,
@@ -1388,6 +1390,24 @@ export class IdleBehaviorDirector {
   private randomRange(min: number, max: number): number {
     return min + this.rng() * (max - min)
   }
+}
+
+function resolveSpeciesSmileMouth(style: PixelPetStyle): PixelMouthStyle {
+  if (style === 'dog') return 'dog-smile'
+  if (style === 'slime') return 'slime-grin'
+  return 'cat-w'
+}
+
+function resolveSpeciesSurprisedMouth(style: PixelPetStyle): PixelMouthStyle {
+  if (style === 'dog') return 'dog-muzzle-o'
+  if (style === 'slime') return 'slime-o-jelly'
+  return 'small-o'
+}
+
+function resolveSpeciesSquishMouth(style: PixelPetStyle): PixelMouthStyle {
+  if (style === 'dog') return 'dog-muzzle-o'
+  if (style === 'slime') return 'slime-wavy'
+  return 'small-o'
 }
 
 function easeInOut(t: number): number {

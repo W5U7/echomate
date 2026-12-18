@@ -312,7 +312,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Monitor, RefreshRight } from '@element-plus/icons-vue'
 
 import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifest'
@@ -379,7 +379,6 @@ const stageBackdrop = ref<PetStageBackdropMode>(readStoredBackdrop())
 const lastTriggeredAction = ref<PetPreviewAction | null>(null)
 
 let triggeredActionTimer: ReturnType<typeof setTimeout> | null = null
-const gestureTracker = new PetGestureTracker()
 
 const {
   activityOptions,
@@ -408,6 +407,16 @@ const {
   toggleDesktopPet,
   toggleGravityEnabled
 } = useLive2DPreview()
+
+const gestureTracker = new PetGestureTracker(previewState.pixelStyle)
+
+watch(
+  () => previewState.pixelStyle,
+  (nextStyle) => {
+    gestureTracker.setPixelStyle(nextStyle)
+  },
+  { flush: 'sync' }
+)
 
 const activePixelManifest = computed(() => getPixelPetManifest(previewState.pixelStyle))
 
@@ -507,6 +516,7 @@ function handleStageClick(event: MouseEvent): void {
 }
 
 onBeforeUnmount(() => {
+  gestureTracker.resetAll()
   if (triggeredActionTimer !== null) {
     clearTimeout(triggeredActionTimer)
     triggeredActionTimer = null

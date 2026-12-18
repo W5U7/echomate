@@ -45,7 +45,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { parseChatStreamEvent } from '@renderer/services/chatStreamManager'
 import { sendConversationMessageByCharacter } from '@renderer/services/conversationService'
@@ -59,6 +59,7 @@ import type {
   ProactiveContextAnchor
 } from '@shared/electronIpcContract'
 import { isLive2DEmotion } from '@shared/live2dModelContract'
+import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererContract'
 
 import PixelPetStage, {
   type PixelPetStageExposed
@@ -114,11 +115,18 @@ const {
   tone: bubbleTone
 } = bubble
 const proactiveScheduler = createLive2DProactiveScheduler()
+const effectivePixelStyle = computed<PixelPetStyle>(
+  () =>
+    resolvePetRenderTarget(petState.modelId, {
+      preferences: petState.rendererPreferences
+    }).pixelStyle
+)
 const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
   getExtraInteractiveElements: () => [quickReplyComponentRef.value?.getElement() ?? null],
   hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false,
   getInteractiveBounds: () => characterComponentRef.value?.getInteractiveBounds() ?? null,
+  getPixelStyle: () => effectivePixelStyle.value,
   isGravityEnabled: () => gravityEnabled.value,
   onInteraction: (event) => characterComponentRef.value?.handleInteraction(event),
   onBubbleClick: () => handleBubbleActivate()
@@ -313,6 +321,7 @@ function handleCommand(command: Live2DPetCommand): void {
       clearPendingQuickReply()
       closeQuickReply()
       bubble.reset()
+      pointer.resetGestures()
     }
     return
   }
@@ -351,6 +360,7 @@ function applySelection(context: Live2DPetCharacterContext): void {
 
   hydrationVersion += 1
   bubble.reset()
+  pointer.resetGestures()
   if (context.characterId !== null) {
     void hydrateSelectionEmotion(context.characterId, hydrationVersion)
   }
@@ -417,6 +427,14 @@ function syncBubbleAnchor(): void {
 function handleWindowResize(): void {
   syncBubbleAnchor()
 }
+
+watch(
+  effectivePixelStyle,
+  (nextStyle) => {
+    pointer.setPixelStyle(nextStyle)
+  },
+  { flush: 'sync' }
+)
 
 watch(
   () => [

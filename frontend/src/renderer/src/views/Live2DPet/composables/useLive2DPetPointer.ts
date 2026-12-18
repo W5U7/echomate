@@ -1,6 +1,7 @@
 import { ref, type Ref } from 'vue'
 
 import type { PetInteractionEvent, PetInteractiveBounds } from '@renderer/pet/rendererContract'
+import type { PixelPetStyle } from '@shared/petRendererContract'
 
 import {
   PetGestureTracker,
@@ -24,6 +25,7 @@ interface UseLive2DPetPointerOptions {
   getExtraInteractiveElements?: () => ReadonlyArray<HTMLElement | null>
   hitTestPet: (clientX: number, clientY: number) => boolean
   getInteractiveBounds?: () => PetInteractiveBounds | null
+  getPixelStyle?: () => PixelPetStyle | undefined
   isGravityEnabled?: () => boolean
   onInteraction?: (event: PetInteractionEvent) => void
   onBubbleClick?: () => void
@@ -34,6 +36,8 @@ export interface Live2DPetPointerController {
   openContextMenu: (event: MouseEvent) => void
   handlePointerDown: (event: PointerEvent) => void
   setForceInteractive: (forced: boolean) => void
+  setPixelStyle: (style?: PixelPetStyle) => void
+  resetGestures: () => void
   start: () => void
   stop: () => void
 }
@@ -42,7 +46,7 @@ export function useLive2DPetPointer(
   options: UseLive2DPetPointerOptions
 ): Live2DPetPointerController {
   const isDragging = ref(false)
-  const gestureTracker = new PetGestureTracker()
+  const gestureTracker = new PetGestureTracker(options.getPixelStyle?.())
   let pendingPress: PendingPointerPress | null = null
   let mouseEventsIgnored: boolean | null = null
   let forceInteractive = false
@@ -81,6 +85,19 @@ export function useLive2DPetPointer(
     setMouseEventsIgnored(!forced)
   }
 
+  function setPixelStyle(style?: PixelPetStyle): void {
+    gestureTracker.setPixelStyle(style)
+  }
+
+  function resetGestures(): void {
+    gestureTracker.resetAll()
+  }
+
+  function syncGestureStyle(): void {
+    if (!options.getPixelStyle) return
+    gestureTracker.setPixelStyle(options.getPixelStyle())
+  }
+
   function openContextMenu(event: MouseEvent): void {
     if (isDragging.value) return
     if (!isInteractivePoint(event.clientX, event.clientY)) {
@@ -103,7 +120,7 @@ export function useLive2DPetPointer(
     setMouseEventsIgnored(false)
     const captureTarget = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
     if (captureTarget) {
-      captureTarget.setPointerCapture(event.pointerId)
+      captureTarget.setPointerCapture?.(event.pointerId)
     }
 
     pendingPress = {
@@ -188,6 +205,7 @@ export function useLive2DPetPointer(
     const interactive = isInteractivePoint(point.clientX, point.clientY)
     setMouseEventsIgnored(!interactive)
 
+    syncGestureStyle()
     const rect = resolveBoundsRect(options.getInteractiveBounds?.())
     const hoverResult = gestureTracker.recordHoverMove(
       point.clientX,
@@ -315,6 +333,7 @@ export function useLive2DPetPointer(
     } else if (press.startedOnBubble && event.type === 'pointerup') {
       options.onBubbleClick?.()
     } else if (!press.startedOnBubble && event.type === 'pointerup') {
+      syncGestureStyle()
       const comboCount = gestureTracker.recordPoke(performance.now())
       options.onInteraction?.({ type: 'poke', comboCount })
     }
@@ -322,5 +341,14 @@ export function useLive2DPetPointer(
     setMouseEventsIgnored(!isInteractivePoint(event.clientX, event.clientY))
   }
 
-  return { isDragging, openContextMenu, handlePointerDown, setForceInteractive, start, stop }
+  return {
+    isDragging,
+    openContextMenu,
+    handlePointerDown,
+    setForceInteractive,
+    setPixelStyle,
+    resetGestures,
+    start,
+    stop
+  }
 }

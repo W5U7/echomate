@@ -18,6 +18,11 @@ export interface PetInteractiveBounds {
   top: number
   right: number
   bottom: number
+  /** Optional 64x64 sprite grid top/bottom rows covered by [top, bottom] */
+  gridTop?: number
+  gridBottom?: number
+  /** Optional facial anchor Y shift for the active body frame in 64x64 grid coordinates */
+  faceYShift?: number
 }
 
 export interface PetRenderState {

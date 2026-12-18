@@ -31,6 +31,12 @@ export type PixelBrowStyle = 'none' | 'angry' | 'sad' | 'disappointed'
 
 export type PixelMouthStyle =
   | 'cat-w'
+  | 'dog-smile'
+  | 'dog-pant'
+  | 'dog-muzzle-o'
+  | 'slime-o-jelly'
+  | 'slime-wavy'
+  | 'slime-grin'
   | 'smile-d'
   | 'small-o'
   | 'flat'
@@ -68,6 +74,23 @@ export interface PixelPetFramePlan {
   vfxBobY: number
   /** Deterministic visual fingerprint used by tests to verify all 60 states */
   visualSignature: string
+}
+
+export type PixelPetVisualSignatureFields = Pick<
+  PixelPetFramePlan,
+  | 'style'
+  | 'bodyFrame'
+  | 'eyeStyle'
+  | 'browStyle'
+  | 'mouthStyle'
+  | 'primaryVfx'
+  | 'secondaryVfx'
+  | 'showCheeks'
+  | 'dangerTint'
+>
+
+export function computeVisualSignature(plan: PixelPetVisualSignatureFields): string {
+  return `${plan.style}|${plan.bodyFrame}|${plan.eyeStyle}|${plan.browStyle}|${plan.mouthStyle}|${plan.primaryVfx ?? 'none'}|${plan.secondaryVfx ?? 'none'}|${plan.showCheeks ? 'cheeks' : 'plain'}|${plan.dangerTint ? 'danger' : 'normal'}`
 }
 
 const THOUGHT_CELLS: readonly PixelVfxCellKey[] = ['thought_1', 'thought_2', 'thought_3']
@@ -110,8 +133,7 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
     const bodyOffsetX = glitchPhase === 0 ? -2 : glitchPhase === 1 ? 2 : 0
     const bodyOffsetY = emotion === 'disappointed' ? 1 : 0
     const eyeStyle = resolveErrorEyeStyle(style, emotion)
-    const mouthStyle: PixelMouthStyle =
-      emotion === 'angry' ? 'fang' : emotion === 'sad' ? 'small-o' : 'flat'
+    const mouthStyle = resolveErrorMouthStyle(style, emotion)
     const secondaryVfx = resolveErrorSecondaryVfx(emotion)
 
     return buildPlan({
@@ -177,8 +199,7 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
     const bodyOffsetY = style === 'slime' && thinkStep % 2 === 0 ? -1 : 0
     const thoughtCell = THOUGHT_CELLS[thinkStep % THOUGHT_CELLS.length]
     const eyeStyle = resolveThinkingEyeStyle(emotion)
-    const mouthStyle: PixelMouthStyle =
-      emotion === 'disappointed' || emotion === 'angry' ? 'flat' : 'small-o'
+    const mouthStyle = resolveThinkingMouthStyle(style, emotion)
     const secondaryVfx =
       emotion === 'angry'
         ? 'angry_vein'
@@ -329,7 +350,9 @@ function resolveErrorEyeStyle(style: PixelPetStyle, emotion: PetEmotion): PixelE
   if (emotion === 'happy') {
     return style === 'dog' ? 'error-at' : 'error-wide'
   }
-  return style === 'dog' ? 'error-wide' : 'error-x'
+  if (style === 'dog') return 'error-wide'
+  if (style === 'slime') return 'error-wave'
+  return 'error-x'
 }
 
 function resolveErrorSecondaryVfx(emotion: PetEmotion): PixelVfxCellKey | null {
@@ -347,14 +370,57 @@ function resolveEmotionAmbientVfx(emotion: PetEmotion): PixelVfxCellKey | null {
   return null
 }
 
-function resolveIdleMouthStyle(style: PixelPetStyle, emotion: PetEmotion): PixelMouthStyle {
-  if (emotion === 'happy') {
-    return style === 'dog' ? 'tongue' : 'smile-d'
+function resolveErrorMouthStyle(style: PixelPetStyle, emotion: PetEmotion): PixelMouthStyle {
+  if (style === 'dog') {
+    if (emotion === 'angry') return 'fang'
+    if (emotion === 'happy') return 'dog-pant'
+    if (emotion === 'disappointed') return 'flat'
+    return 'dog-muzzle-o'
   }
+  if (style === 'slime') {
+    return emotion === 'happy' ? 'slime-o-jelly' : 'slime-wavy'
+  }
+  if (emotion === 'angry') return 'fang'
+  if (emotion === 'sad' || emotion === 'happy') return 'small-o'
+  return 'flat'
+}
+
+function resolveThinkingMouthStyle(style: PixelPetStyle, emotion: PetEmotion): PixelMouthStyle {
+  if (style === 'dog') {
+    if (emotion === 'happy') return 'dog-pant'
+    if (emotion === 'calm') return 'dog-muzzle-o'
+    return 'flat'
+  }
+  if (style === 'slime') {
+    if (emotion === 'happy') return 'slime-grin'
+    if (emotion === 'sad') return 'slime-wavy'
+    if (emotion === 'calm') return 'slime-o-jelly'
+    return 'flat'
+  }
+  if (emotion === 'disappointed' || emotion === 'angry' || emotion === 'sad') return 'flat'
+  return 'small-o'
+}
+
+function resolveIdleMouthStyle(style: PixelPetStyle, emotion: PetEmotion): PixelMouthStyle {
+  if (style === 'dog') {
+    if (emotion === 'happy') return 'dog-pant'
+    if (emotion === 'angry') return 'fang'
+    if (emotion === 'sad') return 'dog-muzzle-o'
+    if (emotion === 'disappointed') return 'flat'
+    return 'dog-smile'
+  }
+  if (style === 'slime') {
+    if (emotion === 'happy') return 'slime-grin'
+    if (emotion === 'angry' || emotion === 'sad' || emotion === 'disappointed') {
+      return 'slime-wavy'
+    }
+    return 'slime-o-jelly'
+  }
+  if (emotion === 'happy') return 'smile-d'
   if (emotion === 'angry') return 'fang'
   if (emotion === 'sad') return 'small-o'
   if (emotion === 'disappointed') return 'flat'
-  return style === 'slime' ? 'smile-d' : 'cat-w'
+  return 'cat-w'
 }
 
 function resolveTalkingMouthStyle(emotion: PetEmotion, step: number): PixelMouthStyle {
@@ -366,8 +432,6 @@ function resolveTalkingMouthStyle(emotion: PetEmotion, step: number): PixelMouth
 function buildPlan(plan: Omit<PixelPetFramePlan, 'visualSignature'>): PixelPetFramePlan {
   return {
     ...plan,
-    get visualSignature(): string {
-      return `${plan.style}|${plan.bodyFrame}|${plan.eyeStyle}|${plan.browStyle}|${plan.mouthStyle}|${plan.primaryVfx ?? 'none'}|${plan.secondaryVfx ?? 'none'}|${plan.showCheeks ? 'cheeks' : 'plain'}|${plan.dangerTint ? 'danger' : 'normal'}`
-    }
+    visualSignature: computeVisualSignature(plan)
   }
 }

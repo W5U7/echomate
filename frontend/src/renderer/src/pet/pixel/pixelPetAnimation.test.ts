@@ -7,8 +7,11 @@ import {
   PIXEL_PET_BLINK_CYCLE_MS,
   PIXEL_PET_LIP_SYNC_WINDOW_MS,
   advanceLipSyncWindow,
+  computeVisualSignature,
   resolvePixelPetFramePlan
 } from './pixelPetAnimation'
+import { IdleBehaviorDirector } from './idleBehaviorDirector'
+import { applyIdleOverlayToPlan } from './PixelPetRendererAdapter'
 
 describe('pixelPetAnimation', () => {
   it('covers all 60 (style x emotion x activity) states with valid distinct plans', () => {
@@ -174,5 +177,195 @@ describe('pixelPetAnimation', () => {
     })
     expect(sighPlan.bodyOffsetY).toBe(1)
     expect(sighPlan.primaryVfx).toBe('disappointed_sweat')
+  })
+
+  it('eliminates cat-w mouth leakage on dog and slime across all emotions, activities, and microActions', () => {
+    const microActions = [null, 'none', 'nod', 'peek', 'cheer', 'sigh'] as const
+
+    for (const style of ['dog', 'slime'] as const) {
+      for (const emotion of LIVE2D_EMOTIONS) {
+        for (const activity of LIVE2D_ACTIVITIES) {
+          for (const microAction of microActions) {
+            for (const elapsedMs of [0, 110, 220, 330, 500]) {
+              const plan = resolvePixelPetFramePlan({
+                style,
+                emotion,
+                activity,
+                elapsedMs,
+                lipSyncRemainingMs: activity === 'talking' ? 240 : 0,
+                microAction
+              })
+              expect(plan.mouthStyle).not.toBe('cat-w')
+              expect(plan.visualSignature).toBe(computeVisualSignature(plan))
+            }
+          }
+        }
+      }
+    }
+
+    // Species-authentic calm & happy idle mouths
+    expect(
+      resolvePixelPetFramePlan({
+        style: 'cat',
+        emotion: 'calm',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      }).mouthStyle
+    ).toBe('cat-w')
+    expect(
+      resolvePixelPetFramePlan({
+        style: 'dog',
+        emotion: 'calm',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      }).mouthStyle
+    ).toBe('dog-smile')
+    expect(
+      resolvePixelPetFramePlan({
+        style: 'dog',
+        emotion: 'happy',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      }).mouthStyle
+    ).toBe('dog-pant')
+    expect(
+      resolvePixelPetFramePlan({
+        style: 'dog',
+        emotion: 'sad',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      }).mouthStyle
+    ).toBe('dog-muzzle-o')
+    expect(
+      resolvePixelPetFramePlan({
+        style: 'slime',
+        emotion: 'calm',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      }).mouthStyle
+    ).toBe('slime-o-jelly')
+    expect(
+      resolvePixelPetFramePlan({
+        style: 'slime',
+        emotion: 'happy',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      }).mouthStyle
+    ).toBe('slime-grin')
+    expect(
+      resolvePixelPetFramePlan({
+        style: 'slime',
+        emotion: 'disappointed',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      }).mouthStyle
+    ).toBe('slime-wavy')
+
+    // Matrix-aligned error & thinking species expressions
+    const slimeCalmError = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'error',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    expect(slimeCalmError.eyeStyle).toBe('error-wave')
+    expect(slimeCalmError.mouthStyle).toBe('slime-wavy')
+
+    const catHappyError = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'happy',
+      activity: 'error',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    expect(catHappyError.eyeStyle).toBe('error-wide')
+    expect(catHappyError.mouthStyle).toBe('small-o')
+
+    const catSadThinking = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'sad',
+      activity: 'thinking',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    expect(catSadThinking.mouthStyle).toBe('flat')
+  })
+
+  it('recomputes visualSignature after applyIdleOverlayToPlan instead of freezing basePlan getter', () => {
+    const director = new IdleBehaviorDirector({ rng: () => 0.5 })
+    const basePlan = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'happy',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+
+    // Headpat suppresses ambient VFX and overrides bodyFrame/eye/mouth
+    director.handleInteraction({ type: 'headpat' }, 'dog')
+    const headpatOverlay = director.tick({
+      dtMs: 60,
+      style: 'dog',
+      emotion: 'happy',
+      activity: 'idle'
+    })
+    const overlaidHeadpat = applyIdleOverlayToPlan(basePlan, headpatOverlay)
+    expect(overlaidHeadpat.primaryVfx).toBeNull()
+    expect(overlaidHeadpat.bodyFrame).toBe('normal_0')
+    expect(overlaidHeadpat.mouthStyle).toBe('dog-pant')
+    expect(overlaidHeadpat.visualSignature).toBe(computeVisualSignature(overlaidHeadpat))
+    expect(overlaidHeadpat.visualSignature).not.toBe(basePlan.visualSignature)
+
+    // Poke angry on cat changes bodyFrame, eyes, brows, mouth -> signature must reflect new values
+    const catBase = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    director.reset()
+    director.handleInteraction({ type: 'poke', comboCount: 2 }, 'cat')
+    const angryOverlay = director.tick({
+      dtMs: 60,
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle'
+    })
+    const overlaidAngry = applyIdleOverlayToPlan(catBase, angryOverlay)
+    expect(overlaidAngry.bodyFrame).toBe('angry')
+    expect(overlaidAngry.mouthStyle).toBe('fang')
+    expect(overlaidAngry.visualSignature).toBe(computeVisualSignature(overlaidAngry))
+    expect(overlaidAngry.visualSignature).toContain('angry|angry|angry|fang')
+
+    // Physical drag_dangle overrides talking activity and updates visualSignature
+    const talkingBase = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'happy',
+      activity: 'talking',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 300
+    })
+    director.reset()
+    director.handleInteraction({ type: 'drag-start' }, 'slime')
+    const dragOverlay = director.tick({
+      dtMs: 40,
+      style: 'slime',
+      emotion: 'happy',
+      activity: 'talking'
+    })
+    const overlaidDrag = applyIdleOverlayToPlan(talkingBase, dragOverlay)
+    expect(overlaidDrag.eyeStyle).toBe('error-wide')
+    expect(overlaidDrag.mouthStyle).toBe('slime-o-jelly')
+    expect(overlaidDrag.primaryVfx).toBeNull()
+    expect(overlaidDrag.visualSignature).toBe(computeVisualSignature(overlaidDrag))
   })
 })

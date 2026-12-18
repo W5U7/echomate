@@ -163,7 +163,8 @@ export function hitTestPixelPet(
 
 export function computePixelInteractiveBounds(
   layout: PixelPetLayout,
-  silhouette: PixelRect
+  silhouette: PixelRect,
+  faceYShift?: number
 ): PetInteractiveBounds {
   const pad = PIXEL_HIT_MASK_DILATION_RADIUS * layout.zoom
   return {
@@ -171,7 +172,10 @@ export function computePixelInteractiveBounds(
     left: layout.spriteLeftCss + silhouette.left * layout.zoom - pad,
     top: layout.spriteTopCss + silhouette.top * layout.zoom - pad,
     right: layout.spriteLeftCss + (silhouette.right + 1) * layout.zoom + pad,
-    bottom: layout.spriteTopCss + (silhouette.bottom + 1) * layout.zoom + pad
+    bottom: layout.spriteTopCss + (silhouette.bottom + 1) * layout.zoom + pad,
+    gridTop: silhouette.top - PIXEL_HIT_MASK_DILATION_RADIUS,
+    gridBottom: silhouette.bottom + 1 + PIXEL_HIT_MASK_DILATION_RADIUS,
+    ...(faceYShift !== undefined ? { faceYShift } : {})
   }
 }
 

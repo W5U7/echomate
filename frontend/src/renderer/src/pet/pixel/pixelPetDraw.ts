@@ -280,17 +280,32 @@ function drawFacialExpressionLayer(
     px(rx + 4, ey + 5, 4, 2, palette.cheek)
   }
 
-  // Eyes (supports discrete pixel pupil look-at offset for look-around and cursor tracking)
-  drawEyePair(px, plan.eyeStyle, lx, rx, ey, palette.eye, pupilOffsetX, pupilOffsetY)
+  // Phase 1 PNG-safe species accents (whiskers, translucent gel core, outer tail motion blur)
+  drawSpeciesPhase1Details(px, manifest.style, plan, lx, rx, ey, mx, pupilOffsetX, pupilOffsetY)
 
-  // Brows
-  drawBrowPair(px, plan.browStyle, lx, rx, ey, palette.outline)
+  // Eyes (supports discrete pixel pupil look-at offset for look-around and cursor tracking)
+  drawEyePair(
+    px,
+    manifest.style,
+    plan.eyeStyle,
+    lx,
+    rx,
+    ey,
+    palette.eye,
+    pupilOffsetX,
+    pupilOffsetY
+  )
+
+  // Brows (species-aware and non-occluding against baked Phase 1 PNG features)
+  drawBrowPair(px, manifest.style, plan.bodyFrame, plan.browStyle, lx, rx, ey, palette.outline)
 
   // Mouth
-  drawMouth(px, plan.mouthStyle, mx, my, palette.mouth, palette.mouthOpen)
+  const pantExtended =
+    plan.bodyFrame === 'happy_1' || plan.bodyFrame === 'special_1' || plan.bodyFrame === 'normal_1'
+  drawMouth(px, plan.mouthStyle, mx, my, palette.mouth, palette.mouthOpen, pantExtended)
 }
 
-function resolveFaceYShift(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey): number {
+export function resolveFaceYShift(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey): number {
   if (style === 'slime') {
     if (bodyFrame === 'happy_0') return -6
     if (bodyFrame === 'angry' || bodyFrame === 'thinking') return -2
@@ -308,8 +323,62 @@ function resolveFaceYShift(style: PixelPetStyle, bodyFrame: PixelPetBodyFrameKey
 
 type PixelPlotter = (x: number, y: number, w: number, h: number, color: string) => void
 
+function drawSpeciesPhase1Details(
+  px: PixelPlotter,
+  species: PixelPetStyle,
+  plan: PixelPetFramePlan,
+  lx: number,
+  rx: number,
+  ey: number,
+  mx: number,
+  pupilOffsetX: number,
+  pupilOffsetY: number
+): void {
+  const isHappyExpression =
+    plan.activity !== 'error' && (plan.eyeStyle === 'happy' || plan.eyeStyle === 'glance-happy')
+
+  if (species === 'cat') {
+    // Delicate 3x1 cheek whiskers placed strictly below blush (ey+5..6) in verified white cheeks
+    const whiskerColor = '#C99A8E'
+    px(lx - 5, ey + 7, 3, 1, whiskerColor)
+    px(rx + 6, ey + 7, 3, 1, whiskerColor)
+    if (isHappyExpression) {
+      // Subtle upturned outer whisker tips strictly outside blush bounds (x=17 and x=46)
+      px(lx - 5, ey + 6, 1, 1, whiskerColor)
+      px(rx + 8, ey + 6, 1, 1, whiskerColor)
+    }
+    return
+  }
+
+  if (species === 'dog') {
+    // Subtle wag motion accents strictly in outer transparent area beyond the curled tail,
+    // guarded against horizontal body offsets clipping the right 64x64 grid edge.
+    const isWagging =
+      (plan.bodyFrame === 'happy_0' || plan.bodyFrame === 'happy_1') &&
+      isHappyExpression &&
+      plan.bodyOffsetX + 62 <= PIXEL_PET_GRID_SIZE
+    if (isWagging) {
+      const wagY = plan.bodyFrame === 'happy_1' ? 29 : 33
+      px(60, wagY, 2, 1, '#FFE3A8')
+      px(61, wagY + 2, 1, 1, '#F4A950')
+    }
+    return
+  }
+
+  // Slime: translucent internal floating gel core drifting gently with gaze
+  const gx = Math.max(-1, Math.min(1, Math.round(pupilOffsetX)))
+  const gy = Math.max(-1, Math.min(1, Math.round(pupilOffsetY)))
+  const coreX = mx + gx
+  const coreY = ey - 3 + Math.min(0, gy)
+  const coreHalo =
+    plan.bodyFrame === 'angry' ? 'rgba(255, 214, 224, 0.5)' : 'rgba(216, 247, 255, 0.55)'
+  px(coreX, coreY, 2, 2, coreHalo)
+  px(coreX, coreY, 1, 1, '#FFFFFF')
+}
+
 function drawEyePair(
   px: PixelPlotter,
+  species: PixelPetStyle,
   style: PixelEyeStyle,
   lx: number,
   rx: number,
@@ -431,25 +500,101 @@ function drawEyePair(
     return
   }
 
-  // Normal friendly shiny eyes with subtle gaze shift (Look-Around / Cursor Look-At)
+  // Normal species-differentiated eyes with subtle gaze shift (Look-Around / Cursor Look-At)
   const gx = Math.max(-1, Math.min(1, Math.round(pupilOffsetX)))
   const gy = Math.max(-1, Math.min(1, Math.round(pupilOffsetY)))
   const hiX = gx > 0 ? 2 : 0
   const hiY = gy > 0 ? 2 : 0
+  if (species === 'cat') {
+    // Feline eye: warm dark iris rim + centered 2x4 vertical slit pupil + crisp 1x2 glint
+    const slitHighlightX = gx > 0 ? 3 : 0
+    for (const ex of [lx, rx]) {
+      px(ex + gx, ey + gy, 4, 4, '#4A3342')
+      px(ex + gx + 1, ey + gy, 2, 4, color)
+      px(ex + gx + slitHighlightX, ey + gy + (gy > 0 ? 2 : 0), 1, 2, '#FFFFFF')
+    }
+    return
+  }
+  if (species === 'slime') {
+    // Gel droplet eye: rounded translucent bead with white specular + cyan lower refraction
+    for (const ex of [lx, rx]) {
+      px(ex + gx, ey + gy, 4, 3, color)
+      px(ex + gx + 1, ey + gy + 3, 2, 1, color)
+      px(ex + gx + (gx > 0 ? 2 : 1), ey + gy, 1, 2, '#FFFFFF')
+      px(ex + gx + (gx > 0 ? 0 : 3), ey + gy + 2, 1, 1, '#8CE8FF')
+    }
+    return
+  }
+  // Dog: round bright puppy eye with 2x2 catchlight and opposite lower twinkle
+  const twinkleX = hiX === 0 ? 3 : 0
+  const twinkleY = hiY === 0 ? 3 : 0
   for (const ex of [lx, rx]) {
     px(ex + gx, ey + gy, 4, 4, color)
     px(ex + gx + hiX, ey + gy + hiY, 2, 2, '#FFFFFF')
+    px(ex + gx + twinkleX, ey + gy + twinkleY, 1, 1, '#FFF3DF')
   }
 }
 
 function drawBrowPair(
   px: PixelPlotter,
+  species: PixelPetStyle,
+  bodyFrame: PixelPetBodyFrameKey,
   style: PixelBrowStyle,
   lx: number,
   rx: number,
   ey: number,
   color: string
 ): void {
+  if (style === 'none') return
+
+  if (species === 'slime') {
+    // Slime has no eyebrows: draw subtle 1px gel surface refraction arcs inside the dome
+    if (style === 'angry') {
+      px(lx + 1, ey - 2, 3, 1, color)
+      px(lx + 3, ey - 1, 2, 1, color)
+      px(rx, ey - 2, 3, 1, color)
+      px(rx - 1, ey - 1, 2, 1, color)
+      return
+    }
+    if (style === 'sad') {
+      px(lx, ey - 1, 2, 1, color)
+      px(lx + 2, ey - 2, 2, 1, color)
+      px(rx + 2, ey - 1, 2, 1, color)
+      px(rx, ey - 2, 2, 1, color)
+      return
+    }
+    if (style === 'disappointed') {
+      px(lx, ey - 2, 4, 1, color)
+      px(rx, ey - 2, 4, 1, color)
+    }
+    return
+  }
+
+  if (species === 'dog') {
+    // Phase 1 PNG safety: keep brows below baked 4x2 cream bean brows (y=24..25 on non-angry frames)
+    if (style === 'angry') {
+      const topY = bodyFrame === 'angry' ? ey - 3 : ey - 2
+      const innerY = topY + 1
+      px(lx - 1, topY, 3, 2, color)
+      px(lx + 2, innerY, 3, 2, color)
+      px(rx + 2, topY, 3, 2, color)
+      px(rx - 1, innerY, 3, 2, color)
+      return
+    }
+    if (style === 'sad') {
+      px(lx - 1, ey - 1, 3, 1, color)
+      px(lx + 2, ey - 2, 2, 1, color)
+      px(rx + 2, ey - 1, 3, 1, color)
+      px(rx, ey - 2, 2, 1, color)
+      return
+    }
+    if (style === 'disappointed') {
+      px(lx - 1, ey - 2, 5, 1, color)
+      px(rx, ey - 2, 5, 1, color)
+    }
+    return
+  }
+
   if (style === 'angry') {
     px(lx - 1, ey - 3, 3, 2, color)
     px(lx + 2, ey - 2, 3, 2, color)
@@ -476,7 +621,8 @@ function drawMouth(
   mx: number,
   my: number,
   outlineColor: string,
-  openColor: string
+  openColor: string,
+  pantExtended = false
 ): void {
   if (style === 'cat-w') {
     // Symmetrical kawaii 'w' mouth centered around mx + 1 (= 32 on 64x64)
@@ -485,6 +631,64 @@ function drawMouth(
     px(mx, my, 2, 2, outlineColor)
     px(mx + 2, my + 1, 2, 2, outlineColor)
     px(mx + 4, my, 1, 2, outlineColor)
+    return
+  }
+  if (style === 'dog-smile') {
+    // Cheerful Shiba upturned muzzle smile arc (distinct from cat 'w')
+    px(mx - 3, my, 1, 2, outlineColor)
+    px(mx + 4, my, 1, 2, outlineColor)
+    px(mx - 2, my + 1, 1, 1, outlineColor)
+    px(mx + 3, my + 1, 1, 1, outlineColor)
+    px(mx - 2, my + 2, 6, 1, outlineColor)
+    return
+  }
+  if (style === 'dog-pant') {
+    // Happy Shiba panting smile with alternating 3px/4px protruding tongue
+    px(mx - 3, my, 1, 1, outlineColor)
+    px(mx + 4, my, 1, 1, outlineColor)
+    px(mx - 2, my, 6, 2, outlineColor)
+    px(mx - 1, my + 1, 4, 2, openColor)
+    px(mx, my + 3, 2, pantExtended ? 2 : 1, openColor)
+    px(mx, my + 2, 1, 1, '#FFB5C2')
+    return
+  }
+  if (style === 'dog-muzzle-o') {
+    // Short philtrum under Shiba nose + puffy rounded small 'o'
+    px(mx, my - 1, 2, 1, outlineColor)
+    px(mx - 1, my, 4, 3, outlineColor)
+    px(mx, my + 1, 2, 1, openColor)
+    return
+  }
+  if (style === 'slime-o-jelly') {
+    // Rounded translucent pink gel 'o' with white specular glint
+    px(mx - 1, my, 4, 1, outlineColor)
+    px(mx - 2, my + 1, 1, 2, outlineColor)
+    px(mx + 3, my + 1, 1, 2, outlineColor)
+    px(mx - 1, my + 3, 4, 1, outlineColor)
+    px(mx - 1, my + 1, 4, 2, openColor)
+    px(mx - 1, my + 1, 1, 1, '#FFFFFF')
+    return
+  }
+  if (style === 'slime-wavy') {
+    // Undulating gel squiggle '~' for wobble/disappointed/poke reactions
+    px(mx - 3, my + 1, 1, 1, outlineColor)
+    px(mx - 2, my, 2, 1, outlineColor)
+    px(mx, my + 1, 2, 1, outlineColor)
+    px(mx + 2, my + 2, 2, 1, outlineColor)
+    px(mx + 4, my + 1, 1, 1, outlineColor)
+    return
+  }
+  if (style === 'slime-grin') {
+    // Wide curved translucent crescent grin with glossy white highlight
+    px(mx - 3, my, 8, 1, outlineColor)
+    px(mx - 3, my + 1, 1, 1, outlineColor)
+    px(mx + 4, my + 1, 1, 1, outlineColor)
+    px(mx - 2, my + 2, 1, 1, outlineColor)
+    px(mx + 3, my + 2, 1, 1, outlineColor)
+    px(mx - 1, my + 3, 4, 1, outlineColor)
+    px(mx - 2, my + 1, 6, 1, openColor)
+    px(mx - 1, my + 2, 4, 1, openColor)
+    px(mx - 1, my + 1, 1, 1, '#FFFFFF')
     return
   }
   if (style === 'smile-d') {

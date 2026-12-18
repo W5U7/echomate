@@ -1,4 +1,14 @@
+import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifest'
+import { PIXEL_HIT_MASK_DILATION_RADIUS } from '@renderer/pet/pixel/pixelPetHitMask'
+import {
+  SPECIES_GESTURE_PROFILES,
+  getSpeciesGestureProfile,
+  type SpeciesGestureProfile
+} from '@renderer/pet/pixel/speciesGestureProfile'
 import type { PetInteractiveBounds } from '@renderer/pet/rendererContract'
+import type { PixelPetStyle } from '@shared/petRendererContract'
+
+export { SPECIES_GESTURE_PROFILES, getSpeciesGestureProfile, type SpeciesGestureProfile }
 
 export const PET_DRAG_THRESHOLD_PX = 4
 export const PET_POKE_COMBO_WINDOW_MS = 3000
@@ -12,6 +22,9 @@ export interface RectBounds {
   top: number
   right: number
   bottom: number
+  gridTop?: number
+  gridBottom?: number
+  faceYShift?: number
 }
 
 export function resolveBoundsRect(
@@ -22,26 +35,77 @@ export function resolveBoundsRect(
     left: bounds.left,
     top: bounds.top,
     right: bounds.right,
-    bottom: bounds.bottom
+    bottom: bounds.bottom,
+    gridTop: bounds.gridTop,
+    gridBottom: bounds.gridBottom,
+    faceYShift: bounds.faceYShift
   }
 }
 
-export function isPointInHeadZone(clientX: number, clientY: number, rect: RectBounds): boolean {
+function resolveSpeciesVerticalRatios(
+  rect: RectBounds,
+  style?: PixelPetStyle
+): { headTopRatio: number; headBottomRatio: number; lookCenterRatio: number } {
+  if (!style) {
+    return {
+      headTopRatio: 0,
+      headBottomRatio: PET_HEAD_ZONE_RATIO,
+      lookCenterRatio: PET_HEAD_ZONE_RATIO
+    }
+  }
+
+  const profile = getSpeciesGestureProfile(style)
+  let gridTop = rect.gridTop
+  let gridBottom = rect.gridBottom
+  if (
+    gridTop === undefined ||
+    gridBottom === undefined ||
+    !Number.isFinite(gridTop) ||
+    !Number.isFinite(gridBottom) ||
+    gridBottom <= gridTop
+  ) {
+    const silhouette = getPixelPetManifest(style).silhouetteByFrame.normal_0
+    gridTop = silhouette.top - PIXEL_HIT_MASK_DILATION_RADIUS
+    gridBottom = silhouette.bottom + 1 + PIXEL_HIT_MASK_DILATION_RADIUS
+  }
+
+  const span = gridBottom - gridTop
+  const yShift =
+    rect.faceYShift !== undefined && Number.isFinite(rect.faceYShift) ? rect.faceYShift : 0
+
+  return {
+    headTopRatio: clamp((profile.headZoneGridTop + yShift - gridTop) / span, 0, 1),
+    headBottomRatio: clamp((profile.headZoneGridBottom + yShift - gridTop) / span, 0, 1),
+    lookCenterRatio: clamp((profile.lookCenterGridY + yShift - gridTop) / span, 0, 1)
+  }
+}
+
+export function isPointInHeadZone(
+  clientX: number,
+  clientY: number,
+  rect: RectBounds,
+  style?: PixelPetStyle
+): boolean {
   const height = rect.bottom - rect.top
   if (height <= 0 || rect.right <= rect.left) return false
-  const headBottom = rect.top + height * PET_HEAD_ZONE_RATIO
+  const { headTopRatio, headBottomRatio } = resolveSpeciesVerticalRatios(rect, style)
+  if (headBottomRatio <= headTopRatio) return false
+  const headTop = rect.top + height * headTopRatio
+  const headBottom = rect.top + height * headBottomRatio
   return (
-    clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= headBottom
+    clientX >= rect.left && clientX <= rect.right && clientY >= headTop && clientY <= headBottom
   )
 }
 
 export function computeNormalizedLookVector(
   clientX: number,
   clientY: number,
-  rect: RectBounds
+  rect: RectBounds,
+  style?: PixelPetStyle
 ): { dx: number; dy: number } {
+  const { lookCenterRatio } = resolveSpeciesVerticalRatios(rect, style)
   const cx = (rect.left + rect.right) / 2
-  const cy = rect.top + (rect.bottom - rect.top) * 0.42
+  const cy = rect.top + (rect.bottom - rect.top) * lookCenterRatio
   const radiusX = Math.max(48, (rect.right - rect.left) * 0.75)
   const radiusY = Math.max(48, (rect.bottom - rect.top) * 0.75)
   return {
@@ -62,6 +126,7 @@ export function hasExceededDragThreshold(
 }
 
 export class PetGestureTracker {
+  private pixelStyle: PixelPetStyle | undefined
   private lastPokeAtMs = -Infinity
   private pokeCombo = 0
 
@@ -69,6 +134,20 @@ export class PetGestureTracker {
   private strokeWindowStartMs = -Infinity
   private strokeAccumPx = 0
   private lastHeadX: number | null = null
+
+  constructor(pixelStyle?: PixelPetStyle) {
+    this.pixelStyle = pixelStyle
+  }
+
+  getPixelStyle(): PixelPetStyle | undefined {
+    return this.pixelStyle
+  }
+
+  setPixelStyle(style?: PixelPetStyle): void {
+    if (this.pixelStyle === style) return
+    this.pixelStyle = style
+    this.resetAll()
+  }
 
   recordPoke(nowMs: number): number {
     if (nowMs - this.lastPokeAtMs <= PET_POKE_COMBO_WINDOW_MS) {
@@ -84,15 +163,26 @@ export class PetGestureTracker {
     clientX: number,
     clientY: number,
     rect: RectBounds | null,
-    nowMs: number
+    nowMs: number,
+    style?: PixelPetStyle
   ): { headpatTriggered: boolean; look: { dx: number; dy: number } | null } {
+    if (style !== undefined) {
+      if (this.pixelStyle === undefined) {
+        this.pixelStyle = style
+        this.resetHeadStroke()
+      } else if (this.pixelStyle !== style) {
+        this.setPixelStyle(style)
+      }
+    }
+
     if (!rect) {
       this.resetHeadStroke()
       return { headpatTriggered: false, look: null }
     }
 
-    const look = computeNormalizedLookVector(clientX, clientY, rect)
-    if (!isPointInHeadZone(clientX, clientY, rect)) {
+    const effectiveStyle = this.pixelStyle
+    const look = computeNormalizedLookVector(clientX, clientY, rect, effectiveStyle)
+    if (!isPointInHeadZone(clientX, clientY, rect, effectiveStyle)) {
       this.resetHeadStroke()
       return { headpatTriggered: false, look }
     }
@@ -121,7 +211,11 @@ export class PetGestureTracker {
       this.strokeAccumPx += deltaX
     }
 
-    if (this.strokeAccumPx >= PET_HEADPAT_STROKE_THRESHOLD_PX) {
+    const strokeThresholdPx = effectiveStyle
+      ? getSpeciesGestureProfile(effectiveStyle).headpatStrokeThresholdPx
+      : PET_HEADPAT_STROKE_THRESHOLD_PX
+
+    if (this.strokeAccumPx >= strokeThresholdPx) {
       this.lastHeadpatAtMs = nowMs
       this.strokeAccumPx = 0
       this.strokeWindowStartMs = nowMs

@@ -20,10 +20,16 @@ import { IdleBehaviorDirector, type IdleBehaviorOverlay } from './idleBehaviorDi
 import {
   PIXEL_PET_LIP_SYNC_WINDOW_MS,
   advanceLipSyncWindow,
+  computeVisualSignature,
   resolvePixelPetFramePlan,
   type PixelPetFramePlan
 } from './pixelPetAnimation'
-import { ensureImageLoaded, getLoadedPixelImage, renderPixelPetToContext } from './pixelPetDraw'
+import {
+  ensureImageLoaded,
+  getLoadedPixelImage,
+  renderPixelPetToContext,
+  resolveFaceYShift
+} from './pixelPetDraw'
 import { isDocumentHidden, resolvePixelPetFrameIntervalMs } from './pixelPetFramePacing'
 import {
   PIXEL_HIT_MASK_DILATION_RADIUS,
@@ -173,6 +179,8 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     this.state = { ...nextState }
 
     if (!prev || prev.pixelStyle !== nextState.pixelStyle) {
+      this.currentPlan = null
+      this.currentMaskEntry = null
       this.preloadAssets(nextState.pixelStyle)
       this.idleDirector.reset()
     } else if (
@@ -262,7 +270,11 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     const style = this.state?.pixelStyle ?? 'cat'
     const manifest = getPixelPetManifest(style)
     const frame = this.currentPlan?.bodyFrame ?? 'normal_0'
-    return computePixelInteractiveBounds(this.layout, manifest.silhouetteByFrame[frame])
+    return computePixelInteractiveBounds(
+      this.layout,
+      manifest.silhouetteByFrame[frame],
+      resolveFaceYShift(style, frame)
+    )
   }
 
   getBubbleAnchor(): PetBubbleAnchor {
@@ -469,7 +481,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
   }
 }
 
-function applyIdleOverlayToPlan(
+export function applyIdleOverlayToPlan(
   basePlan: PixelPetFramePlan,
   overlay: IdleBehaviorOverlay
 ): PixelPetFramePlan {
@@ -489,7 +501,8 @@ function applyIdleOverlayToPlan(
     overlay.mouthStyleOverride !== null ||
     overlay.showCheeksOverride !== null ||
     overlay.extraOffsetX !== 0 ||
-    overlay.extraOffsetY !== 0
+    overlay.extraOffsetY !== 0 ||
+    overlay.suppressAmbientVfx
   if (!hasDynamicIdle) {
     return basePlan
   }
@@ -500,16 +513,26 @@ function applyIdleOverlayToPlan(
       : basePlan.bodyOffsetY + overlay.extraOffsetY
   const heightShrink = nextBodyOffsetY < 0 ? Math.max(0.45, 1 + nextBodyOffsetY * 0.025) : 1
 
-  return {
-    ...basePlan,
+  const merged: Omit<PixelPetFramePlan, 'visualSignature'> = {
+    style: basePlan.style,
+    emotion: basePlan.emotion,
+    activity: basePlan.activity,
     bodyFrame: overlay.bodyFrameOverride ?? basePlan.bodyFrame,
+    bodyOffsetX: basePlan.bodyOffsetX + overlay.extraOffsetX,
+    bodyOffsetY: nextBodyOffsetY,
+    shadowScaleX: basePlan.shadowScaleX * heightShrink,
     eyeStyle: overlay.eyeStyleOverride ?? basePlan.eyeStyle,
     browStyle: overlay.browStyleOverride ?? basePlan.browStyle,
     mouthStyle: overlay.mouthStyleOverride ?? basePlan.mouthStyle,
     showCheeks: overlay.showCheeksOverride ?? basePlan.showCheeks,
-    bodyOffsetX: basePlan.bodyOffsetX + overlay.extraOffsetX,
-    bodyOffsetY: nextBodyOffsetY,
-    shadowScaleX: basePlan.shadowScaleX * heightShrink,
-    primaryVfx: overlay.suppressAmbientVfx ? null : basePlan.primaryVfx
+    dangerTint: basePlan.dangerTint,
+    primaryVfx: overlay.suppressAmbientVfx ? null : basePlan.primaryVfx,
+    secondaryVfx: basePlan.secondaryVfx,
+    vfxBobY: basePlan.vfxBobY
+  }
+
+  return {
+    ...merged,
+    visualSignature: computeVisualSignature(merged)
   }
 }

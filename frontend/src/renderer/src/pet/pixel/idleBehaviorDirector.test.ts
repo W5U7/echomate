@@ -322,4 +322,93 @@ describe('IdleBehaviorDirector & PixelParticles (Phase 1)', () => {
     expect(sawBounceParticle).toBe(true)
     expect(director.getState()).toBe('base')
   })
+
+  it('never leaks cat-w mouth onto dog or slime across all idle director states and differentiates poke combo thresholds', () => {
+    const director = new IdleBehaviorDirector({ rng: () => 0.5 })
+
+    // Species-specific poke angry thresholds: cat=2, slime=3, dog=4
+    director.handleInteraction({ type: 'poke', comboCount: 1 }, 'cat')
+    expect(director.getState()).toBe('poke')
+    director.handleInteraction({ type: 'poke', comboCount: 2 }, 'cat')
+    expect(director.getState()).toBe('poke_angry')
+
+    director.reset()
+    director.handleInteraction({ type: 'poke', comboCount: 2 }, 'slime')
+    expect(director.getState()).toBe('poke')
+    director.handleInteraction({ type: 'poke', comboCount: 3 }, 'slime')
+    expect(director.getState()).toBe('poke_angry')
+
+    director.reset()
+    director.handleInteraction({ type: 'poke', comboCount: 3 }, 'dog')
+    expect(director.getState()).toBe('poke')
+    director.handleInteraction({ type: 'poke', comboCount: 4 }, 'dog')
+    expect(director.getState()).toBe('poke_angry')
+
+    // Dog species_b alternates between 'tongue' and 'dog-pant' across wag frames
+    director.reset()
+    director.triggerBehavior('species_b')
+    const wagA = director.tick({ dtMs: 50, style: 'dog', emotion: 'calm', activity: 'idle' })
+    const wagB = director.tick({ dtMs: 140, style: 'dog', emotion: 'calm', activity: 'idle' })
+    expect(wagA.mouthStyleOverride).toBe('tongue')
+    expect(wagB.mouthStyleOverride).toBe('dog-pant')
+
+    // Sweep every timed/interactive/physical state for dog and slime -> zero cat-w leaks
+    const previewTriggers = [
+      'headpat',
+      'poke',
+      'poke_angry',
+      'napping',
+      'yawn',
+      'mini_stretch',
+      'species_special',
+      'species_special',
+      'gravity_drop'
+    ] as const
+
+    for (const style of ['dog', 'slime'] as const) {
+      director.reset()
+      for (const action of previewTriggers) {
+        director.handleInteraction({ type: 'preview-action', action }, style)
+        for (let step = 0; step < 60; step += 1) {
+          const overlay = director.tick({ dtMs: 50, style, emotion: 'calm', activity: 'idle' })
+          expect(overlay.mouthStyleOverride).not.toBe('cat-w')
+        }
+      }
+
+      // Also verify drag/drop and desktop physics states
+      director.reset()
+      director.handleInteraction({ type: 'drag-start' }, style)
+      director.handleInteraction({ type: 'drag-move', velocityX: 20 }, style)
+      expect(
+        director.tick({ dtMs: 50, style, emotion: 'calm', activity: 'idle' }).mouthStyleOverride
+      ).not.toBe('cat-w')
+      director.handleInteraction({ type: 'drag-end' }, style)
+      for (let step = 0; step < 10; step += 1) {
+        expect(
+          director.tick({ dtMs: 40, style, emotion: 'calm', activity: 'idle' }).mouthStyleOverride
+        ).not.toBe('cat-w')
+      }
+
+      for (const phase of ['fall', 'bounce', 'wall-bonk', 'land'] as const) {
+        director.handleInteraction(
+          { type: 'physics-event', phase, impactSpeed: 500, vx: 120, vy: 200 },
+          style
+        )
+        for (let step = 0; step < 12; step += 1) {
+          expect(
+            director.tick({ dtMs: 45, style, emotion: 'calm', activity: 'idle' }).mouthStyleOverride
+          ).not.toBe('cat-w')
+        }
+      }
+
+      // Verify startled_wake
+      director.triggerBehavior('napping')
+      director.notifyInteraction()
+      for (let step = 0; step < 12; step += 1) {
+        expect(
+          director.tick({ dtMs: 45, style, emotion: 'calm', activity: 'idle' }).mouthStyleOverride
+        ).not.toBe('cat-w')
+      }
+    }
+  })
 })
