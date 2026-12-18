@@ -10,7 +10,6 @@ from pydantic import (
     Field,
     ValidationError as PydanticValidationError,
     field_validator,
-    model_validator,
 )
 
 from app.core.errors import ValidationError
@@ -511,14 +510,21 @@ def _ends_with_question_or_hedge_particle(text: str) -> bool:
     return False
 
 
-def _is_unusable_memory_text(text: str) -> bool:
-    """过滤疑问、猜测和不确定表达，避免写入伪事实记忆。"""
-    if _ends_with_question_or_hedge_particle(text):
+def is_unusable_memory_text(text: str) -> bool:
+    """过滤疑问、猜测和不确定表达，避免写入伪事实记忆（抽取与审核统一复用）。"""
+    normalized = _normalize_text(text)
+    if not normalized:
+        return True
+    if _ends_with_question_or_hedge_particle(normalized):
         return True
     blocked_markers = (
         "是不是",
         "是否",
         "有没有",
+        "能不能",
+        "可不可以",
+        "会不会",
+        "要不要",
         "什么",
         "啥",
         "哪里",
@@ -557,7 +563,10 @@ def _is_unusable_memory_text(text: str) -> bool:
         "应该",
         "估计",
     )
-    return any(marker in text for marker in blocked_markers)
+    return any(marker in normalized for marker in blocked_markers)
+
+
+_is_unusable_memory_text = is_unusable_memory_text
 
 
 def _is_unusable_digest_text(text: str) -> bool:

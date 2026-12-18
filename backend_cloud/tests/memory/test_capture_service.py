@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -9,6 +10,24 @@ from app.memory.capture_service import MemoryCaptureService
 from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate, MemoryReviewAction
 from app.models.enums import MemoryRecordStatus
 from app.contracts.message import InboundUserMessageCommand, PendingMessageBatch, ProactiveRuntimeContext
+
+
+class _FakeDb:
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None
+
+
+def _session_factory(db: object | None = None):
+    target = db if db is not None else _FakeDb()
+
+    @asynccontextmanager
+    async def _ctx():
+        yield target
+
+    return _ctx
 
 
 class FakeRepository:
@@ -24,30 +43,33 @@ class FakeRepository:
         self.existing_by_capture_key: dict[str, object] = {}
 
     async def insert_user_profile_fact_on_conflict_do_nothing(self, db, **kwargs):  # type: ignore[no-untyped-def]
+        key = str(kwargs["capture_key"])
+        if key in self.existing_by_capture_key:
+            return None
         self.profile_calls.append({"db": db, **kwargs})
         row = SimpleNamespace(kind="profile", **kwargs)
-        self.existing_by_capture_key[str(kwargs["capture_key"])] = row
+        self.existing_by_capture_key[key] = row
         return row
 
     async def insert_relationship_event_on_conflict_do_nothing(self, db, **kwargs):  # type: ignore[no-untyped-def]
+        key = str(kwargs["capture_key"])
+        if key in self.existing_by_capture_key:
+            return None
         self.event_calls.append({"db": db, **kwargs})
         row = SimpleNamespace(kind="event", **kwargs)
-        self.existing_by_capture_key[str(kwargs["capture_key"])] = row
+        self.existing_by_capture_key[key] = row
         return row
 
     async def insert_explicit_note_on_conflict_do_nothing(self, db, **kwargs):  # type: ignore[no-untyped-def]
+        key = str(kwargs["capture_key"])
+        if key in self.existing_by_capture_key:
+            return None
         self.note_calls.append({"db": db, **kwargs})
         row = SimpleNamespace(kind="note", **kwargs)
-        self.existing_by_capture_key[str(kwargs["capture_key"])] = row
+        self.existing_by_capture_key[key] = row
         return row
 
-    async def get_user_profile_fact_by_capture_key(self, db, *, capture_key):  # type: ignore[no-untyped-def]
-        return self.existing_by_capture_key.get(capture_key)
-
     async def get_relationship_event_by_capture_key(self, db, *, capture_key):  # type: ignore[no-untyped-def]
-        return self.existing_by_capture_key.get(capture_key)
-
-    async def get_explicit_note_by_capture_key(self, db, *, capture_key):  # type: ignore[no-untyped-def]
         return self.existing_by_capture_key.get(capture_key)
 
     async def list_active_user_profile_facts(self, db, *, user_id, character_id, limit=50):  # type: ignore[no-untyped-def]
@@ -180,10 +202,10 @@ async def test_memory_capture_service_writes_profile_fact_as_candidate() -> None
         ]
     )
     service = MemoryCaptureService(repository=repository, llm_extractor=llm_extractor)  # type: ignore[arg-type]
-    db = object()
+    db = _FakeDb()
 
-    result = await service.capture_turn(
-        db=db,  # type: ignore[arg-type]
+    result = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         batch=make_batch("\u8bf7\u8bb0\u4f4f\u6211\u559c\u6b22\u9ed1\u5496\u5561"),
         runtime_result=make_runtime_result(),
     )
@@ -221,8 +243,8 @@ async def test_memory_capture_service_writes_explicit_note_as_candidate() -> Non
     )
     service = MemoryCaptureService(repository=repository, llm_extractor=llm_extractor)  # type: ignore[arg-type]
 
-    result = await service.capture_turn(
-        db=object(),  # type: ignore[arg-type]
+    result = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(),  # type: ignore[arg-type]
         batch=make_batch("\u522b\u5fd8\u4e86\u4e0b\u5468\u63d0\u9192\u6211\u4ea4\u62a5\u544a"),
         runtime_result=make_runtime_result(),
     )
@@ -248,8 +270,8 @@ async def test_memory_capture_service_skips_plain_small_talk() -> None:
     llm_extractor = FakeLLMExtractor([])
     service = MemoryCaptureService(repository=repository, llm_extractor=llm_extractor)  # type: ignore[arg-type]
 
-    result = await service.capture_turn(
-        db=object(),  # type: ignore[arg-type]
+    result = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(),  # type: ignore[arg-type]
         batch=make_batch("\u665a\u4e0a\u597d"),
         runtime_result=make_runtime_result(),
     )
@@ -278,8 +300,8 @@ async def test_memory_capture_service_uses_llm_extractor() -> None:
     )
     service = MemoryCaptureService(repository=repository, llm_extractor=llm_extractor)  # type: ignore[arg-type]
 
-    result = await service.capture_turn(
-        db=object(),  # type: ignore[arg-type]
+    result = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(),  # type: ignore[arg-type]
         batch=make_batch("我平常都喝冰美式，不太碰奶茶"),
         runtime_result=make_runtime_result(),
     )
@@ -311,13 +333,13 @@ async def test_memory_capture_service_skips_existing_capture_key() -> None:
     service = MemoryCaptureService(repository=repository, llm_extractor=llm_extractor)  # type: ignore[arg-type]
     batch = make_batch("\u8bf7\u8bb0\u4f4f\u6211\u559c\u6b22\u9ed1\u5496\u5561")
 
-    first_result = await service.capture_turn(
-        db=object(),  # type: ignore[arg-type]
+    first_result = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(),  # type: ignore[arg-type]
         batch=batch,
         runtime_result=make_runtime_result(),
     )
-    second_result = await service.capture_turn(
-        db=object(),  # type: ignore[arg-type]
+    second_result = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(),  # type: ignore[arg-type]
         batch=batch,
         runtime_result=make_runtime_result(),
     )
@@ -392,8 +414,8 @@ async def test_memory_capture_service_writes_screen_observation_as_review_candid
     )
     service = MemoryCaptureService(repository=repository, llm_extractor=llm_extractor)  # type: ignore[arg-type]
 
-    result = await service.capture_turn(
-        db=object(),  # type: ignore[arg-type]
+    result = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(),  # type: ignore[arg-type]
         batch=make_proactive_batch(),
         runtime_result=make_runtime_result(),
     )
@@ -433,8 +455,8 @@ async def test_memory_capture_service_updates_same_day_screen_digest() -> None:
         ]
     )
     service = MemoryCaptureService(repository=repository, llm_extractor=first_extractor)  # type: ignore[arg-type]
-    await service.capture_turn(
-        db=object(),  # type: ignore[arg-type]
+    await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(),  # type: ignore[arg-type]
         batch=make_proactive_batch(),
         runtime_result=make_runtime_result(),
     )
@@ -452,8 +474,8 @@ async def test_memory_capture_service_updates_same_day_screen_digest() -> None:
         ]
     )
     service = MemoryCaptureService(repository=repository, llm_extractor=second_extractor)  # type: ignore[arg-type]
-    result = await service.capture_turn(
-        db=object(),  # type: ignore[arg-type]
+    result = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(),  # type: ignore[arg-type]
         batch=make_proactive_batch(
             screen_summary="浏览器打开着文档站点",
             screen_activity="browsing",
@@ -494,8 +516,8 @@ async def test_memory_capture_service_does_not_rewrite_user_locked_daily_digest(
     )
     service = MemoryCaptureService(repository=repository, llm_extractor=llm_extractor)  # type: ignore[arg-type]
 
-    result = await service.capture_turn(
-        db=object(),  # type: ignore[arg-type]
+    result = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(),  # type: ignore[arg-type]
         batch=make_proactive_batch(),
         runtime_result=make_runtime_result(),
     )
@@ -523,8 +545,8 @@ async def test_memory_capture_service_skips_idle_proactive_without_screen_facts(
     )
     service = MemoryCaptureService(repository=repository, llm_extractor=llm_extractor)  # type: ignore[arg-type]
 
-    result = await service.capture_turn(
-        db=object(),  # type: ignore[arg-type]
+    result = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(),  # type: ignore[arg-type]
         batch=make_proactive_batch(
             source="proactive_idle",
             trigger_type="idle",

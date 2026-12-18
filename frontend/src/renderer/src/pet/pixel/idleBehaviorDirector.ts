@@ -156,6 +156,8 @@ export class IdleBehaviorDirector {
   private previewDropSettledMs = -1
 
   private readonly particles: PixelParticle[] = []
+  private cachedLocalHour = -1
+  private cachedLocalHourAtMs = 0
 
   constructor(options: IdleBehaviorDirectorOptions = {}) {
     this.rng = options.rng ?? Math.random
@@ -171,6 +173,15 @@ export class IdleBehaviorDirector {
 
   getParticles(): readonly PixelParticle[] {
     return this.particles
+  }
+
+  private getCachedLocalHour(): number {
+    const now = Date.now()
+    if (this.cachedLocalHour < 0 || now - this.cachedLocalHourAtMs >= 60_000) {
+      this.cachedLocalHour = new Date(now).getHours()
+      this.cachedLocalHourAtMs = now
+    }
+    return this.cachedLocalHour
   }
 
   /** Notify director of any direct user interaction (chat activity change, etc.) */
@@ -483,7 +494,7 @@ export class IdleBehaviorDirector {
       }
     }
 
-    const localHour = input.hour ?? new Date().getHours()
+    const localHour = input.hour ?? this.getCachedLocalHour()
     const isLateNight = localHour >= 23 || localHour < 6
     const effectiveDozeMs = isLateNight ? this.dozeAfterMs * 0.65 : this.dozeAfterMs
     const effectiveNapMs = isLateNight ? this.napAfterMs * 0.65 : this.napAfterMs

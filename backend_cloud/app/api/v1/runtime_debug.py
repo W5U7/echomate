@@ -13,7 +13,7 @@ from app.api.response import success_response
 from app.api.v1._debug_access import _ensure_debug_enabled
 from app.api.v1._debug_serialization import _isoformat, _normalize_mapping
 from app.core.errors import NotFoundError
-from app.crud.character import get_owned_character
+from app.crud.character import assert_character_owned
 from app.db.database import get_async_db
 from app.models.auth import User
 from app.models.debug import LLMRawOutput, PromptAssemblyReportRecord
@@ -57,7 +57,7 @@ async def list_character_prompt_reports(
 ):
     """查询指定角色最近的 Prompt 组装调试报告。"""
     _ensure_debug_enabled()
-    await get_owned_character(db=db, user_id=current_user.id, character_id=character_id)
+    await assert_character_owned(db=db, user_id=current_user.id, character_id=character_id)
     reports = await list_prompt_assembly_reports(
         db,
         user_id=current_user.id,

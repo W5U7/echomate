@@ -1,9 +1,6 @@
-export interface AuthRefreshTurnResult {
-  status: 'run' | 'already-refreshed' | 'failed'
-  generation: number
-  leaseId?: number
-  expired?: boolean
-}
+import type { AuthRefreshTurnResult } from '../../shared/electronIpcContract'
+
+export type { AuthRefreshTurnResult }
 
 interface PendingRefreshWaiter {
   resolve: (result: AuthRefreshTurnResult) => void

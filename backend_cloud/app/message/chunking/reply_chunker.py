@@ -5,7 +5,6 @@ import re
 from app.contracts.message import ChunkTimingConfig, ProcessedReplyResult, ReplyChunkPlan
 
 
-SENTENCE_END_PATTERN = re.compile(r"(?<=[。！？!?；;～~.])\s*")
 _FENCE_LINE_PATTERN = re.compile(r"^\s*(`{3,}|~{3,})")
 _PROTECTED_SPAN_PATTERN = re.compile(
     r"(?P<code_span>(?P<ticks>`+)[^`\n]+?(?P=ticks))"

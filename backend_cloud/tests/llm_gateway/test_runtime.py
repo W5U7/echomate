@@ -282,8 +282,10 @@ async def test_builder_uses_explicit_options_and_closes_owned_async_client(
     requests: list[LLMProviderRequest] = []
 
     class FakeAsyncClient:
-        def __init__(self, *, timeout: object) -> None:
+        def __init__(self, *, timeout: object, limits: object = None) -> None:
             self.closed = False
+            self.timeout = timeout
+            self.limits = limits
             created["async"] = self
 
         async def aclose(self) -> None:
@@ -328,8 +330,10 @@ async def test_builder_releases_owned_async_client_when_native_startup_fails(
     created: dict[str, object] = {}
 
     class FakeAsyncClient:
-        def __init__(self, *, timeout: object) -> None:
+        def __init__(self, *, timeout: object, limits: object = None) -> None:
             self.closed = False
+            self.timeout = timeout
+            self.limits = limits
             created["async"] = self
 
         async def aclose(self) -> None:

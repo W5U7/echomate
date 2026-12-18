@@ -1,18 +1,12 @@
 import type { LLMRawOutputDebug } from '@renderer/types/debugServiceType'
+import {
+  formatDebugMessageContent,
+  formatDebugRoleLabel,
+  stringifyDebugValue
+} from '@renderer/utils/debugDateTime'
 import { isRecord } from '@shared/guards'
 
-export function stringifyDebugValue(value: unknown): string {
-  if (value === null || value === undefined) return '-'
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return String(value)
-  }
-}
-
-export function promptMessageContent(value: unknown): string {
-  return typeof value === 'string' ? value : stringifyDebugValue(value)
-}
+export { stringifyDebugValue, formatDebugMessageContent as promptMessageContent }
 
 export function shouldShowParsedJson(output: LLMRawOutputDebug): boolean {
   const parsed = output.parsed_json
@@ -26,10 +20,7 @@ export function shouldShowParsedJson(output: LLMRawOutputDebug): boolean {
 }
 
 export function promptRoleLabel(value: string): string {
-  if (value === 'user') return 'User'
-  if (value === 'assistant') return 'Assistant'
-  if (value === 'system') return 'System'
-  return value || 'Unknown'
+  return formatDebugRoleLabel(value, 'Unknown')
 }
 
 export function formatPromptToken(value?: number | null): string {

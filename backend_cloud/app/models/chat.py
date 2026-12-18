@@ -52,12 +52,6 @@ class Conversation(Base):
         default=None,
         comment="最后一条消息时间",
     )
-    context_compressed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-        default=None,
-        comment="最近一次上下文压缩时间",
-    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -211,20 +205,8 @@ class MergeHistory(Base):
         default=list,
         comment="来源用户消息 ID 列表",
     )
-    source_assistant_message_ids: Mapped[list[int]] = mapped_column(
-        MutableList.as_mutable(JSONB),
-        nullable=False,
-        default=list,
-        comment="生成的助手消息 ID 列表",
-    )
     merged_user_content: Mapped[str] = mapped_column(Text, nullable=False, comment="合并后的用户输入内容")
     assistant_content: Mapped[str] = mapped_column(Text, nullable=False, comment="助手完整可见回复内容")
-    assistant_chunks: Mapped[list[str]] = mapped_column(
-        MutableList.as_mutable(JSONB),
-        nullable=False,
-        default=list,
-        comment="助手回复分片列表",
-    )
     request_ids: Mapped[list[str]] = mapped_column(
         MutableList.as_mutable(JSONB),
         nullable=False,
@@ -359,12 +341,6 @@ class MessageDeadLetter(Base):
         server_default=func.now(),
         default=func.now(),
         comment="失败时间",
-    )
-    handled_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-        default=None,
-        comment="处理完成时间",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

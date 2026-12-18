@@ -34,7 +34,6 @@ import type {
 import { getErrorMessage } from '@renderer/utils'
 import {
   countMemoryRecords,
-  extractOpenThreadTexts,
   memoryStatusEmptyText,
   selectMemoryReviewRecords,
   type MemoryReviewRecord
@@ -70,7 +69,6 @@ interface MemoryReview {
   loading: Ref<boolean>
   loadSnapshot: () => Promise<void>
   mutationPending: ComputedRef<boolean>
-  openThreads: ComputedRef<string[]>
   searchQuery: Ref<string>
   selectedStatus: Ref<MemoryRecordStatus>
   selectedType: Ref<MemoryType | 'all'>
@@ -175,10 +173,6 @@ export function useMemoryReview(
       )
     })
   })
-
-  const openThreads = computed(() =>
-    extractOpenThreadTexts(snapshot.value?.conversation_summary?.open_threads)
-  )
 
   const emptyText = computed(() => {
     if (searchQuery.value.trim() || selectedType.value !== 'all') {
@@ -444,7 +438,6 @@ export function useMemoryReview(
     loading,
     loadSnapshot,
     mutationPending,
-    openThreads,
     searchQuery,
     selectedStatus,
     selectedType,

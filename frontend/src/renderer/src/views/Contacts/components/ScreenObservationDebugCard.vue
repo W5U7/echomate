@@ -91,10 +91,6 @@
               <strong>{{ selectedReport.change_level || '-' }}</strong>
             </div>
             <div>
-              <span>是否评论</span>
-              <strong>{{ formatBoolean(selectedReport.should_comment) }}</strong>
-            </div>
-            <div>
               <span>耗时</span>
               <strong>{{ selectedReport.latency_ms ?? '-' }} ms</strong>
             </div>
@@ -161,20 +157,12 @@
                 <strong>{{ selectedReport.local_suppressed_count ?? 0 }}</strong>
               </div>
             </div>
-            <p class="visible-text comparison-summary">
-              {{ selectedReport.change_summary || '暂无变化摘要' }}
-            </p>
             <div class="reference-list">
               <span>
                 reference:
                 <code>{{ selectedReport.reference_observation_id || '-' }}</code>
               </span>
             </div>
-          </section>
-
-          <section v-if="activeDetail === 'overview'" class="panel">
-            <h3>建议话题</h3>
-            <p class="visible-text">{{ selectedReport.suggested_topic || '-' }}</p>
           </section>
 
           <section v-if="activeDetail === 'raw'" class="panel two-col">
@@ -209,6 +197,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { notify } from '@renderer/utils/uiFeedback'
 
+import { stringifyDebugValue as stringify } from '@renderer/utils/debugDateTime'
 import { getCharacterScreenObservationDebugReports } from '@renderer/services/debugService'
 import StateBlock from '@renderer/components/StateBlock.vue'
 import DebugDetailTabs from '@renderer/views/Contacts/components/DebugDetailTabs.vue'
@@ -298,23 +287,8 @@ function selectReport(report: ScreenObservationDebugReport): void {
   selectedReport.value = report
 }
 
-function stringify(value: unknown): string {
-  if (value === null || value === undefined) return '-'
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return String(value)
-  }
-}
-
 function formatRatio(value: number | null | undefined): string {
   return typeof value === 'number' && Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : '-'
-}
-
-function formatBoolean(value: boolean | null | undefined): string {
-  if (value === true) return '是'
-  if (value === false) return '否'
-  return '-'
 }
 
 watch(
@@ -559,11 +533,6 @@ onBeforeUnmount(() => {
   display: block;
   margin-top: 4px;
   color: var(--em-text);
-}
-
-.comparison-summary {
-  padding-top: 10px;
-  border-top: 1px solid var(--em-border);
 }
 
 .reference-list {

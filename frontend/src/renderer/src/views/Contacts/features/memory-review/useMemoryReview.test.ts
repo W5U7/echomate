@@ -75,8 +75,7 @@ function createSnapshot(): MemorySnapshot {
       conversation_id: 3,
       user_id: 1,
       character_id: 7,
-      summary_text: '最近聊了咖啡与项目上线。',
-      open_threads: ['周末去试试新开的咖啡店', { title: '整理发布复盘' }]
+      summary_text: '最近聊了咖啡与项目上线。'
     }
   }
 }
@@ -135,7 +134,6 @@ describe('useMemoryReview optimistic local updates and filtering', () => {
     await nextTick()
     await Promise.resolve()
     expect(getSnapshot).toHaveBeenCalledTimes(1)
-    expect(review.openThreads.value).toEqual(['周末去试试新开的咖啡店', '整理发布复盘'])
     expect(review.getStatusCount('candidate')).toBe(1)
     expect(review.getStatusCount('active')).toBe(1)
 

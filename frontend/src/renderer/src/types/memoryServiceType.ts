@@ -20,7 +20,6 @@ export interface UserProfileFactMemoryRecord extends MemoryRecordBase {
   source_message_ids?: number[] | null
   confidence: number
   salience: number
-  expires_at?: string | null
 }
 
 export interface RelationshipEventMemoryRecord extends MemoryRecordBase {
@@ -49,8 +48,6 @@ export interface ConversationSummaryMemoryRecord {
   user_id: number
   character_id: number
   summary_text: string
-  open_threads?: unknown
-  last_message_id?: number | null
   covered_message_ids?: number[] | null
   token_estimate?: number | null
   created_at?: string | null

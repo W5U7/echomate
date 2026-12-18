@@ -80,42 +80,16 @@ const RELATIONSHIP_EVENT_TYPE_LABELS: Record<string, string> = {
   preference_revealed: '偏好'
 }
 
-export function extractOpenThreadTexts(openThreads: unknown): string[] {
-  if (!openThreads) return []
-  if (typeof openThreads === 'string') {
-    const trimmed = openThreads.trim()
-    return trimmed ? [trimmed] : []
-  }
-  if (!Array.isArray(openThreads)) return []
-  const items: string[] = []
-  for (const entry of openThreads) {
-    if (typeof entry === 'string') {
-      const trimmed = entry.trim()
-      if (trimmed) items.push(trimmed)
-      continue
-    }
-    if (entry && typeof entry === 'object') {
-      const candidate =
-        (entry as Record<string, unknown>).summary ??
-        (entry as Record<string, unknown>).topic ??
-        (entry as Record<string, unknown>).title ??
-        (entry as Record<string, unknown>).content ??
-        (entry as Record<string, unknown>).text
-      if (typeof candidate === 'string' && candidate.trim()) {
-        items.push(candidate.trim())
-      }
-    }
-  }
-  return items
-}
-
 export function selectMemoryReviewRecords(
   snapshot: MemorySnapshot | null,
   status: MemoryRecordStatus
 ): MemoryReviewRecord[] {
-  return flattenMemorySnapshot(snapshot)
-    .filter((record) => record.status === status)
-    .sort((a, b) => memoryRecordTime(b) - memoryRecordTime(a))
+  if (!snapshot) return []
+  return [
+    ...flattenUserFacts(snapshot.user_profile_facts[status]),
+    ...flattenRelationshipEvents(snapshot.relationship_events[status]),
+    ...flattenExplicitNotes(snapshot.explicit_notes[status])
+  ].sort((a, b) => memoryRecordTime(b) - memoryRecordTime(a))
 }
 
 export function countMemoryRecords(
@@ -133,24 +107,6 @@ export function countMemoryRecords(
 export function memoryStatusEmptyText(status: MemoryRecordStatus): string {
   const label = MEMORY_STATUS_TABS.find((item) => item.value === status)?.label || '当前'
   return `${label}列表为空`
-}
-
-export function flattenMemorySnapshot(value: MemorySnapshot | null): MemoryReviewRecord[] {
-  if (!value) return []
-  return [
-    ...flattenUserFacts(value.user_profile_facts.candidate),
-    ...flattenUserFacts(value.user_profile_facts.active),
-    ...flattenUserFacts(value.user_profile_facts.archived),
-    ...flattenUserFacts(value.user_profile_facts.contradicted),
-    ...flattenRelationshipEvents(value.relationship_events.candidate),
-    ...flattenRelationshipEvents(value.relationship_events.active),
-    ...flattenRelationshipEvents(value.relationship_events.archived),
-    ...flattenRelationshipEvents(value.relationship_events.contradicted),
-    ...flattenExplicitNotes(value.explicit_notes.candidate),
-    ...flattenExplicitNotes(value.explicit_notes.active),
-    ...flattenExplicitNotes(value.explicit_notes.archived),
-    ...flattenExplicitNotes(value.explicit_notes.contradicted)
-  ]
 }
 
 function relationshipEventTypeLabel(eventType: string | null | undefined): string {

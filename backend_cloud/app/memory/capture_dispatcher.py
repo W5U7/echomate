@@ -79,30 +79,13 @@ class MemoryCaptureDispatcher:
         batch: PendingMessageBatch,
         runtime_result: RuntimeReplyResult,
     ) -> None:
-        """优先通过短事务模式执行记忆捕获（LLM 期间不持连接），兼容自定义 FakeCaptureService。"""
+        """通过三段式短事务执行记忆捕获（LLM 提取期间不持有数据库连接）。"""
         try:
-            short_tx = getattr(self._capture_service, "capture_turn_with_short_transactions", None)
-            if callable(short_tx):
-                await short_tx(
-                    session_factory=self._session_factory,
-                    batch=batch,
-                    runtime_result=runtime_result,
-                )
-                return
-            async with self._session_factory() as session:
-                try:
-                    await self._capture_service.capture_turn(
-                        db=session,
-                        batch=batch,
-                        runtime_result=runtime_result,
-                    )
-                    await session.commit()
-                except asyncio.CancelledError:
-                    await session.rollback()
-                    raise
-                except Exception:
-                    await session.rollback()
-                    raise
+            await self._capture_service.capture_turn_with_short_transactions(
+                session_factory=self._session_factory,  # type: ignore[arg-type]
+                batch=batch,
+                runtime_result=runtime_result,
+            )
         except asyncio.CancelledError:
             raise
         except Exception:

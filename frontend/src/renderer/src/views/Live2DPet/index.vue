@@ -1,6 +1,17 @@
 <template>
   <main class="live2d-pet-page" :class="{ dragging: isDragging }">
-    <Live2DPetCharacter ref="characterComponentRef" />
+    <PixelPetStage
+      ref="characterComponentRef"
+      class="pet-stage"
+      variant="pet"
+      :activity="petState.phase"
+      :emotion="petState.emotion"
+      :micro-action="petState.microAction"
+      :model-id="petState.modelId"
+      :reaction-sequence="petState.reactionSequence"
+      :renderer-preferences="petState.rendererPreferences"
+      :talking-sequence="petState.talkingSequence"
+    />
 
     <Live2DPetBubble
       ref="bubbleComponentRef"
@@ -49,11 +60,11 @@ import type {
 } from '@shared/electronIpcContract'
 import { isLive2DEmotion } from '@shared/live2dModelContract'
 
+import PixelPetStage, {
+  type PixelPetStageExposed
+} from '@renderer/components/pet/PixelPetStage.vue'
 import { createLive2DProactiveScheduler } from './application/proactiveScheduler'
 import Live2DPetBubble from './components/Live2DPetBubble.vue'
-import Live2DPetCharacter, {
-  type Live2DPetCharacterExposed
-} from './components/Live2DPetCharacter.vue'
 import Live2DPetQuickReply from './components/Live2DPetQuickReply.vue'
 import { useLive2DPetBubble } from './composables/useLive2DPetBubble'
 import { useLive2DPetPointer } from './composables/useLive2DPetPointer'
@@ -72,7 +83,7 @@ interface Live2DPetQuickReplyExposed {
 }
 
 const petState = live2DPetState
-const characterComponentRef = ref<Live2DPetCharacterExposed | null>(null)
+const characterComponentRef = ref<PixelPetStageExposed | null>(null)
 const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
 const quickReplyComponentRef = ref<Live2DPetQuickReplyExposed | null>(null)
 const gravityEnabled = ref(false)
@@ -347,15 +358,14 @@ function applySelection(context: Live2DPetCharacterContext): void {
 
 async function initializePetRuntime(): Promise<void> {
   try {
-    const [context, preferences, settings] = await Promise.all([
-      window.api.live2dPet.getContext(),
-      window.api.live2dPet.getRendererPreferences(),
-      window.api.live2dPet.getSettings()
-    ])
+    const snapshot = await window.api.live2dPet.getSyncSnapshot()
     if (!mounted) return
-    gravityEnabled.value = settings.gravityEnabled
-    dispatchLive2DPetEvent({ type: 'set-renderer-preference', preferences })
-    if (!receivedSelectionCommand) applySelection(context)
+    gravityEnabled.value = snapshot.gravityEnabled
+    dispatchLive2DPetEvent({
+      type: 'set-renderer-preference',
+      preferences: snapshot.rendererPreferences
+    })
+    if (!receivedSelectionCommand) applySelection(snapshot.context)
     syncBubbleAnchor()
   } catch (error) {
     console.error('failed to initialize Live2D pet character context', error)
@@ -466,6 +476,15 @@ onBeforeUnmount(() => {
 
 .live2d-pet-page.dragging {
   cursor: grabbing;
+}
+
+.pet-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
 }
 
 .pet-hit-layer {

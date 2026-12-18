@@ -130,6 +130,20 @@ class LLMUsage:
     prompt_cache_hit_tokens: int | None = None
     prompt_cache_miss_tokens: int | None = None
 
+    def to_metadata(self) -> dict[str, int]:
+        return {
+            key: value
+            for key, value in (
+                ("input_tokens", self.input_tokens),
+                ("output_tokens", self.output_tokens),
+                ("total_tokens", self.total_tokens),
+                ("reasoning_tokens", self.reasoning_tokens),
+                ("prompt_cache_hit_tokens", self.prompt_cache_hit_tokens),
+                ("prompt_cache_miss_tokens", self.prompt_cache_miss_tokens),
+            )
+            if value is not None
+        }
+
 
 @dataclass(frozen=True, slots=True)
 class LLMResponse:

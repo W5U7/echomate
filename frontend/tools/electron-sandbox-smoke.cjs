@@ -16,10 +16,8 @@ const CHANNELS = {
   chatStreamGetStatus: 'chat-stream:get-status',
   completeStartup: 'main-window:complete-startup',
   getMainWindowState: 'main-window:get-state',
-  getPetSettings: 'live2d-pet:get-settings',
+  getPetSyncSnapshot: 'live2d-pet:get-sync-snapshot',
   setPetGravityEnabled: 'live2d-pet:set-gravity-enabled',
-  getPetContext: 'live2d-pet:get-context',
-  getPetRendererPreferences: 'live2d-pet:get-renderer-preferences',
   setPetRendererPreferences: 'live2d-pet:set-renderer-preferences',
   captureAndDiff: 'screen-observation:capture-and-diff',
   clearScreenObservationGrants: 'screen-observation:clear-session-grants',
@@ -125,9 +123,17 @@ function registerIpc() {
     senderIds.set('main', event.sender.id)
     return { maximized: false }
   })
-  ipcMain.handle(CHANNELS.getPetSettings, (event) => {
+  ipcMain.handle(CHANNELS.getPetSyncSnapshot, (event) => {
     senderIds.set('live2d-pet', event.sender.id)
-    return { visible: true, alwaysOnTop: true, gravityEnabled, scaleMultiplier: 1 }
+    return {
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled,
+      scaleMultiplier: 1,
+      context: { ...live2dContext },
+      rendererPreferences: { ...rendererPreferences },
+      screenObservationPaused
+    }
   })
   ipcMain.handle(CHANNELS.setPetGravityEnabled, (_event, enabled) => {
     gravityEnabled = Boolean(enabled)
@@ -140,8 +146,6 @@ function registerIpc() {
     }
     return { visible: true, alwaysOnTop: true, gravityEnabled, scaleMultiplier: 1 }
   })
-  ipcMain.handle(CHANNELS.getPetContext, () => ({ ...live2dContext }))
-  ipcMain.handle(CHANNELS.getPetRendererPreferences, () => ({ ...rendererPreferences }))
   ipcMain.handle(CHANNELS.setPetRendererPreferences, (_event, patch) => {
     rendererPreferences = {
       ...rendererPreferences,
@@ -272,11 +276,8 @@ async function verifyPreloadAndWindowIpc() {
   const mainState = await mainWindow.webContents.executeJavaScript(
     'window.api.mainWindow.getState()'
   )
-  const petSettings = await petWindow.webContents.executeJavaScript(
-    'window.api.live2dPet.getSettings()'
-  )
-  const initialPrefs = await petWindow.webContents.executeJavaScript(
-    'window.api.live2dPet.getRendererPreferences()'
+  const petSnapshot = await petWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.getSyncSnapshot()'
   )
   const updatedPrefs = await mainWindow.webContents.executeJavaScript(
     'window.api.live2dPet.setRendererPreferences({ defaultPixelStyle: "dog" })'
@@ -293,15 +294,23 @@ async function verifyPreloadAndWindowIpc() {
   )
 
   assert.deepEqual(mainState, { maximized: false })
-  assert.deepEqual(petSettings, {
-    visible: true,
-    alwaysOnTop: true,
-    gravityEnabled: false,
-    scaleMultiplier: 1
-  })
+  assert.deepEqual(
+    {
+      visible: petSnapshot.visible,
+      alwaysOnTop: petSnapshot.alwaysOnTop,
+      gravityEnabled: petSnapshot.gravityEnabled,
+      scaleMultiplier: petSnapshot.scaleMultiplier
+    },
+    {
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      scaleMultiplier: 1
+    }
+  )
   assert.equal(enabledGravity.gravityEnabled, true)
   assert.equal(disabledGravity.gravityEnabled, false)
-  assert.deepEqual(initialPrefs, DEFAULT_RENDERER_PREFERENCES)
+  assert.deepEqual(petSnapshot.rendererPreferences, DEFAULT_RENDERER_PREFERENCES)
   assert.equal(updatedPrefs.defaultPixelStyle, 'dog')
   assert.equal(resetPrefs.defaultPixelStyle, 'cat')
   assert.equal(senderIds.get('startup'), startupWindow.webContents.id)
@@ -326,7 +335,10 @@ async function verifyCrossWindowIpc() {
     'window.__sandboxSmokeCommand',
     (value) => value && value.type === LIVE2D_COMMAND.type
   )
-  const context = await petWindow.webContents.executeJavaScript('window.api.live2dPet.getContext()')
+  const snapshot = await petWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.getSyncSnapshot()'
+  )
+  const context = snapshot.context
 
   assert.deepEqual(received, LIVE2D_COMMAND)
   assert.deepEqual(context, {

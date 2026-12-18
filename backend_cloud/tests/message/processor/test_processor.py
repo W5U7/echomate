@@ -44,18 +44,27 @@ class FakeRuntimeService:
         self.seen_character_contexts: list[CharacterReplyContext | None] = []
         self.seen_history_messages: list[list[ConversationHistoryItem]] = []
 
-    async def reply(
+    async def prepare_prompt(
         self,
         batch: PendingMessageBatch,
         *,
         character_context: CharacterReplyContext | None = None,
         history_messages: list[ConversationHistoryItem] | None = None,
         db: object | None = None,
-    ) -> RuntimeReplyResult:
+    ) -> object:
         _ = db
         self.seen_batches.append(batch)
         self.seen_character_contexts.append(character_context)
         self.seen_history_messages.append(history_messages or [])
+        return object()
+
+    async def complete_prepared_prompt(
+        self,
+        batch: PendingMessageBatch,
+        *,
+        prompt_assembly: object,
+    ) -> RuntimeReplyResult:
+        _ = batch, prompt_assembly
         return RuntimeReplyResult(
             raw_output_text=(
                 '{"visible_text": "system: hidden\\nhello\\n<think>private</think>\\nworld", '
@@ -114,12 +123,19 @@ class FakeHistoryResolver:
         ]
 
 
+async def _run_turn(processor: MessageProcessor, batch: PendingMessageBatch, *, db: object):
+    prompt = await processor.prepare_turn(batch, db=db)  # type: ignore[arg-type]
+    processed = await processor.generate_turn(batch, prompt_assembly=prompt)
+    await processor.save_prompt_report(batch, processed=processed, db=db)  # type: ignore[arg-type]
+    return processed
+
+
 def test_message_processor_requires_db_session() -> None:
     batch = make_batch()
     processor = MessageProcessor(runtime_service=FakeRuntimeService())  # type: ignore[arg-type]
 
     with pytest.raises(TypeError, match="db"):
-        processor.process(batch)  # type: ignore[call-arg]
+        processor.prepare_turn(batch)  # type: ignore[call-arg]
 
 
 @pytest.mark.asyncio
@@ -134,7 +150,7 @@ async def test_message_processor_executes_graph_and_sanitizes_reply() -> None:
         history_resolver=FakeHistoryResolver(),  # type: ignore[arg-type]
     )
 
-    result = await processor.process(batch, db=db)  # type: ignore[arg-type]
+    result = await _run_turn(processor, batch, db=db)
 
     assert runtime_service.seen_batches == [batch]
     assert runtime_service.seen_character_contexts[0] is not None
@@ -164,7 +180,7 @@ async def test_message_processor_builds_graph_context_when_db_is_provided() -> N
         history_resolver=FakeHistoryResolver(),  # type: ignore[arg-type]
     )
 
-    await processor.process(batch, db=db)  # type: ignore[arg-type]
+    await _run_turn(processor, batch, db=db)
 
     assert runtime_service.seen_character_contexts[0] == CharacterReplyContext(
         system_prompt="system prompt",
@@ -187,7 +203,7 @@ async def test_message_processor_saves_prompt_report_when_db_session_is_availabl
         history_resolver=FakeHistoryResolver(),  # type: ignore[arg-type]
     )
 
-    await processor.process(batch, db=db)  # type: ignore[arg-type]
+    await _run_turn(processor, batch, db=db)
 
     assert len(prompt_reporter.calls) == 1
     assert prompt_reporter.calls[0]["db"] is db
@@ -207,6 +223,6 @@ async def test_message_processor_rejects_reply_that_is_empty_after_sanitization(
     )
 
     with pytest.raises(LLMResponseShapeError, match="empty after sanitization"):
-        await processor.process(make_batch(), db=object())  # type: ignore[arg-type]
+        await _run_turn(processor, make_batch(), db=object())
 
     assert prompt_reporter.calls == []

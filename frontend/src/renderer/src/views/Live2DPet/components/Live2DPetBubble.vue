@@ -167,9 +167,7 @@ defineExpose({
   padding: 10px 26px 10px 12px;
   border: 1px solid rgba(126, 161, 205, 0.78);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(255, 255, 255, 0.95);
   box-shadow: 0 10px 26px rgba(34, 64, 104, 0.18);
   color: #17375f;
   font-size: 13px;
@@ -186,15 +184,6 @@ defineExpose({
   box-shadow: 0 12px 30px rgba(34, 64, 104, 0.24);
 }
 
-.pet-bubble.is-interactive {
-  padding-right: 26px;
-  pointer-events: auto;
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-
 .pet-bubble.is-interactive:hover {
   border-color: rgba(74, 134, 212, 0.95);
   box-shadow: 0 12px 28px rgba(34, 64, 104, 0.24);
@@ -207,10 +196,6 @@ defineExpose({
   border-radius: 9px;
   font-size: 11px;
   line-height: 1.35;
-}
-
-.pet-bubble.is-compact.is-interactive {
-  padding-right: 22px;
 }
 
 .pet-bubble.is-error {

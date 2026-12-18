@@ -493,8 +493,7 @@ const {
 }
 
 .report-row span,
-.report-row small,
-.output-meta {
+.report-row small {
   color: var(--em-muted);
   font-size: 12px;
 }
@@ -751,22 +750,8 @@ pre,
   line-height: 1.45;
 }
 
-.report-list > .state {
-  text-align: center;
-}
-
-.card > .state {
-  margin-bottom: 12px;
-}
-
 .debug-state {
   margin-bottom: 12px;
-}
-
-.state.error {
-  color: var(--em-danger);
-  background: var(--em-danger-soft);
-  border-color: var(--em-danger-border);
 }
 
 button:disabled {

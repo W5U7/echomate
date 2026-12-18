@@ -54,9 +54,20 @@ export function resolveCurrentMood(messages: readonly ChatMessageItem[]): ChatMo
   return MOOD_META[resolveLatestAssistantEmotion(messages) ?? 'calm']
 }
 
+const timestampCache = new Map<string, number>()
+
+function parseCachedTimestampMs(value: string): number {
+  const cached = timestampCache.get(value)
+  if (cached !== undefined) return cached
+  const ms = Date.parse(value)
+  if (timestampCache.size > 2000) timestampCache.clear()
+  timestampCache.set(value, ms)
+  return ms
+}
+
 export function compareMessageTime(a: ChatMessageItem, b: ChatMessageItem): number {
-  const at = new Date(a.created_at).getTime()
-  const bt = new Date(b.created_at).getTime()
+  const at = parseCachedTimestampMs(a.created_at)
+  const bt = parseCachedTimestampMs(b.created_at)
   const aValid = Number.isFinite(at)
   const bValid = Number.isFinite(bt)
   if (aValid && bValid && at !== bt) return at - bt
@@ -118,11 +129,11 @@ export function formatDateDividerLabel(value?: string | null, now = new Date()):
 function canGroupAdjacentMessages(previous: ChatMessageItem, current: ChatMessageItem): boolean {
   if (previous.sender_type !== current.sender_type) return false
   if (previous.deliveryStatus === 'failed' || current.deliveryStatus === 'failed') return false
-  const prevDate = new Date(previous.created_at)
-  const currDate = new Date(current.created_at)
-  if (Number.isNaN(prevDate.getTime()) || Number.isNaN(currDate.getTime())) return false
-  if (!isSameCalendarDay(prevDate, currDate)) return false
-  return Math.abs(currDate.getTime() - prevDate.getTime()) <= MESSAGE_GROUP_WINDOW_MS
+  const prevMs = parseCachedTimestampMs(previous.created_at)
+  const currMs = parseCachedTimestampMs(current.created_at)
+  if (!Number.isFinite(prevMs) || !Number.isFinite(currMs)) return false
+  if (Math.abs(currMs - prevMs) > MESSAGE_GROUP_WINDOW_MS) return false
+  return isSameCalendarDay(new Date(prevMs), new Date(currMs))
 }
 
 export function buildChatStreamRenderItems(
@@ -218,6 +229,16 @@ export function createTemporaryUserMessage(
     clientOrder,
     deliveryStatus: 'sending'
   }
+}
+
+export function appendMessageOrdered(
+  existing: readonly ChatMessageItem[],
+  nextMessage: ChatMessageItem
+): ChatMessageItem[] {
+  if (!existing.length || compareMessageTime(existing[existing.length - 1], nextMessage) <= 0) {
+    return [...existing, nextMessage]
+  }
+  return [...existing, nextMessage].sort(compareMessageTime)
 }
 
 export function mergeMessages(

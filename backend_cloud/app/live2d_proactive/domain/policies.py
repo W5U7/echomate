@@ -7,15 +7,8 @@ import random
 from datetime import datetime, timedelta, timezone
 
 from app.contracts.live2d import (
-    DEFAULT_CUSTOM_INTERVAL_MINUTES,
-    DEFAULT_CUSTOM_PROBABILITY,
-    DEFAULT_FREQUENCY_MODE,
-    DEFAULT_LIVE2D_MODEL_ID,
     Live2DProactiveSource,
     Live2DProactiveTriggerType,
-    default_live2d_proactive_frequency_for_persist,
-    default_live2d_proactive_quiet_hours_for_persist,
-    default_live2d_proactive_screen_observation_for_persist,
 )
 from app.live2d_proactive.contracts import (
     DecisionView,
@@ -225,15 +218,8 @@ class Live2DProactiveDecider:
 
 
 __all__ = [
-    "DEFAULT_CUSTOM_INTERVAL_MINUTES",
-    "DEFAULT_CUSTOM_PROBABILITY",
-    "DEFAULT_FREQUENCY_MODE",
-    "DEFAULT_LIVE2D_MODEL_ID",
     "Live2DProactiveDecider",
     "as_aware_utc",
-    "default_live2d_proactive_frequency_for_persist",
-    "default_live2d_proactive_quiet_hours_for_persist",
-    "default_live2d_proactive_screen_observation_for_persist",
     "normalize_optional_text",
     "normalize_task_id",
     "resolve_next_check_after_seconds",

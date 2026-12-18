@@ -285,136 +285,84 @@ class MessageWindowWorker:
                 for command in batch.messages
                 if command.user_message_id is not None
             ]
-            supports_short_tx = (
-                callable(getattr(self._processor, "prepare_turn", None))
-                and callable(getattr(self._processor, "generate_turn", None))
-                and callable(getattr(self._sender, "persist_reply_plan", None))
-                and callable(getattr(self._sender, "publish_reply_events", None))
-            )
 
             # 1) 短事务 A：幂等检查、读取策略与组装 Prompt（若已命中幂等则直接退出 DB 再发 SSE）
             existing_reply: tuple[int, list[object], object] | None = None
             prepared_prompt: object | None = None
-            timing: object | None = None
-            if supports_short_tx:
-                async with self._session_factory() as read_session:
-                    existing_merge_history = (
-                        await get_completed_merge_history_by_source_user_message_ids(
-                            db=read_session,
-                            conversation_id=batch.conversation_id,
-                            source_user_message_ids=source_user_message_ids,
-                        )
-                    )
-                    profile = await get_profile_by_character_id(
+            async with self._session_factory() as read_session:
+                existing_merge_history = (
+                    await get_completed_merge_history_by_source_user_message_ids(
                         db=read_session,
-                        character_id=batch.character_id,
-                    )
-                    reply_strategy = profile.reply_strategy if profile is not None else None
-                    timing = self._chunk_timing_resolver(reply_strategy)
-                    if existing_merge_history is not None:
-                        assistant_messages = await list_assistant_messages_by_merge_history_id(
-                            db=read_session,
-                            merge_history_id=existing_merge_history.id,
-                        )
-                        existing_reply = (existing_merge_history.id, assistant_messages, timing)
-                    else:
-                        prepared_prompt = await self._processor.prepare_turn(batch, db=read_session)  # type: ignore[attr-defined]
-
-                if existing_reply is not None:
-                    existing_id, existing_messages, existing_timing = existing_reply
-                    await self._sender.send_existing_reply(
-                        user_id=batch.user_id,
-                        character_id=batch.character_id,
                         conversation_id=batch.conversation_id,
-                        request_ids=batch.request_ids,
-                        trace_id=batch.trace_id,
-                        merge_history_id=existing_id,
-                        assistant_messages=existing_messages,  # type: ignore[arg-type]
-                        timing=existing_timing,  # type: ignore[arg-type]
-                    )
-                    reply_completed = True
-                    return
-
-                # 2) 纯异步 LLM 推理阶段（0 DB 连接）
-                processed = await self._processor.generate_turn(  # type: ignore[attr-defined]
-                    batch,
-                    prompt_assembly=prepared_prompt,
-                )
-                plan = self._chunker.build_plan(processed, timing=timing)  # type: ignore[arg-type]
-
-                # 3) 短事务 B：落库 prompt report 与回复分片并提交释放连接
-                async with self._session_factory() as write_session:
-                    save_report = getattr(self._processor, "save_prompt_report", None)
-                    if callable(save_report):
-                        await save_report(batch, processed=processed, db=write_session)
-                    conversation = await get_conversation_by_id(
-                        db=write_session,
-                        conversation_id=batch.conversation_id,
-                    )
-                    if conversation is None:
-                        raise NotFoundError("Conversation not found", code="CONVERSATION_NOT_FOUND")
-                    merge_history_id, assistant_messages = await self._sender.persist_reply_plan(  # type: ignore[attr-defined]
-                        db=write_session,
-                        conversation=conversation,
-                        plan=plan,
                         source_user_message_ids=source_user_message_ids,
                     )
-
-                # 4) 纯异步 SSE 投递（打字节奏 sleep 不占用任何 DB 连接）
-                await self._sender.publish_reply_events(  # type: ignore[attr-defined]
-                    plan=plan,
-                    merge_history_id=merge_history_id,
-                    assistant_messages=assistant_messages,
                 )
-                reply_completed = True
-                self._dispatch_memory_capture(batch=batch, processed=processed)
-                await self._compress_history_after_reply(batch=batch)
-                return
-
-            # 兼容注入了自定义 FakeProcessor / FakeSender 的单元测试回退路径
-            async with self._session_factory() as session:
-                existing_merge_history = await get_completed_merge_history_by_source_user_message_ids(
-                    db=session,
-                    conversation_id=batch.conversation_id,
-                    source_user_message_ids=source_user_message_ids,
+                profile = await get_profile_by_character_id(
+                    db=read_session,
+                    character_id=batch.character_id,
                 )
-                profile = await get_profile_by_character_id(db=session, character_id=batch.character_id)
                 reply_strategy = profile.reply_strategy if profile is not None else None
                 timing = self._chunk_timing_resolver(reply_strategy)
                 if existing_merge_history is not None:
                     assistant_messages = await list_assistant_messages_by_merge_history_id(
-                        db=session,
+                        db=read_session,
                         merge_history_id=existing_merge_history.id,
                     )
-                    await self._sender.send_existing_reply(
-                        user_id=batch.user_id,
-                        character_id=batch.character_id,
-                        conversation_id=batch.conversation_id,
-                        request_ids=batch.request_ids,
-                        trace_id=batch.trace_id,
-                        merge_history_id=existing_merge_history.id,
-                        assistant_messages=assistant_messages,
-                        timing=timing,
-                    )
-                    reply_completed = True
-                    return
+                    existing_reply = (existing_merge_history.id, assistant_messages, timing)
+                else:
+                    prepared_prompt = await self._processor.prepare_turn(batch, db=read_session)
 
-                processed = await self._processor.process(batch, db=session)
-                plan = self._chunker.build_plan(processed, timing=timing)
+            if existing_reply is not None:
+                existing_id, existing_messages, existing_timing = existing_reply
+                await self._sender.send_existing_reply(
+                    user_id=batch.user_id,
+                    character_id=batch.character_id,
+                    conversation_id=batch.conversation_id,
+                    request_ids=batch.request_ids,
+                    trace_id=batch.trace_id,
+                    merge_history_id=existing_id,
+                    assistant_messages=existing_messages,  # type: ignore[arg-type]
+                    timing=existing_timing,  # type: ignore[arg-type]
+                )
+                reply_completed = True
+                return
 
-                conversation = await get_conversation_by_id(db=session, conversation_id=batch.conversation_id)
+            # 2) 纯异步 LLM 推理阶段（0 DB 连接）
+            processed = await self._processor.generate_turn(
+                batch,
+                prompt_assembly=prepared_prompt,  # type: ignore[arg-type]
+            )
+            plan = self._chunker.build_plan(processed, timing=timing)
+
+            # 3) 短事务 B：落库 prompt report 与回复分片并提交释放连接
+            async with self._session_factory() as write_session:
+                await self._processor.save_prompt_report(
+                    batch,
+                    processed=processed,
+                    db=write_session,
+                )
+                conversation = await get_conversation_by_id(
+                    db=write_session,
+                    conversation_id=batch.conversation_id,
+                )
                 if conversation is None:
                     raise NotFoundError("Conversation not found", code="CONVERSATION_NOT_FOUND")
-
-                await self._sender.send_reply_plan(
-                    db=session,
+                merge_history_id, assistant_messages = await self._sender.persist_reply_plan(
+                    db=write_session,
                     conversation=conversation,
                     plan=plan,
                     source_user_message_ids=source_user_message_ids,
                 )
-                reply_completed = True
-                self._dispatch_memory_capture(batch=batch, processed=processed)
-                await self._compress_history_after_reply(session=session, batch=batch)
+
+            # 4) 纯异步 SSE 投递（打字节奏 sleep 不占用任何 DB 连接）
+            await self._sender.publish_reply_events(
+                plan=plan,
+                merge_history_id=merge_history_id,
+                assistant_messages=assistant_messages,
+            )
+            reply_completed = True
+            self._dispatch_memory_capture(batch=batch, processed=processed)
+            await self._compress_history_after_reply(batch=batch)
         except asyncio.CancelledError:
             if not reply_completed:
                 await self._recover_cancelled_batch(batch)
@@ -441,52 +389,18 @@ class MessageWindowWorker:
         self,
         *,
         batch: PendingMessageBatch,
-        session: AsyncSession | None = None,
     ) -> None:
-        """回复成功后尝试压缩旧历史，优先使用短事务隔离摘要 LLM 调用，失败只记日志。"""
+        """回复成功后通过短事务尝试压缩旧历史，失败只记日志。"""
         try:
-            short_compress = getattr(
-                self._history_compressor,
-                "compress_if_needed_with_short_transactions",
-                None,
+            await self._history_compressor.compress_if_needed_with_short_transactions(
+                session_factory=self._session_factory,
+                conversation_id=batch.conversation_id,
+                character_id=batch.character_id,
+                user_id=batch.user_id,
+                trace_id=batch.trace_id,
             )
-            if session is None and callable(short_compress):
-                await short_compress(
-                    session_factory=self._session_factory,
-                    conversation_id=batch.conversation_id,
-                    character_id=batch.character_id,
-                    user_id=batch.user_id,
-                    trace_id=batch.trace_id,
-                )
-                return
-            if session is not None:
-                result = await self._history_compressor.compress_if_needed(
-                    db=session,
-                    conversation_id=batch.conversation_id,
-                    character_id=batch.character_id,
-                    user_id=batch.user_id,
-                    trace_id=batch.trace_id,
-                )
-                if result.compressed:
-                    await session.commit()
-                return
-            async with self._session_factory() as compress_session:
-                result = await self._history_compressor.compress_if_needed(
-                    db=compress_session,
-                    conversation_id=batch.conversation_id,
-                    character_id=batch.character_id,
-                    user_id=batch.user_id,
-                    trace_id=batch.trace_id,
-                )
-                if result.compressed:
-                    await compress_session.commit()
         except Exception:
             logger.exception("history compression failed conversation_id=%s", batch.conversation_id)
-            if session is not None:
-                try:
-                    await session.rollback()
-                except Exception:
-                    logger.debug("failed to rollback history compression transaction", exc_info=True)
 
     async def _handle_batch_error(
         self,

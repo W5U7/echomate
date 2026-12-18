@@ -7,7 +7,8 @@ message, merges short bursts in Redis, a worker generates a full structured
 reply, and the client renders delayed slices over SSE.
 
 This public repository is a **self-hosted** project. You supply your own API
-keys. Live2D Cubism Core and official Live2D sample models are **not** included.
+keys. The desktop companion renders a built-in Canvas pixel pet (`cat`, `dog`,
+`slime`) with no proprietary third-party runtime required.
 
 ```text
 user message
@@ -23,20 +24,17 @@ user message
 
 Original source code is licensed under [Apache License 2.0](LICENSE).
 Copyright 2026 W5U7. Trademarks and brand icons are not licensed; third-party
-terms, brand asset boundaries, and Live2D notices are listed in
-[NOTICE](NOTICE).
+terms and brand asset boundaries are listed in [NOTICE](NOTICE).
 
 ## Repository layout
 
 ```text
 backend_cloud/   FastAPI + PostgreSQL + Redis + worker (see backend_cloud/README.md)
 frontend/        Electron + Vue + TypeScript desktop client (see frontend/README.md)
-docs/            Public setup documentation (Live2D runtime)
 ```
 
 - Backend guide: [backend_cloud/README.md](backend_cloud/README.md)
 - Frontend guide: [frontend/README.md](frontend/README.md)
-- Live2D setup: [docs/live2d-setup.md](docs/live2d-setup.md)
 
 ## What leaves your machine
 
@@ -58,8 +56,6 @@ See [SECURITY.md](SECURITY.md) to report vulnerabilities privately.
   native binding for **Windows x64** (`win32/x64`)
 - A DeepSeek API key for chat (`DEEPSEEK_API_KEY`)
 - Optional: Alibaba Cloud DashScope key for screen observation (`QWEN_VL_API_KEY`)
-- Optional: Cubism SDK for Web Core 4.x and your own `.model3.json` models
-  ([docs/live2d-setup.md](docs/live2d-setup.md))
 
 ## Local run
 
@@ -129,10 +125,6 @@ Default API origin is `http://localhost:8000`. Override with `VITE_API_ORIGIN`
 at build time. See [frontend/README.md](frontend/README.md) for desktop client
 details, `ELECTRON_MIRROR`, and `get-windows` verification.
 
-Without Cubism Core or a model `manifest.json`, chat still works. The Live2D
-workbench shows an empty state until you follow
-[docs/live2d-setup.md](docs/live2d-setup.md).
-
 ## Tests and checks
 
 Backend (`backend_cloud/`):
@@ -162,20 +154,7 @@ pnpm build
 pnpm test:sandbox
 ```
 
-`pnpm test:sandbox` runs cleanly in degraded empty-state mode when Live2D Cubism
-Core or models are absent; pass `--require-live2d` to `electron tools/electron-sandbox-smoke.cjs`
-when verifying an installation with local Live2D assets.
-
-## Shipping a desktop installer
-
-Apache-2.0 covers this repository's original source code. A build that bundles
-Cubism Core is a Live2D derivative work. General users and small-scale
-enterprises (latest-year sales under 10 million yen) may be exempt from a
-separate Publication License; above that threshold, contact Live2D. See
-[docs/live2d-setup.md](docs/live2d-setup.md).
-
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-Do not commit `.env`, secrets, Cubism Core, official Live2D sample models, or
-unpublished artwork.
+Do not commit `.env`, secrets, or unpublished artwork.

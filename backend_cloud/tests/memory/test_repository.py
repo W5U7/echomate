@@ -145,8 +145,6 @@ async def test_upsert_conversation_summary_uses_atomic_on_conflict_upsert() -> N
         character_id=10,
         summary_text="用户正在重构项目",
         summary_json={"items": [{"date": "2026-05-06", "event": "refactor"}]},
-        open_threads=[{"topic": "项目重构", "status": "active"}],
-        last_message_id=701,
         covered_message_ids=[501, 701, 501],
         token_estimate=-1,
     )
@@ -250,28 +248,18 @@ async def test_get_memory_records_by_id_returns_first_row() -> None:
     assert len(db.statements) == 3
 
 
-async def test_get_memory_records_by_capture_key_returns_first_row() -> None:
+async def test_get_relationship_event_by_capture_key_returns_first_row() -> None:
     row = SimpleNamespace(id=1)
     db = FakeDB(execute_result=FakeResult(value=row))
     repo = MemoryRepository()
 
-    fact = await repo.get_user_profile_fact_by_capture_key(  # type: ignore[arg-type]
-        db,
-        capture_key="user_profile_fact:test",
-    )
     event = await repo.get_relationship_event_by_capture_key(  # type: ignore[arg-type]
         db,
         capture_key="relationship_event:test",
     )
-    note = await repo.get_explicit_note_by_capture_key(  # type: ignore[arg-type]
-        db,
-        capture_key="explicit_note:test",
-    )
 
-    assert fact is row
     assert event is row
-    assert note is row
-    assert len(db.statements) == 3
+    assert len(db.statements) == 1
 
 
 async def test_active_relationship_event_queries_do_not_filter_confirmed() -> None:

@@ -300,7 +300,14 @@ async def _build_native_client(
     purpose_policies: Mapping[str, LLMPurposePolicy],
     http_async_client: httpx.AsyncClient | None,
 ) -> tuple[LLMClient, Callable[[], Awaitable[None]]]:
-    async_client = http_async_client or httpx.AsyncClient(timeout=None)
+    async_client = http_async_client or httpx.AsyncClient(
+        timeout=httpx.Timeout(None, connect=10.0),
+        limits=httpx.Limits(
+            max_connections=64,
+            max_keepalive_connections=20,
+            keepalive_expiry=60.0,
+        ),
+    )
     owns_async_client = http_async_client is None
     try:
         deepseek_provider = DeepSeekHTTPProvider(

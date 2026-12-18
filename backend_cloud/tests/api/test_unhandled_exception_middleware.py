@@ -13,7 +13,7 @@ from app.core.config import Settings
 
 
 CLIENT_ORIGIN = "http://desktop-renderer.test"
-UPLOAD_PATH = "/api/aichat/conversations/by-character/3/screen-observations"
+UPLOAD_PATH = "/api/aichat/conversations/by-character/3/live2d/proactive-observe"
 
 
 @pytest.mark.asyncio

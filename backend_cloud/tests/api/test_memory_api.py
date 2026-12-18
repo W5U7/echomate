@@ -46,7 +46,6 @@ class FakeMemoryRepository:
             confidence=80,
             salience=75,
             status=MemoryRecordStatus.CANDIDATE,
-            expires_at=None,
             created_at=created_at,
             updated_at=created_at,
         )
@@ -94,24 +93,18 @@ class FakeMemoryRepository:
             user_id=2,
             character_id=3,
             summary_text="用户正在测试冰冰记忆。",
-            open_threads=[],
-            last_message_id=None,
             covered_message_ids=[],
             token_estimate=12,
             created_at=None,
             updated_at=None,
         )
 
-    async def list_user_profile_facts_by_status(self, db, *, user_id, character_id, status, limit=50):  # type: ignore[no-untyped-def]
-        if status == self.fact.status:
-            return [self.fact]
-        return []
-
-    async def list_relationship_events_by_status(self, db, *, user_id, character_id, status, limit=50):  # type: ignore[no-untyped-def]
-        return []
-
-    async def list_explicit_notes_by_status(self, db, *, user_id, character_id, status, limit=50):  # type: ignore[no-untyped-def]
-        return []
+    async def list_grouped_by_status(  # type: ignore[no-untyped-def]
+        self, db, *, model, user_id, character_id, limit_per_status=50
+    ):
+        if model.__name__ == "UserProfileFact":
+            return {self.fact.status: [self.fact]}
+        return {}
 
     async def get_user_profile_fact_by_id(self, db, *, fact_id):  # type: ignore[no-untyped-def]
         return self.fact if fact_id == self.fact.id else None
@@ -305,7 +298,7 @@ async def test_get_character_memory_snapshot_uses_current_user(monkeypatch: pyte
     async def fake_get_conversation_by_user_character(*, db, user_id, character_id):  # type: ignore[no-untyped-def]
         return SimpleNamespace(id=4, user_id=user_id, character_id=character_id)
 
-    monkeypatch.setattr(memory_service, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(memory_service, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(memory_service, "get_conversation_by_user_character", fake_get_conversation_by_user_character)
 
     response = await memory_service.get_character_memory_snapshot(

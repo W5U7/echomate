@@ -1,6 +1,6 @@
 import type {
   ScreenCaptureSkipReason,
-  ScreenObservationCanonicalCaptureMode,
+  ScreenObservationCaptureMode,
   ScreenObservationCaptureRule,
   ScreenObservationForegroundScope
 } from '../../shared/electronIpcContract'
@@ -28,7 +28,7 @@ export type CaptureWindowCandidate = {
 }
 
 export type ResolveCaptureDecisionOptions = {
-  mode: ScreenObservationCanonicalCaptureMode
+  mode: ScreenObservationCaptureMode
   foregroundScope: ScreenObservationForegroundScope
   pinnedSourceId: string | null
   allowlist: readonly string[]
@@ -47,7 +47,7 @@ export type Tier1GateDecision =
     }
 
 export type Tier1GateOptions = {
-  mode: ScreenObservationCanonicalCaptureMode
+  mode: ScreenObservationCaptureMode
   foregroundScope: ScreenObservationForegroundScope
   pinnedSourceId: string | null
   pinnedAppHint?: ScreenObservationCaptureRule | null

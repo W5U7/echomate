@@ -9,78 +9,26 @@
       <blockquote v-else-if="block.type === 'quote'" class="md-quote">
         <template v-for="(line, lineIdx) in block.lines" :key="lineIdx">
           <br v-if="lineIdx > 0" />
-          <template v-for="(token, tokenIdx) in line" :key="tokenIdx">
-            <code v-if="token.type === 'code'" class="md-inline-code">{{ token.text }}</code>
-            <strong v-else-if="token.type === 'strong'">{{ token.text }}</strong>
-            <em v-else-if="token.type === 'em'">{{ token.text }}</em>
-            <a
-              v-else-if="token.type === 'link'"
-              class="md-link"
-              :href="token.href"
-              target="_blank"
-              rel="noopener noreferrer"
-              >{{ token.label }}</a
-            >
-            <template v-else>{{ token.text }}</template>
-          </template>
+          <InlineTokens :tokens="line" />
         </template>
       </blockquote>
 
       <ul v-else-if="block.type === 'ul'" class="md-list">
         <li v-for="(item, itemIdx) in block.items" :key="itemIdx">
-          <template v-for="(token, tokenIdx) in item" :key="tokenIdx">
-            <code v-if="token.type === 'code'" class="md-inline-code">{{ token.text }}</code>
-            <strong v-else-if="token.type === 'strong'">{{ token.text }}</strong>
-            <em v-else-if="token.type === 'em'">{{ token.text }}</em>
-            <a
-              v-else-if="token.type === 'link'"
-              class="md-link"
-              :href="token.href"
-              target="_blank"
-              rel="noopener noreferrer"
-              >{{ token.label }}</a
-            >
-            <template v-else>{{ token.text }}</template>
-          </template>
+          <InlineTokens :tokens="item" />
         </li>
       </ul>
 
       <ol v-else-if="block.type === 'ol'" class="md-list">
         <li v-for="(item, itemIdx) in block.items" :key="itemIdx">
-          <template v-for="(token, tokenIdx) in item" :key="tokenIdx">
-            <code v-if="token.type === 'code'" class="md-inline-code">{{ token.text }}</code>
-            <strong v-else-if="token.type === 'strong'">{{ token.text }}</strong>
-            <em v-else-if="token.type === 'em'">{{ token.text }}</em>
-            <a
-              v-else-if="token.type === 'link'"
-              class="md-link"
-              :href="token.href"
-              target="_blank"
-              rel="noopener noreferrer"
-              >{{ token.label }}</a
-            >
-            <template v-else>{{ token.text }}</template>
-          </template>
+          <InlineTokens :tokens="item" />
         </li>
       </ol>
 
       <p v-else class="md-paragraph">
         <template v-for="(line, lineIdx) in block.lines" :key="lineIdx">
           <br v-if="lineIdx > 0" />
-          <template v-for="(token, tokenIdx) in line" :key="tokenIdx">
-            <code v-if="token.type === 'code'" class="md-inline-code">{{ token.text }}</code>
-            <strong v-else-if="token.type === 'strong'">{{ token.text }}</strong>
-            <em v-else-if="token.type === 'em'">{{ token.text }}</em>
-            <a
-              v-else-if="token.type === 'link'"
-              class="md-link"
-              :href="token.href"
-              target="_blank"
-              rel="noopener noreferrer"
-              >{{ token.label }}</a
-            >
-            <template v-else>{{ token.text }}</template>
-          </template>
+          <InlineTokens :tokens="line" />
         </template>
       </p>
     </template>
@@ -88,15 +36,37 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, h, type VNodeChild } from 'vue'
 
-import { parseSafeChatMarkdown } from '../markdown'
+import { parseSafeChatMarkdown, type MarkdownInlineToken } from '../markdown'
 
 const props = defineProps<{
   content: string
 }>()
 
 const blocks = computed(() => parseSafeChatMarkdown(props.content))
+
+function InlineTokens(tokenProps: { tokens: readonly MarkdownInlineToken[] }): VNodeChild {
+  return tokenProps.tokens.map((token, idx) => {
+    if (token.type === 'code') return h('code', { key: idx, class: 'md-inline-code' }, token.text)
+    if (token.type === 'strong') return h('strong', { key: idx }, token.text)
+    if (token.type === 'em') return h('em', { key: idx }, token.text)
+    if (token.type === 'link') {
+      return h(
+        'a',
+        {
+          key: idx,
+          class: 'md-link',
+          href: token.href,
+          target: '_blank',
+          rel: 'noopener noreferrer'
+        },
+        token.label
+      )
+    }
+    return token.text
+  })
+}
 </script>
 
 <style scoped>

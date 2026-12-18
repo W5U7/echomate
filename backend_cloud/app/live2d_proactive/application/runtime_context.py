@@ -42,7 +42,6 @@ def build_live2d_proactive_instruction(
     """按互动类型生成服务端可信任务，不接受客户端 prompt。"""
     instructions = {
         "periodic_checkin": "请以当前角色身份发起一次自然、简短的桌宠陪伴互动。",
-        "screen_comment": "请只依据提供的屏幕观察事实，做一句自然、克制的轻量评论。",
         "manual_topic": "请围绕提供的可选话题，以当前角色身份发起一次简短互动。",
     }
     return instructions[interaction_type]

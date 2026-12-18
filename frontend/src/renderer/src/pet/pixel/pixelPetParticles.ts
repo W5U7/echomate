@@ -152,7 +152,6 @@ function drawSingleParticle(px: ParticlePlotter, p: PixelParticle, progress: num
 
   if (p.kind === 'tear') {
     const cyan = p.color ?? '#74E1FF'
-    px(0, 0, 2, 2, dark)
     px(0, 0, 2, 2, cyan)
     px(0, 0, 1, 1, '#FFFFFF')
     return

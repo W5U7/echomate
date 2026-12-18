@@ -100,45 +100,6 @@ class ConversationHistoryCompressor:
                 await write_db.rollback()
                 raise
 
-    async def compress_if_needed(
-        self,
-        *,
-        db: AsyncSession,
-        conversation_id: int,
-        character_id: int,
-        user_id: int | None = None,
-        trace_id: str | None = None,
-    ) -> ConversationCompressionResult:
-        """在未压缩历史轮次超过阈值时生成会话摘要。"""
-        prepared = await self._load_compression_input(
-            db=db,
-            conversation_id=conversation_id,
-            character_id=character_id,
-            user_id=user_id,
-            trace_id=trace_id,
-        )
-        if prepared is None:
-            return ConversationCompressionResult(compressed=False)
-
-        summary = await self._summary_runner.run(prepared.summary_input)
-        if summary is None:
-            return ConversationCompressionResult(compressed=False)
-        summary_doc = conversation_summary_doc_from_payload(summary.get("json"))
-        if summary_doc is None:
-            return ConversationCompressionResult(compressed=False)
-
-        return await self._persist_compression_result(
-            db=db,
-            conversation_id=conversation_id,
-            character_id=character_id,
-            effective_user_id=prepared.effective_user_id,
-            history_ids=prepared.history_ids,
-            covered_message_ids=prepared.covered_message_ids,
-            summary=summary,
-            summary_doc=summary_doc,
-            conversation=prepared.conversation,
-        )
-
     async def _load_compression_input(
         self,
         *,
@@ -176,7 +137,6 @@ class ConversationHistoryCompressor:
             conversation_id=conversation_id,
         )
         return _PreparedCompression(
-            conversation=conversation,
             effective_user_id=(
                 user_id if user_id is not None else int(getattr(conversation, "user_id", 0) or 0)
             ),
@@ -200,7 +160,6 @@ class ConversationHistoryCompressor:
         covered_message_ids: list[int],
         summary: SummaryJSONObject,
         summary_doc: object,
-        conversation: object | None = None,
     ) -> ConversationCompressionResult:
         summary_text = _summary_text(summary)
         compressed_at = datetime.now(timezone.utc)
@@ -224,12 +183,6 @@ class ConversationHistoryCompressor:
                 covered_message_ids=covered_message_ids,
                 token_estimate=max(1, len(summary_text) // 4),
             )
-        target_conversation = conversation or await get_conversation_by_id(
-            db=db,
-            conversation_id=conversation_id,
-        )
-        if target_conversation is not None:
-            target_conversation.context_compressed_at = compressed_at
         await db.flush()
         return ConversationCompressionResult(
             compressed=compressed_count > 0,
@@ -239,7 +192,6 @@ class ConversationHistoryCompressor:
 
 @dataclass(slots=True)
 class _PreparedCompression:
-    conversation: object
     effective_user_id: int
     history_ids: list[int]
     covered_message_ids: list[int]

@@ -7,6 +7,7 @@ import pytest
 
 from app.core.errors import AppError
 from app.contracts.message import ChunkTimingConfig, ReplyChunkPlan
+from app.crud.merge_history import build_merge_history_idempotency_key
 from app.message.sender import message_sender as message_sender_module
 from app.message.sender.message_sender import MessageSender
 from app.models.enums import MergeHistoryStatus, MessageSenderType
@@ -26,6 +27,28 @@ class FakePublisher:
 
     async def publish(self, user_id: int, *, event: str, data: dict[str, object]) -> None:
         self.published.append((user_id, event, data))
+
+
+async def _persist_and_publish(
+    sender: MessageSender,
+    *,
+    db: object,
+    conversation: object,
+    plan: ReplyChunkPlan,
+    source_user_message_ids: list[int],
+) -> tuple[int, list[object]]:
+    merge_history_id, assistant_messages = await sender.persist_reply_plan(
+        db=db,  # type: ignore[arg-type]
+        conversation=conversation,  # type: ignore[arg-type]
+        plan=plan,
+        source_user_message_ids=source_user_message_ids,
+    )
+    await sender.publish_reply_events(
+        plan=plan,
+        merge_history_id=merge_history_id,
+        assistant_messages=assistant_messages,
+    )
+    return merge_history_id, assistant_messages  # type: ignore[return-value]
 
 
 @pytest.mark.asyncio
@@ -49,9 +72,12 @@ async def test_send_reply_plan_writes_assistant_messages_and_publishes_events(
         assert conversation_id == conversation.id
         return 3
 
-    async def fake_get_completed_merge_history_by_source_user_message_ids(**kwargs: object) -> object | None:
+    async def fake_get_completed_merge_history_by_idempotency_key(**kwargs: object) -> object | None:
         assert kwargs["conversation_id"] == conversation.id
-        assert kwargs["source_user_message_ids"] == [501, 502]
+        assert kwargs["idempotency_key"] == build_merge_history_idempotency_key(
+            conversation_id=conversation.id,
+            source_user_message_ids=[501, 502],
+        )
         return None
 
     async def fake_create_merge_history(**kwargs: object) -> object:
@@ -90,8 +116,8 @@ async def test_send_reply_plan_writes_assistant_messages_and_publishes_events(
     monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_get_next_turn_index)
     monkeypatch.setattr(
         message_sender_module,
-        "get_completed_merge_history_by_source_user_message_ids",
-        fake_get_completed_merge_history_by_source_user_message_ids,
+        "get_completed_merge_history_by_idempotency_key",
+        fake_get_completed_merge_history_by_idempotency_key,
     )
     monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_merge_history)
     monkeypatch.setattr(message_sender_module, "create_message", fake_create_message)
@@ -117,8 +143,9 @@ async def test_send_reply_plan_writes_assistant_messages_and_publishes_events(
         trace_id="trace-sender",
     )
 
-    merge_history_id, assistant_messages = await sender.send_reply_plan(
-        db=db,  # type: ignore[arg-type]
+    merge_history_id, assistant_messages = await _persist_and_publish(
+        sender,
+        db=db,
         conversation=conversation,
         plan=plan,
         source_user_message_ids=[501, 502],
@@ -136,12 +163,10 @@ async def test_send_reply_plan_writes_assistant_messages_and_publishes_events(
     assert created_merge_history_kwargs["turn_index"] == 3
     assert created_merge_history_kwargs["source_user_message_ids"] == [501, 502]
     assert created_merge_history_kwargs["merged_user_content"] == "hello"
-    assert created_merge_history_kwargs["assistant_chunks"] == ["first", "second"]
     assert created_merge_history_kwargs["request_ids"] == ["req-1", "req-2"]
     assert created_merge_history_kwargs["source"] == "user_message"
     assert created_merge_history_kwargs["turn_kind"] == "user"
     assert created_merge_history_kwargs["status"] == MergeHistoryStatus.PROCESSING
-    assert merge_history.source_assistant_message_ids == [701, 702]
     assert merge_history.assistant_content == "first\nsecond"
     assert merge_history.status == MergeHistoryStatus.COMPLETED
     assert conversation.last_message_content == "second"
@@ -190,9 +215,12 @@ async def test_send_reply_plan_reuses_existing_merge_history_without_creating_me
         ),
     ]
 
-    async def fake_get_completed_merge_history_by_source_user_message_ids(**kwargs: object) -> object:
+    async def fake_get_completed_merge_history_by_idempotency_key(**kwargs: object) -> object:
         assert kwargs["conversation_id"] == conversation.id
-        assert kwargs["source_user_message_ids"] == [501, 502]
+        assert kwargs["idempotency_key"] == build_merge_history_idempotency_key(
+            conversation_id=conversation.id,
+            source_user_message_ids=[501, 502],
+        )
         return existing_merge_history
 
     async def fake_list_assistant_messages_by_merge_history_id(**kwargs: object) -> list[object]:
@@ -207,8 +235,8 @@ async def test_send_reply_plan_reuses_existing_merge_history_without_creating_me
 
     monkeypatch.setattr(
         message_sender_module,
-        "get_completed_merge_history_by_source_user_message_ids",
-        fake_get_completed_merge_history_by_source_user_message_ids,
+        "get_completed_merge_history_by_idempotency_key",
+        fake_get_completed_merge_history_by_idempotency_key,
     )
     monkeypatch.setattr(
         message_sender_module,
@@ -238,8 +266,9 @@ async def test_send_reply_plan_reuses_existing_merge_history_without_creating_me
         trace_id="trace-sender",
     )
 
-    merge_history_id, assistant_messages = await sender.send_reply_plan(
-        db=db,  # type: ignore[arg-type]
+    merge_history_id, assistant_messages = await _persist_and_publish(
+        sender,
+        db=db,
         conversation=conversation,
         plan=plan,
         source_user_message_ids=[501, 502],
@@ -275,7 +304,7 @@ async def test_send_reply_plan_does_not_requery_conversation_after_commit(
     async def fake_get_next_turn_index(*, db: object, conversation_id: int) -> int:
         return 3
 
-    async def fake_get_completed_merge_history_by_source_user_message_ids(**kwargs: object) -> object | None:
+    async def fake_get_completed_merge_history_by_idempotency_key(**kwargs: object) -> object | None:
         return None
 
     async def fake_create_merge_history(**kwargs: object) -> object:
@@ -300,8 +329,8 @@ async def test_send_reply_plan_does_not_requery_conversation_after_commit(
     monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_get_next_turn_index)
     monkeypatch.setattr(
         message_sender_module,
-        "get_completed_merge_history_by_source_user_message_ids",
-        fake_get_completed_merge_history_by_source_user_message_ids,
+        "get_completed_merge_history_by_idempotency_key",
+        fake_get_completed_merge_history_by_idempotency_key,
     )
     monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_merge_history)
     monkeypatch.setattr(message_sender_module, "create_message", fake_create_message)
@@ -332,8 +361,9 @@ async def test_send_reply_plan_does_not_requery_conversation_after_commit(
         trace_id="trace-sender",
     )
 
-    await sender.send_reply_plan(
-        db=db,  # type: ignore[arg-type]
+    await _persist_and_publish(
+        sender,
+        db=db,
         conversation=conversation,
         plan=plan,
         source_user_message_ids=[501],
@@ -479,7 +509,6 @@ async def test_send_reply_plan_retries_on_turn_index_integrity_race(
 
     monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_get_next_turn_index)
     monkeypatch.setattr(message_sender_module, "get_completed_merge_history_by_idempotency_key", fake_none)
-    monkeypatch.setattr(message_sender_module, "get_completed_merge_history_by_source_user_message_ids", fake_none)
     monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_merge_history)
     monkeypatch.setattr(message_sender_module, "create_message", fake_create_message)
     monkeypatch.setattr(message_sender_module, "get_conversation_by_id", fake_get_conversation_by_id)
@@ -500,9 +529,10 @@ async def test_send_reply_plan_retries_on_turn_index_integrity_race(
         trace_id="trace-race",
     )
 
-    merge_history_id, messages = await sender.send_reply_plan(
-        db=db,  # type: ignore[arg-type]
-        conversation=conversation,  # type: ignore[arg-type]
+    merge_history_id, messages = await _persist_and_publish(
+        sender,
+        db=db,
+        conversation=conversation,
         plan=plan,
         source_user_message_ids=[501],
     )

@@ -203,23 +203,26 @@ def _wire_executor_harness(
     async def fake_create_llm_output(_db: object, **kwargs: object) -> None:
         state["llm_outputs"].append(kwargs)  # type: ignore[attr-defined]
 
-    async def fake_send_reply_plan(**kwargs: object) -> tuple[int, list[object]]:
+    async def fake_persist_reply_plan(**_kwargs: object) -> tuple[int, list[object]]:
+        return 77, []
+
+    async def fake_publish_reply_events(**kwargs: object) -> None:
         plan = kwargs["plan"]
         extra = kwargs.get("extra_event_fields") or {}
         state["sent_plans"].append({"plan": plan, "extra": extra})  # type: ignore[attr-defined]
         await publisher.publish(
-            plan.user_id,
+            plan.user_id,  # type: ignore[attr-defined]
             event="reply_chunk",
-            data={"chunk_text": plan.sanitized_reply_text, **extra},
+            data={"chunk_text": plan.sanitized_reply_text, **extra},  # type: ignore[attr-defined]
         )
         await publisher.publish(
-            plan.user_id,
+            plan.user_id,  # type: ignore[attr-defined]
             event="reply_done",
             data={"merge_history_id": 77, **extra},
         )
-        return 77, []
 
     monkeypatch.setattr(observe_module, "get_owned_character", fake_owned)
+    monkeypatch.setattr(observe_module, "assert_character_owned", fake_owned)
     monkeypatch.setattr(observe_module, "get_profile_by_character_id", fake_profile)
     monkeypatch.setattr(observe_module, "get_or_create_conversation", fake_get_or_create_conv)
     monkeypatch.setattr(observe_module, "get_conversation_by_id", fake_get_conv)
@@ -248,7 +251,8 @@ def _wire_executor_harness(
     )
     monkeypatch.setattr(observe_module, "create_prompt_assembly_report", fake_create_prompt_report)
     monkeypatch.setattr(observe_module, "create_llm_raw_output", fake_create_llm_output)
-    monkeypatch.setattr(sender, "send_reply_plan", fake_send_reply_plan)
+    monkeypatch.setattr(sender, "persist_reply_plan", fake_persist_reply_plan)
+    monkeypatch.setattr(sender, "publish_reply_events", fake_publish_reply_events)
 
     executor = ProactiveObserveExecutor(
         session_factory=session_factory,

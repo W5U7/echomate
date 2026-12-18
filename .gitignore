@@ -220,14 +220,6 @@ backend_cloud/.screen-observation-calibration/
 # Dependency trees that must not be published from the repo root
 node_modules/
 
-# User-installed Live2D Cubism Core (not redistributed in this repository)
-frontend/src/renderer/public/Core/cubism4/live2dcubismcore.js
-frontend/src/renderer/public/Core/cubism4/live2dcubismcore.min.js
-frontend/src/renderer/public/Core/cubism4/live2dcubismcore.d.ts
-
-# User-installed Live2D model folders (keep README and example manifest)
-frontend/src/renderer/public/live2d/*/
-
 # Local agent/tool caches and logs
 .codex-index/
 .codex-tmp/

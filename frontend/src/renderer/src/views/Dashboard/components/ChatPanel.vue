@@ -160,7 +160,7 @@ import {
   type PendingAssistantDisplay
 } from './chat/stream/assistantStreamAssembler'
 import {
-  compareMessageTime,
+  appendMessageOrdered,
   promoteStreamingMessages,
   resolveCurrentMood,
   resolveLatestAssistantEmotion,
@@ -308,13 +308,13 @@ function appendStreamingAssistantChunk(item: PendingAssistantDisplay): number {
     clientOrder: assistantChunkOrderSequence,
     streamDisplayKey: item.displayKey
   }
-  messages.value = [...messages.value, tempAssistantMessage].sort(compareMessageTime)
+  messages.value = appendMessageOrdered(messages.value, tempAssistantMessage)
   return tempAssistantMessage.id
 }
 
 async function afterStreamingAssistantChunk(): Promise<void> {
   if (pendingChunkAutoScroll) {
-    await scrollToBottom()
+    await chatViewport.scrollToBottom({ settle: false })
   } else {
     newMessagesBelowCount.value += 1
     chatViewport.syncBottomState()
@@ -417,7 +417,9 @@ function openCharacterProfile(tab: 'detail' | 'memory' | 'lorebook'): void {
   })
 }
 
-async function handleHeaderCommand(command: string | number | object): Promise<void> {
+async function handleHeaderCommand(
+  command: 'clearMessages' | 'openProfileDetail' | 'openProfileMemory' | 'openProfileLorebook'
+): Promise<void> {
   if (command === 'clearMessages') {
     await clearMessages()
     return

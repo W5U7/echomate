@@ -146,7 +146,6 @@ class CharacterRuntimeService:
         """纯异步 LLM 推理阶段：不持有任何数据库连接。"""
         structured_result = await self._invoke_structured_reply(
             messages=prompt_assembly.messages,
-            batch=batch,
         )
         _apply_response_model_name(prompt_assembly.report, structured_result.response_metadata)
         return RuntimeReplyResult(
@@ -159,23 +158,6 @@ class CharacterRuntimeService:
             response_metadata=structured_result.response_metadata,
             additional_kwargs=structured_result.additional_kwargs,
         )
-
-    async def reply(
-        self,
-        batch: PendingMessageBatch,
-        *,
-        character_context: CharacterReplyContext | None = None,
-        history_messages: list[ConversationHistoryItem] | None = None,
-        db: AsyncSession | None = None,
-    ) -> RuntimeReplyResult:
-        """把消息批次转换为角色回复结果，是聊天和主动消息共用的 runtime 主入口。"""
-        prompt_assembly = await self.prepare_prompt(
-            batch,
-            character_context=character_context,
-            history_messages=history_messages,
-            db=db,
-        )
-        return await self.complete_prepared_prompt(batch, prompt_assembly=prompt_assembly)
 
     async def observe_screen(
         self,
@@ -274,7 +256,6 @@ class CharacterRuntimeService:
         self,
         *,
         messages: list[LLMMessage],
-        batch: PendingMessageBatch,
     ) -> _StructuredRuntimeResult:
         """调用项目 LLM Client，并转换为角色运行时结果。"""
         try:
@@ -394,18 +375,7 @@ def _response_debug_info(
     if response.finish_reason and "finish_reason" not in response_metadata:
         response_metadata["finish_reason"] = response.finish_reason
     if not usage_metadata and response.usage is not None:
-        usage_metadata = {
-            key: value
-            for key, value in (
-                ("input_tokens", response.usage.input_tokens),
-                ("output_tokens", response.usage.output_tokens),
-                ("total_tokens", response.usage.total_tokens),
-                ("reasoning_tokens", response.usage.reasoning_tokens),
-                ("prompt_cache_hit_tokens", response.usage.prompt_cache_hit_tokens),
-                ("prompt_cache_miss_tokens", response.usage.prompt_cache_miss_tokens),
-            )
-            if value is not None
-        }
+        usage_metadata = cast(dict[str, RuntimeJSON], response.usage.to_metadata())
     if response.reasoning_content and "reasoning_content" not in additional_kwargs:
         additional_kwargs["reasoning_content"] = response.reasoning_content
 

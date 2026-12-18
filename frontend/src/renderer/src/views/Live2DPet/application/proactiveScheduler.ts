@@ -57,7 +57,7 @@ export function createLive2DProactiveScheduler(
   const screenWorkflow = createScreenObservationWorkflow()
   const dependencies: ProactiveSchedulerDependencies = {
     getCharacterDetail,
-    getPetSettings: () => window.api.live2dPet.getSettings(),
+    getPetSettings: () => window.api.live2dPet.getSyncSnapshot(),
     isStreamReady: async () => (await window.api.chatStream.getStatus()) === 'open',
     reportSignal: reportLive2DProactiveSignalByCharacter,
     reportWithScreenObservation: screenWorkflow.observeAndTrigger,
@@ -71,6 +71,7 @@ export function createLive2DProactiveScheduler(
   let generation = 0
   let currentCharacterId: number | null = null
   let activeCharacter: CharacterItem | null = null
+  let activeCharacterFetchedAtMs = 0
   let proactiveTimer: ReturnType<typeof setTimeout> | null = null
   let inFlightGeneration: number | null = null
 
@@ -111,6 +112,7 @@ export function createLive2DProactiveScheduler(
       if (!isCurrent(loadGeneration, characterId)) return
 
       activeCharacter = detail
+      activeCharacterFetchedAtMs = Date.now()
       scheduleProactiveAttempt()
     } catch (error) {
       if (isTerminalSchedulerError(error)) {
@@ -164,13 +166,7 @@ export function createLive2DProactiveScheduler(
   function scheduleConfigRecheck(delayMs = PET_PERIODIC_RECHECK_MS): void {
     const characterId = currentCharacterId
     if (disposed || !characterId) return
-
-    const scheduledGeneration = generation
-    proactiveTimer = setTimeout(() => {
-      proactiveTimer = null
-      if (!isCurrent(scheduledGeneration, characterId)) return
-      void setCharacter(characterId)
-    }, delayMs)
+    scheduleCharacterRefresh(characterId, delayMs, generation)
   }
 
   function scheduleCharacterRefresh(
@@ -266,9 +262,14 @@ export function createLive2DProactiveScheduler(
     signalGeneration: number
   ): Promise<Live2DProactiveAttemptResult> {
     const candidateId = dependencies.createCandidateId()
-    const latestCharacter = await dependencies.getCharacterDetail(character.id)
-    assertCurrent(signalGeneration, character.id)
-    activeCharacter = latestCharacter
+    const nowMs = Date.now()
+    let latestCharacter = activeCharacter ?? character
+    if (nowMs - activeCharacterFetchedAtMs >= 180_000) {
+      latestCharacter = await dependencies.getCharacterDetail(character.id)
+      assertCurrent(signalGeneration, character.id)
+      activeCharacter = latestCharacter
+      activeCharacterFetchedAtMs = Date.now()
+    }
 
     if (resolveInterval(latestCharacter) === null) {
       return {

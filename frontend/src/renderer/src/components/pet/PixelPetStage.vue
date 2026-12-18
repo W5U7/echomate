@@ -12,9 +12,9 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 
-import { petRendererRegistry } from '@renderer/pet/petRendererRegistry'
+import { PixelPetRendererAdapter } from '@renderer/pet/pixel/PixelPetRendererAdapter'
 import type {
   PetBubbleAnchor,
   PetInteractionEvent,
@@ -23,16 +23,24 @@ import type {
   PetRendererAdapter,
   PetStageBackdropMode
 } from '@renderer/pet/rendererContract'
-import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
-import { pixelStyleToModelId } from '@shared/petRendererContract'
+import type { Live2DModelId } from '@shared/live2dModelContract'
+import {
+  resolvePetRenderTarget,
+  type PetActivity,
+  type PetEmotion,
+  type PetRendererPreferences,
+  type PixelPetStyle
+} from '@shared/petRendererContract'
 
 export interface PixelPetStageProps {
-  pixelStyle: PixelPetStyle
+  pixelStyle?: PixelPetStyle
+  modelId?: Live2DModelId
+  rendererPreferences?: Partial<PetRendererPreferences>
   emotion: PetEmotion
   activity: PetActivity
   variant: 'preview' | 'pet'
   backdropMode?: PetStageBackdropMode
-  talkingSequence: number
+  talkingSequence?: number
   microAction?: string | null
   reactionSequence?: number
 }
@@ -45,17 +53,25 @@ export interface PixelPetStageExposed {
 }
 
 const props = withDefaults(defineProps<PixelPetStageProps>(), {
-  backdropMode: 'studio'
+  backdropMode: 'studio',
+  talkingSequence: 0,
+  microAction: null,
+  reactionSequence: 0
 })
 const stageRef = useTemplateRef<HTMLElement>('stageRef')
 let adapter: PetRendererAdapter | null = null
 
+const effectivePixelStyle = computed<PixelPetStyle>(() => {
+  if (props.pixelStyle) return props.pixelStyle
+  return resolvePetRenderTarget(props.modelId ?? 'default', {
+    preferences: props.rendererPreferences
+  }).pixelStyle
+})
+
 function buildRenderState(): PetRenderState {
   return {
     variant: props.variant,
-    renderer: 'pixel',
-    modelId: pixelStyleToModelId(props.pixelStyle),
-    pixelStyle: props.pixelStyle,
+    pixelStyle: effectivePixelStyle.value,
     emotion: props.emotion,
     activity: props.activity,
     talkingSequence: props.talkingSequence,
@@ -67,13 +83,13 @@ function buildRenderState(): PetRenderState {
 onMounted(() => {
   const host = stageRef.value
   if (!host) return
-  adapter = petRendererRegistry.create('pixel')
+  adapter = new PixelPetRendererAdapter()
   void adapter.mount(host, buildRenderState())
 })
 
 watch(
   () => [
-    props.pixelStyle,
+    effectivePixelStyle.value,
     props.emotion,
     props.activity,
     props.variant,

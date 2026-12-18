@@ -1,6 +1,4 @@
-import axios, { type AxiosError, type AxiosRequestConfig, type Method } from 'axios'
-
-import { API_BASE_URL, resolveApiUrl } from '@renderer/config/runtime'
+import { resolveApiUrl } from '@renderer/config/runtime'
 import {
   cacheCurrentUser,
   getLocalAuthRefreshGeneration,
@@ -18,7 +16,7 @@ import {
 import type { AuthSessionResponse } from '@renderer/types/authServiceType'
 import { isRecord } from '@shared/guards'
 
-type HttpMethod = Extract<Method, 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'>
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 type RequestBody = object | FormData | string | number | boolean | null
 
 interface RequestOptions<TBody = RequestBody> {
@@ -28,10 +26,25 @@ interface RequestOptions<TBody = RequestBody> {
   timeout?: number
 }
 
-interface RetryableAxiosRequestConfig extends AxiosRequestConfig {
-  _retry?: boolean
-  _authGeneration?: number
+export interface ApiHttpTransportRequest {
+  url: string
+  path: string
+  method: HttpMethod
+  body?: RequestBody
+  headers: Record<string, string>
+  timeout: number
 }
+
+export interface ApiHttpTransportResponse {
+  status: number
+  data: unknown
+}
+
+export type ApiHttpTransport = (
+  request: ApiHttpTransportRequest
+) => Promise<ApiHttpTransportResponse>
+
+const DEFAULT_TIMEOUT_MS = 15000
 
 const AUTH_ENDPOINT_PATHS = new Set([
   '/auth/register',
@@ -49,13 +62,106 @@ const NON_SESSION_UNAUTHORIZED_CODES = new Set([
   'INVALID_PASSWORD_RESET_ANSWER'
 ])
 
-const apiClient = axios.create({
-  baseURL: API_BASE_URL,
-  timeout: 15000,
-  withCredentials: true
-})
+class HttpStatusError extends Error {
+  readonly status: number
+  readonly data: unknown
 
+  constructor(status: number, data: unknown) {
+    super(`Request failed with status code ${status}`)
+    this.name = 'HttpStatusError'
+    this.status = status
+    this.data = data
+  }
+}
+
+class HttpTransportError extends Error {
+  readonly code: 'ECONNABORTED' | 'ERR_NETWORK'
+
+  constructor(message: string, code: 'ECONNABORTED' | 'ERR_NETWORK') {
+    super(message)
+    this.name = 'HttpTransportError'
+    this.code = code
+  }
+}
+
+let customTransport: ApiHttpTransport | undefined
 let refreshPromise: Promise<void> | null = null
+
+async function defaultFetchTransport(
+  request: ApiHttpTransportRequest
+): Promise<ApiHttpTransportResponse> {
+  const controller = new AbortController()
+  let timedOut = false
+  const timer =
+    request.timeout > 0
+      ? setTimeout(() => {
+          timedOut = true
+          controller.abort()
+        }, request.timeout)
+      : null
+
+  const headers = new Headers(request.headers)
+  let fetchBody: BodyInit | undefined
+  if (request.body !== undefined && request.body !== null && request.method !== 'GET') {
+    if (request.body instanceof FormData) {
+      fetchBody = request.body
+    } else if (typeof request.body === 'string') {
+      fetchBody = request.body
+      if (!headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json')
+      }
+    } else {
+      fetchBody = JSON.stringify(request.body)
+      if (!headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json')
+      }
+    }
+  }
+
+  let response: Response
+  try {
+    response = await fetch(request.url, {
+      method: request.method,
+      headers,
+      body: fetchBody,
+      credentials: 'include',
+      signal: controller.signal
+    })
+  } catch (error) {
+    if (timedOut || (error instanceof Error && error.name === 'AbortError')) {
+      throw new HttpTransportError('请求超时', 'ECONNABORTED')
+    }
+    throw new HttpTransportError(
+      error instanceof Error && error.message ? error.message : '网络请求失败',
+      'ERR_NETWORK'
+    )
+  } finally {
+    if (timer !== null) clearTimeout(timer)
+  }
+
+  let data: unknown = null
+  const rawText = await response.text()
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as unknown
+    } catch {
+      data = rawText
+    }
+  }
+
+  if (!response.ok) {
+    throw new HttpStatusError(response.status, data)
+  }
+
+  return { status: response.status, data }
+}
+
+async function sendHttpRequest(
+  request: ApiHttpTransportRequest
+): Promise<ApiHttpTransportResponse> {
+  const transport = customTransport ?? defaultFetchTransport
+  return transport(request)
+}
 
 async function readLatestAuthRefreshGeneration(): Promise<number> {
   const authBridge = typeof window !== 'undefined' ? window.api?.auth : undefined
@@ -90,14 +196,14 @@ async function syncAuthRefreshGeneration(): Promise<number> {
 
 async function executeHttpRefresh(): Promise<void> {
   try {
-    const response = await axios.post<unknown>(
-      resolveApiUrl('/auth/refresh'),
-      {},
-      {
-        withCredentials: true,
-        timeout: 15000
-      }
-    )
+    const response = await sendHttpRequest({
+      url: resolveApiUrl('/auth/refresh'),
+      path: '/auth/refresh',
+      method: 'POST',
+      body: {},
+      headers: {},
+      timeout: DEFAULT_TIMEOUT_MS
+    })
     const session = readSuccessEnvelope<AuthSessionResponse>(response.data, {
       status: response.status,
       context: 'POST /auth/refresh'
@@ -196,83 +302,69 @@ export function resetApiAuthRefreshStateForTests(): void {
 }
 
 export function setApiClientAdapterForTests(
-  adapter: AxiosRequestConfig['adapter'] | undefined
-): AxiosRequestConfig['adapter'] {
-  const previous = apiClient.defaults.adapter
-  apiClient.defaults.adapter = adapter
+  transport: ApiHttpTransport | undefined
+): ApiHttpTransport | undefined {
+  const previous = customTransport
+  customTransport = transport
   return previous
 }
-
-apiClient.interceptors.request.use(async (config) => {
-  const retryableConfig = config as RetryableAxiosRequestConfig
-  const requestPath = resolveRequestPath(retryableConfig)
-  if (!AUTH_ENDPOINT_PATHS.has(requestPath) && retryableConfig._authGeneration === undefined) {
-    retryableConfig._authGeneration = await readLatestAuthRefreshGeneration()
-  }
-  return config
-})
-
-apiClient.interceptors.response.use(
-  (response) => response,
-  async (error: unknown) => {
-    if (!axios.isAxiosError(error) || !error.config) {
-      return Promise.reject(error)
-    }
-
-    const originalRequest = error.config as RetryableAxiosRequestConfig
-    const status = error.response?.status
-    const requestPath = resolveRequestPath(originalRequest)
-    const isAuthEndpoint = AUTH_ENDPOINT_PATHS.has(requestPath)
-    const serverErrorCode = extractServerErrorCode(error.response?.data)
-
-    if (
-      status === 401 &&
-      !originalRequest._retry &&
-      !isAuthEndpoint &&
-      !isNonSessionUnauthorizedCode(serverErrorCode)
-    ) {
-      originalRequest._retry = true
-      try {
-        await refreshAccessToken(originalRequest._authGeneration)
-        return await apiClient.request(originalRequest)
-      } catch (refreshOrRetryError) {
-        const retryErrorCode = axios.isAxiosError(refreshOrRetryError)
-          ? extractServerErrorCode(refreshOrRetryError.response?.data)
-          : refreshOrRetryError instanceof ApiRequestError
-            ? refreshOrRetryError.code
-            : null
-        const treatUnauthorizedAsExpired = !isNonSessionUnauthorizedCode(retryErrorCode)
-        const apiError = toApiRequestError(refreshOrRetryError, {
-          context: `${originalRequest.method || 'GET'} ${requestPath}`,
-          authenticationExpiredOnUnauthorized: treatUnauthorizedAsExpired
-        })
-        if (apiError instanceof ApiAuthenticationExpiredError) {
-          await expireSession()
-        }
-        return Promise.reject(apiError)
-      }
-    }
-
-    return Promise.reject(error)
-  }
-)
 
 export async function apiRequest<TResponse, TBody = RequestBody>(
   path: string,
   options: RequestOptions<TBody> = {}
 ): Promise<TResponse> {
+  const method = options.method || 'GET'
+  const requestPath = resolveRequestPath(path)
+  const isAuthEndpoint = AUTH_ENDPOINT_PATHS.has(requestPath)
+  const authGeneration = isAuthEndpoint ? undefined : await readLatestAuthRefreshGeneration()
+  const request: ApiHttpTransportRequest = {
+    url: resolveApiUrl(path),
+    path: requestPath,
+    method,
+    body: options.body as RequestBody | undefined,
+    headers: options.headers ? { ...options.headers } : {},
+    timeout: options.timeout ?? DEFAULT_TIMEOUT_MS
+  }
+  const context = `${method} ${requestPath}`
+
   try {
-    const response = await apiClient.request<unknown>({
-      url: path,
-      method: options.method || 'GET',
-      data: options.body,
-      headers: options.headers,
-      timeout: options.timeout
-    })
+    let response: ApiHttpTransportResponse
+    try {
+      response = await sendHttpRequest(request)
+    } catch (error) {
+      if (
+        error instanceof HttpStatusError &&
+        error.status === 401 &&
+        !isAuthEndpoint &&
+        !isNonSessionUnauthorizedCode(extractServerErrorCode(error.data))
+      ) {
+        try {
+          await refreshAccessToken(authGeneration)
+          response = await sendHttpRequest(request)
+        } catch (refreshOrRetryError) {
+          const retryErrorCode =
+            refreshOrRetryError instanceof HttpStatusError
+              ? extractServerErrorCode(refreshOrRetryError.data)
+              : refreshOrRetryError instanceof ApiRequestError
+                ? refreshOrRetryError.code
+                : null
+          const apiError = toApiRequestError(refreshOrRetryError, {
+            context,
+            authenticationExpiredOnUnauthorized: !isNonSessionUnauthorizedCode(retryErrorCode)
+          })
+          if (apiError instanceof ApiAuthenticationExpiredError) {
+            await expireSession()
+          }
+          throw apiError
+        }
+      } else {
+        throw error
+      }
+    }
 
     return readSuccessEnvelope<TResponse>(response.data, {
       status: response.status,
-      context: `${options.method || 'GET'} ${path}`
+      context: `${method} ${path}`
     })
   } catch (error) {
     if (error instanceof ApiRequestError) {
@@ -280,10 +372,14 @@ export async function apiRequest<TResponse, TBody = RequestBody>(
     }
 
     throw toApiRequestError(error, {
-      context: `${options.method || 'GET'} ${path}`,
+      context: `${method} ${path}`,
       authenticationExpiredOnUnauthorized: false
     })
   }
+}
+
+export function createHttpStatusErrorForTests(status: number, data: unknown): Error {
+  return new HttpStatusError(status, data)
 }
 
 function readSuccessEnvelope<TResponse>(
@@ -322,50 +418,44 @@ function toApiRequestError(
     return error
   }
 
-  if (!axios.isAxiosError(error)) {
-    return new ApiRequestError('请求错误', {
-      code: 'CLIENT_REQUEST_ERROR',
-      details: {
-        error_type: error instanceof Error ? error.name : typeof error
-      },
-      traceId: null,
-      status: null
-    })
+  if (error instanceof HttpTransportError) {
+    return new ApiNetworkError(
+      error.code === 'ECONNABORTED' ? '请求超时' : error.message || '网络请求失败',
+      {
+        details: {
+          error_code: error.code,
+          context: options.context
+        },
+        traceId: null
+      }
+    )
   }
 
-  return axiosErrorToApiError(error, options)
-}
-
-function axiosErrorToApiError(
-  error: AxiosError<unknown>,
-  options: { context: string; authenticationExpiredOnUnauthorized: boolean }
-): ApiRequestError {
-  if (!error.response) {
-    return new ApiNetworkError(networkErrorMessage(error), {
-      details: {
-        axios_code: error.code ?? null,
-        context: options.context
-      },
-      traceId: null
-    })
+  if (error instanceof HttpStatusError) {
+    const serverError = parseHttpErrorResponse(error.data, error.status)
+    if (
+      error.status === 401 &&
+      options.authenticationExpiredOnUnauthorized &&
+      !isNonSessionUnauthorizedCode(serverError.code)
+    ) {
+      return new ApiAuthenticationExpiredError(serverError.message, {
+        code: serverError.code,
+        details: serverError.details,
+        traceId: serverError.traceId,
+        status: error.status
+      })
+    }
+    return serverError
   }
 
-  const status = error.response.status
-  const serverError = parseHttpErrorResponse(error.response.data, status)
-  if (
-    status === 401 &&
-    options.authenticationExpiredOnUnauthorized &&
-    !isNonSessionUnauthorizedCode(serverError.code)
-  ) {
-    return new ApiAuthenticationExpiredError(serverError.message, {
-      code: serverError.code,
-      details: serverError.details,
-      traceId: serverError.traceId,
-      status
-    })
-  }
-
-  return serverError
+  return new ApiRequestError('请求错误', {
+    code: 'CLIENT_REQUEST_ERROR',
+    details: {
+      error_type: error instanceof Error ? error.name : typeof error
+    },
+    traceId: null,
+    status: null
+  })
 }
 
 function parseHttpErrorResponse(payload: unknown, status: number | null): ApiRequestError {
@@ -469,14 +559,12 @@ function readErrorEnvelope(payload: unknown, status: number | null): ApiRequestE
   }
 
   const meta = readMeta(payload.meta, options)
-  const errorOptions = {
+  return new ApiServerError(payload.message, {
     code: payload.error.code,
     details: payload.error.details,
     traceId: meta.trace_id,
     status
-  }
-
-  return new ApiServerError(payload.message, errorOptions)
+  })
 }
 
 function readMeta(payload: unknown, options: { status: number | null; context: string }): ApiMeta {
@@ -492,9 +580,7 @@ function readMeta(payload: unknown, options: { status: number | null; context: s
     throw malformedResponse(options, 'meta.trace_id 不是字符串或 null')
   }
 
-  return {
-    trace_id: payload.trace_id
-  }
+  return { trace_id: payload.trace_id }
 }
 
 function malformedResponse(
@@ -511,8 +597,7 @@ function malformedResponse(
   })
 }
 
-function resolveRequestPath(config: AxiosRequestConfig): string {
-  const rawUrl = typeof config.url === 'string' ? config.url : ''
+function resolveRequestPath(rawUrl: string): string {
   const pathname = extractPathname(rawUrl)
   const normalized = pathname.startsWith('/') ? pathname : `/${pathname}`
   return normalized.startsWith('/api/') ? normalized.slice('/api'.length) : normalized
@@ -531,16 +616,6 @@ function extractPathname(rawUrl: string): string {
   }
 
   return trimmed.split(/[?#]/, 1)[0]
-}
-
-function networkErrorMessage(error: AxiosError<unknown>): string {
-  if (error.code === 'ECONNABORTED') {
-    return '请求超时'
-  }
-  if (error.code === 'ERR_NETWORK') {
-    return '网络请求失败'
-  }
-  return error.message || '网络请求失败'
 }
 
 function hasOwn(source: Record<string, unknown>, key: string): boolean {

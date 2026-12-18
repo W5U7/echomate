@@ -100,7 +100,6 @@ onMounted(() => {
   }
 
   if (isMainWindow) {
-    applyThemeToDocument(chatWorkspaceStore.state.themeMode)
     const mediaQuery = window.matchMedia?.('(prefers-color-scheme: dark)')
     if (mediaQuery) {
       const handleSystemThemeChange = (): void => {

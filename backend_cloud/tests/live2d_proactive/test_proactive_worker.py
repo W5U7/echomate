@@ -102,7 +102,6 @@ def _worker(
     *,
     session_factory: FakeSessionFactory,
     publisher: FakePublisher,
-    memory_capture_dispatcher: object | None = None,
 ) -> ProactiveWorker:
     return ProactiveWorker(
         session_factory=session_factory,  # type: ignore[arg-type]
@@ -111,7 +110,6 @@ def _worker(
         chunker=object(),  # type: ignore[arg-type]
         sender=object(),  # type: ignore[arg-type]
         publisher=publisher,  # type: ignore[arg-type]
-        memory_capture_dispatcher=memory_capture_dispatcher,  # type: ignore[arg-type]
         model_initializer=lambda: None,
         worker_id="worker-1",
         poll_interval_seconds=0.01,
@@ -244,58 +242,6 @@ async def test_claim_query_uses_skip_locked() -> None:
     assert "FOR UPDATE SKIP LOCKED" in sql
     assert "next_retry_at" in sql
     assert "lease_expires_at" in sql
-
-
-@pytest.mark.asyncio
-async def test_worker_passes_memory_capture_dispatcher_into_generation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sessions = FakeSessionFactory()
-    publisher = FakePublisher()
-    generate_kwargs: list[dict[str, object]] = []
-    dispatcher = object()
-
-    async def fake_generate(**kwargs: object) -> ProactiveProcessingResult:
-        generate_kwargs.append(kwargs)
-        return ProactiveProcessingResult(status="completed", merge_history_id=21)
-
-    async def fake_has_lease(*args: object, **kwargs: object) -> bool:
-        return True
-
-    async def fake_complete(*args: object, **kwargs: object) -> bool:
-        return True
-
-    monkeypatch.setattr(worker_module, "generate_claimed_live2d_proactive_reply", fake_generate)
-    monkeypatch.setattr(worker_module, "has_current_live2d_proactive_lease", fake_has_lease)
-    monkeypatch.setattr(worker_module, "complete_claimed_live2d_proactive_task", fake_complete)
-
-    await _worker(
-        session_factory=sessions,
-        publisher=publisher,
-        memory_capture_dispatcher=dispatcher,
-    )._run_claim(_claim())
-
-    assert generate_kwargs[0]["memory_capture_dispatcher"] is dispatcher
-
-
-@pytest.mark.asyncio
-async def test_worker_shutdown_closes_memory_capture_dispatcher() -> None:
-    sessions = FakeSessionFactory()
-    publisher = FakePublisher()
-    closed: list[str] = []
-
-    class FakeDispatcher:
-        async def shutdown(self) -> None:
-            closed.append("capture")
-
-    worker = _worker(
-        session_factory=sessions,
-        publisher=publisher,
-        memory_capture_dispatcher=FakeDispatcher(),
-    )
-    await worker.shutdown()
-
-    assert closed == ["capture"]
 
 
 @pytest.mark.asyncio

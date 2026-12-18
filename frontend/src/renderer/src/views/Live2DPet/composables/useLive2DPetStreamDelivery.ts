@@ -179,8 +179,6 @@ export function useLive2DPetStreamDelivery(
 
       if (bubbleText && (!options.bubble.hasReplyText() || Boolean(payload.bubble_text))) {
         options.bubble.show(bubbleText, 'normal', 0, compactText)
-      } else if (!options.bubble.hasReplyText() && lastAssistant?.content) {
-        options.bubble.show(lastAssistant.content, 'normal', 0, compactText)
       }
       options.bubble.finishReply()
       options.bubble.scheduleHide(BUBBLE_AUTO_HIDE_MS)

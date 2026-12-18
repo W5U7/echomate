@@ -12,7 +12,7 @@ export interface ChatViewport {
   isNearBottom: (threshold?: number) => boolean
   syncBottomState: (threshold?: number) => boolean
   restoreAfterPrepend: (previousScrollHeight: number, previousScrollTop: number) => Promise<void>
-  scrollToBottom: () => Promise<void>
+  scrollToBottom: (options?: { settle?: boolean }) => Promise<void>
 }
 
 export function useChatViewport(
@@ -37,12 +37,13 @@ export function useChatViewport(
     isAtBottom.value = true
   }
 
-  async function scrollToBottom(): Promise<void> {
+  async function scrollToBottom(options?: { settle?: boolean }): Promise<void> {
     const requestId = ++scrollToBottomRequestId
     await afterRender()
     await waitForFrame()
     if (requestId !== scrollToBottomRequestId) return
     scrollBodyToBottom()
+    if (options?.settle === false) return
     await waitForFrame()
     if (requestId !== scrollToBottomRequestId) return
     scrollBodyToBottom()

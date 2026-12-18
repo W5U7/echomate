@@ -117,9 +117,6 @@ class ScreenObservationDebugResponse(BaseModel):
     topic_tag: str | None = None
     app_category: str | None = None
     confidence: int | None = None
-    suggested_topic: str | None = None
-    should_comment: bool | None = None
-    perceptual_fingerprint: str | None = None
     reference_observation_id: str | None = None
     hash_similarity: float | None = None
     changed_pixel_ratio: float | None = None
@@ -127,7 +124,6 @@ class ScreenObservationDebugResponse(BaseModel):
     local_suppressed_count: int = 0
     change_level: str | None = None
     analysis_mode: str | None = None
-    change_summary: str | None = None
     status: str
     error_code: str | None = None
     error_message: str | None = None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -19,9 +20,8 @@ from app.contracts.runtime import (
 )
 from app.db.database import import_models
 from app.memory.capture_service import MemoryCaptureService
-from app.memory.llm_extractor import MemoryDigestCandidatePayload
+from app.memory.llm_extractor import MemoryDigestCandidatePayload, is_unusable_memory_text
 from app.memory.repository import MemoryRepository
-from app.memory.review_service import _is_unusable_memory_content
 from app.memory.screen_observation_capture import (
     SCREEN_OBSERVATION_EVENT_TYPE,
     SCREEN_OBSERVATION_MAX_SALIENCE,
@@ -42,6 +42,20 @@ class _FakeDb:
 
     async def flush(self) -> None:
         self.flush_count += 1
+
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None
+
+
+def _session_factory(db: object):
+    @asynccontextmanager
+    async def _ctx():
+        yield db
+
+    return _ctx
 
 
 class _InMemoryEventRepository:
@@ -241,7 +255,7 @@ def test_vlm_question_style_summary_is_normalized_and_passes_review_validators()
     assert "为什么" not in normalized
     assert "怎么" not in normalized
     assert "?" not in normalized and "？" not in normalized
-    assert _is_unusable_memory_content(normalized) is False
+    assert is_unusable_memory_text(normalized) is False
 
     # MemoryDigestCandidatePayload 校验器自动规范化并放行
     payload = MemoryDigestCandidatePayload.model_validate(
@@ -254,7 +268,7 @@ def test_vlm_question_style_summary_is_normalized_and_passes_review_validators()
         }
     )
     assert payload.content.startswith("CONTACT_USER")
-    assert _is_unusable_memory_content(payload.content) is False
+    assert is_unusable_memory_text(payload.content) is False
 
     prepared = prepare_screen_observation_candidates(
         [
@@ -270,7 +284,7 @@ def test_vlm_question_style_summary_is_normalized_and_passes_review_validators()
     )
     assert len(prepared) == 1
     assert prepared[0].salience <= SCREEN_OBSERVATION_MAX_SALIENCE
-    assert _is_unusable_memory_content(prepared[0].content) is False
+    assert is_unusable_memory_text(prepared[0].content) is False
 
 
 async def test_screen_observation_incremental_consolidation_promotes_and_respects_user_lock() -> None:
@@ -334,8 +348,8 @@ async def test_screen_observation_incremental_consolidation_promotes_and_respect
     runtime_result = RuntimeReplyResult(raw_output_text="{}", visible_text="辛苦啦", emotion="calm")
 
     # 第 1 次观察：保持 CANDIDATE（防止碎屏污染）
-    r1 = await service.capture_turn(
-        db=db,  # type: ignore[arg-type]
+    r1 = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         batch=_make_screen_batch(
             user_id=1,
             character_id=10,
@@ -351,8 +365,8 @@ async def test_screen_observation_incremental_consolidation_promotes_and_respect
     assert event.merge_count == 1
 
     # 第 2 次合并：仍为 CANDIDATE，但显式执行审核
-    r2 = await service.capture_turn(
-        db=db,  # type: ignore[arg-type]
+    r2 = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         batch=_make_screen_batch(
             user_id=1,
             character_id=10,
@@ -366,8 +380,8 @@ async def test_screen_observation_incremental_consolidation_promotes_and_respect
     assert event.status == MemoryRecordStatus.CANDIDATE
 
     # 第 3 次合并：merge_count == 3 -> 置信度巩固至 >=85 并自动晋升 ACTIVE
-    r3 = await service.capture_turn(
-        db=db,  # type: ignore[arg-type]
+    r3 = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         batch=_make_screen_batch(
             user_id=1,
             character_id=10,
@@ -383,8 +397,8 @@ async def test_screen_observation_incremental_consolidation_promotes_and_respect
     assert event.locked_by_user is False
 
     # 第 4 次合并：已自动 ACTIVE 但未人工锁定 -> 允许继续增量更新（不丢下午活动）
-    await service.capture_turn(
-        db=db,  # type: ignore[arg-type]
+    await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         batch=_make_screen_batch(
             user_id=1,
             character_id=10,
@@ -405,8 +419,8 @@ async def test_screen_observation_incremental_consolidation_promotes_and_respect
     assert event.locked_by_user is True
 
     # 此后绝不覆写原记录，新观察写入 :auto_ext
-    r5 = await service.capture_turn(
-        db=db,  # type: ignore[arg-type]
+    r5 = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         batch=_make_screen_batch(
             user_id=1,
             character_id=10,
@@ -443,8 +457,8 @@ async def test_positive_feedback_boosts_candidate_digest_to_active() -> None:
     )
     service = MemoryCaptureService(repository=repo, llm_extractor=extractor)  # type: ignore[arg-type]
     now = datetime(2026, 5, 24, 14, 0, tzinfo=timezone.utc)
-    r1 = await service.capture_turn(
-        db=db,  # type: ignore[arg-type]
+    r1 = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         batch=_make_screen_batch(
             user_id=1,
             character_id=10,
@@ -468,7 +482,7 @@ async def test_positive_feedback_boosts_candidate_digest_to_active() -> None:
     assert promoted.status == MemoryRecordStatus.ACTIVE
 
 
-def test_dual_path_recall_tags_screen_observation_in_screen_comment_and_regular_chat() -> None:
+def test_dual_path_recall_tags_screen_observation_in_proactive_and_regular_chat() -> None:
     screen_memory = RetrievedMemory(
         memory_type="relationship_event",
         memory_id=42,
@@ -490,7 +504,7 @@ def test_dual_path_recall_tags_screen_observation_in_screen_comment_and_regular_
     classifier = IntentClassifier()
     planner = ContextPlanner()
 
-    # 路径 1：后续 screen_comment 主动观察召回
+    # 路径 1：后续主动话题互动召回
     screen_state = CharacterRuntimeState(
         user_id=1,
         character_id=10,
@@ -501,12 +515,12 @@ def test_dual_path_recall_tags_screen_observation_in_screen_comment_and_regular_
         turn_kind="proactive",
         retrieval_query="VS Code TS2345",
         proactive_context=ProactiveRuntimeContext(
-            source="proactive_screen_observation",
-            trigger_type="screen",
+            source="system_nudge",
+            trigger_type="manual",
             display_target="live2d",
             companion_mode=True,
-            interaction_type="screen_comment",
-            screen_summary="再次打开 VS Code 修复类型问题",
+            interaction_type="manual_topic",
+            suggested_topic="VS Code 修复类型问题",
         ),
         retrieved_memories=[screen_memory],
     )

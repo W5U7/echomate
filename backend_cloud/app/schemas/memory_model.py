@@ -44,7 +44,6 @@ class UserProfileFactMemoryResponse(BaseModel):
     confidence: int
     salience: int
     status: MemoryRecordStatus
-    expires_at: datetime | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -191,8 +190,6 @@ class ConversationSummaryMemoryResponse(BaseModel):
     user_id: int
     character_id: int
     summary_text: str
-    open_threads: list[JSONObject]
-    last_message_id: int | None = None
     covered_message_ids: list[int]
     token_estimate: int
     created_at: datetime | None = None

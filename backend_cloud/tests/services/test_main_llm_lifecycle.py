@@ -47,16 +47,8 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
             events.append("memory_capture:shutdown")
 
     class FakeProactiveWorker:
-        def __init__(
-            self,
-            *,
-            processor: object,
-            memory_capture_dispatcher: object | None = None,
-            owns_memory_capture_dispatcher: bool = True,
-        ) -> None:
+        def __init__(self, *, processor: object) -> None:
             created["processor"] = processor
-            created["memory_capture_dispatcher"] = memory_capture_dispatcher
-            created["owns_memory_capture_dispatcher"] = owns_memory_capture_dispatcher
 
         async def startup(self) -> None:
             events.append("worker:start")
@@ -145,8 +137,7 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
     assert created["runtime_build_count"] == 1
     assert created["processor"] is not None
     assert created["memory_llm_client"] is runtime.client
-    assert created["memory_capture_dispatcher"] is not None
-    assert created["owns_memory_capture_dispatcher"] is False
+    assert created["observe_memory_capture_dispatcher"] is not None
     assert created["observe_redis_client"] is fake_redis
     assert events == [
         "db:prepare",

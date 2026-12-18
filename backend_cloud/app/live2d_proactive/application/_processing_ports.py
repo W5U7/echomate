@@ -14,7 +14,6 @@ from app.contracts.message import (
     ProcessedReplyResult,
     ReplyChunkPlan,
 )
-from app.contracts.runtime import RuntimeReplyResult
 from app.models.chat import Conversation, Message
 
 
@@ -38,14 +37,29 @@ class ProactiveReplyGuardDecisionView(Protocol):
 
 
 class MessageProcessorPort(Protocol):
-    """把主动消息批次转换为清洗后回复的处理端口。"""
+    """把主动消息批次转换为清洗后回复的三段式短事务处理端口。"""
 
-    async def process(
+    async def prepare_turn(
         self,
         batch: PendingMessageBatch,
         *,
         db: AsyncSession,
+    ) -> object: ...
+
+    async def generate_turn(
+        self,
+        batch: PendingMessageBatch,
+        *,
+        prompt_assembly: object,
     ) -> ProcessedReplyResult: ...
+
+    async def save_prompt_report(
+        self,
+        batch: PendingMessageBatch,
+        *,
+        processed: ProcessedReplyResult,
+        db: AsyncSession,
+    ) -> None: ...
 
 
 class ReplyChunkerPort(Protocol):
@@ -60,9 +74,9 @@ class ReplyChunkerPort(Protocol):
 
 
 class MessageSenderPort(Protocol):
-    """持久化回复计划并发布成功 SSE 的发送端口。"""
+    """持久化回复计划并发布成功 SSE 的短事务发送端口。"""
 
-    async def send_reply_plan(
+    async def persist_reply_plan(
         self,
         *,
         db: AsyncSession,
@@ -71,6 +85,15 @@ class MessageSenderPort(Protocol):
         source_user_message_ids: list[int],
         idempotency_key: str | None = None,
     ) -> tuple[int, list[Message]]: ...
+
+    async def publish_reply_events(
+        self,
+        *,
+        plan: ReplyChunkPlan,
+        merge_history_id: int,
+        assistant_messages: list[Message],
+        extra_event_fields: dict[str, object] | None = None,
+    ) -> None: ...
 
     async def send_existing_reply(
         self,
@@ -112,17 +135,6 @@ class ReplyGuardEvaluator(Protocol):
         candidate_text: str,
         recent_replies: Iterable[tuple[int, str]],
     ) -> ProactiveReplyGuardDecisionView: ...
-
-
-class MemoryCaptureDispatcherPort(Protocol):
-    """主动回复发送成功后触发记忆捕获，不等待完成。"""
-
-    def dispatch_turn(
-        self,
-        *,
-        batch: PendingMessageBatch,
-        runtime_result: RuntimeReplyResult,
-    ) -> object | None: ...
 
 
 ChunkTimingResolver: TypeAlias = Callable[[object | None], ChunkTimingConfig]

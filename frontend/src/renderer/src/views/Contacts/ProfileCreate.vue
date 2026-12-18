@@ -499,9 +499,7 @@ onBeforeRouteLeave(async () => {
 }
 
 :deep(.field label),
-:deep(label span),
-:deep(.stage-header),
-:deep(.account-summary dt) {
+:deep(label span) {
   color: var(--em-text-soft);
 }
 
@@ -522,14 +520,9 @@ onBeforeRouteLeave(async () => {
 }
 
 :deep(.small-btn),
-:deep(.add-btn),
-:deep(.remove-btn),
-:deep(.filter-btn),
-:deep(.refresh-btn),
 :deep(.primary-btn),
 :deep(.secondary-btn),
-:deep(.action-btn),
-:deep(.copy-btn) {
+:deep(.action-btn) {
   border-color: var(--em-border);
   border-radius: 7px;
   color: var(--em-text-soft);
@@ -537,31 +530,10 @@ onBeforeRouteLeave(async () => {
 }
 
 :deep(.primary-btn),
-:deep(.action-btn.active),
-:deep(.filter-btn.active) {
+:deep(.action-btn.active) {
   border-color: var(--em-accent);
   background: var(--em-accent);
   color: #ffffff;
-}
-
-:deep(.metric),
-:deep(.stage-card),
-:deep(.entry-card),
-:deep(.memory-item),
-:deep(.event-card),
-:deep(.debug-item),
-:deep(.report-card),
-:deep(.task-card) {
-  border-color: var(--em-border);
-  border-radius: 8px;
-  background: var(--em-panel-soft);
-}
-
-:deep(.status-pill),
-:deep(.tag),
-:deep(.badge) {
-  background: var(--em-panel-soft);
-  color: var(--em-text-soft);
 }
 
 @media (max-width: 720px) {
@@ -582,8 +554,7 @@ onBeforeRouteLeave(async () => {
     flex-wrap: wrap;
   }
 
-  .btn.danger,
-  .error {
+  .btn.danger {
     margin-right: 0;
   }
 }

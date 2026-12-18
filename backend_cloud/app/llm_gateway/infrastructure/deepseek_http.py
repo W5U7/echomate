@@ -12,22 +12,17 @@ from app.llm_gateway.contracts import (
     LLMProviderRequest,
     LLMResponse,
     LLMTextPart,
-    LLMUsage,
 )
 from app.llm_gateway.errors import (
-    LLMClientError,
     LLMConfigurationError,
     LLMEmptyResponseError,
     LLMInvocationError,
     LLMResponseShapeError,
-    LLMTimeoutError,
-    LLMTransportError,
 )
 from app.llm_gateway.infrastructure._openai_compat_http import (
     chat_completions_endpoint,
-    http_error,
-    response_json,
-    usage_metadata as _usage_metadata,
+    normalize_openai_usage,
+    post_chat_completions,
 )
 
 
@@ -59,49 +54,14 @@ class DeepSeekHTTPProvider:
         self._thinking_mode = thinking_mode
 
     async def complete(self, request: LLMProviderRequest) -> LLMResponse:
-        if self._http_client.is_closed:
-            raise LLMConfigurationError("DeepSeek HTTP client is closed")
-
-        try:
-            response = await self._http_client.post(
-                self._endpoint,
-                headers={
-                    "Authorization": f"Bearer {self._api_key}",
-                    "Accept": "application/json",
-                    "Content-Type": "application/json",
-                },
-                json=self._request_payload(request),
-            )
-        except LLMClientError:
-            raise
-        except (httpx.TimeoutException, TimeoutError) as exc:
-            raise LLMTimeoutError(
-                "DeepSeek request timed out",
-                details={"provider": "deepseek_http"},
-            ) from exc
-        except httpx.TransportError as exc:
-            raise LLMTransportError(
-                "DeepSeek transport failed",
-                details={
-                    "provider": "deepseek_http",
-                    "error_type": type(exc).__name__,
-                },
-            ) from exc
-
-        if not response.is_success:
-            raise http_error(
-                response,
-                api_key=self._api_key,
-                provider_name="deepseek_http",
-                label="DeepSeek",
-                parse_structured_error=True,
-            )
-
-        payload = response_json(
-            response,
+        payload = await post_chat_completions(
+            http_client=self._http_client,
+            endpoint=self._endpoint,
             api_key=self._api_key,
+            payload=self._request_payload(request),
             provider_name="deepseek_http",
             label="DeepSeek",
+            parse_structured_error=True,
         )
         return _normalize_response(payload, requested_model=request.model)
 
@@ -182,7 +142,12 @@ def _normalize_response(
     )
     model = _optional_string(payload.get("model"), field="model") or requested_model
     response_id = _optional_string(payload.get("id"), field="id")
-    usage = _normalize_usage(payload.get("usage"))
+    usage = normalize_openai_usage(
+        payload.get("usage"),
+        strict=True,
+        provider_name="deepseek_http",
+        label="DeepSeek",
+    )
     response_type = _optional_string(payload.get("object"), field="object") or "chat.completion"
 
     response_metadata: dict[str, JSONValue] = {
@@ -196,7 +161,7 @@ def _normalize_response(
     if reasoning_content is not None:
         additional_kwargs["reasoning_content"] = reasoning_content
 
-    usage_metadata = _usage_metadata(usage)
+    usage_metadata: dict[str, JSONValue] = dict(usage.to_metadata()) if usage is not None else {}
     if usage_metadata:
         response_metadata["usage_metadata"] = usage_metadata
 
@@ -214,73 +179,6 @@ def _normalize_response(
             "additional_kwargs": additional_kwargs,
             "usage_metadata": usage_metadata,
         },
-    )
-
-
-def _normalize_usage(value: object) -> LLMUsage | None:
-    if value is None:
-        return None
-    usage = _mapping_field(value, field="usage")
-    input_tokens = _optional_token_count(usage.get("prompt_tokens"), field="usage.prompt_tokens")
-    output_tokens = _optional_token_count(
-        usage.get("completion_tokens"),
-        field="usage.completion_tokens",
-    )
-    total_tokens = _optional_token_count(usage.get("total_tokens"), field="usage.total_tokens")
-
-    completion_details_raw = usage.get("completion_tokens_details")
-    reasoning_tokens: int | None = None
-    if completion_details_raw is not None:
-        completion_details = _mapping_field(
-            completion_details_raw,
-            field="usage.completion_tokens_details",
-        )
-        reasoning_tokens = _optional_token_count(
-            completion_details.get("reasoning_tokens"),
-            field="usage.completion_tokens_details.reasoning_tokens",
-        )
-    if reasoning_tokens is None:
-        reasoning_tokens = _optional_token_count(
-            usage.get("reasoning_tokens"),
-            field="usage.reasoning_tokens",
-        )
-
-    prompt_cache_hit_tokens = _optional_token_count(
-        usage.get("prompt_cache_hit_tokens"),
-        field="usage.prompt_cache_hit_tokens",
-    )
-    if prompt_cache_hit_tokens is None:
-        prompt_details_raw = usage.get("prompt_tokens_details")
-        if prompt_details_raw is not None:
-            prompt_details = _mapping_field(
-                prompt_details_raw,
-                field="usage.prompt_tokens_details",
-            )
-            prompt_cache_hit_tokens = _optional_token_count(
-                prompt_details.get("cached_tokens"),
-                field="usage.prompt_tokens_details.cached_tokens",
-            )
-    prompt_cache_miss_tokens = _optional_token_count(
-        usage.get("prompt_cache_miss_tokens"),
-        field="usage.prompt_cache_miss_tokens",
-    )
-
-    if (
-        input_tokens is None
-        and output_tokens is None
-        and total_tokens is None
-        and reasoning_tokens is None
-        and prompt_cache_hit_tokens is None
-        and prompt_cache_miss_tokens is None
-    ):
-        return None
-    return LLMUsage(
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        total_tokens=total_tokens,
-        reasoning_tokens=reasoning_tokens,
-        prompt_cache_hit_tokens=prompt_cache_hit_tokens,
-        prompt_cache_miss_tokens=prompt_cache_miss_tokens,
     )
 
 
@@ -302,14 +200,6 @@ def _optional_string(value: object, *, field: str) -> str | None:
     if not isinstance(value, str):
         raise _shape_error(f"DeepSeek {field} must be a string", field=field)
     return value or None
-
-
-def _optional_token_count(value: object, *, field: str) -> int | None:
-    if value is None:
-        return None
-    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
-        raise _shape_error(f"DeepSeek {field} must be a non-negative integer", field=field)
-    return value
 
 
 def _shape_error(message: str, *, field: str) -> LLMResponseShapeError:

@@ -105,9 +105,6 @@ export interface ScreenObservationDebugReport {
   topic_tag?: string | null
   app_category?: string | null
   confidence?: number | null
-  suggested_topic?: string | null
-  should_comment?: boolean | null
-  perceptual_fingerprint?: string | null
   reference_observation_id?: string | null
   hash_similarity?: number | null
   changed_pixel_ratio?: number | null
@@ -115,7 +112,6 @@ export interface ScreenObservationDebugReport {
   local_suppressed_count?: number
   change_level?: string | null
   analysis_mode?: string | null
-  change_summary?: string | null
   status: string
   error_code?: string | null
   error_message?: string | null

@@ -25,7 +25,7 @@ export function notifyWelcomeBack(user?: CompanionUserRef | null, now = new Date
     type: 'info',
     duration: 3200,
     grouping: true,
-    customClass: 'em-companion-toast em-companion-toast--welcome'
+    customClass: 'em-companion-toast'
   })
 }
 
@@ -35,7 +35,7 @@ export function notifyWelcomeNewUser(user?: CompanionUserRef | null): void {
     type: 'info',
     duration: 3600,
     grouping: true,
-    customClass: 'em-companion-toast em-companion-toast--welcome'
+    customClass: 'em-companion-toast'
   })
 }
 
@@ -55,7 +55,7 @@ export function notifyCharacterCreated(characterName?: string | null): void {
     type: 'info',
     duration: 3200,
     grouping: true,
-    customClass: 'em-companion-toast em-companion-toast--welcome'
+    customClass: 'em-companion-toast'
   })
 }
 

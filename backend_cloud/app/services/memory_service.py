@@ -6,7 +6,7 @@ from typing import cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ForbiddenError, NotFoundError
-from app.crud.character import get_owned_character
+from app.crud.character import assert_character_owned
 from app.crud.conversation import get_conversation_by_user_character
 from app.memory.inspection import (
     build_memory_snapshot,
@@ -43,7 +43,7 @@ async def get_character_memory_snapshot(
     repository: MemoryRepository | None = None,
 ) -> CharacterMemorySnapshotResponse:
     """Build the complete memory snapshot after ownership validation."""
-    await get_owned_character(db=db, user_id=user_id, character_id=character_id)
+    await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
     repo = repository or MemoryRepository()
     conversation = await get_conversation_by_user_character(
         db=db,

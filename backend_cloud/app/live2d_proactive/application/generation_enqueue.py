@@ -12,10 +12,7 @@ from app.contracts.message import InboundUserMessageCommand, PendingMessageBatch
 from app.conversation.public import commit_or_rollback
 from app.crud.character import get_profile_by_character_id
 from app.live2d_proactive.application.decision_support import normalize_candidate_id
-from app.live2d_proactive.application.execution_payload import (
-    LIVE2D_PROACTIVE_PAYLOAD_VERSION,
-    serialize_proactive_batch,
-)
+from app.live2d_proactive.application.execution_payload import serialize_proactive_batch
 from app.live2d_proactive.application.preparation import prepare_live2d_proactive_conversation
 from app.live2d_proactive.application.results import ProactiveMessageAttemptResult
 from app.live2d_proactive.application.runtime_context import (
@@ -149,7 +146,6 @@ async def enqueue_live2d_proactive_message(
         trigger_type=trigger_type,
         observation_id=observation_id,
         trace_id=effective_trace_id,
-        payload_version=LIVE2D_PROACTIVE_PAYLOAD_VERSION,
         execution_payload=serialize_proactive_batch(batch),
         max_attempts=3,
         next_retry_at=now,

@@ -94,24 +94,6 @@ class MessageProcessor:
             input_message_id=self._first_source_user_message_id(batch),
         )
 
-    async def process(
-        self,
-        batch: PendingMessageBatch,
-        *,
-        db: AsyncSession,
-    ) -> ProcessedReplyResult:
-        """处理一个合并后的用户输入 batch，产出回复发送层需要的结果。"""
-        runtime_context = await self._build_runtime_context(batch=batch, db=db)
-        runtime_result = await self._runtime_service.reply(
-            batch,
-            character_context=runtime_context.character_context,
-            history_messages=runtime_context.history_messages,
-            db=db,
-        )
-        processed = self._build_processed_result(batch=batch, runtime_result=runtime_result)
-        await self.save_prompt_report(batch, processed=processed, db=db)
-        return processed
-
     def _build_processed_result(
         self,
         *,

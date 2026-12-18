@@ -34,7 +34,7 @@
 
           <section class="settings-panel">
             <ProfileSettingsPanel
-              v-show="activeTab === 'profile'"
+              v-if="activeTab === 'profile'"
               :nickname="profileForm.nickname"
               :gender="profileForm.gender"
               :birthday="profileForm.birthday"
@@ -54,7 +54,7 @@
             />
 
             <SecuritySettingsPanel
-              v-show="activeTab === 'security'"
+              v-if="activeTab === 'security'"
               :password-current-password="passwordForm.current_password"
               :new-password="passwordForm.new_password"
               :confirm-password="passwordForm.confirm_password"
@@ -75,7 +75,7 @@
               @submit-reset-security="submitResetSecurity"
             />
 
-            <DesktopSettingsPanel v-show="activeTab === 'desktop'" />
+            <DesktopSettingsPanel v-if="activeTab === 'desktop'" />
           </section>
         </div>
       </template>
@@ -534,29 +534,22 @@ h2 {
 
 .secondary-button {
   font: inherit;
-}
-
-.secondary-button {
   height: 38px;
   border-radius: 8px;
-  border: 1px solid transparent;
+  border: 1px solid var(--em-border);
   padding: 0 14px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
+  background: var(--em-panel);
+  color: var(--em-text-soft);
   cursor: pointer;
   transition:
     background-color 0.16s ease,
     border-color 0.16s ease,
     color 0.16s ease,
     transform 0.16s ease;
-}
-
-.secondary-button {
-  border-color: var(--em-border);
-  background: var(--em-panel);
-  color: var(--em-text-soft);
 }
 
 .secondary-button:hover:not(:disabled) {

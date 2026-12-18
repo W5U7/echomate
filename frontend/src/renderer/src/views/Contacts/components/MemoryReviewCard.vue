@@ -62,14 +62,6 @@
         <small>{{ formatDate(snapshot.conversation_summary.updated_at) }}</small>
       </div>
       <p>{{ snapshot.conversation_summary.summary_text }}</p>
-      <div v-if="openThreads.length" class="open-threads">
-        <span class="open-threads-label">待续话题</span>
-        <div class="open-thread-chips">
-          <span v-for="(thread, index) in openThreads" :key="index" class="thread-chip">
-            {{ thread }}
-          </span>
-        </div>
-      </div>
     </section>
 
     <div v-if="(!loading || snapshot) && !errorMessage" class="memory-list">
@@ -263,7 +255,6 @@ const {
   loading,
   loadSnapshot,
   mutationPending,
-  openThreads,
   searchQuery,
   saveExplicitNote,
   saveRelationshipEvent,
@@ -482,36 +473,6 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
   font-size: 12px;
   box-sizing: border-box;
   outline: none;
-}
-
-.open-threads {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--em-border);
-  display: grid;
-  gap: 6px;
-}
-
-.open-threads-label {
-  color: var(--em-accent-strong);
-  font-size: 11px;
-  font-weight: 800;
-}
-
-.open-thread-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.thread-chip {
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(82, 119, 255, 0.24);
-  background: var(--em-accent-soft);
-  color: var(--em-accent-strong);
-  font-size: 12px;
-  line-height: 1.4;
 }
 
 .confirmed-pill {

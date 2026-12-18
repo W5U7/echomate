@@ -353,6 +353,8 @@ defineExpose({ getScrollElement })
   display: flex;
   align-items: flex-end;
   gap: 9px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
   animation: bubble-appear 0.18s var(--em-ease-out);
 }
 

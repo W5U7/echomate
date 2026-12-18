@@ -133,7 +133,7 @@ def install_enqueue_dependencies(
         events.append("update_summary")
         real_update_summary(target, content)
 
-    monkeypatch.setattr(message_enqueue, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(message_enqueue, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(message_enqueue, "get_or_create_conversation", fake_get_or_create_conversation)
     monkeypatch.setattr(message_enqueue, "get_profile_by_character_id", fake_get_profile_by_character_id)
     monkeypatch.setattr(message_enqueue, "create_message", fake_create_message)

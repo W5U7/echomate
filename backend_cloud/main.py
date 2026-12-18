@@ -46,13 +46,9 @@ async def lifespan(app: FastAPI):
             llm_extractor=MemoryLLMExtractor(llm_client=llm_runtime.client)
         )
     )
-    proactive_worker = ProactiveWorker(
-        processor=processor,
-        memory_capture_dispatcher=memory_capture_dispatcher,
-        owns_memory_capture_dispatcher=False,
-    )
-    observe_publisher = SSEEventPublisher()
+    proactive_worker = ProactiveWorker(processor=processor)
     observe_redis_client = redis_from_url(settings.REDIS_URL, decode_responses=True)
+    observe_publisher = SSEEventPublisher(redis_client=observe_redis_client)
     proactive_observe_executor.configure(
         runtime_service=runtime_service,
         message_sender=MessageSender(observe_publisher),

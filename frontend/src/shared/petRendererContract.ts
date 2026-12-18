@@ -1,9 +1,6 @@
 import { isRecord } from './guards'
 import type { Live2DActivity, Live2DEmotion, Live2DModelId } from './live2dModelContract'
 
-export const PET_RENDERER_TYPES = ['pixel'] as const
-export type PetRendererType = (typeof PET_RENDERER_TYPES)[number]
-
 export const PET_RENDERER_MODES = ['auto', 'pixel'] as const
 export type PetRendererMode = (typeof PET_RENDERER_MODES)[number]
 
@@ -42,10 +39,7 @@ export const DEFAULT_PET_RENDERER_PREFERENCES: Readonly<PetRendererPreferences> 
 })
 
 export interface ResolvedPetRenderTarget {
-  renderer: PetRendererType
   pixelStyle: PixelPetStyle
-  effectiveModelId: Live2DModelId
-  resolutionSource: 'pixel-model-id' | 'default-pixel-fallback' | 'renderer-override'
 }
 
 export function isPixelPetStyle(value: unknown): value is PixelPetStyle {
@@ -118,10 +112,6 @@ export function modelIdToPixelStyle(modelId: Live2DModelId): PixelPetStyle | nul
   return MODEL_ID_TO_PIXEL_STYLE[modelId] ?? null
 }
 
-export function isPixelPetModelId(modelId: Live2DModelId): boolean {
-  return modelIdToPixelStyle(modelId) !== null
-}
-
 export function resolvePetRenderTarget(
   modelId: Live2DModelId,
   options?: {
@@ -129,35 +119,8 @@ export function resolvePetRenderTarget(
   }
 ): ResolvedPetRenderTarget {
   const preferences = normalizePetRendererPreferences(options?.preferences)
-  const defaultStyle = preferences.defaultPixelStyle
-  const styleOverride = preferences.pixelStyleOverride
   const parsedPixelStyle = modelIdToPixelStyle(modelId)
-
-  if (preferences.rendererMode === 'pixel') {
-    const pixelStyle = styleOverride ?? parsedPixelStyle ?? defaultStyle
-    return {
-      renderer: 'pixel',
-      pixelStyle,
-      effectiveModelId: pixelStyleToModelId(pixelStyle),
-      resolutionSource: 'renderer-override'
-    }
-  }
-
-  if (parsedPixelStyle !== null) {
-    const pixelStyle = styleOverride ?? parsedPixelStyle
-    return {
-      renderer: 'pixel',
-      pixelStyle,
-      effectiveModelId: pixelStyleToModelId(pixelStyle),
-      resolutionSource: styleOverride ? 'renderer-override' : 'pixel-model-id'
-    }
-  }
-
-  const pixelStyle = styleOverride ?? defaultStyle
   return {
-    renderer: 'pixel',
-    pixelStyle,
-    effectiveModelId: pixelStyleToModelId(pixelStyle),
-    resolutionSource: styleOverride ? 'renderer-override' : 'default-pixel-fallback'
+    pixelStyle: preferences.pixelStyleOverride ?? parsedPixelStyle ?? preferences.defaultPixelStyle
   }
 }

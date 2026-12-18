@@ -303,19 +303,16 @@ describe('proactiveScheduler terminal error stop and silent-mode recheck', () =>
     scheduler.stop()
   })
 
-  it('stops permanently on 401 session expiry without polling', async () => {
-    const getCharacterDetail = vi
-      .fn()
-      .mockResolvedValueOnce(makeCharacter())
-      .mockRejectedValueOnce(
-        new ApiAuthenticationExpiredError('expired', {
-          code: 'TOKEN_EXPIRED',
-          details: null,
-          traceId: null,
-          status: 401
-        })
-      )
-    const reportSignal = vi.fn()
+  it('stops permanently on 401 session expiry without polling or redundant character refetch', async () => {
+    const getCharacterDetail = vi.fn().mockResolvedValueOnce(makeCharacter())
+    const reportSignal = vi.fn().mockRejectedValueOnce(
+      new ApiAuthenticationExpiredError('expired', {
+        code: 'TOKEN_EXPIRED',
+        details: null,
+        traceId: null,
+        status: 401
+      })
+    )
 
     const scheduler = createLive2DProactiveScheduler({
       getCharacterDetail,
@@ -327,11 +324,12 @@ describe('proactiveScheduler terminal error stop and silent-mode recheck', () =>
     scheduler.start()
     await scheduler.setCharacter(7)
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(getCharacterDetail).toHaveBeenCalledTimes(2)
-    expect(reportSignal).not.toHaveBeenCalled()
+    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
+    expect(reportSignal).toHaveBeenCalledTimes(1)
 
     await vi.advanceTimersByTimeAsync(180_000)
-    expect(getCharacterDetail).toHaveBeenCalledTimes(2)
+    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
+    expect(reportSignal).toHaveBeenCalledTimes(1)
     scheduler.stop()
   })
 })

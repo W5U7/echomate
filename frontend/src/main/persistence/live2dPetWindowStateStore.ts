@@ -22,6 +22,7 @@ export class Live2DPetWindowStateStore {
   private readonly warn: PersistenceWarningLogger
   private timer: ReturnType<typeof setTimeout> | null = null
   private pending: Live2DPetWindowState | null = null
+  private cachedState: Live2DPetWindowState | null = null
   private disposed = false
 
   constructor(options: Live2DPetWindowStateStoreOptions) {
@@ -41,8 +42,13 @@ export class Live2DPetWindowStateStore {
   }
 
   read(): Live2DPetWindowState {
+    if (this.cachedState !== null) {
+      return { ...this.cachedState }
+    }
     try {
-      return this.file.read() ?? {}
+      const loaded = this.file.read() ?? {}
+      this.cachedState = { ...loaded }
+      return { ...loaded }
     } catch (error) {
       this.warn('[Live2D pet state] failed to read state, using defaults', error)
       return {}
@@ -84,6 +90,7 @@ export class Live2DPetWindowStateStore {
   private write(state: Live2DPetWindowState): boolean {
     try {
       this.file.write(state)
+      this.cachedState = { ...state }
       return true
     } catch (error) {
       this.warn('[Live2D pet state] failed to persist state', error)

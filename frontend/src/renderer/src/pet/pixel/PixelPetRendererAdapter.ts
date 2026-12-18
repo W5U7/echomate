@@ -12,8 +12,7 @@ import type {
   PetInteractionEvent,
   PetInteractiveBounds,
   PetRenderState,
-  PetRendererAdapter,
-  PetRendererStatus
+  PetRendererAdapter
 } from '@renderer/pet/rendererContract'
 import type { PixelPetStyle } from '@shared/petRendererContract'
 
@@ -24,13 +23,7 @@ import {
   resolvePixelPetFramePlan,
   type PixelPetFramePlan
 } from './pixelPetAnimation'
-import {
-  ensureImageLoaded,
-  getLoadedPixelImage,
-  renderPixelPetThumbnail,
-  renderPixelPetToContext,
-  type PixelPetRenderOptions
-} from './pixelPetDraw'
+import { ensureImageLoaded, getLoadedPixelImage, renderPixelPetToContext } from './pixelPetDraw'
 import { isDocumentHidden, resolvePixelPetFrameIntervalMs } from './pixelPetFramePacing'
 import {
   PIXEL_HIT_MASK_DILATION_RADIUS,
@@ -44,8 +37,6 @@ import {
   type PixelPetLayout
 } from './pixelPetHitMask'
 
-export { renderPixelPetThumbnail, renderPixelPetToContext, type PixelPetRenderOptions }
-
 const MAX_FRAME_DT_MS = 100
 
 interface CachedMaskEntry {
@@ -54,6 +45,17 @@ interface CachedMaskEntry {
 }
 
 const extractedMaskCache = new Map<string, CachedMaskEntry>()
+let reusableMaskCtx: CanvasRenderingContext2D | null = null
+
+function getMaskExtractionContext(): CanvasRenderingContext2D | null {
+  if (reusableMaskCtx) return reusableMaskCtx
+  if (typeof document === 'undefined') return null
+  const offscreen = document.createElement('canvas')
+  offscreen.width = PIXEL_PET_GRID_SIZE
+  offscreen.height = PIXEL_PET_GRID_SIZE
+  reusableMaskCtx = offscreen.getContext('2d', { willReadFrequently: true })
+  return reusableMaskCtx
+}
 
 function resolveHitMaskForFrame(
   manifest: PixelPetStyleManifest,
@@ -66,11 +68,9 @@ function resolveHitMaskForFrame(
 
   if (spriteSheet && typeof document !== 'undefined') {
     try {
-      const offscreen = document.createElement('canvas')
-      offscreen.width = PIXEL_PET_GRID_SIZE
-      offscreen.height = PIXEL_PET_GRID_SIZE
-      const offCtx = offscreen.getContext('2d')
+      const offCtx = getMaskExtractionContext()
       if (offCtx) {
+        offCtx.clearRect(0, 0, PIXEL_PET_GRID_SIZE, PIXEL_PET_GRID_SIZE)
         offCtx.imageSmoothingEnabled = false
         const cellIndex = manifest.frameIndexByKey[frameKey]
         offCtx.drawImage(
@@ -109,13 +109,12 @@ function resolveHitMaskForFrame(
 }
 
 export class PixelPetRendererAdapter implements PetRendererAdapter {
-  readonly type = 'pixel' as const
-
   private host: HTMLElement | null = null
   private canvas: HTMLCanvasElement | null = null
   private ctx: CanvasRenderingContext2D | null = null
   private resizeObserver: ResizeObserver | null = null
   private rafId: number | null = null
+  private idleWakeTimer: ReturnType<typeof setTimeout> | null = null
   private state: PetRenderState | null = null
   private layout: PixelPetLayout = computePixelPetLayout(360, 520, 'pet')
   private dpr = 1
@@ -200,6 +199,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
 
     if (this.mounted) {
       this.renderCurrentFrame()
+      this.wakeRenderLoop()
     }
   }
 
@@ -221,6 +221,7 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
 
     if (this.mounted) {
       this.renderCurrentFrame()
+      this.wakeRenderLoop()
     }
   }
 
@@ -272,19 +273,14 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     return computePixelPetBubbleAnchor(this.layout, topRow)
   }
 
-  getStatus(): PetRendererStatus {
-    return {
-      ready: this.mounted,
-      activity: this.state?.activity ?? 'idle',
-      statusMessage: ''
-    }
-  }
-
   handleInteraction(event: PetInteractionEvent): void {
     if (!this.state) return
     this.idleDirector.handleInteraction(event, this.state.pixelStyle)
-    if (this.mounted && event.type !== 'pointer-look') {
-      this.renderCurrentFrame(0)
+    if (this.mounted) {
+      if (event.type !== 'pointer-look' && event.type !== 'drag-move') {
+        this.renderCurrentFrame(0)
+      }
+      this.wakeRenderLoop()
     }
   }
 
@@ -333,6 +329,10 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
   }
 
   private stopRenderLoop(): void {
+    if (this.idleWakeTimer !== null) {
+      clearTimeout(this.idleWakeTimer)
+      this.idleWakeTimer = null
+    }
     if (this.rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
       cancelAnimationFrame(this.rafId)
     }
@@ -340,10 +340,19 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
     this.lastTimestamp = null
   }
 
+  private wakeRenderLoop(): void {
+    if (this.idleWakeTimer !== null) {
+      clearTimeout(this.idleWakeTimer)
+      this.idleWakeTimer = null
+      this.scheduleNextFrame()
+    }
+  }
+
   private scheduleNextFrame(): void {
     if (
       !this.mounted ||
       this.rafId !== null ||
+      this.idleWakeTimer !== null ||
       isDocumentHidden() ||
       typeof requestAnimationFrame === 'undefined'
     ) {
@@ -362,7 +371,18 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
         particleCount: this.idleDirector.getParticles().length
       })
       if (this.lastTimestamp !== null && rawDt < targetIntervalMs) {
-        this.scheduleNextFrame()
+        const remainingMs = targetIntervalMs - rawDt
+        if (targetIntervalMs >= 40 && remainingMs > 8) {
+          this.idleWakeTimer = setTimeout(
+            () => {
+              this.idleWakeTimer = null
+              this.scheduleNextFrame()
+            },
+            Math.max(4, Math.floor(remainingMs - 4))
+          )
+        } else {
+          this.scheduleNextFrame()
+        }
         return
       }
       this.lastTimestamp = timestamp
@@ -380,7 +400,22 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
       this.lipSyncRemainingMs = lipSync.remainingMs
 
       this.renderCurrentFrame(dt)
-      this.scheduleNextFrame()
+      const nextTargetMs = resolvePixelPetFrameIntervalMs({
+        activity: this.state.activity,
+        idleState: this.idleDirector.getState(),
+        particleCount: this.idleDirector.getParticles().length
+      })
+      if (nextTargetMs >= 40) {
+        this.idleWakeTimer = setTimeout(
+          () => {
+            this.idleWakeTimer = null
+            this.scheduleNextFrame()
+          },
+          Math.max(4, nextTargetMs - 4)
+        )
+      } else {
+        this.scheduleNextFrame()
+      }
     })
   }
 

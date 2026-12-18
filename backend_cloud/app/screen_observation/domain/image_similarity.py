@@ -50,9 +50,6 @@ class CanonicalImageInfo:
     height: int
 
 
-CanonicalRGBImage = CanonicalImageInfo
-
-
 def canonicalize_image(
     source: ImageSource,
     *,
@@ -347,7 +344,6 @@ def _validate_image_dimensions(width: int, height: int) -> None:
 
 __all__ = [
     "CanonicalImageInfo",
-    "CanonicalRGBImage",
     "SCREEN_OBSERVATION_MAX_HEIGHT",
     "SCREEN_OBSERVATION_MAX_PIXELS",
     "SCREEN_OBSERVATION_MAX_WIDTH",

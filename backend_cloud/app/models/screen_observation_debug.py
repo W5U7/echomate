@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, desc, func
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, desc, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column
@@ -101,19 +101,6 @@ class ScreenObservationDebugRecord(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True, default=None, comment="截图摘要")
     activity: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, comment="活动标签")
     confidence: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None, comment="置信度 0-100")
-    suggested_topic: Mapped[str | None] = mapped_column(Text, nullable=True, default=None, comment="桌宠主动互动的可选话题方向")
-    should_comment: Mapped[bool | None] = mapped_column(
-        Boolean,
-        nullable=True,
-        default=None,
-        comment="服务端是否允许基于本次观察继续生成主动评论",
-    )
-    perceptual_fingerprint: Mapped[str | None] = mapped_column(
-        String(96),
-        nullable=True,
-        default=None,
-        comment="版本化 dHash256 感知指纹",
-    )
     reference_observation_id: Mapped[str | None] = mapped_column(
         String(64),
         nullable=True,
@@ -143,12 +130,6 @@ class ScreenObservationDebugRecord(Base):
         nullable=True,
         default=None,
         comment="分析模式 initial/reused/dual/semantic_fallback/semantic_refresh",
-    )
-    change_summary: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-        default=None,
-        comment="相对 provider reference 的可观察变化摘要",
     )
     action: Mapped[str | None] = mapped_column(
         String(24),

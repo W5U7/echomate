@@ -128,23 +128,24 @@ async def test_message_sender_retries_on_concurrent_turn_index_integrity_error(
         "get_completed_merge_history_by_idempotency_key",
         fake_find_by_key,
     )
-    monkeypatch.setattr(
-        message_sender_module,
-        "get_completed_merge_history_by_source_user_message_ids",
-        fake_find_by_user_ids,
-    )
     monkeypatch.setattr(message_sender_module, "lock_conversation_for_update", fake_lock)
     monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_next_turn)
     monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_merge_history)
     monkeypatch.setattr(message_sender_module, "create_message", fake_create_message)
     monkeypatch.setattr(message_sender_module, "_reload_conversation_or_raise", fake_reload)
 
-    merge_history_id, assistant_messages = await sender.send_reply_plan(
+    plan = _sample_plan()
+    merge_history_id, assistant_messages = await sender.persist_reply_plan(
         db=db,  # type: ignore[arg-type]
         conversation=conversation,  # type: ignore[arg-type]
-        plan=_sample_plan(),
+        plan=plan,
         source_user_message_ids=[],
         idempotency_key="live2d_proactive:obs_1",
+    )
+    await sender.publish_reply_events(
+        plan=plan,
+        merge_history_id=merge_history_id,
+        assistant_messages=assistant_messages,
         extra_event_fields={
             "interaction_id": "int_abc",
             "compact_text": "少了个括号",

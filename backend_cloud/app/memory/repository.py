@@ -28,7 +28,6 @@ class MemoryRepository:
         confidence: int = 60,
         salience: int = 50,
         status: MemoryRecordStatus = MemoryRecordStatus.CANDIDATE,
-        expires_at: datetime | None = None,
     ) -> UserProfileFact | None:
         """幂等写入用户画像事实；遇到 capture_key 并发冲突时静默跳过并返回 None。"""
         character_id = self._require_character_id(character_id)
@@ -54,22 +53,10 @@ class MemoryRepository:
                 confidence=self._require_score(confidence, "confidence"),
                 salience=self._require_score(salience, "salience"),
                 status=status,
-                expires_at=expires_at,
             )
             .on_conflict_do_nothing(index_elements=["capture_key"])
             .returning(UserProfileFact)
         )
-        result = await db.execute(stmt)
-        return result.scalars().first()
-
-    async def get_user_profile_fact_by_capture_key(
-        self,
-        db: AsyncSession,
-        *,
-        capture_key: str,
-    ) -> UserProfileFact | None:
-        """按捕获幂等键查询用户画像事实。"""
-        stmt = select(UserProfileFact).where(UserProfileFact.capture_key == capture_key).limit(1)
         result = await db.execute(stmt)
         return result.scalars().first()
 
@@ -294,8 +281,6 @@ class MemoryRepository:
         character_id: int,
         summary_text: str,
         summary_json: dict[str, object],
-        open_threads: list[dict[str, object]] | None = None,
-        last_message_id: int | None = None,
         covered_message_ids: list[int] | None = None,
         token_estimate: int = 0,
     ) -> ConversationSummary:
@@ -309,8 +294,6 @@ class MemoryRepository:
             character_id=character_id,
             summary_text=summary_text,
             summary_json=summary_json,
-            open_threads=open_threads or [],
-            last_message_id=last_message_id,
             covered_message_ids=deduped_covered,
             token_estimate=safe_token_estimate,
         )
@@ -325,11 +308,6 @@ class MemoryRepository:
             set_={
                 "summary_text": insert_stmt.excluded.summary_text,
                 "summary_json": insert_stmt.excluded.summary_json,
-                "open_threads": insert_stmt.excluded.open_threads,
-                "last_message_id": func.coalesce(
-                    insert_stmt.excluded.last_message_id,
-                    ConversationSummary.last_message_id,
-                ),
                 "covered_message_ids": merged_covered_expr,
                 "token_estimate": insert_stmt.excluded.token_estimate,
                 "updated_at": func.now(),
@@ -346,8 +324,6 @@ class MemoryRepository:
             character_id=character_id,
             summary_text=summary_text,
             summary_json=summary_json,
-            open_threads=open_threads or [],
-            last_message_id=last_message_id,
             covered_message_ids=deduped_covered,
             token_estimate=safe_token_estimate,
         )
@@ -403,17 +379,6 @@ class MemoryRepository:
             .on_conflict_do_nothing(index_elements=["capture_key"])
             .returning(ExplicitNote)
         )
-        result = await db.execute(stmt)
-        return result.scalars().first()
-
-    async def get_explicit_note_by_capture_key(
-        self,
-        db: AsyncSession,
-        *,
-        capture_key: str,
-    ) -> ExplicitNote | None:
-        """按捕获幂等键查询显式笔记。"""
-        stmt = select(ExplicitNote).where(ExplicitNote.capture_key == capture_key).limit(1)
         result = await db.execute(stmt)
         return result.scalars().first()
 

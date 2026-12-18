@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 import httpx
 
-from app.llm_gateway.contracts import JSONValue, LLMUsage
+from app.llm_gateway.contracts import LLMUsage
 from app.llm_gateway.errors import (
     LLMAuthenticationError,
     LLMClientError,
@@ -74,21 +74,154 @@ def response_json(
     return payload
 
 
-def usage_metadata(usage: LLMUsage | None) -> dict[str, JSONValue]:
-    if usage is None:
-        return {}
-    return {
-        key: value
-        for key, value in (
-            ("input_tokens", usage.input_tokens),
-            ("output_tokens", usage.output_tokens),
-            ("total_tokens", usage.total_tokens),
-            ("reasoning_tokens", usage.reasoning_tokens),
-            ("prompt_cache_hit_tokens", usage.prompt_cache_hit_tokens),
-            ("prompt_cache_miss_tokens", usage.prompt_cache_miss_tokens),
+async def post_chat_completions(
+    *,
+    http_client: httpx.AsyncClient,
+    endpoint: str,
+    api_key: str,
+    payload: Mapping[str, object],
+    provider_name: str,
+    label: str,
+    parse_structured_error: bool = False,
+) -> Mapping[str, object]:
+    if http_client.is_closed:
+        raise LLMConfigurationError(f"{label} HTTP client is closed")
+    try:
+        response = await http_client.post(
+            endpoint,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+            json=payload,
         )
-        if value is not None
-    }
+    except LLMClientError:
+        raise
+    except (httpx.TimeoutException, TimeoutError) as exc:
+        raise LLMTimeoutError(
+            f"{label} request timed out",
+            details={"provider": provider_name},
+        ) from exc
+    except httpx.TransportError as exc:
+        raise LLMTransportError(
+            f"{label} transport failed",
+            details={
+                "provider": provider_name,
+                "error_type": type(exc).__name__,
+            },
+        ) from exc
+
+    if not response.is_success:
+        raise http_error(
+            response,
+            api_key=api_key,
+            provider_name=provider_name,
+            label=label,
+            parse_structured_error=parse_structured_error,
+        )
+    return response_json(
+        response,
+        api_key=api_key,
+        provider_name=provider_name,
+        label=label,
+    )
+
+
+def normalize_openai_usage(
+    value: object,
+    *,
+    strict: bool = False,
+    provider_name: str = "",
+    label: str = "",
+) -> LLMUsage | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        if strict:
+            raise LLMResponseShapeError(
+                f"{label} usage must be an object",
+                details={"provider": provider_name, "field": "usage"},
+            )
+        return None
+
+    def _opt_int(raw: object, field: str) -> int | None:
+        if raw is None:
+            return None
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+            return raw
+        if strict:
+            raise LLMResponseShapeError(
+                f"{label} {field} must be a non-negative integer",
+                details={"provider": provider_name, "field": field},
+            )
+        return None
+
+    def _opt_mapping(raw: object, field: str) -> Mapping[str, object] | None:
+        if raw is None:
+            return None
+        if isinstance(raw, Mapping):
+            return raw
+        if strict:
+            raise LLMResponseShapeError(
+                f"{label} {field} must be an object",
+                details={"provider": provider_name, "field": field},
+            )
+        return None
+
+    input_tokens = _opt_int(value.get("prompt_tokens"), "usage.prompt_tokens")
+    output_tokens = _opt_int(value.get("completion_tokens"), "usage.completion_tokens")
+    total_tokens = _opt_int(value.get("total_tokens"), "usage.total_tokens")
+
+    reasoning_tokens: int | None = None
+    completion_details = _opt_mapping(
+        value.get("completion_tokens_details"),
+        "usage.completion_tokens_details",
+    )
+    if completion_details is not None:
+        reasoning_tokens = _opt_int(
+            completion_details.get("reasoning_tokens"),
+            "usage.completion_tokens_details.reasoning_tokens",
+        )
+    if reasoning_tokens is None:
+        reasoning_tokens = _opt_int(value.get("reasoning_tokens"), "usage.reasoning_tokens")
+
+    prompt_cache_hit_tokens = _opt_int(
+        value.get("prompt_cache_hit_tokens"),
+        "usage.prompt_cache_hit_tokens",
+    )
+    if prompt_cache_hit_tokens is None:
+        prompt_details = _opt_mapping(
+            value.get("prompt_tokens_details"),
+            "usage.prompt_tokens_details",
+        )
+        if prompt_details is not None:
+            prompt_cache_hit_tokens = _opt_int(
+                prompt_details.get("cached_tokens"),
+                "usage.prompt_tokens_details.cached_tokens",
+            )
+    prompt_cache_miss_tokens = _opt_int(
+        value.get("prompt_cache_miss_tokens"),
+        "usage.prompt_cache_miss_tokens",
+    )
+
+    if (
+        input_tokens is None
+        and output_tokens is None
+        and total_tokens is None
+        and reasoning_tokens is None
+        and prompt_cache_hit_tokens is None
+        and prompt_cache_miss_tokens is None
+    ):
+        return None
+    return LLMUsage(
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        total_tokens=total_tokens,
+        reasoning_tokens=reasoning_tokens,
+        prompt_cache_hit_tokens=prompt_cache_hit_tokens,
+        prompt_cache_miss_tokens=prompt_cache_miss_tokens,
+    )
 
 
 def http_error(
@@ -185,8 +318,7 @@ def safe_preview(value: str, *, secret: str) -> str:
 __all__ = [
     "chat_completions_endpoint",
     "http_error",
+    "normalize_openai_usage",
+    "post_chat_completions",
     "response_json",
-    "retry_after_seconds",
-    "safe_preview",
-    "usage_metadata",
 ]

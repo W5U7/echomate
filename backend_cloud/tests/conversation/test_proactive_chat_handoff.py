@@ -88,10 +88,8 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
                 character_id=10,
                 turn_index=1,
                 source_user_message_ids=[],
-                source_assistant_message_ids=[9001],
                 merged_user_content="正在 VS Code 中排查 TS2345",
                 assistant_content="那个 TS2345 看起来是漏了空值判断，要不要顺手加上？",
-                assistant_chunks=["那个 TS2345 看起来是漏了空值判断，要不要顺手加上？"],
                 request_ids=["cand_1"],
                 source="proactive_screen_observation",
                 turn_kind="proactive",
@@ -104,10 +102,8 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
                 character_id=10,
                 turn_index=2,
                 source_user_message_ids=[],
-                source_assistant_message_ids=[9002],
                 merged_user_content="浏览技术博客",
                 assistant_content="这篇文档写得还挺清晰的呀",
-                assistant_chunks=["这篇文档写得还挺清晰的呀"],
                 request_ids=["cand_2"],
                 source="proactive_screen_observation",
                 turn_kind="proactive",
@@ -190,14 +186,14 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
         chat_conv.last_message_at = None
         return deleted_msgs, deleted_mhs
 
-    monkeypatch.setattr(message_enqueue, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(message_enqueue, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(message_enqueue, "get_or_create_conversation", fake_get_or_create_conversation)
     monkeypatch.setattr(message_enqueue, "get_profile_by_character_id", fake_get_profile)
     monkeypatch.setattr(message_enqueue, "create_message", fake_create_message)
     monkeypatch.setattr(message_enqueue, "get_screen_observation_analysis", fake_get_obs)
     monkeypatch.setattr(transaction, "get_conversation_by_id", fake_reload_conv)
     monkeypatch.setattr(resolver_module, "list_completed_merge_histories_by_conversation", fake_list_completed)
-    monkeypatch.setattr(history_module, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(history_module, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(history_module, "get_conversation_by_user_character", fake_get_conv_by_user_char)
     monkeypatch.setattr(
         history_module,
@@ -272,10 +268,8 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
             character_id=10,
             turn_index=1,
             source_user_message_ids=[queued.user_message.id],
-            source_assistant_message_ids=[2001],
             merged_user_content=queued.user_message.content,
             assistant_content="可以先做 if (value !== null) 守卫再传入哦。",
-            assistant_chunks=["可以先做 if (value !== null) 守卫再传入哦。"],
             request_ids=[queued.request_id],
             source="user_message",
             turn_kind="user",

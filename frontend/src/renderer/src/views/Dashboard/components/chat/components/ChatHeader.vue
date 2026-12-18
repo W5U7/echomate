@@ -145,10 +145,16 @@ const props = withDefaults(
   }
 )
 
+export type ChatHeaderCommand =
+  | 'clearMessages'
+  | 'openProfileDetail'
+  | 'openProfileMemory'
+  | 'openProfileLorebook'
+
 const emit = defineEmits<{
   'update:activeHistoryChannel': [channel: ConversationChannel]
   showLive2D: []
-  command: [command: string | number | object]
+  command: [command: ChatHeaderCommand]
 }>()
 
 const historyChannelOptions: { value: ConversationChannel; label: string }[] = [
@@ -168,7 +174,7 @@ function toggleMenu(): void {
   menuOpen.value = !menuOpen.value
 }
 
-function handleCommand(command: string | number | object): void {
+function handleCommand(command: ChatHeaderCommand): void {
   closeMenu()
   emit('command', command)
 }

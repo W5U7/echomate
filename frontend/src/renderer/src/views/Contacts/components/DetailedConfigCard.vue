@@ -337,9 +337,9 @@ function selectPixelStyle(style: PixelPetStyle): void {
 
 onMounted(() => {
   void window.api?.live2dPet
-    ?.getRendererPreferences()
-    .then((preferences) => {
-      defaultPixelStyle.value = preferences.defaultPixelStyle
+    ?.getSyncSnapshot()
+    .then((snapshot) => {
+      defaultPixelStyle.value = snapshot.rendererPreferences.defaultPixelStyle
     })
     .catch(() => undefined)
 })

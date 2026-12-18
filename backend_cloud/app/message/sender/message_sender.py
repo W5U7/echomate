@@ -17,7 +17,6 @@ from app.crud.merge_history import (
     build_merge_history_idempotency_key,
     create_merge_history,
     get_completed_merge_history_by_idempotency_key,
-    get_completed_merge_history_by_source_user_message_ids,
     get_next_turn_index,
 )
 from app.message.application.event_stream import MessageEventPublishPort
@@ -58,19 +57,11 @@ class MessageSender:
             conversation_id=plan.conversation_id,
             source_user_message_ids=source_user_message_ids,
         )
-        existing_merge_history = None
-        if idempotency_key is not None:
-            existing_merge_history = await get_completed_merge_history_by_idempotency_key(
-                db=db,
-                conversation_id=plan.conversation_id,
-                idempotency_key=effective_idempotency_key,
-            )
-        if existing_merge_history is None:
-            existing_merge_history = await get_completed_merge_history_by_source_user_message_ids(
-                db=db,
-                conversation_id=plan.conversation_id,
-                source_user_message_ids=source_user_message_ids,
-            )
+        existing_merge_history = await get_completed_merge_history_by_idempotency_key(
+            db=db,
+            conversation_id=plan.conversation_id,
+            idempotency_key=effective_idempotency_key,
+        )
         if existing_merge_history is not None:
             assistant_messages = await list_assistant_messages_by_merge_history_id(
                 db=db,
@@ -97,10 +88,8 @@ class MessageSender:
                     turn_index=turn_index,
                     idempotency_key=effective_idempotency_key,
                     source_user_message_ids=source_user_message_ids,
-                    source_assistant_message_ids=[],
                     merged_user_content=plan.merged_user_content,
                     assistant_content=plan.sanitized_reply_text,
-                    assistant_chunks=plan.chunk_list,
                     request_ids=plan.request_ids,
                     source=plan.source,
                     turn_kind=plan.turn_kind,
@@ -122,7 +111,6 @@ class MessageSender:
                     )
                     assistant_messages.append(message)
 
-                merge_history.source_assistant_message_ids = [item.id for item in assistant_messages]
                 merge_history.assistant_content = plan.sanitized_reply_text
                 merge_history.status = MergeHistoryStatus.COMPLETED
                 update_conversation_last_message(
@@ -143,12 +131,6 @@ class MessageSender:
                     conversation_id=plan.conversation_id,
                     idempotency_key=effective_idempotency_key,
                 )
-                if existing_merge_history is None:
-                    existing_merge_history = await get_completed_merge_history_by_source_user_message_ids(
-                        db=db,
-                        conversation_id=plan.conversation_id,
-                        source_user_message_ids=source_user_message_ids,
-                    )
                 if existing_merge_history is not None:
                     assistant_messages = await list_assistant_messages_by_merge_history_id(
                         db=db,
@@ -190,32 +172,6 @@ class MessageSender:
             companion_mode=plan.companion_mode,
             extra_event_fields=extra_event_fields,
         )
-
-    async def send_reply_plan(
-        self,
-        *,
-        db: AsyncSession,
-        conversation: Conversation,
-        plan: ReplyChunkPlan,
-        source_user_message_ids: list[int],
-        idempotency_key: str | None = None,
-        extra_event_fields: dict[str, object] | None = None,
-    ) -> tuple[int, list[Message]]:
-        """保存新的 assistant 分片消息，并向前端推送 processing/chunk/done（提交后不再二次开事务）。"""
-        merge_history_id, assistant_messages = await self.persist_reply_plan(
-            db=db,
-            conversation=conversation,
-            plan=plan,
-            source_user_message_ids=source_user_message_ids,
-            idempotency_key=idempotency_key,
-        )
-        await self.publish_reply_events(
-            plan=plan,
-            merge_history_id=merge_history_id,
-            assistant_messages=assistant_messages,
-            extra_event_fields=extra_event_fields,
-        )
-        return merge_history_id, assistant_messages
 
     async def send_pet_reaction(
         self,

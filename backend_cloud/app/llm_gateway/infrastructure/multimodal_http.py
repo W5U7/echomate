@@ -11,21 +11,16 @@ from app.llm_gateway.contracts import (
     LLMProviderRequest,
     LLMResponse,
     LLMTextPart,
-    LLMUsage,
 )
 from app.llm_gateway.errors import (
-    LLMClientError,
     LLMConfigurationError,
     LLMEmptyResponseError,
     LLMResponseShapeError,
-    LLMTimeoutError,
-    LLMTransportError,
 )
 from app.llm_gateway.infrastructure._openai_compat_http import (
     chat_completions_endpoint,
-    http_error,
-    response_json,
-    usage_metadata as _usage_metadata,
+    normalize_openai_usage,
+    post_chat_completions,
 )
 
 
@@ -50,46 +45,11 @@ class OpenAICompatibleMultimodalProvider:
     async def complete(self, request: LLMProviderRequest) -> LLMResponse:
         if not self._api_key:
             raise LLMConfigurationError(f"{self._api_key_env_name} is required")
-        if self._http_client.is_closed:
-            raise LLMConfigurationError(f"{self._provider_name} HTTP client is closed")
-
-        try:
-            response = await self._http_client.post(
-                self._endpoint,
-                headers={
-                    "Authorization": f"Bearer {self._api_key}",
-                    "Accept": "application/json",
-                    "Content-Type": "application/json",
-                },
-                json=self._request_payload(request),
-            )
-        except LLMClientError:
-            raise
-        except (httpx.TimeoutException, TimeoutError) as exc:
-            raise LLMTimeoutError(
-                f"{self._provider_name} request timed out",
-                details={"provider": self._provider_name},
-            ) from exc
-        except httpx.TransportError as exc:
-            raise LLMTransportError(
-                f"{self._provider_name} transport failed",
-                details={
-                    "provider": self._provider_name,
-                    "error_type": type(exc).__name__,
-                },
-            ) from exc
-
-        if not response.is_success:
-            raise http_error(
-                response,
-                api_key=self._api_key,
-                provider_name=self._provider_name,
-                label=self._provider_name,
-            )
-
-        payload = response_json(
-            response,
+        payload = await post_chat_completions(
+            http_client=self._http_client,
+            endpoint=self._endpoint,
             api_key=self._api_key,
+            payload=self._request_payload(request),
             provider_name=self._provider_name,
             label=self._provider_name,
         )
@@ -188,7 +148,7 @@ def _normalize_response(
     model = model_raw if isinstance(model_raw, str) and model_raw else requested_model
     response_id_raw = payload.get("id")
     response_id = response_id_raw if isinstance(response_id_raw, str) and response_id_raw else None
-    usage = _normalize_usage(payload.get("usage"))
+    usage = normalize_openai_usage(payload.get("usage"))
     response_type_raw = payload.get("object")
     response_type = (
         response_type_raw
@@ -196,7 +156,7 @@ def _normalize_response(
         else "chat.completion"
     )
 
-    usage_metadata = _usage_metadata(usage)
+    usage_metadata: dict[str, JSONValue] = dict(usage.to_metadata()) if usage is not None else {}
 
     response_metadata: dict[str, JSONValue] = {
         "model_name": model,
@@ -223,53 +183,6 @@ def _normalize_response(
             "usage_metadata": usage_metadata,
         },
     )
-
-
-def _normalize_usage(value: object) -> LLMUsage | None:
-    if not isinstance(value, Mapping):
-        return None
-    input_tokens = _opt_int(value.get("prompt_tokens"))
-    output_tokens = _opt_int(value.get("completion_tokens"))
-    total_tokens = _opt_int(value.get("total_tokens"))
-    completion_details = value.get("completion_tokens_details")
-    reasoning_tokens = (
-        _opt_int(completion_details.get("reasoning_tokens"))
-        if isinstance(completion_details, Mapping)
-        else None
-    )
-    if reasoning_tokens is None:
-        reasoning_tokens = _opt_int(value.get("reasoning_tokens"))
-
-    prompt_cache_hit_tokens = _opt_int(value.get("prompt_cache_hit_tokens"))
-    if prompt_cache_hit_tokens is None:
-        prompt_details = value.get("prompt_tokens_details")
-        if isinstance(prompt_details, Mapping):
-            prompt_cache_hit_tokens = _opt_int(prompt_details.get("cached_tokens"))
-    prompt_cache_miss_tokens = _opt_int(value.get("prompt_cache_miss_tokens"))
-
-    if (
-        input_tokens is None
-        and output_tokens is None
-        and total_tokens is None
-        and reasoning_tokens is None
-        and prompt_cache_hit_tokens is None
-        and prompt_cache_miss_tokens is None
-    ):
-        return None
-    return LLMUsage(
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        total_tokens=total_tokens,
-        reasoning_tokens=reasoning_tokens,
-        prompt_cache_hit_tokens=prompt_cache_hit_tokens,
-        prompt_cache_miss_tokens=prompt_cache_miss_tokens,
-    )
-
-
-def _opt_int(value: object) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-        return value
-    return None
 
 
 __all__ = ["OpenAICompatibleMultimodalProvider"]

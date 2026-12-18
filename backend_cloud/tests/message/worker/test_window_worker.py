@@ -167,11 +167,15 @@ class FakeProcessor:
         self.seen_batches: list[PendingMessageBatch] = []
         self.fail_if_called = False
 
-    async def process(self, batch: PendingMessageBatch, *, db: object | None = None) -> object:
+    async def prepare_turn(self, batch: PendingMessageBatch, *, db: object) -> object:
         if self.fail_if_called:
             raise AssertionError("processor should not be called")
         assert db is WorkingSessionContext.session
         self.seen_batches.append(batch)
+        return object()
+
+    async def generate_turn(self, batch: PendingMessageBatch, *, prompt_assembly: object) -> object:
+        _ = prompt_assembly
         return SimpleNamespace(
             user_id=batch.user_id,
             character_id=batch.character_id,
@@ -184,6 +188,9 @@ class FakeProcessor:
             trace_id=batch.trace_id,
             runtime_result=None,
         )
+
+    async def save_prompt_report(self, batch: PendingMessageBatch, *, processed: object, db: object) -> None:
+        _ = batch, processed, db
 
 
 class FakeChunker:
@@ -218,7 +225,7 @@ class FakeSender:
         self.calls: list[dict[str, object]] = []
         self.existing_calls: list[dict[str, object]] = []
 
-    async def send_reply_plan(
+    async def persist_reply_plan(
         self,
         *,
         db: object,
@@ -235,6 +242,16 @@ class FakeSender:
             }
         )
         return 900, []
+
+    async def publish_reply_events(
+        self,
+        *,
+        plan: ReplyChunkPlan,
+        merge_history_id: int,
+        assistant_messages: list[object],
+        extra_event_fields: dict[str, object] | None = None,
+    ) -> None:
+        _ = plan, merge_history_id, assistant_messages, extra_event_fields
 
     async def send_existing_reply(
         self,
@@ -268,7 +285,7 @@ class FakeHistoryCompressor:
         self.compressed = compressed
         self.calls: list[dict[str, object]] = []
 
-    async def compress_if_needed(self, **kwargs: object) -> object:
+    async def compress_if_needed_with_short_transactions(self, **kwargs: object) -> object:
         self.calls.append(kwargs)
         return SimpleNamespace(compressed=self.compressed, compressed_turn_count=1 if self.compressed else 0)
 
@@ -562,7 +579,7 @@ async def test_process_due_batch_runs_processor_chunker_and_sender(
     assert sender.calls[0]["source_user_message_ids"] == [501]
     assert history_compressor.calls == [
         {
-            "db": WorkingSessionContext.session,
+            "session_factory": WorkingSessionContext,
             "conversation_id": batch.conversation_id,
             "character_id": batch.character_id,
             "user_id": batch.user_id,
@@ -591,9 +608,13 @@ async def test_process_due_batch_dispatches_memory_capture_after_reply_is_sent(
     )
 
     class RuntimeProcessor:
-        async def process(self, item: PendingMessageBatch, *, db: object | None = None) -> object:
+        async def prepare_turn(self, item: PendingMessageBatch, *, db: object) -> object:
             assert item is batch
             assert db is WorkingSessionContext.session
+            return object()
+
+        async def generate_turn(self, item: PendingMessageBatch, *, prompt_assembly: object) -> object:
+            _ = prompt_assembly
             return SimpleNamespace(
                 user_id=item.user_id,
                 character_id=item.character_id,
@@ -606,6 +627,9 @@ async def test_process_due_batch_dispatches_memory_capture_after_reply_is_sent(
                 trace_id=item.trace_id,
                 runtime_result=runtime_result,
             )
+
+        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object, db: object) -> None:
+            _ = item, processed, db
 
     async def fake_get_profile_by_character_id(**_: object) -> object:
         return SimpleNamespace(reply_strategy=make_reply_strategy_with_zero_chunk_delay())
@@ -755,11 +779,16 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
     class CountingProcessor:
         fail_if_called = False
 
-        async def process(self, item: PendingMessageBatch, *, db: object | None = None) -> object:
+        async def prepare_turn(self, item: PendingMessageBatch, *, db: object) -> object:
+            _ = item, db
             nonlocal processor_calls
             if self.fail_if_called:
                 raise AssertionError("processor should not be called on retry")
             processor_calls += 1
+            return object()
+
+        async def generate_turn(self, item: PendingMessageBatch, *, prompt_assembly: object) -> object:
+            _ = prompt_assembly
             return SimpleNamespace(
                 user_id=item.user_id,
                 character_id=item.character_id,
@@ -772,6 +801,9 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
                 trace_id=item.trace_id,
                 runtime_result=None,
             )
+
+        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object, db: object) -> None:
+            _ = item, processed, db
 
     class FailsFirstChunkPublisher(FakePublisher):
         def __init__(self) -> None:
@@ -786,7 +818,8 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
 
     async def fake_get_completed_merge_history_by_source_user_message_ids(**kwargs: object) -> object | None:
         assert kwargs["conversation_id"] == batch.conversation_id
-        assert kwargs["source_user_message_ids"] == [501]
+        if "source_user_message_ids" in kwargs:
+            assert kwargs["source_user_message_ids"] == [501]
         return merge_history if persisted else None
 
     async def fake_get_profile_by_character_id(**_: object) -> object:
@@ -839,7 +872,7 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
     )
     monkeypatch.setattr(
         message_sender_module,
-        "get_completed_merge_history_by_source_user_message_ids",
+        "get_completed_merge_history_by_idempotency_key",
         fake_get_completed_merge_history_by_source_user_message_ids,
     )
     monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_get_next_turn_index)

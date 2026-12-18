@@ -267,7 +267,7 @@ export class Live2DPetWindowController {
     })
   }
 
-  triggerManualProactive(): void {
+  private triggerManualProactive(): void {
     if (!this.window || this.window.isDestroyed() || this.window.webContents.isDestroyed()) return
     sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, {
       type: 'trigger-manual-proactive'
@@ -326,7 +326,7 @@ export class Live2DPetWindowController {
     return this.result()
   }
 
-  getSettings(): Live2DPetWindowResult {
+  getSyncSnapshot(): Live2DPetSyncSnapshot {
     const state = this.dependencies.persistence.read()
     this.alwaysOnTop = state.alwaysOnTop ?? this.alwaysOnTop
     this.gravityEnabled = state.gravityEnabled ?? this.gravityEnabled
@@ -334,20 +334,15 @@ export class Live2DPetWindowController {
     if (state.rendererPreferences) {
       this.rendererPreferences = normalizePetRendererPreferences(state.rendererPreferences)
     }
-    return this.result()
-  }
-
-  getSyncSnapshot(): Live2DPetSyncSnapshot {
-    const settings = this.getSettings()
     return {
-      ...settings,
-      context: this.getContext(),
-      rendererPreferences: this.getRendererPreferences(),
+      ...this.result(),
+      context: { ...this.context },
+      rendererPreferences: { ...this.rendererPreferences },
       screenObservationPaused: this.dependencies.isScreenObservationPaused?.() ?? false
     }
   }
 
-  getRendererPreferences(): PetRendererPreferences {
+  private readRendererPreferences(): PetRendererPreferences {
     const state = this.dependencies.persistence.read()
     if (state.rendererPreferences) {
       this.rendererPreferences = normalizePetRendererPreferences(state.rendererPreferences)
@@ -356,7 +351,7 @@ export class Live2DPetWindowController {
   }
 
   setRendererPreferences(patch: PetRendererPreferencesPatch): PetRendererPreferences {
-    const current = this.getRendererPreferences()
+    const current = this.readRendererPreferences()
     const next = normalizePetRendererPreferences({
       ...current,
       ...patch
@@ -397,7 +392,7 @@ export class Live2DPetWindowController {
   showContextMenu(): void {
     if (!this.window || this.window.isDestroyed()) return
 
-    const preferences = this.getRendererPreferences()
+    const preferences = this.readRendererPreferences()
     const resolvedTarget = resolvePetRenderTarget(this.context.modelId, {
       preferences
     })
@@ -662,10 +657,6 @@ export class Live2DPetWindowController {
       type: 'physics-event',
       ...event
     })
-  }
-
-  getContext(): Live2DPetCharacterContext {
-    return { ...this.context }
   }
 
   handleCommand(command: Live2DPetCommand): void {

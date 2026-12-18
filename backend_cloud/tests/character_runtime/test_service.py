@@ -144,6 +144,23 @@ def make_history_item() -> ConversationHistoryItem:
     )
 
 
+async def _run_reply(
+    service: CharacterRuntimeService,
+    batch: PendingMessageBatch,
+    *,
+    character_context: CharacterReplyContext | None = None,
+    history_messages: list[ConversationHistoryItem] | None = None,
+    db: object | None = None,
+):
+    prompt = await service.prepare_prompt(
+        batch,
+        character_context=character_context,
+        history_messages=history_messages,
+        db=db,  # type: ignore[arg-type]
+    )
+    return await service.complete_prepared_prompt(batch, prompt_assembly=prompt)
+
+
 @pytest.mark.asyncio
 async def test_character_runtime_invokes_one_model_call_and_parses_reply() -> None:
     llm = FakeStructuredLLMClient(
@@ -151,7 +168,8 @@ async def test_character_runtime_invokes_one_model_call_and_parses_reply() -> No
     )
     service = CharacterRuntimeService(llm_client=llm)
 
-    result = await service.reply(
+    result = await _run_reply(
+        service,
         make_batch(),
         character_context=None,
         history_messages=[make_history_item()],
@@ -175,7 +193,7 @@ async def test_character_runtime_prefers_structured_output() -> None:
     )
     service = CharacterRuntimeService(llm_client=llm)
 
-    result = await service.reply(make_batch())
+    result = await _run_reply(service, make_batch())
 
     assert result.visible_text == "hello there"
     assert result.parsed_json == {
@@ -213,7 +231,7 @@ async def test_character_runtime_preserves_raw_metadata_from_structured_output()
     )
     service = CharacterRuntimeService(llm_client=llm)
 
-    result = await service.reply(make_batch())
+    result = await _run_reply(service, make_batch())
 
     assert result.visible_text == "hello there"
     assert result.raw_output_text == '{"visible_text": "hello there", "emotion": "calm"}'
@@ -237,7 +255,7 @@ async def test_character_runtime_rejects_empty_structured_output() -> None:
     service = CharacterRuntimeService(llm_client=llm)
 
     with pytest.raises(LLMEmptyResponseError) as exc_info:
-        await service.reply(make_batch())
+        await _run_reply(service, make_batch())
 
     assert exc_info.value.code == "LLM_EMPTY_RESPONSE"
     assert len(llm.structured_calls) == 1
@@ -254,7 +272,7 @@ async def test_character_runtime_rejects_plain_text_reply() -> None:
     service = CharacterRuntimeService(llm_client=llm)
 
     with pytest.raises(ValidationError) as exc_info:
-        await service.reply(make_batch())
+        await _run_reply(service, make_batch())
 
     assert exc_info.value.code == "STRUCTURED_LLM_PAYLOAD_INVALID"
 
@@ -293,7 +311,7 @@ async def test_character_runtime_keeps_usage_metadata_and_reasoning_content() ->
     )
     service = CharacterRuntimeService(llm_client=llm)
 
-    result = await service.reply(make_batch())
+    result = await _run_reply(service, make_batch())
 
     assert result.response_metadata == {
         "model_name": "test-model",
@@ -320,7 +338,7 @@ async def test_character_runtime_retrieves_memory_when_db_is_provided() -> None:
     )
     db = object()
 
-    result = await service.reply(make_batch(), db=db)  # type: ignore[arg-type]
+    result = await _run_reply(service, make_batch(), db=db)
 
     assert len(retriever.calls) == 1
     assert retriever.calls[0]["db"] is db
@@ -361,7 +379,7 @@ async def test_character_runtime_matches_lorebook_without_retrieving_memory_for_
     )
     db = object()
 
-    result = await service.reply(batch, db=db)  # type: ignore[arg-type]
+    result = await _run_reply(service, batch, db=db)
 
     assert retriever.calls == []
     assert len(lorebook_matcher.calls) == 1

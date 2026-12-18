@@ -111,9 +111,7 @@ defineExpose({ getElement, focus, clear })
   padding: 5px 6px;
   border: 1px solid rgba(82, 119, 255, 0.36);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: rgba(255, 255, 255, 0.97);
   box-shadow: 0 10px 26px rgba(24, 34, 62, 0.2);
   box-sizing: border-box;
   user-select: text;

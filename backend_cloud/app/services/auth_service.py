@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
@@ -164,13 +165,15 @@ async def register_user(
             code="ACCOUNT_ALREADY_EXISTS",
         )
 
+    password_hash = await asyncio.to_thread(hash_password, password)
+    password_reset_answer_hash = await asyncio.to_thread(hash_password, normalized_reset_answer)
     try:
         user = await create_user(
             db,
             account=normalized_account,
-            password_hash=hash_password(password),
+            password_hash=password_hash,
             password_reset_question=normalized_reset_question,
-            password_reset_answer_hash=hash_password(normalized_reset_answer),
+            password_reset_answer_hash=password_reset_answer_hash,
             nickname=normalized_nickname,
             gender=normalized_gender,
             birthday=normalized_birthday,
@@ -187,7 +190,7 @@ async def register_user(
 
 async def login_user(db: AsyncSession, account: str, password: str) -> User:
     user = await get_user_by_account(db=db, account=account.strip())
-    if user is None or not verify_password(password, user.password_hash):
+    if user is None or not await asyncio.to_thread(verify_password, password, user.password_hash):
         raise UnauthorizedError("账号或密码错误")
     ensure_user_active(user)
     return user
@@ -219,16 +222,18 @@ async def reset_user_password(
         raise ValidationError("该账号未设置密码找回密保", code="PASSWORD_RESET_NOT_CONFIGURED")
 
     normalized_answer = password_reset_answer.strip()
-    if not normalized_answer or not verify_password(normalized_answer, user.password_reset_answer_hash):
+    if not normalized_answer or not await asyncio.to_thread(
+        verify_password, normalized_answer, user.password_reset_answer_hash
+    ):
         raise UnauthorizedError("密保答案错误", code="INVALID_PASSWORD_RESET_ANSWER")
 
     _validate_password_policy(new_password)
     _validate_password_confirmation(new_password, confirm_password)
-    if verify_password(new_password, user.password_hash):
+    if await asyncio.to_thread(verify_password, new_password, user.password_hash):
         raise ValidationError("新密码不能与当前密码相同", code="PASSWORD_UNCHANGED")
 
     revoke_at = utc_now()
-    user.password_hash = hash_password(new_password)
+    user.password_hash = await asyncio.to_thread(hash_password, new_password)
     try:
         await _mark_user_sessions_revoked(db=db, user_id=user.id, revoke_at=revoke_at)
         await db.commit()
@@ -249,7 +254,7 @@ async def update_user_password_reset_security(
     password_reset_answer: str,
 ) -> User:
     ensure_user_active(user)
-    if not verify_password(current_password, user.password_hash):
+    if not await asyncio.to_thread(verify_password, current_password, user.password_hash):
         raise UnauthorizedError("当前密码错误", code="INVALID_CURRENT_PASSWORD")
 
     normalized_question = password_reset_question.strip()
@@ -261,7 +266,7 @@ async def update_user_password_reset_security(
         raise ValidationError("密保答案不能为空", code="PASSWORD_RESET_ANSWER_REQUIRED")
 
     user.password_reset_question = normalized_question
-    user.password_reset_answer_hash = hash_password(normalized_answer)
+    user.password_reset_answer_hash = await asyncio.to_thread(hash_password, normalized_answer)
     try:
         await db.commit()
         await db.refresh(user)
@@ -280,16 +285,16 @@ async def change_user_password(
     confirm_password: str,
 ) -> User:
     ensure_user_active(user)
-    if not verify_password(current_password, user.password_hash):
+    if not await asyncio.to_thread(verify_password, current_password, user.password_hash):
         raise UnauthorizedError("当前密码错误", code="INVALID_CURRENT_PASSWORD")
 
     _validate_password_policy(new_password)
     _validate_password_confirmation(new_password, confirm_password)
-    if verify_password(new_password, user.password_hash):
+    if await asyncio.to_thread(verify_password, new_password, user.password_hash):
         raise ValidationError("新密码不能与当前密码相同", code="PASSWORD_UNCHANGED")
 
     revoke_at = utc_now()
-    user.password_hash = hash_password(new_password)
+    user.password_hash = await asyncio.to_thread(hash_password, new_password)
     try:
         await _mark_user_sessions_revoked(db=db, user_id=user.id, revoke_at=revoke_at)
         await db.commit()
@@ -437,21 +442,6 @@ async def authenticate_active_user_session(
     ensure_user_active(user)
     _validate_active_session_state(session)
     return user
-
-
-async def validate_access_session(
-    *,
-    db: AsyncSession,
-    user: User,
-    session_id: str,
-) -> UserSession:
-    session = await _get_session_by_sid(
-        db=db,
-        user_id=user.id,
-        session_id=session_id,
-    )
-    _validate_active_session_state(session)
-    return session
 
 
 async def revoke_auth_session(*, db: AsyncSession, refresh_token: str | None) -> None:

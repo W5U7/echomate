@@ -43,14 +43,11 @@ export const IPC_CHANNELS = {
   live2dPet: {
     open: 'live2d-pet:open',
     toggle: 'live2d-pet:toggle',
-    getSettings: 'live2d-pet:get-settings',
     setGravityEnabled: 'live2d-pet:set-gravity-enabled',
     setScale: 'live2d-pet:set-scale',
     setAlwaysOnTop: 'live2d-pet:set-always-on-top',
     resetPosition: 'live2d-pet:reset-position',
     getSyncSnapshot: 'live2d-pet:get-sync-snapshot',
-    getContext: 'live2d-pet:get-context',
-    getRendererPreferences: 'live2d-pet:get-renderer-preferences',
     setRendererPreferences: 'live2d-pet:set-renderer-preferences',
     setIgnoreMouseEvents: 'live2d-pet:set-ignore-mouse-events',
     showContextMenu: 'live2d-pet:show-context-menu',
@@ -146,8 +143,6 @@ export type Live2DPetDragPoint = {
 
 export type ScreenObservationCaptureMode = 'follow_foreground' | 'pinned_window'
 
-export type ScreenObservationCanonicalCaptureMode = ScreenObservationCaptureMode
-
 export type ScreenObservationForegroundScope = 'all' | 'allowlist'
 
 export type ScreenCaptureSkipReason =
@@ -180,7 +175,7 @@ export type CaptureWindowInfo = {
 }
 
 export type ScreenObservationCaptureSettings = {
-  mode: ScreenObservationCanonicalCaptureMode
+  mode: ScreenObservationCaptureMode
   foregroundScope: ScreenObservationForegroundScope
   pinnedSourceId: string | null
   allowlist: string[]
@@ -192,7 +187,7 @@ export type ScreenObservationCaptureSettings = {
 }
 
 export type PartialScreenObservationCaptureSettingsInput = {
-  mode: ScreenObservationCanonicalCaptureMode
+  mode: ScreenObservationCaptureMode
   foregroundScope: ScreenObservationForegroundScope
   pinnedSourceId: string | null
   allowlist: string[]
@@ -203,9 +198,7 @@ export type PartialScreenObservationCaptureSettingsInput = {
   dwellThresholdMs?: number
 }
 
-export type ScreenObservationCaptureSettingsInput =
-  | ScreenObservationCaptureSettings
-  | PartialScreenObservationCaptureSettingsInput
+export type ScreenObservationCaptureSettingsInput = PartialScreenObservationCaptureSettingsInput
 
 export type CapturedRawFrame = {
   pixelFormat: 'png' | 'jpeg'
@@ -347,7 +340,6 @@ export type IpcInvokeContract = {
     result: Live2DPetWindowResult
   }
   [IPC_CHANNELS.live2dPet.toggle]: { args: []; result: Live2DPetWindowResult }
-  [IPC_CHANNELS.live2dPet.getSettings]: { args: []; result: Live2DPetWindowResult }
   [IPC_CHANNELS.live2dPet.setGravityEnabled]: {
     args: [enabled: boolean]
     result: Live2DPetWindowResult
@@ -368,8 +360,6 @@ export type IpcInvokeContract = {
     args: []
     result: Live2DPetSyncSnapshot
   }
-  [IPC_CHANNELS.live2dPet.getContext]: { args: []; result: Live2DPetCharacterContext }
-  [IPC_CHANNELS.live2dPet.getRendererPreferences]: { args: []; result: PetRendererPreferences }
   [IPC_CHANNELS.live2dPet.setRendererPreferences]: {
     args: [patch: PetRendererPreferencesPatch]
     result: PetRendererPreferences
@@ -462,14 +452,11 @@ export type EchoMatePreloadApi = {
     open: (context: Live2DPetCharacterContext) => Promise<Live2DPetWindowResult>
     toggle: () => Promise<Live2DPetWindowResult>
     setIgnoreMouseEvents: (ignored: boolean) => void
-    getSettings: () => Promise<Live2DPetWindowResult>
     setGravityEnabled: (enabled: boolean) => Promise<Live2DPetWindowResult>
     setScale: (scaleMultiplier: Live2DPetScaleMultiplier) => Promise<Live2DPetWindowResult>
     setAlwaysOnTop: (alwaysOnTop: boolean) => Promise<Live2DPetWindowResult>
     resetPosition: () => Promise<Live2DPetWindowResult>
     getSyncSnapshot: () => Promise<Live2DPetSyncSnapshot>
-    getContext: () => Promise<Live2DPetCharacterContext>
-    getRendererPreferences: () => Promise<PetRendererPreferences>
     setRendererPreferences: (patch: PetRendererPreferencesPatch) => Promise<PetRendererPreferences>
     showContextMenu: () => void
     openChat: () => void

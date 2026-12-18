@@ -110,8 +110,6 @@ async def test_list_and_detail_support_direct_vlm_first_screen_observation_recor
         topic_tag="testing",
         app_category="ide",
         confidence=93,
-        suggested_topic="testing",
-        should_comment=True,
         max_block_changed_ratio=0.58,
         local_suppressed_count=4,
         status="success",

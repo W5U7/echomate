@@ -119,8 +119,11 @@ async def test_native_runtime_serves_all_business_purposes_with_one_http_client(
     real_async_client = httpx.AsyncClient
     transport = httpx.MockTransport(handler)
 
-    def create_async_client(*, timeout: object) -> httpx.AsyncClient:
-        client = real_async_client(transport=transport, timeout=timeout)
+    def create_async_client(*, timeout: object, limits: object = None) -> httpx.AsyncClient:
+        kwargs: dict[str, object] = {"transport": transport, "timeout": timeout}
+        if limits is not None:
+            kwargs["limits"] = limits
+        client = real_async_client(**kwargs)  # type: ignore[arg-type]
         created_clients.append(client)
         return client
 
@@ -140,9 +143,13 @@ async def test_native_runtime_serves_all_business_purposes_with_one_http_client(
     try:
         assert len(created_clients) == 1
 
-        character_result = await CharacterRuntimeService(
-            llm_client=runtime.client
-        ).reply(_message_batch())
+        runtime_service = CharacterRuntimeService(llm_client=runtime.client)
+        batch = _message_batch()
+        prepared_prompt = await runtime_service.prepare_prompt(batch)
+        character_result = await runtime_service.complete_prepared_prompt(
+            batch,
+            prompt_assembly=prepared_prompt,
+        )
         memory_result = await MemoryLLMExtractor(llm_client=runtime.client).extract(
             user_text="I prefer quiet conversations.",
         )

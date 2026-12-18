@@ -18,6 +18,9 @@ logger = logging.getLogger(__name__)
 
 LOREBOOK_TRIGGER_TYPES = {"keyword", "regex", "always"}
 DEFAULT_LOREBOOK_MAX_TOTAL_TOKENS = 2000
+MAX_LOREBOOK_REGEX_LENGTH = 256
+# 拦截典型的灾难性回溯（嵌套量词，如 (a+)+ / (.*)* / ([a-z]+){2,}）
+_NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*[+*}\?]\)[\s]*[+*{]")
 
 
 class LorebookMatcher:
@@ -206,10 +209,12 @@ def _normalize_trigger_type(value: object, *, entry_id: object) -> str:
 
 
 def _require_regex_pattern(value: object, *, entry_id: object) -> str:
-    """校验正则触发条目必须配置正则表达式。"""
+    """校验正则触发条目必须配置安全、有界的正则表达式（防止 ReDoS）。"""
     pattern = _strip_text(value, field_name="regex_pattern", entry_id=entry_id) if value is not None else ""
     if not pattern:
         _raise_invalid(field_name="regex_pattern", code="LOREBOOK_REGEX_PATTERN_REQUIRED", entry_id=entry_id)
+    if len(pattern) > MAX_LOREBOOK_REGEX_LENGTH or _NESTED_QUANTIFIER_RE.search(pattern):
+        _raise_invalid(field_name="regex_pattern", code="LOREBOOK_REGEX_PATTERN_INVALID", entry_id=entry_id)
     return pattern
 
 

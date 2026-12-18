@@ -134,7 +134,6 @@ async def claim_next_live2d_proactive_task(
         raise ValueError("lease_owner must not be empty")
     row.status = "processing"
     row.attempt_count += 1
-    row.last_attempt_at = checked_at
     row.processing_started_at = row.processing_started_at or checked_at
     row.next_retry_at = None
     row.lease_owner = owner

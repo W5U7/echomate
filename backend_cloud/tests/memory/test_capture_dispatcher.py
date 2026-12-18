@@ -73,17 +73,23 @@ class FakeCaptureService:
         self.fail = fail
         self.calls: list[dict[str, object]] = []
 
-    async def capture_turn(
+    async def capture_turn_with_short_transactions(
         self,
         *,
-        db: object,
+        session_factory: object,
         batch: PendingMessageBatch,
         runtime_result: RuntimeReplyResult,
     ) -> object:
-        self.calls.append({"db": db, "batch": batch, "runtime_result": runtime_result})
-        if self.fail:
-            raise RuntimeError("capture failed")
-        return object()
+        async with session_factory() as db:  # type: ignore[operator]
+            self.calls.append({"db": db, "batch": batch, "runtime_result": runtime_result})
+            try:
+                if self.fail:
+                    raise RuntimeError("capture failed")
+                await db.commit()
+                return object()
+            except Exception:
+                await db.rollback()
+                raise
 
 
 @pytest.mark.asyncio
@@ -124,7 +130,7 @@ async def test_memory_capture_dispatcher_drops_work_when_capacity_is_full() -> N
     blocker = asyncio.Event()
 
     class BlockingCaptureService(FakeCaptureService):
-        async def capture_turn(self, **kwargs: object) -> object:
+        async def capture_turn_with_short_transactions(self, **kwargs: object) -> object:
             self.calls.append(kwargs)
             await blocker.wait()
             return object()

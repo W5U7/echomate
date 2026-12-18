@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app.character_config.public import default_reply_strategy_for_persist
-from app.live2d_proactive.domain.policies import (
+from app.contracts.live2d import (
     DEFAULT_LIVE2D_MODEL_ID,
     default_live2d_proactive_frequency_for_persist,
     default_live2d_proactive_quiet_hours_for_persist,

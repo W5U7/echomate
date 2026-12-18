@@ -8,7 +8,6 @@ import {
   isPetRendererMode,
   isPetRendererPreferences,
   isPetRendererPreferencesPatch,
-  isPixelPetModelId,
   isPixelPetStyle,
   modelIdToPixelStyle,
   normalizePetRendererPreferences,
@@ -22,11 +21,9 @@ describe('petRendererContract', () => {
       const modelId = pixelStyleToModelId(style)
       expect(modelId).toBe(PIXEL_PET_MODEL_IDS[style])
       expect(isLive2DModelId(modelId)).toBe(true)
-      expect(isPixelPetModelId(modelId)).toBe(true)
       expect(modelIdToPixelStyle(modelId)).toBe(style)
     }
-    expect(isPixelPetModelId('default')).toBe(false)
-    expect(isPixelPetModelId('haru')).toBe(false)
+    expect(modelIdToPixelStyle('default')).toBeNull()
     expect(modelIdToPixelStyle('haru')).toBeNull()
   })
 
@@ -71,76 +68,17 @@ describe('petRendererContract', () => {
     })
   })
 
-  it('resolves default, pixel, and legacy non-pixel model IDs cleanly to pixel renderer', () => {
-    expect(resolvePetRenderTarget('default')).toEqual({
-      renderer: 'pixel',
-      pixelStyle: 'cat',
-      effectiveModelId: 'pixel-cat',
-      resolutionSource: 'default-pixel-fallback'
-    })
-
+  it('resolves default, pixel, and override styles cleanly', () => {
+    expect(resolvePetRenderTarget('default')).toEqual({ pixelStyle: 'cat' })
     expect(
-      resolvePetRenderTarget('default', {
-        preferences: { defaultPixelStyle: 'slime' }
-      })
-    ).toEqual({
-      renderer: 'pixel',
-      pixelStyle: 'slime',
-      effectiveModelId: 'pixel-slime',
-      resolutionSource: 'default-pixel-fallback'
-    })
-
-    expect(resolvePetRenderTarget('pixel-dog')).toEqual({
-      renderer: 'pixel',
-      pixelStyle: 'dog',
-      effectiveModelId: 'pixel-dog',
-      resolutionSource: 'pixel-model-id'
-    })
-
+      resolvePetRenderTarget('default', { preferences: { defaultPixelStyle: 'slime' } })
+    ).toEqual({ pixelStyle: 'slime' })
+    expect(resolvePetRenderTarget('pixel-dog')).toEqual({ pixelStyle: 'dog' })
     expect(
-      resolvePetRenderTarget('pixel-cat', {
-        preferences: { pixelStyleOverride: 'slime' }
-      })
-    ).toEqual({
-      renderer: 'pixel',
-      pixelStyle: 'slime',
-      effectiveModelId: 'pixel-slime',
-      resolutionSource: 'renderer-override'
-    })
-
+      resolvePetRenderTarget('pixel-cat', { preferences: { pixelStyleOverride: 'slime' } })
+    ).toEqual({ pixelStyle: 'slime' })
     expect(
-      resolvePetRenderTarget('my-char', {
-        preferences: { defaultPixelStyle: 'dog' }
-      })
-    ).toEqual({
-      renderer: 'pixel',
-      pixelStyle: 'dog',
-      effectiveModelId: 'pixel-dog',
-      resolutionSource: 'default-pixel-fallback'
-    })
-  })
-
-  it('respects forced pixel mode override', () => {
-    expect(
-      resolvePetRenderTarget('my-char', {
-        preferences: { rendererMode: 'pixel', defaultPixelStyle: 'dog' }
-      })
-    ).toEqual({
-      renderer: 'pixel',
-      pixelStyle: 'dog',
-      effectiveModelId: 'pixel-dog',
-      resolutionSource: 'renderer-override'
-    })
-
-    expect(
-      resolvePetRenderTarget('pixel-cat', {
-        preferences: { rendererMode: 'pixel', pixelStyleOverride: 'slime' }
-      })
-    ).toEqual({
-      renderer: 'pixel',
-      pixelStyle: 'slime',
-      effectiveModelId: 'pixel-slime',
-      resolutionSource: 'renderer-override'
-    })
+      resolvePetRenderTarget('my-char', { preferences: { defaultPixelStyle: 'dog' } })
+    ).toEqual({ pixelStyle: 'dog' })
   })
 })

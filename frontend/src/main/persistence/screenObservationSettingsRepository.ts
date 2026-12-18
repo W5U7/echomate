@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import type {
-  ScreenObservationCanonicalCaptureMode,
+  ScreenObservationCaptureMode,
   ScreenObservationCaptureRule,
   ScreenObservationCaptureSettings,
   ScreenObservationCaptureSettingsInput,
@@ -34,7 +34,7 @@ export const DEFAULT_SCREEN_OBSERVATION_CAPTURE_SETTINGS: ScreenObservationCaptu
 }
 
 type PersistedScreenObservationSettings = {
-  mode: ScreenObservationCanonicalCaptureMode
+  mode: ScreenObservationCaptureMode
   foregroundScope: ScreenObservationForegroundScope
   allowlistRules: ScreenObservationCaptureRule[]
   denylistPatterns: string[]
@@ -64,6 +64,7 @@ export class ScreenObservationSettingsRepository {
   private sessionAllowlist: string[] = []
   private sessionPinnedSourceId: string | null = null
   private observationSessionId: string
+  private cachedPersisted: PersistedScreenObservationSettings | null = null
 
   constructor(options: ScreenObservationSettingsRepositoryOptions) {
     this.repository = new JsonFileRepository({
@@ -89,11 +90,20 @@ export class ScreenObservationSettingsRepository {
   }
 
   readContext(): ScreenObservationSettingsContext {
-    let persisted = persistedDefaults()
-    try {
-      persisted = this.repository.read() ?? persisted
-    } catch (error) {
-      this.warn('[Screen observation settings] failed to read settings, using defaults', error)
+    let persisted = this.cachedPersisted
+    if (persisted === null) {
+      persisted = persistedDefaults()
+      try {
+        persisted = this.repository.read() ?? persisted
+        this.cachedPersisted = {
+          ...persisted,
+          allowlistRules: persisted.allowlistRules.map(cloneRule),
+          denylistPatterns: [...persisted.denylistPatterns],
+          pinnedAppHint: persisted.pinnedAppHint ? cloneRule(persisted.pinnedAppHint) : null
+        }
+      } catch (error) {
+        this.warn('[Screen observation settings] failed to read settings, using defaults', error)
+      }
     }
 
     return {
@@ -117,7 +127,7 @@ export class ScreenObservationSettingsRepository {
       ? this.createObservationSessionId()
       : this.observationSessionId
 
-    this.repository.write({
+    const persistedToWrite: PersistedScreenObservationSettings = {
       mode: normalized.mode,
       foregroundScope: normalized.foregroundScope,
       allowlistRules: normalized.allowlistRules.map(cloneRule),
@@ -125,7 +135,9 @@ export class ScreenObservationSettingsRepository {
       pinnedAppHint: normalized.pinnedAppHint ? cloneRule(normalized.pinnedAppHint) : null,
       idlePauseSeconds: normalized.idlePauseSeconds,
       dwellThresholdMs: normalized.dwellThresholdMs
-    })
+    }
+    this.repository.write(persistedToWrite)
+    this.cachedPersisted = persistedToWrite
     this.sessionAllowlist = [...normalized.allowlist]
     this.sessionPinnedSourceId =
       normalized.mode === 'pinned_window' ? normalized.pinnedSourceId : null

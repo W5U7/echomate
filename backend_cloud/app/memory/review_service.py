@@ -5,6 +5,7 @@ from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.memory.llm_extractor import is_unusable_memory_text
 from app.memory.repository import MemoryRepository
 from app.memory.types import (
     MemoryRecord,
@@ -53,12 +54,20 @@ class MemoryReviewService:
         candidates: Sequence[MemoryExtractionCandidate],
         records: Sequence[MemoryRecord],
     ) -> MemoryReviewResult:
-        """审核本轮刚创建的记忆候选记录。"""
+        """审核本轮刚创建的记忆候选记录，批次内复用活跃记录缓存避免重复查库。"""
         if len(candidates) != len(records):
             raise ValueError("Memory review candidates and records must have the same length")
+        active_cache: dict[tuple[MemoryCandidateKind, int, int], list[MemoryRecord]] = {}
         decisions: list[MemoryReviewDecision] = []
         for candidate, record in zip(candidates, records, strict=True):
-            decisions.append(await self._review_one(db=db, candidate=candidate, record=record))
+            decisions.append(
+                await self._review_one(
+                    db=db,
+                    candidate=candidate,
+                    record=record,
+                    active_cache=active_cache,
+                )
+            )
         return MemoryReviewResult(decisions=decisions)
 
     async def _review_one(
@@ -67,9 +76,10 @@ class MemoryReviewService:
         db: AsyncSession,
         candidate: MemoryExtractionCandidate,
         record: MemoryRecord,
+        active_cache: dict[tuple[MemoryCandidateKind, int, int], list[MemoryRecord]] | None = None,
     ) -> MemoryReviewDecision:
         """审核单条记忆候选并写入最终状态。"""
-        if _is_unusable_memory_content(record.content):
+        if is_unusable_memory_text(record.content):
             await self._set_status(db=db, candidate=candidate, record=record, status=MemoryRecordStatus.ARCHIVED)
             return MemoryReviewDecision(
                 action=MemoryReviewAction.ARCHIVED_INVALID,
@@ -78,7 +88,12 @@ class MemoryReviewService:
                 reason="invalid_memory_content",
             )
 
-        if await self._has_active_duplicate(db=db, candidate=candidate, record=record):
+        if await self._has_active_duplicate(
+            db=db,
+            candidate=candidate,
+            record=record,
+            active_cache=active_cache,
+        ):
             await self._set_status(db=db, candidate=candidate, record=record, status=MemoryRecordStatus.ARCHIVED)
             return MemoryReviewDecision(
                 action=MemoryReviewAction.ARCHIVED_DUPLICATE,
@@ -99,9 +114,15 @@ class MemoryReviewService:
             db=db,
             candidate=candidate,
             record=record,
+            active_cache=active_cache,
         )
 
         await self._set_status(db=db, candidate=candidate, record=record, status=MemoryRecordStatus.ACTIVE)
+        if active_cache is not None:
+            cache_key = (candidate.kind, int(record.user_id), int(record.character_id))
+            cached_rows = active_cache.get(cache_key)
+            if cached_rows is not None and record not in cached_rows:
+                cached_rows.append(record)
         return MemoryReviewDecision(
             action=MemoryReviewAction.ACTIVATED,
             candidate=candidate,
@@ -127,20 +148,26 @@ class MemoryReviewService:
         *,
         db: AsyncSession,
         fact: UserProfileFact,
+        active_rows: list[UserProfileFact] | None = None,
     ) -> int:
         """将与指定单值用户画像事实冲突的旧生效记录标记为已冲突（供自动与人工审批共用）。"""
         fact_type = fact.fact_type
         if fact_type not in _SINGLE_VALUE_PROFILE_FACT_TYPES:
             return 0
 
-        rows = await self._repository.list_active_user_profile_facts(
-            db,
-            user_id=fact.user_id,
-            character_id=fact.character_id,
-            limit=self._duplicate_lookup_limit,
+        rows = (
+            active_rows
+            if active_rows is not None
+            else await self._repository.list_active_user_profile_facts(
+                db,
+                user_id=fact.user_id,
+                character_id=fact.character_id,
+                limit=self._duplicate_lookup_limit,
+            )
         )
         fact_id = getattr(fact, "id", None)
         contradicted_count = 0
+        contradicted_rows: list[UserProfileFact] = []
         for row in rows:
             if row is fact or (fact_id is not None and getattr(row, "id", None) == fact_id):
                 continue
@@ -153,7 +180,12 @@ class MemoryReviewService:
                 fact=row,
                 status=MemoryRecordStatus.CONTRADICTED,
             )
+            contradicted_rows.append(row)
             contradicted_count += 1
+        if active_rows is not None and contradicted_rows:
+            for row in contradicted_rows:
+                if row in active_rows:
+                    active_rows.remove(row)
         return contradicted_count
 
     async def _contradict_conflicting_profile_facts(
@@ -162,15 +194,75 @@ class MemoryReviewService:
         db: AsyncSession,
         candidate: MemoryExtractionCandidate,
         record: MemoryRecord,
+        active_cache: dict[tuple[MemoryCandidateKind, int, int], list[MemoryRecord]] | None = None,
     ) -> int:
         """将与单值用户画像事实冲突的旧记录标记为已冲突。"""
         if candidate.kind != MemoryCandidateKind.USER_PROFILE_FACT:
             return 0
 
+        fact = _as_profile_fact(record)
+        cached_rows = (
+            cast(
+                list[UserProfileFact],
+                await self._load_active_rows(
+                    db=db,
+                    kind=MemoryCandidateKind.USER_PROFILE_FACT,
+                    user_id=fact.user_id,
+                    character_id=fact.character_id,
+                    active_cache=active_cache,
+                ),
+            )
+            if active_cache is not None
+            else None
+        )
         return await self.contradict_conflicting_profile_fact(
             db=db,
-            fact=_as_profile_fact(record),
+            fact=fact,
+            active_rows=cached_rows,
         )
+
+    async def _load_active_rows(
+        self,
+        *,
+        db: AsyncSession,
+        kind: MemoryCandidateKind,
+        user_id: int,
+        character_id: int,
+        active_cache: dict[tuple[MemoryCandidateKind, int, int], list[MemoryRecord]] | None = None,
+    ) -> list[MemoryRecord]:
+        cache_key = (kind, int(user_id), int(character_id))
+        if active_cache is not None and cache_key in active_cache:
+            return active_cache[cache_key]
+        if kind == MemoryCandidateKind.USER_PROFILE_FACT:
+            rows: list[MemoryRecord] = list(
+                await self._repository.list_active_user_profile_facts(
+                    db,
+                    user_id=user_id,
+                    character_id=character_id,
+                    limit=self._duplicate_lookup_limit,
+                )
+            )
+        elif kind == MemoryCandidateKind.RELATIONSHIP_EVENT:
+            rows = list(
+                await self._repository.list_active_relationship_events(
+                    db,
+                    user_id=user_id,
+                    character_id=character_id,
+                    limit=self._duplicate_lookup_limit,
+                )
+            )
+        else:
+            rows = list(
+                await self._repository.list_active_explicit_notes(
+                    db,
+                    user_id=user_id,
+                    character_id=character_id,
+                    limit=self._duplicate_lookup_limit,
+                )
+            )
+        if active_cache is not None:
+            active_cache[cache_key] = rows
+        return rows
 
     async def _has_active_duplicate(
         self,
@@ -178,48 +270,52 @@ class MemoryReviewService:
         db: AsyncSession,
         candidate: MemoryExtractionCandidate,
         record: MemoryRecord,
+        active_cache: dict[tuple[MemoryCandidateKind, int, int], list[MemoryRecord]] | None = None,
     ) -> bool:
         """判断当前候选是否已存在同类型同内容的生效记忆。"""
         if candidate.kind == MemoryCandidateKind.USER_PROFILE_FACT:
             fact = _as_profile_fact(record)
-            rows = await self._repository.list_active_user_profile_facts(
-                db,
+            rows = await self._load_active_rows(
+                db=db,
+                kind=candidate.kind,
                 user_id=fact.user_id,
                 character_id=fact.character_id,
-                limit=self._duplicate_lookup_limit,
+                active_cache=active_cache,
             )
             return any(
                 not self._is_same_record(row, record)
                 and self._same_text(row, record)
-                and row.fact_type == fact.fact_type
+                and _as_profile_fact(row).fact_type == fact.fact_type
                 for row in rows
             )
         if candidate.kind == MemoryCandidateKind.RELATIONSHIP_EVENT:
             event = _as_relationship_event(record)
-            rows = await self._repository.list_active_relationship_events(
-                db,
+            rows = await self._load_active_rows(
+                db=db,
+                kind=candidate.kind,
                 user_id=event.user_id,
                 character_id=event.character_id,
-                limit=self._duplicate_lookup_limit,
+                active_cache=active_cache,
             )
             return any(
                 not self._is_same_record(row, record)
                 and self._same_text(row, record)
-                and row.event_type == event.event_type
+                and _as_relationship_event(row).event_type == event.event_type
                 for row in rows
             )
         if candidate.kind == MemoryCandidateKind.EXPLICIT_NOTE:
             note = _as_explicit_note(record)
-            rows = await self._repository.list_active_explicit_notes(
-                db,
+            rows = await self._load_active_rows(
+                db=db,
+                kind=candidate.kind,
                 user_id=note.user_id,
                 character_id=note.character_id,
-                limit=self._duplicate_lookup_limit,
+                active_cache=active_cache,
             )
             return any(
                 not self._is_same_record(row, record)
                 and self._same_text(row, record)
-                and row.note_type == note.note_type
+                and _as_explicit_note(row).note_type == note.note_type
                 for row in rows
             )
         return False
@@ -280,42 +376,3 @@ def _as_relationship_event(record: MemoryRecord) -> RelationshipEvent:
 def _as_explicit_note(record: MemoryRecord) -> ExplicitNote:
     """将通用记忆记录视为显式笔记。"""
     return cast(ExplicitNote, record)
-
-
-def _is_unusable_memory_content(content: str) -> bool:
-    """判断抽取出的记忆内容是否不适合进入长期记忆。"""
-    text = " ".join(content.split()).strip()
-    if not text:
-        return True
-    if text.endswith(("?", "？", "吗", "嘛", "么", "呢", "吧")):
-        return True
-    blocked_markers = (
-        "是不是",
-        "是否",
-        "有没有",
-        "能不能",
-        "可不可以",
-        "会不会",
-        "要不要",
-        "什么",
-        "啥",
-        "哪",
-        "哪里",
-        "哪儿",
-        "谁",
-        "几",
-        "多少",
-        "怎么",
-        "怎样",
-        "为什么",
-        "不确定",
-        "不知道",
-        "可能",
-        "也许",
-        "大概",
-        "好像",
-        "似乎",
-        "应该",
-        "估计",
-    )
-    return any(marker in text for marker in blocked_markers)

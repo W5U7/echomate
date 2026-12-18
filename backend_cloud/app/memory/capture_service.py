@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -265,76 +265,6 @@ class MemoryCaptureService:
             review_result=review_result,
         )
 
-    async def capture_turn(
-        self,
-        *,
-        db: AsyncSession,
-        batch: PendingMessageBatch,
-        runtime_result: RuntimeReplyResult,
-    ) -> MemoryCaptureResult:
-        """抽取并持久化本轮 user/assistant 对话中的记忆候选。"""
-        if batch.turn_kind == "proactive":
-            return await self._capture_screen_observation_turn(
-                db=db,
-                batch=batch,
-                runtime_result=runtime_result,
-            )
-
-        candidates = await self._llm_extractor.extract(
-            user_text=batch.merged_text,
-            assistant_text=runtime_result.visible_text,
-        )
-        return await self._persist_candidates(
-            db=db,
-            batch=batch,
-            candidates=candidates,
-        )
-
-    async def _capture_screen_observation_turn(
-        self,
-        *,
-        db: AsyncSession,
-        batch: PendingMessageBatch,
-        runtime_result: RuntimeReplyResult,
-    ) -> MemoryCaptureResult:
-        """把当天屏幕观察合并进一份每日纪要，不再每次观察新建审核条目。"""
-        observation_text = build_screen_observation_capture_text(batch)
-        if observation_text is None:
-            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
-
-        day = screen_observation_digest_day(batch.window_closed_at)
-        capture_key, existing_digest, blocked = await self._load_daily_screen_digest_state(
-            db=db,
-            user_id=batch.user_id,
-            character_id=batch.character_id,
-            day=day,
-        )
-        if blocked:
-            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
-
-        candidates = prepare_screen_observation_candidates(
-            await self._llm_extractor.extract_screen_observation(
-                observation_text=observation_text,
-                assistant_text=runtime_result.visible_text,
-                existing_digest=existing_digest,
-            )
-        )
-        if not candidates:
-            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
-
-        existing = await self._repository.get_relationship_event_by_capture_key(
-            db,
-            capture_key=capture_key,
-        )
-        return await self._persist_screen_observation_candidate(
-            db=db,
-            batch=batch,
-            day=day,
-            capture_key=capture_key,
-            existing=existing,
-            candidates=candidates,
-        )
-
     async def promote_daily_screen_observation_on_feedback(
         self,
         *,
@@ -373,13 +303,6 @@ class MemoryCaptureService:
                 source_message_ids=source_message_ids,
                 first_source_message_id=first_source_message_id,
             )
-            existing = await self._get_existing_record(
-                db=db,
-                candidate=candidate,
-                capture_key=capture_key,
-            )
-            if existing is not None:
-                continue
             record = await self._create_candidate_record(
                 db=db,
                 batch=batch,
@@ -456,31 +379,6 @@ class MemoryCaptureService:
                 source_message_id=first_source_message_id,
                 capture_key=capture_key,
                 status=MemoryRecordStatus.CANDIDATE,
-            )
-        raise ValueError(f"Unsupported memory candidate kind: {candidate.kind}")
-
-    async def _get_existing_record(
-        self,
-        *,
-        db: AsyncSession,
-        candidate: MemoryExtractionCandidate,
-        capture_key: str,
-    ) -> MemoryRecord | None:
-        """通过 capture_key 查找已存在记录，用于保证记忆捕获幂等。"""
-        if candidate.kind == MemoryCandidateKind.USER_PROFILE_FACT:
-            return await self._repository.get_user_profile_fact_by_capture_key(
-                db,
-                capture_key=capture_key,
-            )
-        if candidate.kind == MemoryCandidateKind.RELATIONSHIP_EVENT:
-            return await self._repository.get_relationship_event_by_capture_key(
-                db,
-                capture_key=capture_key,
-            )
-        if candidate.kind == MemoryCandidateKind.EXPLICIT_NOTE:
-            return await self._repository.get_explicit_note_by_capture_key(
-                db,
-                capture_key=capture_key,
             )
         raise ValueError(f"Unsupported memory candidate kind: {candidate.kind}")
 

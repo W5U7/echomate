@@ -256,6 +256,11 @@ async function loadSettings(): Promise<void> {
   loadError.value = ''
   try {
     await loadCaptureSettingsOnly()
+    const needsWindowList = mode.value === 'pinned_window' || foregroundScope.value === 'allowlist'
+    if (!needsWindowList) {
+      loaded.value = settingsLoaded.value
+      return
+    }
     try {
       windows.value = await window.api.screenObservation.listCaptureWindows()
       loaded.value = settingsLoaded.value

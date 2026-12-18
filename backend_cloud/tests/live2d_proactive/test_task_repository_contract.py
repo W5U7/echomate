@@ -24,7 +24,6 @@ async def test_create_task_persists_the_minimal_queued_state() -> None:
         trigger_type="schedule",
         observation_id=None,
         trace_id="trace-1",
-        payload_version=1,
         execution_payload={"payload_version": 1, "batch": {}},
         max_attempts=3,
         next_retry_at=now,

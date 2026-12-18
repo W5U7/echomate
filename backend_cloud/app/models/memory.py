@@ -64,18 +64,6 @@ class UserProfileFact(Base):
         server_default=text("'candidate'"),
         comment="事实状态",
     )
-    embedding: Mapped[list[float] | None] = mapped_column(
-        MutableList.as_mutable(JSONB),
-        nullable=True,
-        default=None,
-        comment="预留 embedding 向量",
-    )
-    expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-        default=None,
-        comment="事实过期时间",
-    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -205,12 +193,6 @@ class RelationshipEvent(Base):
         server_default=text("'candidate'"),
         comment="事件状态",
     )
-    embedding: Mapped[list[float] | None] = mapped_column(
-        MutableList.as_mutable(JSONB),
-        nullable=True,
-        default=None,
-        comment="预留 embedding 向量",
-    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -261,18 +243,6 @@ class ConversationSummary(Base):
         MutableDict.as_mutable(JSONB),
         nullable=False,
         comment="Structured conversation summary JSON",
-    )
-    open_threads: Mapped[list[dict[str, object]]] = mapped_column(
-        MutableList.as_mutable(JSONB),
-        nullable=False,
-        default=list,
-        comment="当前会话未闭合话题列表",
-    )
-    last_message_id: Mapped[int | None] = mapped_column(
-        BigInteger,
-        nullable=True,
-        default=None,
-        comment="摘要覆盖到的最后消息 ID",
     )
     covered_message_ids: Mapped[list[int]] = mapped_column(
         MutableList.as_mutable(JSONB),

@@ -12,7 +12,7 @@ from app.api.response import success_response
 from app.api.v1._debug_access import _ensure_debug_enabled
 from app.api.v1._debug_serialization import _isoformat, _normalize_mapping
 from app.core.errors import NotFoundError
-from app.crud.character import get_owned_character
+from app.crud.character import assert_character_owned
 from app.db.database import get_async_db
 from app.models.auth import User
 from app.models.screen_observation_debug import ScreenObservationDebugRecord
@@ -41,7 +41,7 @@ async def list_character_screen_observation_debug_records(
 ):
     """查询指定角色最近的屏幕观察调试记录。"""
     _ensure_debug_enabled()
-    await get_owned_character(db=db, user_id=current_user.id, character_id=character_id)
+    await assert_character_owned(db=db, user_id=current_user.id, character_id=character_id)
     records = await list_screen_observation_analyses(
         db,
         user_id=current_user.id,
@@ -113,9 +113,6 @@ def _serialize_screen_observation_debug(
             "topic_tag": getattr(record, "topic_tag", None),
             "app_category": getattr(record, "app_category", None),
             "confidence": record.confidence,
-            "suggested_topic": record.suggested_topic,
-            "should_comment": getattr(record, "should_comment", None),
-            "perceptual_fingerprint": getattr(record, "perceptual_fingerprint", None),
             "reference_observation_id": getattr(record, "reference_observation_id", None),
             "hash_similarity": getattr(record, "hash_similarity", None),
             "changed_pixel_ratio": getattr(record, "changed_pixel_ratio", None),
@@ -123,7 +120,6 @@ def _serialize_screen_observation_debug(
             "local_suppressed_count": getattr(record, "local_suppressed_count", 0) or 0,
             "change_level": getattr(record, "change_level", None),
             "analysis_mode": getattr(record, "analysis_mode", None),
-            "change_summary": getattr(record, "change_summary", None),
             "status": record.status,
             "error_code": record.error_code,
             "error_message": record.error_message,

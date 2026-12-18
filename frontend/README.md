@@ -10,9 +10,9 @@ It communicates with `backend_cloud` over HTTP APIs and Server-Sent Events
 
 - Electron 39
 - electron-vite 5 / electron-builder 26
-- Vue 3 + TypeScript + Vue Router + Element Plus
-- PixiJS 6.5.10 + `pixi-live2d-display` 0.4.0 (optional local Cubism 4 Core)
-- Axios + EventSource / SSE
+- Vue 3 + TypeScript + Vue Router + `@element-plus/icons-vue`
+- Built-in Canvas 2D pixel pet renderer (`cat`, `dog`, `slime`)
+- Native `fetch` + EventSource / SSE
 - `get-windows` (active foreground window matching for screen observation)
 - Vitest + ESLint + Prettier + `vue-tsc`
 - pnpm `10.18.3`
@@ -30,7 +30,7 @@ frontend/
     main/                 Electron main process, IPC, window management, screen capture
     preload/              Electron preload bridge
     renderer/
-      public/             Static brand icons, Core/cubism4/ placeholder, live2d/ placeholder
+      public/             Static brand icons
       src/
         components/       Shared UI components
         config/           Renderer runtime configuration
@@ -84,8 +84,8 @@ The desktop client relies on `backend_cloud` for:
 
 ## Authentication & SSE Flow
 
-HTTP requests use Axios (`src/renderer/src/services/util/api.ts`) with
-`withCredentials: true` so `HttpOnly` session cookies are included. On HTTP 401,
+HTTP requests use native `fetch` (`src/renderer/src/services/util/api.ts`) with
+`credentials: 'include'` so `HttpOnly` session cookies are included. On HTTP 401,
 the client attempts `POST /api/auth/refresh`; if refresh fails, it closes the
 SSE stream and redirects to login.
 
@@ -176,12 +176,8 @@ pnpm build
 # Verify get-windows native binding (Windows x64)
 node tools/verify-get-windows-binding.cjs
 
-# Electron sandbox smoke test (requires desktop session / WebGL)
+# Electron sandbox smoke test
 pnpm test:sandbox
-
-# Strict Live2D sandbox smoke (requires local Cubism Core + model manifest)
-pnpm run build
-npx electron tools/electron-sandbox-smoke.cjs --require-live2d
 
 # Desktop packaging (unpacked / platform installers)
 pnpm build:unpack
@@ -190,18 +186,6 @@ pnpm build:mac
 pnpm build:linux
 ```
 
-## Live2D Setup
-
-This repository does not include Cubism Core or official Live2D sample models.
-Place `live2dcubismcore.min.js` under `src/renderer/public/Core/cubism4/` and
-your own model folder containing `manifest.json` under
-`src/renderer/public/live2d/<model-id>/`. Full instructions:
-[../docs/live2d-setup.md](../docs/live2d-setup.md).
-
-Without Core or models, chat and account workflows continue to work normally;
-the Live2D workbench shows an empty state, and `pnpm test:sandbox` verifies
-the degraded empty-state window without timing out.
-
 ## Development Notes
 
 - The frontend talks only to `backend_cloud` over HTTP/SSE and never connects
@@ -209,7 +193,6 @@ the degraded empty-state window without timing out.
 - Both the `backend_cloud` API process and the `MessageWindowWorker` process
   must be running to receive assistant replies.
 - Set `VITE_API_ORIGIN` before `pnpm build*` when targeting a non-local backend.
-- Never commit `live2dcubismcore*.js`, Cubism SDK license files, official
-  Live2D sample models, or `.env` files.
+- Never commit `.env` files or secrets.
 - See [docs/screen-observation-window-selection-design.md](docs/screen-observation-window-selection-design.md)
   for the screen observation window-selection architecture.

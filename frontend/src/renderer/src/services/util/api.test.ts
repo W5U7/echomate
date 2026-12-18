@@ -1,4 +1,3 @@
-import axios from 'axios'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiNetworkError, ApiServerError } from '@renderer/types/common'
@@ -10,7 +9,12 @@ vi.mock('@renderer/services/sessionCoordinator', () => ({
   expireSession: () => expireSessionMock()
 }))
 
-import { apiRequest, resetApiAuthRefreshStateForTests, setApiClientAdapterForTests } from './api'
+import {
+  apiRequest,
+  createHttpStatusErrorForTests,
+  resetApiAuthRefreshStateForTests,
+  setApiClientAdapterForTests
+} from './api'
 
 describe('apiRequest error handling and auth 401 classification', () => {
   let originalAdapter: ReturnType<typeof setApiClientAdapterForTests>
@@ -24,32 +28,21 @@ describe('apiRequest error handling and auth 401 classification', () => {
   afterEach(() => {
     setApiClientAdapterForTests(originalAdapter)
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it('does not refresh token or log out on 401 INVALID_CURRENT_PASSWORD', async () => {
-    const postSpy = vi.spyOn(axios, 'post')
-    setApiClientAdapterForTests(async (config) => {
-      throw new axios.AxiosError(
-        'Request failed with status code 401',
-        'ERR_BAD_REQUEST',
-        config,
-        null,
-        {
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: {},
-          config,
-          data: {
-            success: false,
-            message: '当前密码错误',
-            error: {
-              code: 'INVALID_CURRENT_PASSWORD',
-              details: null
-            },
-            meta: { trace_id: 'trace-1' }
-          }
-        }
-      )
+    let refreshCalls = 0
+    setApiClientAdapterForTests(async (request) => {
+      if (request.path === '/auth/refresh') {
+        refreshCalls += 1
+      }
+      throw createHttpStatusErrorForTests(401, {
+        success: false,
+        message: '当前密码错误',
+        error: { code: 'INVALID_CURRENT_PASSWORD', details: null },
+        meta: { trace_id: 'trace-1' }
+      })
     })
 
     await expect(
@@ -67,7 +60,7 @@ describe('apiRequest error handling and auth 401 classification', () => {
       status: 401
     })
 
-    expect(postSpy).not.toHaveBeenCalled()
+    expect(refreshCalls).toBe(0)
     expect(expireSessionMock).not.toHaveBeenCalled()
   })
 
@@ -80,47 +73,35 @@ describe('apiRequest error handling and auth 401 classification', () => {
     const finishRefresh = vi.fn(async () => ({ generation: 3 }))
     const getGeneration = vi.fn(async () => 2)
     vi.stubGlobal('window', {
-      api: {
-        auth: {
-          getGeneration,
-          beginRefresh,
-          finishRefresh
-        }
-      }
-    })
-
-    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
-      status: 200,
-      data: {
-        success: true,
-        message: 'ok',
-        data: { user: { id: 1, account: 'tester', nickname: 'T' } },
-        meta: { trace_id: 't-refresh' }
-      }
+      api: { auth: { getGeneration, beginRefresh, finishRefresh } }
     })
 
     let calls = 0
-    setApiClientAdapterForTests(async (config) => {
+    let refreshCalls = 0
+    setApiClientAdapterForTests(async (request) => {
+      if (request.path === '/auth/refresh') {
+        refreshCalls += 1
+        return {
+          status: 200,
+          data: {
+            success: true,
+            message: 'ok',
+            data: { user: { id: 1, account: 'tester', nickname: 'T' } },
+            meta: { trace_id: 't-refresh' }
+          }
+        }
+      }
       calls += 1
       if (calls === 1) {
-        throw new axios.AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: {},
-          config,
-          data: {
-            success: false,
-            message: 'expired',
-            error: { code: 'TOKEN_EXPIRED', details: null },
-            meta: { trace_id: 't-1' }
-          }
+        throw createHttpStatusErrorForTests(401, {
+          success: false,
+          message: 'expired',
+          error: { code: 'TOKEN_EXPIRED', details: null },
+          meta: { trace_id: 't-1' }
         })
       }
       return {
         status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
         data: {
           success: true,
           message: 'ok',
@@ -134,10 +115,9 @@ describe('apiRequest error handling and auth 401 classification', () => {
     expect(result).toEqual({ ok: true })
     expect(getGeneration).toHaveBeenCalledTimes(1)
     expect(beginRefresh).toHaveBeenCalledWith(2)
-    expect(postSpy).toHaveBeenCalledTimes(1)
+    expect(refreshCalls).toBe(1)
     expect(finishRefresh).toHaveBeenCalledWith({ leaseId: 9, succeeded: true, expired: false })
     expect(expireSessionMock).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
   })
 
   it('does not log out waiting window when coordinated refresh reports transient failure', async () => {
@@ -155,24 +135,17 @@ describe('apiRequest error handling and auth 401 classification', () => {
       }
     })
 
-    setApiClientAdapterForTests(async (config) => {
-      throw new axios.AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
-        status: 401,
-        statusText: 'Unauthorized',
-        headers: {},
-        config,
-        data: {
-          success: false,
-          message: 'expired',
-          error: { code: 'TOKEN_EXPIRED', details: null },
-          meta: { trace_id: 't-1' }
-        }
+    setApiClientAdapterForTests(async () => {
+      throw createHttpStatusErrorForTests(401, {
+        success: false,
+        message: 'expired',
+        error: { code: 'TOKEN_EXPIRED', details: null },
+        meta: { trace_id: 't-1' }
       })
     })
 
     await expect(apiRequest('/aichat/characters')).rejects.toBeInstanceOf(ApiNetworkError)
     expect(expireSessionMock).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
   })
 
   it('reads latest main auth generation for subsequent requests after another window refreshes', async () => {
@@ -180,16 +153,9 @@ describe('apiRequest error handling and auth 401 classification', () => {
     const getGeneration = vi.fn(async () => mainGeneration)
     const beginRefresh = vi.fn(async (seenGeneration: number) => {
       if (seenGeneration < mainGeneration) {
-        return {
-          status: 'already-refreshed' as const,
-          generation: mainGeneration
-        }
+        return { status: 'already-refreshed' as const, generation: mainGeneration }
       }
-      return {
-        status: 'run' as const,
-        generation: mainGeneration,
-        leaseId: 12
-      }
+      return { status: 'run' as const, generation: mainGeneration, leaseId: 12 }
     })
     const finishRefresh = vi.fn(async ({ succeeded }: { succeeded: boolean }) => {
       if (succeeded) mainGeneration += 1
@@ -197,48 +163,35 @@ describe('apiRequest error handling and auth 401 classification', () => {
     })
 
     vi.stubGlobal('window', {
-      api: {
-        auth: {
-          getGeneration,
-          beginRefresh,
-          finishRefresh
-        }
-      }
-    })
-
-    const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({
-      status: 200,
-      data: {
-        success: true,
-        message: 'ok',
-        data: { user: { id: 1, account: 'tester', nickname: 'T' } },
-        meta: { trace_id: 't-refresh-2' }
-      }
+      api: { auth: { getGeneration, beginRefresh, finishRefresh } }
     })
 
     let calls = 0
-    setApiClientAdapterForTests(async (config) => {
-      calls += 1
-      // Call 1 succeeds at gen 0; Call 2 fails with 401 after another window refreshed to gen 1; Call 3 succeeds after gen 2 refresh
-      if (calls === 2) {
-        throw new axios.AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, null, {
-          status: 401,
-          statusText: 'Unauthorized',
-          headers: {},
-          config,
+    let refreshCalls = 0
+    setApiClientAdapterForTests(async (request) => {
+      if (request.path === '/auth/refresh') {
+        refreshCalls += 1
+        return {
+          status: 200,
           data: {
-            success: false,
-            message: 'expired',
-            error: { code: 'TOKEN_EXPIRED', details: null },
-            meta: { trace_id: 't-exp-2' }
+            success: true,
+            message: 'ok',
+            data: { user: { id: 1, account: 'tester', nickname: 'T' } },
+            meta: { trace_id: 't-refresh-2' }
           }
+        }
+      }
+      calls += 1
+      if (calls === 2) {
+        throw createHttpStatusErrorForTests(401, {
+          success: false,
+          message: 'expired',
+          error: { code: 'TOKEN_EXPIRED', details: null },
+          meta: { trace_id: 't-exp-2' }
         })
       }
       return {
         status: 200,
-        statusText: 'OK',
-        headers: {},
-        config,
         data: {
           success: true,
           message: 'ok',
@@ -249,35 +202,19 @@ describe('apiRequest error handling and auth 401 classification', () => {
     })
 
     await expect(apiRequest<{ call: number }>('/aichat/characters')).resolves.toEqual({ call: 1 })
-    // Another window refreshes the session in the background
     mainGeneration = 1
-
-    // Later, the refreshed access token expires; this window must see generation 1 (not stale 0) and truly refresh
     await expect(apiRequest<{ call: number }>('/aichat/characters')).resolves.toEqual({ call: 3 })
     expect(beginRefresh).toHaveBeenCalledWith(1)
-    expect(postSpy).toHaveBeenCalledTimes(1)
+    expect(refreshCalls).toBe(1)
     expect(finishRefresh).toHaveBeenCalledWith({ leaseId: 12, succeeded: true, expired: false })
     expect(expireSessionMock).not.toHaveBeenCalled()
-    vi.unstubAllGlobals()
   })
 
   it('parses FastAPI native 422 validation responses without crashing as malformed envelope', async () => {
-    setApiClientAdapterForTests(async (config) => {
-      throw new axios.AxiosError(
-        'Request failed with status code 422',
-        'ERR_BAD_REQUEST',
-        config,
-        null,
-        {
-          status: 422,
-          statusText: 'Unprocessable Entity',
-          headers: {},
-          config,
-          data: {
-            detail: [{ loc: ['body', 'account'], msg: '账号格式不正确', type: 'value_error' }]
-          }
-        }
-      )
+    setApiClientAdapterForTests(async () => {
+      throw createHttpStatusErrorForTests(422, {
+        detail: [{ loc: ['body', 'account'], msg: '账号格式不正确', type: 'value_error' }]
+      })
     })
 
     try {

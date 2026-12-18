@@ -364,16 +364,10 @@ function resolveTalkingMouthStyle(emotion: PetEmotion, step: number): PixelMouth
 }
 
 function buildPlan(plan: Omit<PixelPetFramePlan, 'visualSignature'>): PixelPetFramePlan {
-  const visualSignature = [
-    plan.style,
-    plan.bodyFrame,
-    plan.eyeStyle,
-    plan.browStyle,
-    plan.mouthStyle,
-    plan.primaryVfx ?? 'none',
-    plan.secondaryVfx ?? 'none',
-    plan.showCheeks ? 'cheeks' : 'plain',
-    plan.dangerTint ? 'danger' : 'normal'
-  ].join('|')
-  return { ...plan, visualSignature }
+  return {
+    ...plan,
+    get visualSignature(): string {
+      return `${plan.style}|${plan.bodyFrame}|${plan.eyeStyle}|${plan.browStyle}|${plan.mouthStyle}|${plan.primaryVfx ?? 'none'}|${plan.secondaryVfx ?? 'none'}|${plan.showCheeks ? 'cheeks' : 'plain'}|${plan.dangerTint ? 'danger' : 'normal'}`
+    }
+  }
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -13,9 +14,24 @@ from app.message.processor.history_compressor import ConversationHistoryCompress
 class FakeDb:
     def __init__(self) -> None:
         self.flush_count = 0
+        self.commit_count = 0
 
     async def flush(self) -> None:
         self.flush_count += 1
+
+    async def commit(self) -> None:
+        self.commit_count += 1
+
+    async def rollback(self) -> None:
+        return None
+
+
+def _session_factory(db: FakeDb):
+    @asynccontextmanager
+    async def _ctx():
+        yield db
+
+    return _ctx
 
 
 class FakeSummaryRunner:
@@ -139,8 +155,8 @@ async def test_history_compressor_skips_when_uncompressed_turns_do_not_exceed_th
         compress_turns=10,
     )
 
-    result = await compressor.compress_if_needed(
-        db=db,  # type: ignore[arg-type]
+    result = await compressor.compress_if_needed_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         conversation_id=100,
         character_id=10,
         user_id=1,
@@ -161,7 +177,6 @@ async def test_history_compressor_updates_conversation_summary_and_marks_old_tur
         id=100,
         user_id=1,
         character_id=10,
-        context_compressed_at=None,
     )
     profile = SimpleNamespace(
         id=90,
@@ -203,8 +218,8 @@ async def test_history_compressor_updates_conversation_summary_and_marks_old_tur
         compress_turns=2,
     )
 
-    result = await compressor.compress_if_needed(
-        db=db,  # type: ignore[arg-type]
+    result = await compressor.compress_if_needed_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         conversation_id=100,
         character_id=10,
         user_id=1,
@@ -223,9 +238,8 @@ async def test_history_compressor_updates_conversation_summary_and_marks_old_tur
     assert summary_runner.output is not None
     assert upsert_call["summary_json"] == summary_runner.output["json"]
     assert upsert_call["covered_message_ids"] == [501, 502]
-    assert conversation.context_compressed_at is not None
     assert marked["merge_history_ids"] == [900, 901]
-    assert marked["compressed_at"] == conversation.context_compressed_at
+    assert marked["compressed_at"] is not None
     assert db.flush_count == 1
     summary_input = summary_runner.calls[0]["summary_input"]
     assert summary_input.conversation_summary is not None
@@ -246,7 +260,7 @@ async def test_history_compressor_does_not_mark_or_write_when_summary_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db = FakeDb()
-    conversation = SimpleNamespace(id=100, user_id=1, character_id=10, context_compressed_at=None)
+    conversation = SimpleNamespace(id=100, user_id=1, character_id=10)
     profile = SimpleNamespace(id=90, character_id=10)
     memory_repository = FakeMemoryRepository()
     marked: dict[str, object] = {}
@@ -265,8 +279,8 @@ async def test_history_compressor_does_not_mark_or_write_when_summary_fails(
         compress_turns=2,
     )
 
-    result = await compressor.compress_if_needed(
-        db=db,  # type: ignore[arg-type]
+    result = await compressor.compress_if_needed_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         conversation_id=100,
         character_id=10,
         user_id=1,
@@ -277,7 +291,6 @@ async def test_history_compressor_does_not_mark_or_write_when_summary_fails(
     assert result.compressed_turn_count == 0
     assert marked == {}
     assert memory_repository.upsert_calls == []
-    assert conversation.context_compressed_at is None
     assert db.flush_count == 0
 
 
@@ -286,7 +299,7 @@ async def test_history_compressor_does_not_mark_old_turns_with_empty_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db = FakeDb()
-    conversation = SimpleNamespace(id=100, user_id=1, character_id=10, context_compressed_at=None)
+    conversation = SimpleNamespace(id=100, user_id=1, character_id=10)
     profile = SimpleNamespace(id=90, character_id=10)
     memory_repository = FakeMemoryRepository()
     marked: dict[str, object] = {}
@@ -305,8 +318,8 @@ async def test_history_compressor_does_not_mark_old_turns_with_empty_output(
         compress_turns=2,
     )
 
-    result = await compressor.compress_if_needed(
-        db=db,  # type: ignore[arg-type]
+    result = await compressor.compress_if_needed_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         conversation_id=100,
         character_id=10,
         user_id=1,
@@ -317,7 +330,6 @@ async def test_history_compressor_does_not_mark_old_turns_with_empty_output(
     assert result.compressed_turn_count == 0
     assert marked == {}
     assert memory_repository.upsert_calls == []
-    assert conversation.context_compressed_at is None
     assert db.flush_count == 0
 
 
@@ -326,7 +338,7 @@ async def test_history_compressor_marks_turns_compressed_on_valid_empty_summary_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db = FakeDb()
-    conversation = SimpleNamespace(id=100, user_id=1, character_id=10, context_compressed_at=None)
+    conversation = SimpleNamespace(id=100, user_id=1, character_id=10)
     profile = SimpleNamespace(id=90, character_id=10)
     memory_repository = FakeMemoryRepository()
     marked: dict[str, object] = {}
@@ -345,8 +357,8 @@ async def test_history_compressor_marks_turns_compressed_on_valid_empty_summary_
         compress_turns=2,
     )
 
-    result = await compressor.compress_if_needed(
-        db=db,  # type: ignore[arg-type]
+    result = await compressor.compress_if_needed_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
         conversation_id=100,
         character_id=10,
         user_id=1,
@@ -357,5 +369,4 @@ async def test_history_compressor_marks_turns_compressed_on_valid_empty_summary_
     assert result.compressed_turn_count == 2
     assert marked["merge_history_ids"] == [900, 901]
     assert memory_repository.upsert_calls == []
-    assert conversation.context_compressed_at is not None
     assert db.flush_count == 1

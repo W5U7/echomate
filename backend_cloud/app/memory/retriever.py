@@ -45,6 +45,7 @@ class MemoryRetriever:
         *,
         state: CharacterRuntimeState,
         intent: RuntimeIntent,
+        include_summary: bool = True,
     ) -> MemoryRetrievalResult:
         """按本轮意图决定是否召回记忆，并返回 top_k 相关结果。"""
         if not intent.needs_memory:
@@ -68,9 +69,13 @@ class MemoryRetriever:
             character_id=state.character_id,
             limit=self._max_explicit_notes,
         )
-        summary = await self._repository.get_conversation_summary(
-            db,
-            conversation_id=state.conversation_id,
+        summary = (
+            await self._repository.get_conversation_summary(
+                db,
+                conversation_id=state.conversation_id,
+            )
+            if include_summary
+            else None
         )
 
         memories: list[RetrievedMemory] = []
@@ -111,6 +116,11 @@ class MemoryRetriever:
                 )
             )
 
+        memories = [
+            item
+            for item in memories
+            if (item.keyword_score or 0.0) > 0.0 or item.score >= 0.25
+        ]
         memories.sort(key=lambda item: item.score, reverse=True)
         retrieved_summary = None
         if summary is not None and summary.summary_text.strip():
@@ -194,10 +204,43 @@ class MemoryRetriever:
         return "；".join(parts)
 
 
+_RETRIEVAL_STOP_TOKENS = frozenset(
+    {
+        "contact_user",
+        "self_bot",
+        "用户",
+        "角色",
+        "今天",
+        "昨天",
+        "什么",
+        "可以",
+        "没有",
+        "不是",
+        "一个",
+        "这个",
+        "那个",
+        "因为",
+        "所以",
+    }
+)
+_CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+
+
 def _tokenize(text: str) -> set[str]:
-    """同时支持英文词、中文连续片段和中文单字的简单分词。"""
+    """基于英文词与中文双字 bigram 分词，过滤内部占位符与高频停用词。"""
     lowered = text.lower()
-    latin_terms = set(re.findall(r"[a-z0-9_]{2,}", lowered))
-    cjk_terms = set(re.findall(r"[\u4e00-\u9fff]{2,}", lowered))
-    cjk_chars = {char for char in lowered if "\u4e00" <= char <= "\u9fff"}
-    return latin_terms | cjk_terms | cjk_chars
+    latin_terms = {
+        term for term in re.findall(r"[a-z0-9_]{2,}", lowered) if term not in _RETRIEVAL_STOP_TOKENS
+    }
+    cjk_terms: set[str] = set()
+    for run in _CJK_RUN_RE.findall(lowered):
+        if len(run) == 1:
+            continue
+        if run not in _RETRIEVAL_STOP_TOKENS:
+            cjk_terms.add(run)
+        if len(run) > 2:
+            for idx in range(len(run) - 1):
+                bigram = run[idx : idx + 2]
+                if bigram not in _RETRIEVAL_STOP_TOKENS:
+                    cjk_terms.add(bigram)
+    return latin_terms | cjk_terms

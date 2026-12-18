@@ -46,6 +46,35 @@ export function useLive2DPetPointer(
   let pendingPress: PendingPointerPress | null = null
   let mouseEventsIgnored: boolean | null = null
   let forceInteractive = false
+  let hoverRafId: number | null = null
+  let pendingHoverPoint: { clientX: number; clientY: number } | null = null
+  let dragRafId: number | null = null
+  let pendingDragMove: { screenX: number; screenY: number; startedOnBubble: boolean } | null = null
+
+  function cancelHoverRaf(): void {
+    pendingHoverPoint = null
+    if (hoverRafId !== null) {
+      cancelAnimationFrame(hoverRafId)
+      hoverRafId = null
+    }
+  }
+
+  function cancelDragRaf(flush = false): void {
+    if (dragRafId !== null) {
+      cancelAnimationFrame(dragRafId)
+      dragRafId = null
+    }
+    const pending = pendingDragMove
+    pendingDragMove = null
+    if (flush && pending && pendingPress) {
+      const velocityX = pending.screenX - pendingPress.lastScreenX
+      pendingPress.lastScreenX = pending.screenX
+      window.api.live2dPet.moveDrag({ screenX: pending.screenX, screenY: pending.screenY })
+      if (!pending.startedOnBubble) {
+        options.onInteraction?.({ type: 'drag-move', velocityX })
+      }
+    }
+  }
 
   function setForceInteractive(forced: boolean): void {
     forceInteractive = forced
@@ -101,6 +130,7 @@ export function useLive2DPetPointer(
   }
 
   function stop(): void {
+    cancelHoverRaf()
     cancelPendingPress()
     gestureTracker.resetAll()
     setMouseEventsIgnored(true)
@@ -110,6 +140,7 @@ export function useLive2DPetPointer(
   }
 
   function cancelPendingPress(): void {
+    cancelDragRaf(false)
     const press = pendingPress
     pendingPress = null
     window.removeEventListener('pointermove', handleWindowPointerMove)
@@ -130,6 +161,7 @@ export function useLive2DPetPointer(
   }
 
   function handleWindowBlur(): void {
+    cancelHoverRaf()
     if (pendingPress || isDragging.value) {
       cancelPendingPress()
     }
@@ -147,19 +179,19 @@ export function useLive2DPetPointer(
     window.api.live2dPet.setIgnoreMouseEvents(effective)
   }
 
-  function handleWindowMouseMove(event: MouseEvent): void {
-    if (isDragging.value || pendingPress !== null) {
-      setMouseEventsIgnored(false)
-      return
-    }
+  function flushHoverMove(): void {
+    hoverRafId = null
+    const point = pendingHoverPoint
+    pendingHoverPoint = null
+    if (!point || isDragging.value || pendingPress !== null) return
 
-    const interactive = isInteractivePoint(event.clientX, event.clientY)
+    const interactive = isInteractivePoint(point.clientX, point.clientY)
     setMouseEventsIgnored(!interactive)
 
     const rect = resolveBoundsRect(options.getInteractiveBounds?.())
     const hoverResult = gestureTracker.recordHoverMove(
-      event.clientX,
-      event.clientY,
+      point.clientX,
+      point.clientY,
       rect,
       performance.now()
     )
@@ -175,7 +207,20 @@ export function useLive2DPetPointer(
     }
   }
 
+  function handleWindowMouseMove(event: MouseEvent): void {
+    if (isDragging.value || pendingPress !== null) {
+      cancelHoverRaf()
+      setMouseEventsIgnored(false)
+      return
+    }
+    pendingHoverPoint = { clientX: event.clientX, clientY: event.clientY }
+    if (hoverRafId === null) {
+      hoverRafId = requestAnimationFrame(flushHoverMove)
+    }
+  }
+
   function handleWindowMouseLeave(): void {
+    cancelHoverRaf()
     gestureTracker.resetHeadStroke()
     if (!isDragging.value) {
       setMouseEventsIgnored(true)
@@ -237,17 +282,20 @@ export function useLive2DPetPointer(
       beginWindowDrag(pendingPress, !pendingPress.startedOnBubble)
     }
 
-    const velocityX = event.screenX - pendingPress.lastScreenX
-    pendingPress.lastScreenX = event.screenX
-    window.api.live2dPet.moveDrag({ screenX: event.screenX, screenY: event.screenY })
-    if (!pendingPress.startedOnBubble) {
-      options.onInteraction?.({ type: 'drag-move', velocityX })
+    pendingDragMove = {
+      screenX: event.screenX,
+      screenY: event.screenY,
+      startedOnBubble: pendingPress.startedOnBubble
+    }
+    if (dragRafId === null) {
+      dragRafId = requestAnimationFrame(() => cancelDragRaf(true))
     }
   }
 
   function handleWindowPointerUp(event: PointerEvent): void {
     if (!pendingPress || event.pointerId !== pendingPress.pointerId) return
 
+    cancelDragRaf(isDragging.value)
     const press = pendingPress
     pendingPress = null
     window.removeEventListener('pointermove', handleWindowPointerMove)

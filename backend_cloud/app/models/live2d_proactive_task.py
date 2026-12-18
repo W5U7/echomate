@@ -102,13 +102,6 @@ class Live2DProactiveTask(Base):
     skip_reason: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, comment="Skip reason when suppressed")
     skip_similarity: Mapped[float | None] = mapped_column(Float, nullable=True, default=None, comment="Reply guard similarity score when suppressed")
     skip_matched_merge_history_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True, default=None, comment="Matched merge history ID when suppressed")
-    payload_version: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=1,
-        server_default=text("1"),
-        comment="Execution payload contract version",
-    )
     execution_payload: Mapped[dict[str, object] | None] = mapped_column(
         MutableDict.as_mutable(JSONB),
         nullable=True,
@@ -134,12 +127,6 @@ class Live2DProactiveTask(Base):
         nullable=True,
         default=None,
         comment="Earliest time the task may be claimed again",
-    )
-    last_attempt_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-        default=None,
-        comment="Most recent claim time",
     )
     lease_owner: Mapped[str | None] = mapped_column(
         String(128), nullable=True, default=None, comment="Worker holding the current lease"

@@ -152,7 +152,7 @@ class ResilientLLMClient:
                 if repair_attempt > 0:
                     metadata["structured_repair_attempts"] = repair_attempt
                     if accumulated_usage is not None:
-                        merged_usage_meta = _usage_to_metadata(accumulated_usage)
+                        merged_usage_meta = accumulated_usage.to_metadata()
                         if merged_usage_meta:
                             metadata["usage_metadata"] = merged_usage_meta
                             existing_resp_meta = metadata.get("response_metadata")
@@ -366,21 +366,6 @@ def _merge_usage(left: LLMUsage | None, right: LLMUsage | None) -> LLMUsage | No
             left.prompt_cache_miss_tokens, right.prompt_cache_miss_tokens
         ),
     )
-
-
-def _usage_to_metadata(usage: LLMUsage) -> dict[str, int]:
-    return {
-        key: value
-        for key, value in (
-            ("input_tokens", usage.input_tokens),
-            ("output_tokens", usage.output_tokens),
-            ("total_tokens", usage.total_tokens),
-            ("reasoning_tokens", usage.reasoning_tokens),
-            ("prompt_cache_hit_tokens", usage.prompt_cache_hit_tokens),
-            ("prompt_cache_miss_tokens", usage.prompt_cache_miss_tokens),
-        )
-        if value is not None
-    }
 
 
 def _format_structured_error_summary(error: LLMClientError) -> str:

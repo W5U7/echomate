@@ -63,22 +63,3 @@ def test_intent_classifier_allows_manual_proactive_topic_to_use_memory_and_loreb
 
     assert intent.needs_memory is True
     assert intent.needs_lorebook is True
-
-
-def test_intent_classifier_enables_memory_recall_for_screen_comment_with_query() -> None:
-    state = make_state("")
-    state.turn_kind = "proactive"
-    state.retrieval_query = "VS Code TypeScript TS2345 排查"
-    state.proactive_context = ProactiveRuntimeContext(
-        source="proactive_screen_observation",
-        trigger_type="screen",
-        display_target="live2d",
-        companion_mode=True,
-        interaction_type="screen_comment",
-        screen_summary="正在 VS Code 中调试 TS2345",
-    )
-
-    intent = IntentClassifier().classify(state)
-
-    assert intent.needs_memory is True
-    assert intent.needs_lorebook is True

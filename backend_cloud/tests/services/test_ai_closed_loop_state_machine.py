@@ -186,17 +186,18 @@ def _wire_state_machine_harness(
     async def fake_fail_obs(_db: object, **kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(**kwargs)
 
-    async def fake_send_reply_plan(
+    async def fake_persist_reply_plan(**_kwargs: object) -> tuple[int, list[object]]:
+        return 77, []
+
+    async def fake_publish_reply_events(
         *,
-        db: object,
-        conversation: object,
         plan: object,
-        source_user_message_ids: list[int],
-        idempotency_key: str | None = None,
+        merge_history_id: int,
+        assistant_messages: list[object],
         extra_event_fields: dict[str, object] | None = None,
-    ) -> dict[str, object]:
+    ) -> None:
+        _ = merge_history_id, assistant_messages
         state["sent_plans"].append({"plan": plan, "extra": extra_event_fields})  # type: ignore[attr-defined]
-        return {}
 
     async def fake_cross_channel(**_kwargs: object) -> tuple[str, ...]:
         return ()
@@ -215,6 +216,7 @@ def _wire_state_machine_harness(
         state["promoted_feedback_calls"].append((user_id, character_id))  # type: ignore[attr-defined]
 
     monkeypatch.setattr(observe_module, "get_owned_character", fake_owned)
+    monkeypatch.setattr(observe_module, "assert_character_owned", fake_owned)
     monkeypatch.setattr(observe_module, "get_profile_by_character_id", fake_profile)
     monkeypatch.setattr(observe_module, "get_or_create_conversation", fake_get_or_create_conv)
     monkeypatch.setattr(observe_module, "get_conversation_by_id", fake_get_conv)
@@ -228,7 +230,8 @@ def _wire_state_machine_harness(
     monkeypatch.setattr(observe_module, "fail_direct_screen_observation_analysis", fake_fail_obs)
     monkeypatch.setattr(observe_module, "create_prompt_assembly_report", fake_create_obs)
     monkeypatch.setattr(observe_module, "create_llm_raw_output", fake_create_obs)
-    monkeypatch.setattr(sender, "send_reply_plan", fake_send_reply_plan)
+    monkeypatch.setattr(sender, "persist_reply_plan", fake_persist_reply_plan)
+    monkeypatch.setattr(sender, "publish_reply_events", fake_publish_reply_events)
     monkeypatch.setattr(
         ProactiveObserveExecutor,
         "_promote_daily_screen_memory_on_positive_feedback",

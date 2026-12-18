@@ -20,13 +20,11 @@ import {
   LIVE2D_PET_SCALE_OPTIONS,
   type Live2DActivity,
   type Live2DEmotion,
-  type Live2DModelId,
   type Live2DPetScaleMultiplier
 } from '@shared/live2dModelContract'
 import {
   DEFAULT_PIXEL_PET_STYLE,
   pixelStyleToModelId,
-  type PetRendererPreferences,
   type PixelPetStyle
 } from '@shared/petRendererContract'
 
@@ -52,8 +50,6 @@ interface Live2DPreview {
   petVisible: Ref<boolean>
   pixelStyleOptions: readonly PixelPetStyleManifest[]
   pixelStyleOverride: Ref<PixelPetStyle | null>
-  previewModelId: ComputedRef<Live2DModelId>
-  previewRendererPreferences: ComputedRef<Partial<PetRendererPreferences>>
   previewState: Live2DPreviewState
   resetPetPosition: () => Promise<void>
   savingAlwaysOnTop: Ref<boolean>
@@ -97,14 +93,6 @@ export function useLive2DPreview(): Live2DPreview {
   const scaleOptions = LIVE2D_PET_SCALE_OPTIONS
 
   let cleanupStateSync: (() => void) | null = null
-
-  const previewModelId = computed<Live2DModelId>(() => pixelStyleToModelId(previewState.pixelStyle))
-
-  const previewRendererPreferences = computed<Partial<PetRendererPreferences>>(() => ({
-    rendererMode: 'pixel',
-    defaultPixelStyle: defaultPixelStyle.value,
-    pixelStyleOverride: previewState.pixelStyle
-  }))
 
   const statusText = computed(() =>
     formatPixelPreviewStatus({
@@ -166,15 +154,8 @@ export function useLive2DPreview(): Live2DPreview {
 
   async function toggleDesktopPet(): Promise<void> {
     try {
-      const settings = await window.api.live2dPet.getSettings()
-      if (settings.visible) {
-        const next = await window.api.live2dPet.toggle()
-        petVisible.value = next.visible
-        return
-      }
-
-      const context = await window.api.live2dPet.getContext()
-      if (context.characterId !== null) {
+      const snapshot = await window.api.live2dPet.getSyncSnapshot()
+      if (snapshot.visible || snapshot.context.characterId !== null) {
         const next = await window.api.live2dPet.toggle()
         petVisible.value = next.visible
         return
@@ -188,7 +169,7 @@ export function useLive2DPreview(): Live2DPreview {
 
       const opened = await window.api.live2dPet.open({
         characterId: null,
-        modelId: previewModelId.value,
+        modelId: pixelStyleToModelId(previewState.pixelStyle),
         emotion: previewState.emotion
       })
       petVisible.value = opened.visible
@@ -265,24 +246,7 @@ export function useLive2DPreview(): Live2DPreview {
       .then((snapshot) => {
         applySyncSnapshot(snapshot, hydratePreviewStyle)
       })
-      .catch(() => {
-        void Promise.all([
-          window.api.live2dPet.getSettings(),
-          window.api.live2dPet.getRendererPreferences()
-        ])
-          .then(([settings, preferences]) => {
-            petVisible.value = settings.visible
-            alwaysOnTop.value = settings.alwaysOnTop
-            gravityEnabled.value = settings.gravityEnabled
-            scaleMultiplier.value = settings.scaleMultiplier
-            defaultPixelStyle.value = preferences.defaultPixelStyle
-            if (hydratePreviewStyle) {
-              previewState.pixelStyle =
-                preferences.pixelStyleOverride ?? preferences.defaultPixelStyle
-            }
-          })
-          .catch(() => undefined)
-      })
+      .catch(() => undefined)
   }
 
   function handleWindowFocus(): void {
@@ -312,8 +276,6 @@ export function useLive2DPreview(): Live2DPreview {
     petVisible,
     pixelStyleOptions,
     pixelStyleOverride,
-    previewModelId,
-    previewRendererPreferences,
     previewState,
     resetPetPosition,
     savingAlwaysOnTop,

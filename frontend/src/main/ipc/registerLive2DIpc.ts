@@ -30,14 +30,11 @@ import type { IpcAuthorizer } from './windowIpcCapabilities'
 export interface Live2DIpcPort {
   open(context: Live2DPetCharacterContext): MaybePromise<Live2DPetWindowResult>
   toggle(): MaybePromise<Live2DPetWindowResult>
-  getSettings(): MaybePromise<Live2DPetWindowResult>
   setGravityEnabled(enabled: boolean): MaybePromise<Live2DPetWindowResult>
   setScale(scaleMultiplier: Live2DPetScaleMultiplier): MaybePromise<Live2DPetWindowResult>
   setAlwaysOnTop(alwaysOnTop: boolean): MaybePromise<Live2DPetWindowResult>
   resetPosition(): MaybePromise<Live2DPetWindowResult>
   getSyncSnapshot(): MaybePromise<Live2DPetSyncSnapshot>
-  getContext(): MaybePromise<Live2DPetCharacterContext>
-  getRendererPreferences(): MaybePromise<PetRendererPreferences>
   setRendererPreferences(patch: PetRendererPreferencesPatch): MaybePromise<PetRendererPreferences>
   setIgnoreMouseEvents(ignored: boolean): void
   showContextMenu(): void
@@ -62,10 +59,6 @@ export function registerLive2DIpc(
   })
 
   registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.toggle, () => port.toggle())
-
-  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getSettings, () =>
-    port.getSettings()
-  )
 
   registerInvokeHandler(
     ipcMain,
@@ -109,14 +102,6 @@ export function registerLive2DIpc(
 
   registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getSyncSnapshot, () =>
     port.getSyncSnapshot()
-  )
-
-  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getContext, () =>
-    port.getContext()
-  )
-
-  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getRendererPreferences, () =>
-    port.getRendererPreferences()
   )
 
   registerInvokeHandler(

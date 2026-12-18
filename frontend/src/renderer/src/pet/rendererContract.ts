@@ -1,11 +1,5 @@
 import type { Live2DPetPhysicsPhase } from '@shared/electronIpcContract'
-import type { Live2DModelId } from '@shared/live2dModelContract'
-import type {
-  PetActivity,
-  PetEmotion,
-  PetRendererType,
-  PixelPetStyle
-} from '@shared/petRendererContract'
+import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 export type PetStageBackdropMode = 'studio' | 'dark' | 'checker'
 
@@ -28,8 +22,6 @@ export interface PetInteractiveBounds {
 
 export interface PetRenderState {
   variant: 'pet' | 'preview'
-  renderer: PetRendererType
-  modelId: Live2DModelId
   pixelStyle: PixelPetStyle
   emotion: PetEmotion
   activity: PetActivity
@@ -39,12 +31,6 @@ export interface PetRenderState {
   microAction?: string | null
   /** Incrementing pulse when a new pet_reaction arrives */
   reactionSequence?: number
-}
-
-export interface PetRendererStatus {
-  ready: boolean
-  activity: PetActivity
-  statusMessage: string
 }
 
 export type PetPreviewAction =
@@ -75,14 +61,12 @@ export type PetInteractionEvent =
   | { type: 'preview-action'; action: PetPreviewAction }
 
 export interface PetRendererAdapter {
-  readonly type: PetRendererType
   mount(host: HTMLElement, initialState: PetRenderState): Promise<void> | void
   updateState(nextState: PetRenderState): void
   resize(width: number, height: number, dpr: number): void
   hitTest(clientX: number, clientY: number): boolean
   getInteractiveBounds(): PetInteractiveBounds
   getBubbleAnchor(): PetBubbleAnchor
-  getStatus(): PetRendererStatus
   handleInteraction?(event: PetInteractionEvent): void
   unmount(): void
 }

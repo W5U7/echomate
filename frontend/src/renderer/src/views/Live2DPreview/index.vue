@@ -35,19 +35,18 @@
       <section class="stage-column" aria-label="桌宠实时预览舞台">
         <div
           ref="stageContainerRef"
-          class="stage-viewport-wrap is-pixel-interactive"
+          class="stage-viewport-wrap"
           @pointermove="handleStagePointerMove"
           @pointerleave="handleStagePointerLeave"
           @click="handleStageClick"
         >
-          <PetViewport
+          <PixelPetStage
             ref="viewportRef"
             class="stage-viewport"
             :activity="previewState.activity"
             :backdrop-mode="stageBackdrop"
             :emotion="previewState.emotion"
-            :model-id="previewModelId"
-            :renderer-preferences="previewRendererPreferences"
+            :pixel-style="previewState.pixelStyle"
             :talking-sequence="previewState.talkingSequence"
             variant="preview"
           />
@@ -317,7 +316,9 @@ import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { Monitor, RefreshRight } from '@element-plus/icons-vue'
 
 import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifest'
-import PetViewport, { type PetViewportExposed } from '@renderer/components/pet/PetViewport.vue'
+import PixelPetStage, {
+  type PixelPetStageExposed
+} from '@renderer/components/pet/PixelPetStage.vue'
 import PixelPetThumbnail from '@renderer/components/pet/PixelPetThumbnail.vue'
 import type { PetPreviewAction, PetStageBackdropMode } from '@renderer/pet/rendererContract'
 import {
@@ -371,7 +372,7 @@ const previewActions: ReadonlyArray<{ value: PetPreviewAction; label: string; em
   { value: 'napping', label: '打盹', emoji: '💤' }
 ]
 
-const viewportRef = ref<PetViewportExposed | null>(null)
+const viewportRef = ref<PixelPetStageExposed | null>(null)
 const stageContainerRef = ref<HTMLElement | null>(null)
 const activeInspectorTab = ref<InspectorTab>('appearance')
 const stageBackdrop = ref<PetStageBackdropMode>(readStoredBackdrop())
@@ -389,8 +390,6 @@ const {
   petVisible,
   pixelStyleOptions,
   pixelStyleOverride,
-  previewModelId,
-  previewRendererPreferences,
   previewState,
   resetPetPosition,
   savingAlwaysOnTop,
@@ -680,9 +679,6 @@ onBeforeUnmount(() => {
   min-height: 0;
   width: 100%;
   height: 100%;
-}
-
-.stage-viewport-wrap.is-pixel-interactive {
   cursor: pointer;
 }
 

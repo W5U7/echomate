@@ -37,74 +37,40 @@ async def build_memory_snapshot(
     relationship_events: dict[str, list[dict[str, object]]] = {}
     explicit_notes: dict[str, list[dict[str, object]]] = {}
 
-    grouped_loader = getattr(repository, "list_grouped_by_status", None)
-    if callable(grouped_loader) and hasattr(db, "execute"):
-        fact_groups = await grouped_loader(
-            db,
-            model=UserProfileFact,
-            user_id=user_id,
-            character_id=character_id,
-            limit_per_status=safe_limit,
-        )
-        event_groups = await grouped_loader(
-            db,
-            model=RelationshipEvent,
-            user_id=user_id,
-            character_id=character_id,
-            limit_per_status=safe_limit,
-        )
-        note_groups = await grouped_loader(
-            db,
-            model=ExplicitNote,
-            user_id=user_id,
-            character_id=character_id,
-            limit_per_status=safe_limit,
-        )
-        for status in MEMORY_STATUSES:
-            user_profile_facts[status.value] = [
-                serialize_user_profile_fact(cast(UserProfileFact, row))
-                for row in fact_groups.get(status, [])
-            ]
-            relationship_events[status.value] = [
-                serialize_relationship_event(cast(RelationshipEvent, row))
-                for row in event_groups.get(status, [])
-            ]
-            explicit_notes[status.value] = [
-                serialize_explicit_note(cast(ExplicitNote, row))
-                for row in note_groups.get(status, [])
-            ]
-    else:
-        for status in MEMORY_STATUSES:
-            user_profile_facts[status.value] = [
-                serialize_user_profile_fact(row)
-                for row in await repository.list_user_profile_facts_by_status(
-                    db,
-                    user_id=user_id,
-                    character_id=character_id,
-                    status=status,
-                    limit=safe_limit,
-                )
-            ]
-            relationship_events[status.value] = [
-                serialize_relationship_event(row)
-                for row in await repository.list_relationship_events_by_status(
-                    db,
-                    user_id=user_id,
-                    character_id=character_id,
-                    status=status,
-                    limit=safe_limit,
-                )
-            ]
-            explicit_notes[status.value] = [
-                serialize_explicit_note(row)
-                for row in await repository.list_explicit_notes_by_status(
-                    db,
-                    user_id=user_id,
-                    character_id=character_id,
-                    status=status,
-                    limit=safe_limit,
-                )
-            ]
+    fact_groups = await repository.list_grouped_by_status(
+        db,
+        model=UserProfileFact,
+        user_id=user_id,
+        character_id=character_id,
+        limit_per_status=safe_limit,
+    )
+    event_groups = await repository.list_grouped_by_status(
+        db,
+        model=RelationshipEvent,
+        user_id=user_id,
+        character_id=character_id,
+        limit_per_status=safe_limit,
+    )
+    note_groups = await repository.list_grouped_by_status(
+        db,
+        model=ExplicitNote,
+        user_id=user_id,
+        character_id=character_id,
+        limit_per_status=safe_limit,
+    )
+    for status in MEMORY_STATUSES:
+        user_profile_facts[status.value] = [
+            serialize_user_profile_fact(cast(UserProfileFact, row))
+            for row in fact_groups.get(status, [])
+        ]
+        relationship_events[status.value] = [
+            serialize_relationship_event(cast(RelationshipEvent, row))
+            for row in event_groups.get(status, [])
+        ]
+        explicit_notes[status.value] = [
+            serialize_explicit_note(cast(ExplicitNote, row))
+            for row in note_groups.get(status, [])
+        ]
 
     return {
         "user_id": user_id,
@@ -204,7 +170,6 @@ def serialize_user_profile_fact(row: UserProfileFact) -> dict[str, object]:
         "confidence": row.confidence,
         "salience": row.salience,
         "status": row.status.value,
-        "expires_at": _isoformat(row.expires_at),
         "created_at": _isoformat(row.created_at),
         "updated_at": _isoformat(row.updated_at),
     }
@@ -258,8 +223,6 @@ def serialize_conversation_summary(summary: ConversationSummary) -> dict[str, ob
         "user_id": summary.user_id,
         "character_id": summary.character_id,
         "summary_text": summary.summary_text,
-        "open_threads": summary.open_threads,
-        "last_message_id": summary.last_message_id,
         "covered_message_ids": summary.covered_message_ids,
         "token_estimate": summary.token_estimate,
         "created_at": _isoformat(summary.created_at),

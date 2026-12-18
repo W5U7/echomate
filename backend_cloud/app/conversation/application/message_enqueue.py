@@ -15,7 +15,7 @@ from app.conversation.application._transaction import reload_conversation_or_rai
 from app.conversation.application.results import QueueMessageResult
 from app.conversation.contracts import ConversationDTO, MessageDTO
 from app.core.errors import NotFoundError
-from app.crud.character import get_owned_character, get_profile_by_character_id
+from app.crud.character import assert_character_owned, get_profile_by_character_id
 from app.crud.conversation import (
     DEFAULT_CONVERSATION_CHANNEL,
     LIVE2D_CONVERSATION_CHANNEL,
@@ -45,7 +45,7 @@ async def enqueue_user_message(
     observation_id: str | None = None,
 ) -> QueueMessageResult:
     """落库并提交用户消息后，再写入 Redis 合并窗口，避免未提交数据被 worker 读到或产生幽灵队列项。"""
-    await get_owned_character(db=db, user_id=user_id, character_id=character_id)
+    await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
     conversation, _ = await get_or_create_conversation(
         db=db,
         user_id=user_id,

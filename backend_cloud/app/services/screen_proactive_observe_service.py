@@ -35,7 +35,7 @@ from app.contracts.runtime import (
 from app.core.config import settings
 from app.core.errors import ValidationError
 from app.core.trace_ids import normalize_trace_id
-from app.crud.character import get_owned_character, get_profile_by_character_id
+from app.crud.character import assert_character_owned, get_owned_character, get_profile_by_character_id
 from app.crud.conversation import (
     DEFAULT_CONVERSATION_CHANNEL,
     LIVE2D_CONVERSATION_CHANNEL,
@@ -227,6 +227,7 @@ class ProactiveObserveExecutor:
         self._memory_review_service = memory_review_service or MemoryReviewService(
             repository=self._memory_repository
         )
+        self._redis = redis_client
         self._lock_manager = _ObserveLeaseLockManager(redis_client=redis_client)
         self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
         self._tasks: set[asyncio.Task[None]] = set()
@@ -251,6 +252,7 @@ class ProactiveObserveExecutor:
         if working_memory_store is not None:
             self._working_memory_store = working_memory_store
         if redis_client is not None:
+            self._redis = redis_client
             self._lock_manager = _ObserveLeaseLockManager(redis_client=redis_client)
             if working_memory_store is None:
                 self._working_memory_store = create_screen_working_memory_store(
@@ -318,8 +320,8 @@ class ProactiveObserveExecutor:
         #    被拒绝的请求无需读取或解码任何图片字节
         character = await get_owned_character(db=db, user_id=user_id, character_id=character_id)
         candidate_key = (user_id, character_id, effective_candidate_id)
-        if candidate_key in self._seen_candidates:
-            existing_obs_id = self._seen_candidates[candidate_key]
+        existing_obs_id = await self._lookup_seen_candidate(candidate_key)
+        if existing_obs_id is not None:
             return Live2DProactiveObserveAcceptedResponse(
                 status="accepted",
                 candidate_id=effective_candidate_id,
@@ -456,7 +458,6 @@ class ProactiveObserveExecutor:
                 model_name=settings.QWEN_VL_MODEL,
                 base_url=settings.QWEN_VL_BASE_URL,
                 analysis_mode=analysis_mode,
-                perceptual_fingerprint=parsed_diff.dhash_fingerprint,
                 hash_similarity=parsed_diff.hash_similarity,
                 changed_pixel_ratio=parsed_diff.changed_pixel_ratio,
                 max_block_changed_ratio=parsed_diff.max_block_changed_ratio,
@@ -469,7 +470,7 @@ class ProactiveObserveExecutor:
             await self._lock_manager.release(lock_key, lock_token)
             raise
 
-        self._remember_candidate(candidate_key, observation_id)
+        await self._remember_candidate(candidate_key, observation_id)
         job = _PendingObservationJob(
             user_id=user_id,
             character_id=character_id,
@@ -506,7 +507,7 @@ class ProactiveObserveExecutor:
         payload: Live2DProactiveFeedbackRequest,
     ) -> Live2DProactiveFeedbackResponse:
         """原子记录用户对桌宠主动交互的显式/隐式反馈并更新 AIMD 策略状态。"""
-        await get_owned_character(
+        await assert_character_owned(
             db=db,
             user_id=user_id,
             character_id=character_id,
@@ -755,10 +756,6 @@ class ProactiveObserveExecutor:
         bubble_plan: ReplyChunkPlan | None = None
         bubble_persisted: tuple[int, list[Message]] | None = None
         bubble_extra_fields: dict[str, object] | None = None
-        use_legacy_send = "send_reply_plan" in getattr(sender, "__dict__", {}) or not (
-            callable(getattr(sender, "persist_reply_plan", None))
-            and callable(getattr(sender, "publish_reply_events", None))
-        )
 
         # 短事务 B：统一锁 character_profiles FOR UPDATE（与反馈路径对齐防并发丢失更新）+ 落库后立即释放连接
         async with self._session_factory() as write_db:
@@ -808,10 +805,7 @@ class ProactiveObserveExecutor:
                 summary=sanitized_summary or None,
                 activity=reply.activity,
                 confidence=reply.confidence,
-                suggested_topic=reply.topic_tag,
-                should_comment=action == "bubble_comment",
                 change_level=reply.change_level,
-                change_summary=sanitized_evidence,
                 action=action,
                 visual_evidence=sanitized_evidence,
                 compact_text=sanitized_compact,
@@ -895,23 +889,13 @@ class ProactiveObserveExecutor:
                     idempotency_key = build_live2d_proactive_idempotency_key(
                         task_id=f"obs_{job.observation_id}"
                     )
-                    if use_legacy_send:
-                        await sender.send_reply_plan(
-                            db=write_db,
-                            conversation=conversation,
-                            plan=bubble_plan,
-                            source_user_message_ids=[],
-                            idempotency_key=idempotency_key,
-                            extra_event_fields=bubble_extra_fields,
-                        )
-                    else:
-                        bubble_persisted = await sender.persist_reply_plan(
-                            db=write_db,
-                            conversation=conversation,
-                            plan=bubble_plan,
-                            source_user_message_ids=[],
-                            idempotency_key=idempotency_key,
-                        )
+                    bubble_persisted = await sender.persist_reply_plan(
+                        db=write_db,
+                        conversation=conversation,
+                        plan=bubble_plan,
+                        source_user_message_ids=[],
+                        idempotency_key=idempotency_key,
+                    )
 
         # 纯异步后置阶段（已退出 write_db，0 DB 连接）：写入 L1 Redis 工作记忆并投递 SSE
         await self._working_memory_store.append_node(
@@ -1067,11 +1051,35 @@ class ProactiveObserveExecutor:
         except Exception:
             logger.exception("screen_proactive_observe_failure_persist_failed")
 
-    def _remember_candidate(self, key: tuple[int, int, str], observation_id: str) -> None:
+    async def _lookup_seen_candidate(self, key: tuple[int, int, str]) -> str | None:
+        local = self._seen_candidates.get(key)
+        if local is not None:
+            return local
+        if self._redis is None:
+            return None
+        try:
+            cached = await self._redis.get(f"proactive_observe:candidate:{key[0]}:{key[1]}:{key[2]}")
+            if isinstance(cached, bytes):
+                return cached.decode("utf-8")
+            return str(cached) if cached else None
+        except Exception:
+            return None
+
+    async def _remember_candidate(self, key: tuple[int, int, str], observation_id: str) -> None:
         if len(self._seen_candidates) >= 512:
             oldest = next(iter(self._seen_candidates))
             self._seen_candidates.pop(oldest, None)
         self._seen_candidates[key] = observation_id
+        if self._redis is not None:
+            try:
+                await self._redis.set(
+                    f"proactive_observe:candidate:{key[0]}:{key[1]}:{key[2]}",
+                    observation_id,
+                    nx=True,
+                    ex=600,
+                )
+            except Exception:
+                logger.warning("screen_proactive_observe_candidate_redis_cache_failed", exc_info=True)
 
     async def _load_recalled_memories(
         self,
@@ -1105,6 +1113,7 @@ class ProactiveObserveExecutor:
             db,
             state=state,
             intent=RuntimeIntent(needs_memory=True, needs_lorebook=False),
+            include_summary=False,
         )
         lines: list[str] = []
         for item in result.memories[:4]:

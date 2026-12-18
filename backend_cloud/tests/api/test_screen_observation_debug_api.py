@@ -38,8 +38,6 @@ def make_screen_observation_debug_record() -> SimpleNamespace:
         topic_tag="pytest",
         app_category="coding",
         confidence=95,
-        suggested_topic="可以轻量关心一下当前进展",
-        should_comment=True,
         analysis_mode="vlm_direct",
         status="success",
         error_code=None,
@@ -79,7 +77,7 @@ async def test_list_character_screen_observation_debug_uses_owned_character(
         return [record]
 
     monkeypatch.setattr(_debug_access.settings, "ENV", "development")
-    monkeypatch.setattr(screen_observation_debug, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(screen_observation_debug, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(
         screen_observation_debug,
         "list_screen_observation_analyses",

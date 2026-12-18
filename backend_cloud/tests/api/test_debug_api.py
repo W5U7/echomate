@@ -130,7 +130,7 @@ async def test_list_character_prompt_reports_uses_owned_character(monkeypatch: p
         return [report]
 
     monkeypatch.setattr(_debug_access.settings, "ENV", "development")
-    monkeypatch.setattr(runtime_debug, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(runtime_debug, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(runtime_debug, "list_prompt_assembly_reports", fake_list_prompt_assembly_reports)
     db = object()
 

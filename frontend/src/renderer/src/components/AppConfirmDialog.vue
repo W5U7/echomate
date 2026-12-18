@@ -5,7 +5,7 @@
         <section
           ref="dialogRef"
           class="em-dialog"
-          :class="[`em-dialog--${dialog.type}`, dialog.customClass]"
+          :class="dialog.customClass"
           role="dialog"
           aria-modal="true"
           :aria-labelledby="titleId"
