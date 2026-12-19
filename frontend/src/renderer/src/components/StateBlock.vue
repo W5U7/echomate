@@ -37,7 +37,7 @@ withDefaults(
   border-radius: var(--em-radius-md);
   background: color-mix(in srgb, var(--em-panel) 94%, transparent);
   color: var(--em-text-soft);
-  padding: 14px;
+  padding: var(--em-space-4);
   box-sizing: border-box;
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
@@ -47,7 +47,8 @@ withDefaults(
 }
 
 .state-block.compact {
-  padding: 10px;
+  padding: var(--em-space-3);
+  border-radius: var(--em-radius-md);
   grid-template-columns: 22px minmax(0, 1fr);
   gap: 8px;
   box-shadow: none;
@@ -56,7 +57,7 @@ withDefaults(
 .state-mark {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   display: grid;
   place-items: center;
   background: var(--em-accent-soft);
@@ -131,6 +132,12 @@ withDefaults(
   50% {
     transform: scale(1.1);
     opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tone-loading .state-mark span {
+    animation: none;
   }
 }
 </style>

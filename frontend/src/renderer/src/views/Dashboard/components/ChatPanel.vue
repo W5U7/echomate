@@ -672,7 +672,7 @@ onBeforeUnmount(() => {
   z-index: 12;
   height: 34px;
   padding: 0 14px;
-  border: 1px solid rgba(82, 119, 255, 0.34);
+  border: 1px solid color-mix(in srgb, var(--em-accent) 34%, transparent);
   border-radius: var(--em-radius-pill);
   background: color-mix(in srgb, var(--em-panel) 92%, transparent);
   backdrop-filter: blur(14px);
@@ -682,10 +682,10 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   cursor: pointer;
-  box-shadow: var(--em-shadow-md);
+  box-shadow: var(--em-shadow-card);
   transition:
     transform var(--em-duration-fast) ease,
     background-color var(--em-duration-fast) ease,
@@ -714,8 +714,8 @@ onBeforeUnmount(() => {
 .proactive-strip-fade-enter-active,
 .proactive-strip-fade-leave-active {
   transition:
-    opacity 0.16s ease,
-    transform 0.16s var(--em-ease-out);
+    opacity var(--em-duration-fast) ease,
+    transform var(--em-duration-fast) var(--em-ease-out);
 }
 
 .scroll-fab-fade-enter-from,
@@ -735,30 +735,30 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 12px;
   color: var(--em-muted);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   background: var(--em-panel);
 }
 
 .back-chat-btn {
   flex: 0 0 auto;
-  height: 30px;
+  height: var(--em-control-h-sm);
   padding: 0 12px;
   border: 1px solid var(--em-border);
   border-radius: var(--em-radius-sm);
   background: var(--em-panel-soft);
   color: var(--em-accent-strong);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   cursor: pointer;
   transition:
     background-color var(--em-duration-fast) ease,
     border-color var(--em-duration-fast) ease,
-    transform 0.12s ease;
+    transform var(--em-duration-fast) ease;
 }
 
 .back-chat-btn:hover {
-  border-color: rgba(82, 119, 255, 0.36);
+  border-color: color-mix(in srgb, var(--em-accent) 36%, transparent);
   background: var(--em-accent-soft);
 }
 
@@ -766,9 +766,10 @@ onBeforeUnmount(() => {
   transform: scale(0.97);
 }
 
-.chat-state-strip {
+.chat-pane .chat-state-strip {
+  width: auto;
   flex-shrink: 0;
-  margin: 10px 10px 0;
+  margin: var(--em-space-3) var(--em-space-3) 0;
 }
 
 .proactive-anchor-wrap {
@@ -783,11 +784,11 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  border: 1px solid rgba(82, 119, 255, 0.24);
-  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--em-accent) 26%, transparent);
+  border-radius: var(--em-radius-md);
   background: var(--em-accent-soft);
   color: var(--em-text);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
 }
 
 .proactive-anchor-content {
@@ -801,7 +802,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   padding: 2px 7px;
   border-radius: var(--em-radius-pill);
-  background: rgba(82, 119, 255, 0.16);
+  background: color-mix(in srgb, var(--em-accent) 16%, transparent);
   color: var(--em-accent-strong);
   font-size: 11px;
   font-weight: 700;
@@ -837,23 +838,27 @@ onBeforeUnmount(() => {
 }
 
 .proactive-anchor-dismiss:hover {
-  background: rgba(82, 119, 255, 0.14);
+  background: color-mix(in srgb, var(--em-accent) 14%, transparent);
   color: var(--em-text);
 }
 
 .strip-retry-btn {
   margin-top: 6px;
   width: max-content;
-  height: 28px;
-  padding: 0 11px;
+  height: var(--em-control-h-sm);
+  padding: 0 12px;
   border: 1px solid var(--em-danger-border);
-  border-radius: 6px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   color: var(--em-danger);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .strip-retry-btn:hover {
@@ -867,32 +872,51 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   color: var(--em-muted);
-  font-size: 14px;
+  font-size: var(--em-font-base);
   background: var(--em-panel-soft);
   padding: 18px;
   box-sizing: border-box;
 }
 
-.empty-state {
-  min-width: min(360px, 100%);
+.chat-empty .empty-state {
+  width: min(360px, 100%);
 }
 
 .empty-cta-btn {
   margin-top: 8px;
   width: max-content;
-  height: 34px;
+  height: var(--em-control-h-md);
   padding: 0 14px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-accent);
   color: #ffffff;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   font-weight: 700;
   cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
 .empty-cta-btn:hover {
-  background: var(--em-accent-strong);
+  background: var(--em-accent-hover);
+  box-shadow: 0 6px 16px rgba(82, 119, 255, 0.24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scroll-fab-fade-enter-active,
+  .scroll-fab-fade-leave-active,
+  .proactive-strip-fade-enter-active,
+  .proactive-strip-fade-leave-active {
+    transition: none;
+  }
+
+  .scroll-latest-fab:hover,
+  .scroll-latest-fab:active,
+  .back-chat-btn:active {
+    transform: none;
+  }
 }
 </style>

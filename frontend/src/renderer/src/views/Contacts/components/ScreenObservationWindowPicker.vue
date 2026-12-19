@@ -1,6 +1,11 @@
 <template>
   <div v-if="enabled" class="window-picker">
-    <button class="window-picker-summary" type="button" @click="togglePicker">
+    <button
+      class="window-picker-summary"
+      type="button"
+      :aria-expanded="expanded"
+      @click="togglePicker"
+    >
       <span class="window-picker-label">可观察窗口范围</span>
       <span class="window-picker-value">{{ summaryText }}</span>
       <span class="window-picker-caret">{{ expanded ? '收起' : '配置' }}</span>
@@ -424,7 +429,7 @@ async function persist(
   width: 100%;
   border: 1px solid var(--em-border);
   border-radius: var(--em-radius-sm);
-  padding: 9px 11px;
+  padding: 10px 12px;
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
@@ -434,27 +439,35 @@ async function persist(
   font: inherit;
   cursor: pointer;
   text-align: left;
-  transition: border-color 0.14s ease;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
 }
 
 .window-picker-summary:hover {
-  border-color: rgba(82, 119, 255, 0.36);
+  border-color: color-mix(in srgb, var(--em-accent) 42%, var(--em-border));
+  background: var(--em-panel-soft);
+}
+
+.window-picker-summary:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .window-picker-label {
   color: var(--em-text-soft);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
 }
 
 .window-picker-value {
   color: var(--em-text);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
 }
 
 .window-picker-caret {
   color: var(--em-accent-strong);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
 }
 
@@ -463,7 +476,7 @@ async function persist(
   gap: 10px;
   border: 1px solid var(--em-border);
   border-radius: var(--em-radius-md);
-  padding: 11px;
+  padding: 12px;
   background: var(--em-panel-soft);
 }
 
@@ -479,14 +492,28 @@ async function persist(
   gap: 8px;
   border: 1px solid var(--em-border);
   border-radius: var(--em-radius-sm);
-  padding: 9px 10px;
+  padding: 10px 11px;
   background: var(--em-panel);
   cursor: pointer;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.mode-option:hover {
+  border-color: color-mix(in srgb, var(--em-accent) 38%, var(--em-border));
 }
 
 .mode-option.active {
-  border-color: rgba(82, 119, 255, 0.42);
-  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.1);
+  border-color: color-mix(in srgb, var(--em-accent) 52%, var(--em-border));
+  background: color-mix(in srgb, var(--em-accent-soft) 55%, var(--em-panel));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--em-accent) 12%, transparent);
+}
+
+.mode-option:has(input:focus-visible) {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .mode-option input {
@@ -501,7 +528,7 @@ async function persist(
 
 .mode-copy strong {
   color: var(--em-text);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
 }
 
 .mode-copy small {
@@ -517,7 +544,7 @@ async function persist(
 
 .scope-heading {
   color: var(--em-text-soft);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
 }
 
@@ -533,14 +560,26 @@ async function persist(
   gap: 8px;
   border: 1px solid var(--em-border);
   border-radius: var(--em-radius-sm);
-  padding: 8px 9px;
+  padding: 9px 10px;
   background: var(--em-panel);
   cursor: pointer;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
+}
+
+.scope-option:hover {
+  border-color: color-mix(in srgb, var(--em-accent) 38%, var(--em-border));
 }
 
 .scope-option.active {
-  border-color: rgba(82, 119, 255, 0.36);
+  border-color: color-mix(in srgb, var(--em-accent) 48%, var(--em-border));
   background: var(--em-accent-soft);
+}
+
+.scope-option:has(input:focus-visible) {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .scope-option input {
@@ -621,11 +660,25 @@ async function persist(
   border-radius: var(--em-radius-xs);
   background: var(--em-panel);
   color: var(--em-accent-strong);
-  padding: 4px 9px;
+  height: 28px;
+  padding: 0 10px;
   font: inherit;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--em-font-xs);
+  font-weight: 600;
   cursor: pointer;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
+}
+
+.mini-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--em-accent) 42%, var(--em-border));
+  background: var(--em-accent-soft);
+}
+
+.mini-btn:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .mini-btn:disabled {
@@ -679,6 +732,19 @@ async function persist(
   padding: 6px 9px;
   background: var(--em-panel);
   cursor: pointer;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
+}
+
+.window-row:hover {
+  border-color: color-mix(in srgb, var(--em-accent) 36%, var(--em-border));
+  background: var(--em-panel-soft);
+}
+
+.window-row:has(input:focus-visible) {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 1px;
 }
 
 .window-row input {

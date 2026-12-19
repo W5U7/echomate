@@ -27,9 +27,11 @@
     </nav>
 
     <div class="workspace-content">
-      <KeepAlive>
-        <component :is="activeComponent" :character-id="characterId" />
-      </KeepAlive>
+      <Transition enter-active-class="em-panel-enter" mode="out-in">
+        <KeepAlive>
+          <component :is="activeComponent" :character-id="characterId" />
+        </KeepAlive>
+      </Transition>
     </div>
   </section>
 </template>
@@ -77,8 +79,8 @@ const sections: Array<{
   min-width: 0;
   border: 1px solid var(--em-border);
   border-radius: var(--em-radius-md);
-  background: color-mix(in srgb, var(--em-panel) 90%, transparent);
-  box-shadow: var(--em-shadow-md);
+  background: var(--em-panel);
+  box-shadow: var(--em-shadow-card);
   overflow: hidden;
 }
 
@@ -162,12 +164,12 @@ const sections: Array<{
 }
 
 .workspace-nav-item:focus-visible {
-  outline: 2px solid rgba(82, 119, 255, 0.46);
+  outline: 2px solid var(--em-accent);
   outline-offset: 1px;
 }
 
 .workspace-nav-item.active {
-  border-color: rgba(82, 119, 255, 0.24);
+  border-color: color-mix(in srgb, var(--em-accent) 28%, var(--em-border));
   background: var(--em-panel);
   box-shadow: var(--em-shadow-xs);
 }
@@ -233,6 +235,12 @@ const sections: Array<{
 
   .workspace-content {
     padding: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-nav-item {
+    transition: none;
   }
 }
 </style>

@@ -237,15 +237,15 @@ onBeforeUnmount(() => {
   padding: 4px 6px;
   margin: -4px -6px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--em-radius-sm);
   background: transparent;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.14s ease;
+  transition: background-color var(--em-duration-fast) ease;
 }
 
 .chat-identity:hover {
-  background: rgba(82, 119, 255, 0.06);
+  background: color-mix(in srgb, var(--em-accent) 8%, transparent);
 }
 
 .chat-avatar {
@@ -253,7 +253,7 @@ onBeforeUnmount(() => {
   height: 44px;
   flex: 0 0 44px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
   display: grid;
@@ -280,7 +280,7 @@ onBeforeUnmount(() => {
 .chat-header p {
   margin: 5px 0 0;
   color: var(--em-muted);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -296,14 +296,14 @@ onBeforeUnmount(() => {
 }
 
 .history-switch {
-  height: 36px;
+  height: var(--em-control-h-md);
   padding: 3px;
   display: inline-grid;
   grid-template-columns: repeat(2, minmax(74px, auto));
   align-items: center;
   gap: 2px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel-soft);
   box-sizing: border-box;
 }
@@ -311,11 +311,11 @@ onBeforeUnmount(() => {
 .history-switch-btn {
   height: 28px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--em-radius-xs);
   padding: 0 11px;
   background: transparent;
   color: var(--em-muted);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
@@ -347,7 +347,7 @@ onBeforeUnmount(() => {
 .channel-unread-dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   background: var(--em-pink);
   flex: 0 0 6px;
 }
@@ -357,22 +357,22 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid rgba(82, 119, 255, 0.24);
+  border: 1px solid color-mix(in srgb, var(--em-accent) 26%, transparent);
   border-radius: var(--em-radius-pill);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
   padding: 0 12px;
   box-sizing: border-box;
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   white-space: nowrap;
   transition:
-    background-color 0.2s ease,
-    border-color 0.2s ease,
-    color 0.2s ease;
+    background-color var(--em-duration-normal) ease,
+    border-color var(--em-duration-normal) ease,
+    color var(--em-duration-normal) ease;
 }
 
 .mood-chip[data-mood='happy'] {
-  border-color: rgba(255, 111, 174, 0.3);
+  border-color: color-mix(in srgb, var(--em-pink) 32%, transparent);
   background: var(--em-pink-soft);
   color: var(--em-pink-strong);
 }
@@ -396,7 +396,7 @@ onBeforeUnmount(() => {
 }
 
 .mood-chip strong {
-  font-size: 12px;
+  font-size: var(--em-font-xs);
 }
 
 @media (max-width: 560px) {
@@ -425,7 +425,7 @@ onBeforeUnmount(() => {
   height: 34px;
   flex: 0 0 auto;
   border: 1px solid var(--em-border);
-  border-radius: 9px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   color: var(--em-text-soft);
   display: inline-flex;
@@ -436,10 +436,10 @@ onBeforeUnmount(() => {
     background-color var(--em-duration-fast) ease,
     border-color var(--em-duration-fast) ease,
     color var(--em-duration-fast) ease,
-    transform 0.12s ease;
+    transform var(--em-duration-fast) ease;
 }
 
-.header-action-btn:hover {
+.header-action-btn:hover:not(:disabled) {
   background: var(--em-panel-soft);
   border-color: var(--em-border-strong);
   color: var(--em-text);
@@ -450,7 +450,7 @@ onBeforeUnmount(() => {
 }
 
 .header-action-btn.is-pet-active {
-  border-color: rgba(82, 119, 255, 0.42);
+  border-color: color-mix(in srgb, var(--em-accent) 44%, transparent);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
 }
@@ -499,14 +499,14 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   background: transparent;
   color: var(--em-text-soft);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   font-weight: 600;
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease;
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .header-dropdown-item:hover,
@@ -535,13 +535,24 @@ onBeforeUnmount(() => {
 .header-menu-fade-enter-active,
 .header-menu-fade-leave-active {
   transition:
-    opacity 0.14s ease,
-    transform 0.14s ease;
+    opacity var(--em-duration-fast) ease,
+    transform var(--em-duration-fast) ease;
 }
 
 .header-menu-fade-enter-from,
 .header-menu-fade-leave-to {
   opacity: 0;
   transform: translateY(-4px) scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header-menu-fade-enter-active,
+  .header-menu-fade-leave-active {
+    transition: none;
+  }
+
+  .header-action-btn:active:not(:disabled) {
+    transform: none;
+  }
 }
 </style>

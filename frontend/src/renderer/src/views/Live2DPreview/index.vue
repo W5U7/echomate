@@ -124,187 +124,195 @@
         </div>
 
         <div class="inspector-scroll">
-          <template v-if="activeInspectorTab === 'appearance'">
-            <section class="inspector-section">
-              <div class="section-header">
-                <span class="section-title">宠物外观</span>
-                <button
-                  type="button"
-                  class="inline-sync-btn"
-                  :class="{ synced: isCurrentStyleSyncedDefault }"
-                  :disabled="savingDefaultStyle || isCurrentStyleSyncedDefault"
-                  @click="setDefaultPixelStyle"
-                >
-                  {{ defaultStyleActionLabel }}
-                </button>
-              </div>
-
-              <div class="style-grid" role="radiogroup" aria-label="像素宠物风格">
-                <button
-                  v-for="option in pixelStyleOptions"
-                  :key="option.style"
-                  type="button"
-                  role="radio"
-                  class="style-tile"
-                  :aria-checked="previewState.pixelStyle === option.style"
-                  :class="{ active: previewState.pixelStyle === option.style }"
-                  @click="setPixelStyle(option.style)"
-                >
-                  <span v-if="defaultPixelStyle === option.style" class="tile-default-tag"
-                    >默认</span
+          <div :key="activeInspectorTab" class="inspector-body">
+            <template v-if="activeInspectorTab === 'appearance'">
+              <section class="inspector-section">
+                <div class="section-header">
+                  <span class="section-title">宠物外观</span>
+                  <button
+                    type="button"
+                    class="inline-sync-btn"
+                    :class="{ synced: isCurrentStyleSyncedDefault }"
+                    :disabled="savingDefaultStyle || isCurrentStyleSyncedDefault"
+                    @click="setDefaultPixelStyle"
                   >
-                  <PixelPetThumbnail
-                    :activity="previewState.activity"
-                    :emotion="previewState.emotion"
-                    :size="48"
-                    :style-id="option.style"
-                  />
-                  <strong class="tile-name">{{ shortStyleName(option.name) }}</strong>
-                </button>
-              </div>
-
-              <p class="style-trait-caption">{{ activePixelManifest.trait }}</p>
-            </section>
-
-            <section class="inspector-section">
-              <div class="section-header">
-                <span class="section-title">行为状态</span>
-              </div>
-              <div class="recessed-track cols-4" role="radiogroup" aria-label="行为状态">
-                <button
-                  v-for="option in activityOptions"
-                  :key="option.value"
-                  type="button"
-                  role="radio"
-                  :aria-checked="previewState.activity === option.value"
-                  :class="{ active: previewState.activity === option.value }"
-                  @click="setActivity(option.value)"
-                >
-                  {{ option.label }}
-                </button>
-              </div>
-            </section>
-
-            <section class="inspector-section">
-              <div class="section-header">
-                <span class="section-title">情绪表达</span>
-              </div>
-              <div class="emotion-grid" role="radiogroup" aria-label="情绪表达">
-                <button
-                  v-for="option in emotionOptions"
-                  :key="option.value"
-                  type="button"
-                  role="radio"
-                  class="emotion-tile"
-                  :aria-checked="previewState.emotion === option.value"
-                  :class="{ active: previewState.emotion === option.value }"
-                  @click="setEmotion(option.value)"
-                >
-                  <span class="emotion-emoji" aria-hidden="true">{{
-                    emotionEmojis[option.value]
-                  }}</span>
-                  <span>{{ option.label }}</span>
-                </button>
-              </div>
-            </section>
-
-            <div class="inspector-tip-box">
-              <strong>舞台支持直接互动</strong>
-              <p>单击画布轻戳、连点触发彩蛋、来回轻抚头部触发摸头杀，或使用底部悬浮栏一键试玩。</p>
-            </div>
-          </template>
-
-          <template v-else>
-            <section class="inspector-section">
-              <div class="section-header">
-                <span class="section-title">桌面缩放比例</span>
-                <span class="scale-value-pill">{{ Math.round(scaleMultiplier * 100) }}%</span>
-              </div>
-              <div
-                class="recessed-track cols-6 scale-track"
-                role="radiogroup"
-                aria-label="缩放比例"
-              >
-                <button
-                  v-for="option in scaleOptions"
-                  :key="option.value"
-                  type="button"
-                  role="radio"
-                  :aria-checked="scaleMultiplier === option.value"
-                  :class="{ active: scaleMultiplier === option.value }"
-                  :disabled="savingScale"
-                  @click="setPetScale(option.value)"
-                >
-                  {{ option.label }}
-                </button>
-              </div>
-            </section>
-
-            <section class="inspector-section">
-              <div class="section-header">
-                <span class="section-title">窗口与物理行为</span>
-              </div>
-              <div class="grouped-card">
-                <button
-                  type="button"
-                  class="grouped-row"
-                  :disabled="savingAlwaysOnTop"
-                  :aria-pressed="alwaysOnTop"
-                  @click="toggleAlwaysOnTop"
-                >
-                  <span class="grouped-row-copy">
-                    <strong>窗口保持置顶</strong>
-                    <small>始终显示在其他应用窗口上方</small>
-                  </span>
-                  <span class="pill-switch" :class="{ active: alwaysOnTop }" aria-hidden="true">
-                    <span class="pill-thumb"></span>
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  class="grouped-row"
-                  :disabled="savingGravityEnabled"
-                  :aria-pressed="gravityEnabled"
-                  @click="toggleGravityEnabled"
-                >
-                  <span class="grouped-row-copy">
-                    <strong>物理重力模式</strong>
-                    <small>拖拽抛掷后受重力落体并在屏幕边缘弹跳</small>
-                  </span>
-                  <span class="pill-switch" :class="{ active: gravityEnabled }" aria-hidden="true">
-                    <span class="pill-thumb"></span>
-                  </span>
-                </button>
-
-                <div class="grouped-row static-row">
-                  <span class="grouped-row-copy">
-                    <strong>屏幕位置复位</strong>
-                    <small>恢复到主显示器默认右下角位置</small>
-                  </span>
-                  <button type="button" class="row-action-btn" @click="resetPetPosition">
-                    重置
+                    {{ defaultStyleActionLabel }}
                   </button>
                 </div>
-              </div>
-            </section>
 
-            <section class="inspector-section">
-              <div class="section-header">
-                <span class="section-title">桌面快捷手势</span>
-              </div>
-              <div class="shortcut-list">
-                <div class="shortcut-row">
-                  <kbd>Alt + Space</kbd>
-                  <span>呼出桌宠悬浮快捷回复</span>
+                <div class="style-grid" role="radiogroup" aria-label="像素宠物风格">
+                  <button
+                    v-for="option in pixelStyleOptions"
+                    :key="option.style"
+                    type="button"
+                    role="radio"
+                    class="style-tile"
+                    :aria-checked="previewState.pixelStyle === option.style"
+                    :class="{ active: previewState.pixelStyle === option.style }"
+                    @click="setPixelStyle(option.style)"
+                  >
+                    <span v-if="defaultPixelStyle === option.style" class="tile-default-tag"
+                      >默认</span
+                    >
+                    <PixelPetThumbnail
+                      :activity="previewState.activity"
+                      :emotion="previewState.emotion"
+                      :size="48"
+                      :style-id="option.style"
+                    />
+                    <strong class="tile-name">{{ shortStyleName(option.name) }}</strong>
+                  </button>
                 </div>
-                <div class="shortcut-row">
-                  <kbd>右键桌宠</kbd>
-                  <span>切换风格、缩放或主动搭话</span>
+
+                <p class="style-trait-caption">{{ activePixelManifest.trait }}</p>
+              </section>
+
+              <section class="inspector-section">
+                <div class="section-header">
+                  <span class="section-title">行为状态</span>
                 </div>
+                <div class="recessed-track cols-4" role="radiogroup" aria-label="行为状态">
+                  <button
+                    v-for="option in activityOptions"
+                    :key="option.value"
+                    type="button"
+                    role="radio"
+                    :aria-checked="previewState.activity === option.value"
+                    :class="{ active: previewState.activity === option.value }"
+                    @click="setActivity(option.value)"
+                  >
+                    {{ option.label }}
+                  </button>
+                </div>
+              </section>
+
+              <section class="inspector-section">
+                <div class="section-header">
+                  <span class="section-title">情绪表达</span>
+                </div>
+                <div class="emotion-grid" role="radiogroup" aria-label="情绪表达">
+                  <button
+                    v-for="option in emotionOptions"
+                    :key="option.value"
+                    type="button"
+                    role="radio"
+                    class="emotion-tile"
+                    :aria-checked="previewState.emotion === option.value"
+                    :class="{ active: previewState.emotion === option.value }"
+                    @click="setEmotion(option.value)"
+                  >
+                    <span class="emotion-emoji" aria-hidden="true">{{
+                      emotionEmojis[option.value]
+                    }}</span>
+                    <span>{{ option.label }}</span>
+                  </button>
+                </div>
+              </section>
+
+              <div class="inspector-tip-box">
+                <strong>舞台支持直接互动</strong>
+                <p>
+                  单击画布轻戳、连点触发彩蛋、来回轻抚头部触发摸头杀，或使用底部悬浮栏一键试玩。
+                </p>
               </div>
-            </section>
-          </template>
+            </template>
+
+            <template v-else>
+              <section class="inspector-section">
+                <div class="section-header">
+                  <span class="section-title">桌面缩放比例</span>
+                  <span class="scale-value-pill">{{ Math.round(scaleMultiplier * 100) }}%</span>
+                </div>
+                <div
+                  class="recessed-track cols-6 scale-track"
+                  role="radiogroup"
+                  aria-label="缩放比例"
+                >
+                  <button
+                    v-for="option in scaleOptions"
+                    :key="option.value"
+                    type="button"
+                    role="radio"
+                    :aria-checked="scaleMultiplier === option.value"
+                    :class="{ active: scaleMultiplier === option.value }"
+                    :disabled="savingScale"
+                    @click="setPetScale(option.value)"
+                  >
+                    {{ option.label }}
+                  </button>
+                </div>
+              </section>
+
+              <section class="inspector-section">
+                <div class="section-header">
+                  <span class="section-title">窗口与物理行为</span>
+                </div>
+                <div class="grouped-card">
+                  <button
+                    type="button"
+                    class="grouped-row"
+                    :disabled="savingAlwaysOnTop"
+                    :aria-pressed="alwaysOnTop"
+                    @click="toggleAlwaysOnTop"
+                  >
+                    <span class="grouped-row-copy">
+                      <strong>窗口保持置顶</strong>
+                      <small>始终显示在其他应用窗口上方</small>
+                    </span>
+                    <span class="pill-switch" :class="{ active: alwaysOnTop }" aria-hidden="true">
+                      <span class="pill-thumb"></span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="grouped-row"
+                    :disabled="savingGravityEnabled"
+                    :aria-pressed="gravityEnabled"
+                    @click="toggleGravityEnabled"
+                  >
+                    <span class="grouped-row-copy">
+                      <strong>物理重力模式</strong>
+                      <small>拖拽抛掷后受重力落体并在屏幕边缘弹跳</small>
+                    </span>
+                    <span
+                      class="pill-switch"
+                      :class="{ active: gravityEnabled }"
+                      aria-hidden="true"
+                    >
+                      <span class="pill-thumb"></span>
+                    </span>
+                  </button>
+
+                  <div class="grouped-row static-row">
+                    <span class="grouped-row-copy">
+                      <strong>屏幕位置复位</strong>
+                      <small>恢复到主显示器默认右下角位置</small>
+                    </span>
+                    <button type="button" class="row-action-btn" @click="resetPetPosition">
+                      重置
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              <section class="inspector-section">
+                <div class="section-header">
+                  <span class="section-title">桌面快捷手势</span>
+                </div>
+                <div class="shortcut-list">
+                  <div class="shortcut-row">
+                    <kbd>Alt + Space</kbd>
+                    <span>呼出桌宠悬浮快捷回复</span>
+                  </div>
+                  <div class="shortcut-row">
+                    <kbd>右键桌宠</kbd>
+                    <span>切换风格、缩放或主动搭话</span>
+                  </div>
+                </div>
+              </section>
+            </template>
+          </div>
         </div>
       </aside>
     </div>
@@ -536,6 +544,7 @@ onBeforeUnmount(() => {
   padding: calc(var(--app-titlebar-height) + 4px) 20px 12px;
   border-bottom: 1px solid var(--em-border);
   background: var(--em-panel);
+  box-shadow: var(--em-shadow-xs);
   box-sizing: border-box;
   user-select: none;
 }
@@ -562,7 +571,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   height: 24px;
   padding: 0 9px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   border: 1px solid var(--em-border);
   background: var(--em-panel-soft);
   color: var(--em-muted);
@@ -572,9 +581,9 @@ onBeforeUnmount(() => {
 }
 
 .runtime-badge.online {
-  border-color: rgba(47, 158, 68, 0.34);
-  background: rgba(47, 158, 68, 0.12);
-  color: #2b8a3e;
+  border-color: color-mix(in srgb, var(--em-success) 34%, transparent);
+  background: color-mix(in srgb, var(--em-success) 12%, transparent);
+  color: var(--em-success);
 }
 
 .runtime-dot {
@@ -585,8 +594,8 @@ onBeforeUnmount(() => {
 }
 
 .runtime-badge.online .runtime-dot {
-  background: #2f9e44;
-  box-shadow: 0 0 0 3px rgba(47, 158, 68, 0.2);
+  background: var(--em-success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--em-success) 20%, transparent);
 }
 
 .topbar-actions {
@@ -598,20 +607,21 @@ onBeforeUnmount(() => {
 
 .topbar-ghost-btn,
 .topbar-primary-btn {
-  height: 32px;
+  height: var(--em-control-h-sm);
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   cursor: pointer;
   transition:
-    background-color 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease,
-    transform 0.12s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease,
+    transform var(--em-duration-fast) ease;
 }
 
 .topbar-ghost-btn {
@@ -633,12 +643,12 @@ onBeforeUnmount(() => {
 }
 
 .topbar-primary-btn:hover {
-  background: var(--em-accent-strong);
-  border-color: var(--em-accent-strong);
+  background: var(--em-accent-hover);
+  border-color: var(--em-accent-hover);
 }
 
 .topbar-primary-btn.active {
-  border-color: rgba(82, 119, 255, 0.36);
+  border-color: color-mix(in srgb, var(--em-accent) 36%, transparent);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
 }
@@ -647,6 +657,12 @@ onBeforeUnmount(() => {
   background: var(--em-accent);
   border-color: var(--em-accent);
   color: #ffffff;
+}
+
+.topbar-ghost-btn:focus-visible,
+.topbar-primary-btn:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .btn-icon {
@@ -708,14 +724,14 @@ onBeforeUnmount(() => {
   gap: 7px;
   height: 30px;
   padding: 0 12px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   border: 1px solid var(--em-border);
   background: color-mix(in srgb, var(--em-panel) 84%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   color: var(--em-text-soft);
-  font-size: 12px;
-  box-shadow: 0 4px 16px rgba(15, 22, 39, 0.08);
+  font-size: var(--em-font-xs);
+  box-shadow: var(--em-shadow-card);
   max-width: min(360px, 60%);
   overflow: hidden;
 }
@@ -762,12 +778,12 @@ onBeforeUnmount(() => {
   display: inline-grid;
   grid-template-columns: repeat(3, auto);
   padding: 3px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   border: 1px solid var(--em-border);
   background: color-mix(in srgb, var(--em-panel) 82%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 4px 16px rgba(15, 22, 39, 0.08);
+  box-shadow: var(--em-shadow-card);
 }
 
 .backdrop-switcher.on-dark {
@@ -779,15 +795,15 @@ onBeforeUnmount(() => {
   height: 24px;
   padding: 0 10px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   background: transparent;
   color: var(--em-muted);
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease;
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .backdrop-switcher.on-dark button {
@@ -812,12 +828,12 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 4px;
   padding: 5px 6px;
-  border-radius: 14px;
+  border-radius: var(--em-radius-md);
   border: 1px solid var(--em-border);
   background: color-mix(in srgb, var(--em-panel) 86%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 12px 32px rgba(15, 22, 39, 0.14);
+  box-shadow: var(--em-shadow-card);
 }
 
 .stage-action-dock.on-dark {
@@ -830,21 +846,21 @@ onBeforeUnmount(() => {
   height: 30px;
   padding: 0 10px;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--em-radius-sm);
   background: transparent;
   color: var(--em-text-soft);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease,
-    border-color 0.14s ease,
-    transform 0.1s ease;
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    transform var(--em-duration-fast) ease;
 }
 
 .stage-action-dock.on-dark .dock-action-btn {
@@ -859,7 +875,7 @@ onBeforeUnmount(() => {
 .dock-action-btn:active,
 .dock-action-btn.triggered {
   transform: scale(0.95);
-  border-color: rgba(82, 119, 255, 0.34);
+  border-color: color-mix(in srgb, var(--em-accent) 34%, transparent);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
 }
@@ -891,7 +907,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 3px;
-  border-radius: 9px;
+  border-radius: var(--em-radius-sm);
   border: 1px solid var(--em-border);
   background: var(--em-panel-soft);
   gap: 3px;
@@ -900,16 +916,16 @@ onBeforeUnmount(() => {
 .recessed-tabs button {
   height: 30px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--em-radius-xs);
   background: transparent;
   color: var(--em-muted);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   cursor: pointer;
   transition:
-    background-color 0.15s ease,
-    color 0.15s ease,
-    box-shadow 0.15s ease;
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
 .recessed-tabs button:hover {
@@ -919,7 +935,7 @@ onBeforeUnmount(() => {
 .recessed-tabs button.active {
   background: var(--em-panel);
   color: var(--em-text);
-  box-shadow: 0 1px 4px rgba(15, 22, 39, 0.1);
+  box-shadow: var(--em-shadow-xs);
 }
 
 .inspector-scroll {
@@ -930,7 +946,14 @@ onBeforeUnmount(() => {
   padding: 16px;
   display: flex;
   flex-direction: column;
+}
+
+.inspector-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   gap: 18px;
+  animation: em-panel-enter var(--em-duration-micro) var(--em-ease-out);
 }
 
 .inspector-section {
@@ -955,17 +978,17 @@ onBeforeUnmount(() => {
 .inline-sync-btn {
   height: 24px;
   padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(82, 119, 255, 0.36);
+  border-radius: var(--em-radius-pill);
+  border: 1px solid color-mix(in srgb, var(--em-accent) 36%, transparent);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease,
-    border-color 0.14s ease;
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease;
 }
 
 .inline-sync-btn:hover:not(:disabled) {
@@ -999,26 +1022,26 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 12px 6px 10px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel-soft);
   color: var(--em-text);
   cursor: pointer;
   transition:
-    border-color 0.15s ease,
-    background-color 0.15s ease,
-    box-shadow 0.15s ease,
-    transform 0.12s ease;
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease,
+    transform var(--em-duration-fast) ease;
 }
 
 .style-tile:hover {
-  border-color: rgba(82, 119, 255, 0.36);
+  border-color: color-mix(in srgb, var(--em-accent) 36%, transparent);
   transform: translateY(-1px);
 }
 
 .style-tile.active {
   border-color: var(--em-accent);
   background: var(--em-accent-soft);
-  box-shadow: 0 4px 14px rgba(82, 119, 255, 0.14);
+  box-shadow: var(--em-shadow-card);
 }
 
 .tile-default-tag {
@@ -1026,16 +1049,16 @@ onBeforeUnmount(() => {
   top: 5px;
   right: 5px;
   padding: 1px 5px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   font-size: 9px;
   font-weight: 800;
   color: var(--em-accent-strong);
   background: var(--em-panel);
-  border: 1px solid rgba(82, 119, 255, 0.24);
+  border: 1px solid color-mix(in srgb, var(--em-accent) 26%, transparent);
 }
 
 .tile-name {
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   color: var(--em-text);
 }
@@ -1043,7 +1066,7 @@ onBeforeUnmount(() => {
 .style-trait-caption {
   margin: 0;
   color: var(--em-muted);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   line-height: 1.4;
 }
 
@@ -1053,7 +1076,7 @@ onBeforeUnmount(() => {
   display: grid;
   padding: 3px;
   gap: 3px;
-  border-radius: 9px;
+  border-radius: var(--em-radius-sm);
   border: 1px solid var(--em-border);
   background: var(--em-panel-soft);
 }
@@ -1070,16 +1093,16 @@ onBeforeUnmount(() => {
   min-width: 0;
   height: 30px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--em-radius-xs);
   background: transparent;
   color: var(--em-muted);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    color 0.14s ease,
-    box-shadow 0.14s ease;
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
 .recessed-track button:hover:not(:disabled) {
@@ -1089,7 +1112,7 @@ onBeforeUnmount(() => {
 .recessed-track button.active {
   background: var(--em-panel);
   color: var(--em-accent-strong);
-  box-shadow: 0 1px 4px rgba(15, 22, 39, 0.1);
+  box-shadow: var(--em-shadow-xs);
 }
 
 .scale-track button {
@@ -1099,7 +1122,7 @@ onBeforeUnmount(() => {
 }
 
 .scale-value-pill {
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 800;
   color: var(--em-accent-strong);
   font-variant-numeric: tabular-nums;
@@ -1121,21 +1144,21 @@ onBeforeUnmount(() => {
   gap: 3px;
   padding: 8px 2px;
   border: 1px solid var(--em-border);
-  border-radius: 9px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel-soft);
   color: var(--em-text-soft);
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
   transition:
-    border-color 0.14s ease,
-    background-color 0.14s ease,
-    color 0.14s ease,
-    transform 0.1s ease;
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    transform var(--em-duration-fast) ease;
 }
 
 .emotion-tile:hover {
-  border-color: rgba(82, 119, 255, 0.34);
+  border-color: color-mix(in srgb, var(--em-accent) 34%, transparent);
   transform: translateY(-1px);
 }
 
@@ -1154,14 +1177,14 @@ onBeforeUnmount(() => {
   margin-top: auto;
   padding: 11px 12px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel-soft);
   display: grid;
   gap: 4px;
 }
 
 .inspector-tip-box strong {
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   color: var(--em-text);
 }
 
@@ -1176,7 +1199,7 @@ onBeforeUnmount(() => {
 
 .grouped-card {
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel-soft);
   overflow: hidden;
 }
@@ -1194,7 +1217,12 @@ onBeforeUnmount(() => {
   text-align: left;
   cursor: pointer;
   box-sizing: border-box;
-  transition: background-color 0.14s ease;
+  transition: background-color var(--em-duration-fast) ease;
+}
+
+.grouped-row:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: -2px;
 }
 
 .grouped-row:last-child {
@@ -1221,7 +1249,7 @@ onBeforeUnmount(() => {
 }
 
 .grouped-row-copy strong {
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   color: var(--em-text);
 }
 
@@ -1235,13 +1263,13 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   width: 36px;
   height: 20px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   background: rgba(133, 146, 179, 0.36);
   padding: 2px;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  transition: background-color 0.16s ease;
+  transition: background-color var(--em-duration-fast) ease;
 }
 
 .pill-switch.active {
@@ -1255,7 +1283,7 @@ onBeforeUnmount(() => {
   background: #ffffff;
   box-shadow: 0 1px 3px rgba(15, 22, 39, 0.24);
   transform: translateX(0);
-  transition: transform 0.16s ease;
+  transition: transform var(--em-duration-fast) ease;
 }
 
 .pill-switch.active .pill-thumb {
@@ -1267,12 +1295,16 @@ onBeforeUnmount(() => {
   height: 28px;
   padding: 0 11px;
   border: 1px solid var(--em-border);
-  border-radius: 7px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   color: var(--em-text-soft);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   cursor: pointer;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .row-action-btn:hover {
@@ -1286,7 +1318,7 @@ onBeforeUnmount(() => {
   gap: 7px;
   padding: 11px 12px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel-soft);
 }
 
@@ -1302,13 +1334,36 @@ onBeforeUnmount(() => {
 .shortcut-row kbd {
   flex: 0 0 auto;
   padding: 2px 7px;
-  border-radius: 5px;
+  border-radius: var(--em-radius-xs);
   border: 1px solid var(--em-border);
   background: var(--em-panel);
   color: var(--em-text-soft);
   font-family: inherit;
   font-size: 11px;
   font-weight: 700;
+}
+
+@keyframes em-panel-enter {
+  from {
+    opacity: 0.4;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inspector-body {
+    animation: none;
+  }
+
+  .dock-action-btn:active,
+  .dock-action-btn.triggered,
+  .style-tile:hover,
+  .emotion-tile:hover {
+    transform: none;
+  }
 }
 
 @media (max-width: 920px) {

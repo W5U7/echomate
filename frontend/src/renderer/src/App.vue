@@ -36,9 +36,7 @@
         </div>
       </div>
       <RouterView v-else v-slot="{ Component }">
-        <Transition name="route-page" mode="out-in">
-          <component :is="Component" />
-        </Transition>
+        <component :is="Component" />
       </RouterView>
     </div>
     <MainWindowCloseDialog
@@ -333,7 +331,7 @@ html[data-window='main'] #app {
 }
 
 .boot-retry-btn:hover:not(:disabled) {
-  background: var(--em-accent-strong);
+  background: var(--em-accent-hover);
 }
 
 .boot-retry-btn:disabled {
@@ -415,27 +413,6 @@ html[data-window='live2d-pet'] #app {
   color: var(--em-text);
   padding: 5px 10px;
   cursor: pointer;
-}
-
-.route-page-enter-active,
-.route-page-leave-active,
-.content-page-enter-active,
-.content-page-leave-active {
-  transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
-}
-
-.route-page-enter-from,
-.content-page-enter-from {
-  opacity: 0;
-  transform: translateY(8px);
-}
-
-.route-page-leave-to,
-.content-page-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
 }
 
 @keyframes startup-mark-breathe {

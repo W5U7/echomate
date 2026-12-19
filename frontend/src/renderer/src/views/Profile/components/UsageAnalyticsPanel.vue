@@ -22,7 +22,6 @@
     <section class="settings-section">
       <div class="usage-header">
         <div class="section-head compact-head">
-          <p class="eyebrow">Usage &amp; Consumption</p>
           <h2>用量统计</h2>
           <p>按本地时区实时聚合对话、屏幕观察、记忆提取与历史摘要的 Token 及调用消耗。</p>
         </div>
@@ -207,30 +206,40 @@
 
           <div class="toolbar-row filters-row">
             <div class="filter-selects">
-              <select v-model="sourceFilter" aria-label="按凭证来源筛选" @change="fetchAnalytics">
-                <option value="all">来源：全部</option>
-                <option value="platform">来源：平台默认额度</option>
-                <option value="byok">来源：自定义 Key</option>
-              </select>
+              <div class="filter-select-shell">
+                <select v-model="sourceFilter" aria-label="按凭证来源筛选" @change="fetchAnalytics">
+                  <option value="all">来源：全部</option>
+                  <option value="platform">来源：平台默认额度</option>
+                  <option value="byok">来源：自定义 Key</option>
+                </select>
+              </div>
 
-              <select v-model="purposeFilter" aria-label="按业务场景筛选" @change="fetchAnalytics">
-                <option value="all">场景：全部</option>
-                <option value="character_runtime">场景：角色对话</option>
-                <option value="screen_proactive_runtime">场景：屏幕观察</option>
-                <option value="memory_extraction">场景：记忆提取</option>
-                <option value="history_conversation_summary">场景：历史摘要</option>
-              </select>
-
-              <select v-model="modelFilter" aria-label="按模型筛选" @change="fetchAnalytics">
-                <option value="all">模型：全部</option>
-                <option
-                  v-for="modelName in analytics.available_models"
-                  :key="modelName"
-                  :value="modelName"
+              <div class="filter-select-shell">
+                <select
+                  v-model="purposeFilter"
+                  aria-label="按业务场景筛选"
+                  @change="fetchAnalytics"
                 >
-                  {{ modelName }}
-                </option>
-              </select>
+                  <option value="all">场景：全部</option>
+                  <option value="character_runtime">场景：角色对话</option>
+                  <option value="screen_proactive_runtime">场景：屏幕观察</option>
+                  <option value="memory_extraction">场景：记忆提取</option>
+                  <option value="history_conversation_summary">场景：历史摘要</option>
+                </select>
+              </div>
+
+              <div class="filter-select-shell">
+                <select v-model="modelFilter" aria-label="按模型筛选" @change="fetchAnalytics">
+                  <option value="all">模型：全部</option>
+                  <option
+                    v-for="modelName in analytics.available_models"
+                    :key="modelName"
+                    :value="modelName"
+                  >
+                    {{ modelName }}
+                  </option>
+                </select>
+              </div>
             </div>
 
             <div class="toolbar-right">
@@ -851,33 +860,28 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-.eyebrow {
-  margin: 0 0 6px;
-  color: var(--em-accent);
-  font-size: 12px;
-  font-weight: 800;
-}
-
 .section-head h2 {
   color: var(--em-text);
-  font-size: 19px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
 }
 
-.section-head p:last-child {
-  margin-top: 6px;
+.section-head p {
+  margin-top: 5px;
   color: var(--em-muted);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   line-height: 1.5;
 }
 
 .tz-badge {
   flex: 0 0 auto;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   border: 1px solid var(--em-border);
   background: var(--em-panel-soft);
   color: var(--em-muted);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -889,13 +893,21 @@ onBeforeUnmount(() => {
 
 .kpi-card {
   min-width: 0;
-  padding: 13px 14px;
+  padding: 14px 15px;
   border: 1px solid var(--em-border);
   border-radius: 10px;
   background: var(--em-panel-soft);
   display: grid;
   gap: 5px;
   align-content: start;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.kpi-card:hover {
+  border-color: var(--em-border-strong);
+  box-shadow: var(--em-shadow-xs);
 }
 
 .kpi-label {
@@ -961,23 +973,29 @@ onBeforeUnmount(() => {
 }
 
 .segmented {
+  height: 34px;
+  box-sizing: border-box;
   display: inline-flex;
+  align-items: center;
   padding: 2px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel-soft);
 }
 
 .seg-btn {
-  height: 30px;
+  height: 28px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--em-radius-xs);
   background: transparent;
   color: var(--em-muted);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   cursor: pointer;
+  transition:
+    color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
 }
 
 .seg-btn:hover:not(:disabled):not(.active) {
@@ -988,6 +1006,11 @@ onBeforeUnmount(() => {
   background: var(--em-panel);
   color: var(--em-accent-strong);
   box-shadow: var(--em-shadow-xs);
+}
+
+.seg-btn:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 1px;
 }
 
 .seg-btn:disabled {
@@ -1002,7 +1025,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel-soft);
 }
 
@@ -1018,13 +1041,23 @@ onBeforeUnmount(() => {
 }
 
 .date-field input {
-  height: 32px;
+  height: 34px;
   padding: 0 8px;
   border: 1px solid var(--em-border);
-  border-radius: 6px;
+  border-radius: var(--em-radius-xs);
   background: var(--em-panel);
   color: var(--em-text);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
+  box-sizing: border-box;
+  outline: none;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.date-field input:focus {
+  border-color: var(--em-accent);
+  box-shadow: var(--em-focus-ring);
 }
 
 .filter-selects {
@@ -1034,15 +1067,47 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
+.filter-select-shell {
+  position: relative;
+}
+
+.filter-select-shell::after {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--em-muted);
+  border-bottom: 1.5px solid var(--em-muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+  content: '';
+}
+
 .filter-selects select {
   height: 34px;
-  padding: 0 10px;
+  padding: 0 26px 0 10px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   color: var(--em-text-soft);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 600;
+  appearance: none;
+  cursor: pointer;
+  outline: none;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.filter-selects select:hover {
+  border-color: var(--em-border-strong);
+}
+
+.filter-selects select:focus {
+  border-color: var(--em-accent);
+  box-shadow: var(--em-focus-ring);
 }
 
 .toolbar-right {
@@ -1120,13 +1185,21 @@ onBeforeUnmount(() => {
 }
 
 .breakdown-card {
-  padding: 16px;
+  padding: 16px 18px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel-soft);
   display: grid;
   gap: 12px;
   align-content: start;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.breakdown-card:hover {
+  border-color: var(--em-border-strong);
+  box-shadow: var(--em-shadow-xs);
 }
 
 .breakdown-card h3 {
@@ -1194,8 +1267,8 @@ onBeforeUnmount(() => {
 
 .primary-button,
 .secondary-button {
-  height: 36px;
-  border-radius: 8px;
+  height: var(--em-control-h-md);
+  border-radius: var(--em-radius-sm);
   border: 1px solid transparent;
   padding: 0 14px;
   display: inline-flex;
@@ -1203,15 +1276,20 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 6px;
   font: inherit;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--em-font-sm);
+  font-weight: 600;
   cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
 .compact-btn {
   height: 34px;
   padding: 0 12px;
-  font-size: 12px;
+  font-size: var(--em-font-xs);
 }
 
 .primary-button {
@@ -1220,7 +1298,8 @@ onBeforeUnmount(() => {
 }
 
 .primary-button:hover:not(:disabled) {
-  background: var(--em-accent-strong);
+  background: var(--em-accent-hover);
+  box-shadow: 0 6px 16px rgba(82, 119, 255, 0.24);
 }
 
 .secondary-button {
@@ -1230,9 +1309,16 @@ onBeforeUnmount(() => {
 }
 
 .secondary-button:hover:not(:disabled) {
-  border-color: rgba(82, 119, 255, 0.36);
+  border-color: color-mix(in srgb, var(--em-accent) 42%, var(--em-border));
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
+}
+
+.primary-button:focus-visible,
+.secondary-button:focus-visible,
+.breadcrumb-btn:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .primary-button:disabled,

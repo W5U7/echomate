@@ -221,7 +221,7 @@ function handleAvatarCropConfirm(file: File): void {
 .field label {
   color: var(--em-text-soft);
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--em-font-sm);
 }
 
 .field input,
@@ -230,18 +230,36 @@ function handleAvatarCropConfirm(file: File): void {
   border: 1px solid var(--em-border);
   border-radius: var(--em-radius-sm);
   padding: 9px 12px;
-  font-size: 14px;
+  font-size: var(--em-font-base);
   outline: none;
   box-sizing: border-box;
   font-family: inherit;
   background: var(--em-panel);
   color: var(--em-text);
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.field input {
+  height: var(--em-control-h-lg);
+  padding: 0 12px;
+}
+
+.field input::placeholder,
+.field textarea::placeholder {
+  color: var(--em-muted-2);
 }
 
 .field input:focus,
 .field textarea:focus {
   border-color: var(--em-accent);
   box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+}
+
+:global(html[data-theme='dark']) .field input:focus,
+:global(html[data-theme='dark']) .field textarea:focus {
+  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
 }
 
 .avatar-upload-actions {
@@ -256,23 +274,23 @@ function handleAvatarCropConfirm(file: File): void {
 }
 
 .small-btn {
-  height: 32px;
+  height: var(--em-control-h-sm);
   border: 1px solid var(--em-border);
   border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   color: var(--em-text-soft);
-  padding: 0 10px;
+  padding: 0 11px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .small-btn:hover:not(:disabled) {
-  border-color: rgba(82, 119, 255, 0.34);
+  border-color: var(--em-accent);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
 }
@@ -285,6 +303,14 @@ function handleAvatarCropConfirm(file: File): void {
 @media (max-width: 720px) {
   .form-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field input,
+  .field textarea,
+  .small-btn {
+    transition: none;
   }
 }
 </style>

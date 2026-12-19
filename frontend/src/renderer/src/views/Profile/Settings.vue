@@ -1,96 +1,98 @@
 <template>
-  <main class="profile-page">
+  <main ref="pageRef" class="profile-page">
     <section class="profile-shell">
       <header class="profile-header">
-        <div class="identity">
-          <div class="avatar-frame">
-            <AvatarImage
-              class="avatar-preview"
-              :src="profileForm.avatar_url"
-              :name="displayName"
-              fallback="U"
-            />
-          </div>
-
-          <div class="identity-text">
-            <p class="eyebrow">个人设置</p>
-            <h1>{{ displayName }}</h1>
-            <p>{{ user?.account || '正在载入账号信息' }}</p>
-          </div>
-        </div>
-
-        <button class="secondary-button" type="button" @click="goProfileHome">返回主页</button>
+        <h1>设置</h1>
       </header>
 
-      <p v-if="loading && !user" class="state-text">正在加载账号资料...</p>
-      <div v-else-if="errorMessage" class="error-text error-row">
-        <span>{{ errorMessage }}</span>
-        <button class="secondary-button" type="button" @click="loadMe(true)">重试</button>
-      </div>
+      <StateBlock
+        v-if="loading && !user"
+        title="正在加载账号资料"
+        description="正在获取当前账号信息与设置状态..."
+        tone="loading"
+      />
+      <StateBlock
+        v-else-if="errorMessage"
+        title="加载账号资料失败"
+        :description="errorMessage"
+        tone="danger"
+      >
+        <div class="state-actions">
+          <button class="secondary-button" type="button" @click="loadMe(true)">重试</button>
+        </div>
+      </StateBlock>
 
       <template v-else-if="user">
         <div class="settings-layout">
           <SettingsSidebar
             :active-tab="activeTab"
-            :user="user"
+            :profile-dirty="isProfileDirty"
+            :ai-config-dirty="isAiConfigDirty"
             @update:active-tab="handleTabChange"
           />
 
           <section class="settings-panel">
-            <ProfileSettingsPanel
-              v-if="activeTab === 'profile'"
-              :nickname="profileForm.nickname"
-              :gender="profileForm.gender"
-              :birthday="profileForm.birthday"
-              :birthday-incomplete="birthdayIncomplete"
-              :avatar-url="profileForm.avatar_url"
-              :display-name="displayName"
-              :saving="savingProfile"
-              :avatar-busy="avatarBusy"
-              @update:nickname="profileForm.nickname = $event"
-              @update:gender="profileForm.gender = $event"
-              @update:birthday="profileForm.birthday = $event"
-              @birthday-incomplete-change="birthdayIncomplete = $event"
-              @avatar-file-selected="handleAvatarFileSelected"
-              @remove-avatar="clearAvatar"
-              @reset="resetProfileForm"
-              @submit="saveProfile"
-            />
+            <div :key="activeTab" class="settings-panel-body em-panel-enter">
+              <ProfileSettingsPanel
+                v-if="activeTab === 'profile'"
+                :account="user.account"
+                :astro="user.astro"
+                :created-at="user.created_at"
+                :last-login-at="user.last_login_at"
+                :nickname="profileForm.nickname"
+                :gender="profileForm.gender"
+                :birthday="profileForm.birthday"
+                :birthday-incomplete="birthdayIncomplete"
+                :avatar-url="profileForm.avatar_url"
+                :display-name="displayName"
+                :dirty="isProfileDirty"
+                :saving="savingProfile"
+                :avatar-busy="avatarBusy"
+                @update:nickname="profileForm.nickname = $event"
+                @update:gender="profileForm.gender = $event"
+                @update:birthday="profileForm.birthday = $event"
+                @birthday-incomplete-change="birthdayIncomplete = $event"
+                @avatar-file-selected="handleAvatarFileSelected"
+                @remove-avatar="clearAvatar"
+                @reset="resetProfileForm"
+                @submit="saveProfile"
+              />
 
-            <SecuritySettingsPanel
-              v-if="activeTab === 'security'"
-              :password-current-password="passwordForm.current_password"
-              :new-password="passwordForm.new_password"
-              :confirm-password="passwordForm.confirm_password"
-              :reset-current-password="resetSecurityForm.current_password"
-              :password-reset-question="resetSecurityForm.password_reset_question"
-              :password-reset-answer="resetSecurityForm.password_reset_answer"
-              :saving-password="savingPassword"
-              :saving-reset-security="savingResetSecurity"
-              @update:password-current-password="passwordForm.current_password = $event"
-              @update:new-password="passwordForm.new_password = $event"
-              @update:confirm-password="passwordForm.confirm_password = $event"
-              @update:reset-current-password="resetSecurityForm.current_password = $event"
-              @update:password-reset-question="resetSecurityForm.password_reset_question = $event"
-              @update:password-reset-answer="resetSecurityForm.password_reset_answer = $event"
-              @clear-password="clearPasswordForm"
-              @submit-password="submitPassword"
-              @clear-reset-security="clearResetSecurityForm"
-              @submit-reset-security="submitResetSecurity"
-            />
+              <SecuritySettingsPanel
+                v-if="activeTab === 'security'"
+                :password-current-password="passwordForm.current_password"
+                :new-password="passwordForm.new_password"
+                :confirm-password="passwordForm.confirm_password"
+                :reset-current-password="resetSecurityForm.current_password"
+                :password-reset-question="resetSecurityForm.password_reset_question"
+                :password-reset-answer="resetSecurityForm.password_reset_answer"
+                :saving-password="savingPassword"
+                :saving-reset-security="savingResetSecurity"
+                @update:password-current-password="passwordForm.current_password = $event"
+                @update:new-password="passwordForm.new_password = $event"
+                @update:confirm-password="passwordForm.confirm_password = $event"
+                @update:reset-current-password="resetSecurityForm.current_password = $event"
+                @update:password-reset-question="resetSecurityForm.password_reset_question = $event"
+                @update:password-reset-answer="resetSecurityForm.password_reset_answer = $event"
+                @clear-password="clearPasswordForm"
+                @submit-password="submitPassword"
+                @clear-reset-security="clearResetSecurityForm"
+                @submit-reset-security="submitResetSecurity"
+              />
 
-            <DesktopSettingsPanel v-if="activeTab === 'desktop'" />
+              <DesktopSettingsPanel v-if="activeTab === 'desktop'" />
 
-            <AiConfigSettingsPanel
-              v-if="activeTab === 'ai-config'"
-              ref="aiConfigPanelRef"
-              @dirty-change="isAiConfigDirty = $event"
-            />
+              <AiConfigSettingsPanel
+                v-if="activeTab === 'ai-config'"
+                ref="aiConfigPanelRef"
+                @dirty-change="isAiConfigDirty = $event"
+              />
 
-            <UsageAnalyticsPanel
-              v-if="activeTab === 'usage'"
-              @navigate-ai-config="handleTabChange('ai-config')"
-            />
+              <UsageAnalyticsPanel
+                v-if="activeTab === 'usage'"
+                @navigate-ai-config="handleTabChange('ai-config')"
+              />
+            </div>
           </section>
         </div>
       </template>
@@ -124,7 +126,7 @@ import { ensureCurrentUser } from '@renderer/services/authSessionState'
 import { cacheCurrentUser, getCachedCurrentUser } from '@renderer/services/authSessionStateStore'
 import { expireSession } from '@renderer/services/sessionCoordinator'
 import AvatarCropDialog from '@renderer/components/AvatarCropDialog.vue'
-import AvatarImage from '@renderer/components/AvatarImage.vue'
+import StateBlock from '@renderer/components/StateBlock.vue'
 import type { UserGender, UserMeResponse } from '@renderer/types/authServiceType'
 import { getErrorMessage } from '@renderer/utils'
 import {
@@ -172,6 +174,7 @@ const avatarCropFile = ref<File | null>(null)
 const birthdayIncomplete = ref(false)
 const isAiConfigDirty = ref(false)
 const aiConfigPanelRef = ref<InstanceType<typeof AiConfigSettingsPanel> | null>(null)
+const pageRef = ref<HTMLElement | null>(null)
 let tabGuardInFlight = false
 
 const profileForm = reactive({
@@ -252,6 +255,13 @@ watch(
   }
 )
 
+watch(activeTab, () => {
+  const scroller = pageRef.value?.closest('.main-wrapper')
+  if (scroller && scroller.scrollTop > 120) {
+    scroller.scrollTop = 0
+  }
+})
+
 onBeforeRouteUpdate(async (to) => {
   const nextTab = resolveTab(to.query.tab)
   if (activeTab.value === 'ai-config' && nextTab !== 'ai-config' && isAiConfigDirty.value) {
@@ -278,10 +288,6 @@ onBeforeRouteLeave(async () => {
     return false
   }
 })
-
-function goProfileHome(): void {
-  void router.push({ name: 'profile-home' })
-}
 
 function rememberUser(nextUser: UserMeResponse): void {
   user.value = nextUser
@@ -482,79 +488,23 @@ onMounted(() => {
 <style scoped>
 .profile-page {
   min-height: 100%;
-  padding: 10px;
+  padding: 2px 0 20px;
   box-sizing: border-box;
   color: var(--em-text);
 }
 
 .profile-shell {
-  width: min(1120px, 100%);
+  width: min(1040px, 100%);
   margin: 0 auto;
   display: grid;
-  gap: 12px;
+  gap: 18px;
 }
 
 .profile-header {
-  min-height: 152px;
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 26px 28px;
-  border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background:
-    linear-gradient(120deg, rgba(82, 119, 255, 0.14), transparent 42%),
-    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), var(--em-panel);
-  box-shadow: var(--em-shadow);
+  align-items: center;
+  padding: 2px 4px;
   box-sizing: border-box;
-}
-
-.identity {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  min-width: 0;
-}
-
-.avatar-frame {
-  width: 82px;
-  height: 82px;
-  flex: 0 0 82px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  background: var(--em-panel);
-  border: 1px solid var(--em-border);
-  box-shadow: 0 16px 30px rgba(82, 119, 255, 0.14);
-}
-
-.avatar-preview {
-  width: 72px;
-  height: 72px;
-  flex: 0 0 72px;
-  border-radius: 7px;
-  background: var(--em-accent-soft);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  color: var(--em-accent-strong);
-  font-size: 28px;
-  font-weight: 700;
-}
-
-.identity-text {
-  min-width: 0;
-}
-
-.eyebrow {
-  margin: 0 0 7px;
-  color: var(--em-accent);
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0;
 }
 
 h1,
@@ -566,66 +516,63 @@ dl {
 
 h1 {
   color: var(--em-text);
-  font-size: 32px;
-  line-height: 1.2;
-}
-
-h2 {
-  color: var(--em-text);
-  font-size: 20px;
-}
-
-.identity-text p:last-child {
-  margin-top: 8px;
-  color: var(--em-muted);
-  overflow-wrap: anywhere;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
 }
 
 .settings-layout {
   display: grid;
-  grid-template-columns: 286px minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 20px;
   align-items: start;
 }
 
-.settings-panel,
-.state-text,
-.error-text {
-  border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: var(--em-panel);
-  box-shadow: var(--em-shadow);
-}
-
 .settings-panel {
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-lg);
+  background: var(--em-panel);
+  box-shadow: var(--em-shadow-card);
   min-width: 0;
   overflow: hidden;
 }
 
+.settings-panel-body {
+  min-width: 0;
+}
+
 .secondary-button {
   font: inherit;
-  height: 38px;
-  border-radius: 8px;
+  font-size: var(--em-font-sm);
+  font-weight: 600;
+  height: 34px;
+  border-radius: var(--em-radius-sm);
   border: 1px solid var(--em-border);
-  padding: 0 14px;
+  padding: 0 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
+  gap: 6px;
+  flex-shrink: 0;
   background: var(--em-panel);
   color: var(--em-text-soft);
   cursor: pointer;
   transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    color 0.16s ease,
-    transform 0.16s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .secondary-button:hover:not(:disabled) {
-  border-color: rgba(82, 119, 255, 0.34);
+  border-color: color-mix(in srgb, var(--em-accent) 42%, var(--em-border));
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
+}
+
+.secondary-button:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .secondary-button:disabled {
@@ -633,54 +580,14 @@ h2 {
   opacity: 0.65;
 }
 
-.state-text,
-.error-text {
-  margin: 0;
-  padding: 24px 28px;
+.state-actions {
+  margin-top: 8px;
 }
 
-.state-text {
-  color: var(--em-muted);
-}
-
-.error-text {
-  color: var(--em-danger);
-  background: var(--em-danger-soft);
-}
-
-.error-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-@media (max-width: 900px) {
-  .profile-header {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-
+@media (max-width: 860px) {
   .settings-layout {
     grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 620px) {
-  .profile-page {
-    padding: 0;
-  }
-
-  .profile-header {
-    padding: 22px;
-  }
-
-  .identity {
-    align-items: flex-start;
-  }
-
-  .secondary-button {
-    width: 100%;
+    gap: 14px;
   }
 }
 </style>

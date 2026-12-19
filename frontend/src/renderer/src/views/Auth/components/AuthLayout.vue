@@ -198,7 +198,6 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
 .brand-panel {
   min-width: 0;
   padding: 12px 0;
-  animation: auth-panel-enter 0.48s cubic-bezier(0.2, 0.85, 0.25, 1) both;
 }
 
 .brand-lockup {
@@ -222,7 +221,6 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
     0 2px 6px rgba(24, 34, 64, 0.04),
     0 12px 28px rgba(82, 119, 255, 0.12);
   overflow: hidden;
-  animation: auth-icon-enter 0.56s cubic-bezier(0.2, 0.9, 0.22, 1.12) both;
 }
 
 :global(html[data-theme='dark']) .brand-icon-wrap {
@@ -275,7 +273,6 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
     0 8px 20px rgba(31, 44, 78, 0.045),
     0 22px 44px rgba(82, 119, 255, 0.07);
   overflow: hidden;
-  animation: auth-copy-enter 0.44s cubic-bezier(0.2, 0.85, 0.25, 1) 0.12s both;
 }
 
 :global(html[data-theme='dark']) .auth-preview {
@@ -364,7 +361,6 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
   color: var(--em-text);
   font-weight: 500;
   box-shadow: 0 3px 10px rgba(24, 34, 64, 0.04);
-  animation: bubble-pop 0.38s cubic-bezier(0.2, 0.85, 0.25, 1) 0.2s both;
 }
 
 .bubble-secondary {
@@ -376,7 +372,6 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
   border: 1px solid color-mix(in srgb, var(--em-accent) 14%, transparent);
   color: var(--em-text-soft);
   box-shadow: 0 4px 12px rgba(82, 119, 255, 0.06);
-  animation: bubble-pop 0.42s cubic-bezier(0.2, 0.85, 0.25, 1) 0.36s both;
 }
 
 .preview-footer {
@@ -423,7 +418,6 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
     0 28px 56px rgba(82, 119, 255, 0.08);
   padding: 34px 36px 32px;
   overflow: hidden;
-  animation: auth-card-enter 0.48s cubic-bezier(0.2, 0.85, 0.25, 1) 0.06s both;
 }
 
 :global(html[data-theme='dark']) .auth-card {
@@ -535,6 +529,11 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
   background: var(--em-accent);
 }
 
+.step-dot.clickable:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
+}
+
 .step-counter {
   color: var(--em-muted);
   font-size: 11px;
@@ -560,6 +559,15 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
   margin-top: 26px;
   display: grid;
   gap: 18px;
+  animation: em-panel-enter var(--em-duration-micro, 0.11s)
+    var(--em-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+:deep(.auth-step-body) {
+  display: grid;
+  gap: 18px;
+  animation: em-panel-enter var(--em-duration-micro, 0.11s)
+    var(--em-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 :deep(.field) {
@@ -640,6 +648,12 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
     0 1px 2px rgba(15, 22, 39, 0.04);
 }
 
+:global(html[data-theme='dark']) :deep(.input-shell input:focus) {
+  box-shadow:
+    0 0 0 3.5px rgba(108, 142, 255, 0.22),
+    0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
 :deep(.input-shell input:disabled) {
   opacity: 0.65;
   cursor: not-allowed;
@@ -652,8 +666,8 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
   transform: translateY(-50%);
   padding: 2px 6px;
   border-radius: 5px;
-  background: rgba(217, 130, 43, 0.15);
-  color: #b45309;
+  background: var(--em-warning-soft);
+  color: var(--em-warning);
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.02em;
@@ -685,6 +699,11 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
   color: var(--em-accent-strong);
 }
 
+:deep(.toggle-btn:focus-visible) {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 1px;
+}
+
 :deep(.toggle-btn:disabled),
 :deep(.link-btn:disabled) {
   opacity: 0.55;
@@ -713,7 +732,7 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
 }
 
 :deep(.pw-hint-item.ok) {
-  color: #2b8a3e;
+  color: var(--em-success);
 }
 
 :deep(.pw-hint-item.warn) {
@@ -794,6 +813,12 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
     0 3px 10px rgba(84, 119, 255, 0.2);
 }
 
+:deep(.submit-btn:focus-visible),
+:deep(.link-btn:focus-visible) {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
+}
+
 :deep(.submit-btn:disabled) {
   opacity: 0.68;
   cursor: not-allowed;
@@ -841,6 +866,8 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
   justify-items: center;
   gap: 12px;
   text-align: center;
+  animation: em-panel-enter var(--em-duration-micro, 0.11s)
+    var(--em-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 :deep(.done-mark) {
@@ -898,63 +925,13 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
   }
 }
 
-@keyframes bubble-pop {
+@keyframes em-panel-enter {
   from {
-    opacity: 0;
-    transform: translateY(6px);
+    opacity: 0.4;
   }
 
   to {
     opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes auth-panel-enter {
-  from {
-    opacity: 0;
-    transform: translateX(-14px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes auth-card-enter {
-  from {
-    opacity: 0;
-    transform: translateX(14px) scale(0.988);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0) scale(1);
-  }
-}
-
-@keyframes auth-icon-enter {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.94);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes auth-copy-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -1040,6 +1017,28 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
 
   .card-header h2 {
     font-size: 23px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb,
+  .presence-dot,
+  :deep(.auth-form),
+  :deep(.auth-step-body),
+  :deep(.done-panel),
+  :deep(.error),
+  :deep(.btn-spinner) {
+    animation: none;
+  }
+
+  .step-dot,
+  :deep(.field-icon),
+  :deep(.input-shell input),
+  :deep(.toggle-btn),
+  :deep(.pw-hint-item),
+  :deep(.submit-btn),
+  :deep(.link-btn) {
+    transition: none;
   }
 }
 </style>

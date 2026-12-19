@@ -15,7 +15,6 @@
     <template v-else-if="overview">
       <section class="settings-section">
         <div class="section-head">
-          <p class="eyebrow">Routing &amp; Fallback</p>
           <h2>自定义密钥路由策略</h2>
           <p>
             支持仅为文本对话或屏幕观察单独配置密钥（部分槽位
@@ -58,9 +57,6 @@
       <section v-for="slotView in overview.slots" :key="slotView.slot" class="settings-section">
         <div class="slot-header">
           <div class="section-head compact-head">
-            <p class="eyebrow">
-              {{ slotView.slot === 'text_primary' ? 'Text & Reasoning' : 'Vision & Observation' }}
-            </p>
             <h2>
               {{ slotView.slot === 'text_primary' ? '对话与记忆主模型' : '屏幕观察视觉模型' }}
             </h2>
@@ -88,19 +84,21 @@
         >
           <label class="field">
             <span>服务商预设</span>
-            <select
-              v-model="draft.provider_preset"
-              :disabled="slotBusy"
-              @change="handlePresetChange(slotView.slot)"
-            >
-              <option
-                v-for="option in getPresetsForSlot(slotView.slot)"
-                :key="option.value"
-                :value="option.value"
+            <div class="select-shell">
+              <select
+                v-model="draft.provider_preset"
+                :disabled="slotBusy"
+                @change="handlePresetChange(slotView.slot)"
               >
-                {{ option.label }}
-              </option>
-            </select>
+                <option
+                  v-for="option in getPresetsForSlot(slotView.slot)"
+                  :key="option.value"
+                  :value="option.value"
+                >
+                  {{ option.label }}
+                </option>
+              </select>
+            </div>
             <small v-if="activePresetHint(slotView.slot)" class="field-hint info">
               {{ activePresetHint(slotView.slot) }}
             </small>
@@ -1032,7 +1030,7 @@ onBeforeUnmount(() => {
 }
 
 .settings-section {
-  padding: 24px 28px;
+  padding: 26px 32px;
   border-top: 1px solid var(--em-border);
 }
 
@@ -1041,7 +1039,7 @@ onBeforeUnmount(() => {
 }
 
 .section-head {
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .compact-head {
@@ -1053,23 +1051,18 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 
-.eyebrow {
-  margin: 0 0 6px;
-  color: var(--em-accent);
-  font-size: 12px;
-  font-weight: 800;
-}
-
 .section-head h2 {
   color: var(--em-text);
-  font-size: 19px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
 }
 
-.section-head p:last-child {
-  margin-top: 6px;
+.section-head p {
+  margin-top: 5px;
   color: var(--em-muted);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: var(--em-font-sm);
+  line-height: 1.5;
 }
 
 .slot-header {
@@ -1129,26 +1122,31 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 12px 14px;
+  padding: 13px 16px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
-  background: var(--em-panel);
+  border-radius: 12px;
+  background: var(--em-panel-soft);
   text-align: left;
   font: inherit;
   cursor: pointer;
   transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease;
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
 }
 
 .toggle-row:hover:not(:disabled) {
-  border-color: rgba(82, 119, 255, 0.36);
-  background: var(--em-panel-soft);
+  border-color: var(--em-border-strong);
+  background: color-mix(in srgb, var(--em-panel-soft) 80%, var(--em-accent-soft));
 }
 
 .toggle-row.active {
-  border-color: rgba(82, 119, 255, 0.42);
-  background: var(--em-accent-soft);
+  border-color: color-mix(in srgb, var(--em-accent) 28%, var(--em-border));
+  background: color-mix(in srgb, var(--em-accent-soft) 32%, var(--em-panel));
+}
+
+.toggle-row:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .toggle-row:disabled {
@@ -1207,11 +1205,12 @@ onBeforeUnmount(() => {
 .slot-summary-card,
 .slot-empty-card {
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel-soft);
   padding: 16px 18px;
   display: grid;
   gap: 14px;
+  box-shadow: var(--em-shadow-xs);
 }
 
 .slot-summary-card.disabled {
@@ -1367,40 +1366,67 @@ onBeforeUnmount(() => {
   gap: 16px;
   padding: 18px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel-soft);
 }
 
 .field {
-  width: min(560px, 100%);
+  width: min(600px, 100%);
   display: grid;
   gap: 7px;
 }
 
 .field span {
   color: var(--em-text-soft);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   font-weight: 700;
+}
+
+.select-shell {
+  position: relative;
+  width: 100%;
+}
+
+.select-shell::after {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--em-muted);
+  border-bottom: 1.5px solid var(--em-muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+  content: '';
 }
 
 .field input,
 .field select {
   width: 100%;
-  height: 40px;
+  height: var(--em-control-h-lg);
   box-sizing: border-box;
   border: 1px solid var(--em-border);
   border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   color: var(--em-text);
-  font-size: 14px;
+  font-size: var(--em-font-base);
   padding: 0 12px;
   outline: none;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.field select {
+  appearance: none;
+  padding: 0 30px 0 12px;
+  cursor: pointer;
 }
 
 .field input:focus,
 .field select:focus {
   border-color: var(--em-accent);
-  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+  box-shadow: var(--em-focus-ring);
 }
 
 .field input.invalid {
@@ -1429,7 +1455,7 @@ onBeforeUnmount(() => {
   width: 30px;
   height: 30px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--em-radius-xs);
   background: transparent;
   color: var(--em-muted);
   display: inline-flex;
@@ -1442,6 +1468,11 @@ onBeforeUnmount(() => {
 .visibility-btn:hover:not(:disabled) {
   background: var(--em-panel-soft);
   color: var(--em-text);
+}
+
+.visibility-btn:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .toggle-icon {
@@ -1492,9 +1523,9 @@ onBeforeUnmount(() => {
 }
 
 .compat-box {
-  width: min(560px, 100%);
+  width: min(600px, 100%);
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   overflow: hidden;
 }
@@ -1561,7 +1592,7 @@ onBeforeUnmount(() => {
 }
 
 .probe-feedback {
-  width: min(560px, 100%);
+  width: min(600px, 100%);
 }
 
 .probe-ok-banner {
@@ -1569,11 +1600,11 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   border: 1px solid color-mix(in srgb, var(--em-success) 35%, transparent);
   background: color-mix(in srgb, var(--em-success) 10%, transparent);
   color: var(--em-success);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   font-weight: 700;
 }
 
@@ -1584,11 +1615,14 @@ onBeforeUnmount(() => {
 }
 
 .form-actions {
+  width: min(600px, 100%);
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 10px;
-  padding-top: 4px;
+  border-top: 1px solid var(--em-border);
+  margin-top: 2px;
+  padding-top: 16px;
 }
 
 .button-icon {
@@ -1599,8 +1633,8 @@ onBeforeUnmount(() => {
 .primary-button,
 .secondary-button,
 .danger-ghost-button {
-  height: 36px;
-  border-radius: 8px;
+  height: var(--em-control-h-md);
+  border-radius: var(--em-radius-sm);
   border: 1px solid transparent;
   padding: 0 14px;
   display: inline-flex;
@@ -1608,13 +1642,14 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 6px;
   font: inherit;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--em-font-sm);
+  font-weight: 600;
   cursor: pointer;
   transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    color 0.16s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
 .primary-button {
@@ -1623,7 +1658,8 @@ onBeforeUnmount(() => {
 }
 
 .primary-button:hover:not(:disabled) {
-  background: var(--em-accent-strong);
+  background: var(--em-accent-hover);
+  box-shadow: 0 6px 16px rgba(82, 119, 255, 0.24);
 }
 
 .secondary-button {
@@ -1633,7 +1669,7 @@ onBeforeUnmount(() => {
 }
 
 .secondary-button:hover:not(:disabled) {
-  border-color: rgba(82, 119, 255, 0.36);
+  border-color: color-mix(in srgb, var(--em-accent) 42%, var(--em-border));
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
 }
@@ -1645,7 +1681,18 @@ onBeforeUnmount(() => {
 }
 
 .danger-ghost-button:hover:not(:disabled) {
+  border-color: var(--em-danger);
   background: var(--em-danger-soft);
+}
+
+.primary-button:focus-visible,
+.secondary-button:focus-visible,
+.danger-ghost-button:focus-visible,
+.inline-copy-btn:focus-visible,
+.model-chip:focus-visible,
+.compat-toggle-head:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .primary-button:disabled,

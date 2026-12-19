@@ -8,8 +8,9 @@ async function bootstrap(): Promise<void> {
   const isAuxiliaryWindow = windowMode === 'startup' || windowMode === 'live2d-pet'
 
   if (!isAuxiliaryWindow) {
-    const [, { default: router }] = await Promise.all([
+    const [, , { default: router }] = await Promise.all([
       import('./styles/feedback.css'),
+      import('./styles/surfaces.css'),
       import('./router')
     ])
     app.use(router)

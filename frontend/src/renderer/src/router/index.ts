@@ -43,7 +43,7 @@ const router = createRouter({
         {
           path: 'profile',
           name: 'profile-home',
-          component: () => import('@renderer/views/Profile/index.vue')
+          redirect: { name: 'profile-settings', query: { tab: 'profile' } }
         },
         {
           path: 'profile/settings',

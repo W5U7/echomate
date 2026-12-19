@@ -12,7 +12,7 @@
     heading="账号登录"
     subtitle="输入账号，继续与你的伙伴对话"
   >
-    <form class="auth-form" @submit.prevent="handleSubmit">
+    <form class="auth-form em-panel-enter" @submit.prevent="handleSubmit">
       <div class="field">
         <div class="field-head">
           <label for="account">账号</label>

@@ -64,16 +64,29 @@ const emit = defineEmits<{
 
 .event-row {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.9);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   color: var(--em-text);
   padding: 10px;
   text-align: left;
   cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease;
+}
+
+.event-row:hover {
+  border-color: var(--em-border-strong);
+  background: var(--em-panel-soft);
+}
+
+.event-row:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 1px;
 }
 
 .event-row.active {
-  border-color: rgba(82, 119, 255, 0.34);
+  border-color: color-mix(in srgb, var(--em-accent) 38%, var(--em-border));
   box-shadow: inset 3px 0 0 var(--em-accent);
   background: var(--em-accent-soft);
 }
@@ -106,6 +119,12 @@ const emit = defineEmits<{
   .event-list {
     width: auto;
     flex: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .event-row {
+    transition: none;
   }
 }
 </style>

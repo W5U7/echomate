@@ -511,19 +511,41 @@ select,
 textarea {
   width: 100%;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   padding: 9px 12px;
-  font-size: 14px;
+  font-size: var(--em-font-base);
   outline: none;
   box-sizing: border-box;
   font-family: inherit;
-  background: #fff;
+  background: var(--em-panel);
+  color: var(--em-text);
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+input,
+select {
+  height: var(--em-control-h-lg);
+  padding: 0 12px;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--em-muted-2);
 }
 
 input:focus,
+select:focus,
 textarea:focus {
   border-color: var(--em-accent);
   box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+}
+
+:global(html[data-theme='dark']) input:focus,
+:global(html[data-theme='dark']) select:focus,
+:global(html[data-theme='dark']) textarea:focus {
+  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
 }
 
 textarea {
@@ -577,26 +599,26 @@ textarea {
   gap: 10px;
   padding: 10px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
-  background: #ffffff;
+  border-radius: var(--em-radius-md);
+  background: var(--em-panel);
   color: var(--em-text);
   text-align: left;
   cursor: pointer;
   transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease,
-    box-shadow 0.16s ease;
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
 .pixel-style-card:hover {
-  border-color: rgba(82, 119, 255, 0.36);
-  background: rgba(82, 119, 255, 0.04);
+  border-color: var(--em-border-strong);
+  background: var(--em-panel-soft);
 }
 
 .pixel-style-card.active {
   border-color: var(--em-accent);
   background: var(--em-accent-soft);
-  box-shadow: 0 4px 12px rgba(82, 119, 255, 0.12);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--em-accent) 16%, transparent);
 }
 
 .pixel-style-copy {
@@ -624,30 +646,34 @@ textarea {
 
 .pixel-default-badge {
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   font-size: 10px;
   font-weight: 700;
   color: var(--em-accent-strong);
-  background: rgba(82, 119, 255, 0.14);
+  background: var(--em-accent-soft);
 }
 
 .screen-observation-card {
   display: grid;
   gap: 12px;
-  padding: 15px;
+  padding: 16px;
   border: 1px solid var(--em-border);
-  border-radius: 12px;
-  background: linear-gradient(135deg, rgba(248, 250, 255, 0.96), rgba(255, 255, 255, 0.98));
+  border-radius: var(--em-radius-md);
+  background: color-mix(in srgb, var(--em-panel-soft) 58%, var(--em-panel));
   transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease,
-    background 0.2s ease;
+    border-color var(--em-duration-normal) ease,
+    box-shadow var(--em-duration-normal) ease,
+    background var(--em-duration-normal) ease;
 }
 
 .screen-observation-card.enabled {
-  border-color: rgba(82, 119, 255, 0.42);
-  background: linear-gradient(135deg, rgba(82, 119, 255, 0.09), rgba(255, 255, 255, 0.98));
-  box-shadow: 0 8px 22px rgba(50, 77, 154, 0.08);
+  border-color: color-mix(in srgb, var(--em-accent) 44%, var(--em-border));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--em-accent-soft) 64%, var(--em-panel)),
+    var(--em-panel)
+  );
+  box-shadow: var(--em-shadow-card);
 }
 
 .screen-observation-main {
@@ -660,12 +686,12 @@ textarea {
 .screen-observation-icon {
   width: 40px;
   height: 40px;
-  border-radius: 11px;
+  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--em-accent-strong);
-  background: rgba(82, 119, 255, 0.12);
+  background: var(--em-accent-soft);
 }
 
 .screen-observation-icon svg {
@@ -698,61 +724,64 @@ textarea {
 
 .status-badge {
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   color: var(--em-muted);
-  background: rgba(120, 130, 150, 0.11);
+  background: color-mix(in srgb, var(--em-panel-soft) 80%, var(--em-border));
   font-size: 11px;
   font-weight: 700;
 }
 
 .enabled .status-badge {
   color: var(--em-accent-strong);
-  background: rgba(82, 119, 255, 0.13);
+  background: var(--em-accent-soft);
 }
 
 .screen-observation-toggle {
   min-width: 84px;
-  border: 0;
-  border-radius: 999px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-pill);
   padding: 7px 10px 7px 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
   color: var(--em-text-soft);
-  background: rgba(120, 130, 150, 0.12);
+  background: var(--em-panel-soft);
   font: inherit;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   transition:
-    color 0.2s ease,
-    background 0.2s ease,
-    transform 0.2s ease;
+    color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    transform var(--em-duration-fast) ease;
 }
 
 .screen-observation-toggle:hover {
-  background: rgba(120, 130, 150, 0.18);
+  border-color: var(--em-border-strong);
+  background: var(--em-panel);
   transform: translateY(-1px);
 }
 
 .screen-observation-toggle:focus-visible {
-  outline: 3px solid rgba(82, 119, 255, 0.22);
+  outline: 2px solid var(--em-accent);
   outline-offset: 2px;
 }
 
 .screen-observation-toggle.active {
-  color: #fff;
-  background: var(--em-accent-strong);
+  border-color: transparent;
+  color: #ffffff;
+  background: var(--em-accent-hover);
 }
 
 .toggle-track {
   position: relative;
   width: 27px;
   height: 16px;
-  border-radius: 999px;
-  background: rgba(95, 105, 125, 0.3);
-  transition: background 0.2s ease;
+  border-radius: var(--em-radius-pill);
+  background: var(--em-border-strong);
+  transition: background var(--em-duration-fast) ease;
 }
 
 .toggle-thumb {
@@ -762,9 +791,9 @@ textarea {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #fff;
+  background: #ffffff;
   box-shadow: 0 1px 3px rgba(30, 40, 65, 0.28);
-  transition: transform 0.2s ease;
+  transition: transform var(--em-duration-fast) ease;
 }
 
 .screen-observation-toggle.active .toggle-track {
@@ -777,13 +806,14 @@ textarea {
 
 .privacy-note {
   min-height: 32px;
-  border-radius: 8px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-sm);
   padding: 8px 10px;
   display: flex;
   align-items: flex-start;
   gap: 7px;
   color: var(--em-muted);
-  background: rgba(115, 126, 150, 0.08);
+  background: var(--em-panel-soft);
   font-size: 11px;
   line-height: 1.45;
 }
@@ -818,17 +848,17 @@ textarea {
 }
 
 :global(.screen-observation-consent-warning) {
-  border: 1px solid rgba(230, 162, 60, 0.3);
-  border-radius: 10px;
+  border: 1px solid var(--em-warning-border);
+  border-radius: var(--em-radius-sm);
   padding: 10px 12px;
   display: grid;
   gap: 2px;
-  color: #8a5a12;
-  background: rgba(230, 162, 60, 0.1);
+  color: var(--em-warning);
+  background: var(--em-warning-soft);
 }
 
 :global(.screen-observation-consent-warning strong) {
-  color: #75480b;
+  color: var(--em-warning);
 }
 
 :global(.screen-observation-consent-content ul) {
@@ -854,6 +884,23 @@ textarea {
   .screen-observation-toggle {
     grid-column: 1 / -1;
     justify-self: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  input,
+  select,
+  textarea,
+  .pixel-style-card,
+  .screen-observation-card,
+  .screen-observation-toggle,
+  .toggle-track,
+  .toggle-thumb {
+    transition: none;
+  }
+
+  .screen-observation-toggle:hover {
+    transform: none;
   }
 }
 </style>

@@ -15,7 +15,12 @@
     :mode="step === 'done' ? '完成' : ''"
     @step-click="handleStepDotClick"
   >
-    <form v-if="step === 'account'" class="auth-form" @submit.prevent="handleQuestionSubmit">
+    <form
+      v-if="step === 'account'"
+      key="account"
+      class="auth-form em-panel-enter"
+      @submit.prevent="handleQuestionSubmit"
+    >
       <div class="field">
         <div class="field-head">
           <label for="forgot-account">账号</label>
@@ -49,7 +54,12 @@
       </div>
     </form>
 
-    <form v-else-if="step === 'reset'" class="auth-form" @submit.prevent="handleResetSubmit">
+    <form
+      v-else-if="step === 'reset'"
+      key="reset"
+      class="auth-form em-panel-enter"
+      @submit.prevent="handleResetSubmit"
+    >
       <div class="question-box">
         <span>密保问题</span>
         <strong>{{ passwordResetQuestion }}</strong>
@@ -162,7 +172,7 @@
       </div>
     </form>
 
-    <div v-else class="done-panel">
+    <div v-else key="done" class="done-panel em-panel-enter">
       <div class="done-mark">
         <Check class="done-icon" />
       </div>

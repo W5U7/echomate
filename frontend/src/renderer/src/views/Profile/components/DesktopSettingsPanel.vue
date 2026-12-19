@@ -2,21 +2,35 @@
   <div class="desktop-settings-stack">
     <section class="settings-section">
       <div class="section-head">
-        <p class="eyebrow">Appearance</p>
         <h2>外观主题</h2>
-        <p>选择界面配色模式，或按 Ctrl+K 在命令面板中快速切换明暗主题。</p>
+        <p>选择界面配色模式，或按 Ctrl+K 在命令面板中随时切换明暗主题。</p>
       </div>
 
-      <div class="behavior-options" role="radiogroup" aria-label="外观主题">
+      <div class="theme-options" role="radiogroup" aria-label="外观主题">
         <button
           v-for="option in themeOptions"
           :key="option.value"
           type="button"
-          class="behavior-card"
+          role="radio"
+          class="theme-card"
           :class="{ active: themeMode === option.value }"
+          :aria-checked="themeMode === option.value"
           @click="updateThemeMode(option.value)"
         >
-          <strong>{{ option.label }}</strong>
+          <span class="theme-preview" :class="`preview-${option.value}`" aria-hidden="true">
+            <span class="preview-rail"></span>
+            <span class="preview-body">
+              <span class="preview-bar"></span>
+              <span class="preview-card-sm"></span>
+              <span class="preview-card-lg"></span>
+            </span>
+          </span>
+          <span class="card-title-row">
+            <strong>{{ option.label }}</strong>
+            <span v-if="themeMode === option.value" class="active-check" aria-hidden="true">
+              <Check />
+            </span>
+          </span>
           <small>{{ option.desc }}</small>
         </button>
       </div>
@@ -24,7 +38,6 @@
 
     <section class="settings-section">
       <div class="section-head">
-        <p class="eyebrow">Window</p>
         <h2>窗口关闭行为</h2>
         <p>设置点击主窗口右上角关闭按钮时的默认行为，也可在系统托盘菜单中随时修改。</p>
       </div>
@@ -34,12 +47,19 @@
           v-for="option in closeBehaviorOptions"
           :key="option.value"
           type="button"
+          role="radio"
           class="behavior-card"
           :class="{ active: closeBehavior === option.value }"
+          :aria-checked="closeBehavior === option.value"
           :disabled="savingCloseBehavior"
           @click="updateCloseBehavior(option.value)"
         >
-          <strong>{{ option.label }}</strong>
+          <span class="card-title-row">
+            <strong>{{ option.label }}</strong>
+            <span v-if="closeBehavior === option.value" class="active-check" aria-hidden="true">
+              <Check />
+            </span>
+          </span>
           <small>{{ option.desc }}</small>
         </button>
       </div>
@@ -47,16 +67,14 @@
 
     <section class="settings-section">
       <div class="section-head">
-        <p class="eyebrow">Desktop Pet</p>
         <h2>桌宠行为与快捷操作</h2>
         <p>控制桌宠与聊天窗口的联动方式以及桌面窗口属性，修改会立即同步到桌面桌宠。</p>
       </div>
 
-      <div class="toggle-list">
+      <div class="grouped-card">
         <button
           type="button"
-          class="toggle-row"
-          :class="{ active: followChatWithPet }"
+          class="grouped-row"
           :aria-pressed="followChatWithPet"
           @click="toggleFollowChatWithPet"
         >
@@ -71,8 +89,7 @@
 
         <button
           type="button"
-          class="toggle-row"
-          :class="{ active: petAlwaysOnTop }"
+          class="grouped-row"
           :disabled="savingPetOption"
           :aria-pressed="petAlwaysOnTop"
           @click="togglePetAlwaysOnTop"
@@ -88,8 +105,7 @@
 
         <button
           type="button"
-          class="toggle-row"
-          :class="{ active: petGravityEnabled }"
+          class="grouped-row"
           :disabled="savingPetOption"
           :aria-pressed="petGravityEnabled"
           @click="togglePetGravity"
@@ -102,34 +118,38 @@
             <span class="pill-thumb"></span>
           </span>
         </button>
-      </div>
 
-      <div class="inline-actions">
-        <button
-          type="button"
-          class="secondary-button"
-          :disabled="savingPetOption"
-          @click="handleResetPetPosition"
-        >
-          重置桌宠位置
-        </button>
+        <div class="grouped-row static-row">
+          <span class="toggle-copy">
+            <strong>桌宠屏幕坐标</strong>
+            <small>若桌宠偏离主屏幕或找不到位置，可一键复位至默认角落</small>
+          </span>
+          <button
+            type="button"
+            class="secondary-button"
+            :disabled="savingPetOption"
+            @click="handleResetPetPosition"
+          >
+            <RefreshRight class="btn-icon" />
+            重置桌宠位置
+          </button>
+        </div>
       </div>
     </section>
 
     <section class="settings-section">
       <div class="section-head">
-        <p class="eyebrow">Privacy</p>
         <h2>屏幕观察全局隐私控制</h2>
         <p>
           窗口观察范围为全局应用级授权，对所有已开启屏幕观察的伙伴生效；退出登录或重启应用后会清空会话级窗口授权。
         </p>
       </div>
 
-      <div class="toggle-list">
+      <div class="grouped-card" :class="{ 'is-warning': screenObservationPaused }">
         <button
           type="button"
-          class="toggle-row"
-          :class="{ active: screenObservationPaused, warning: screenObservationPaused }"
+          class="grouped-row"
+          :class="{ warning: screenObservationPaused }"
           :disabled="savingPause"
           :aria-pressed="screenObservationPaused"
           @click="toggleObservationPaused"
@@ -161,16 +181,14 @@
 
     <section class="settings-section">
       <div class="section-head">
-        <p class="eyebrow">Developer</p>
         <h2>开发者选项</h2>
         <p>控制高级调试工具的可见性（需要后端同样开启调试模式）。</p>
       </div>
 
-      <div class="toggle-list">
+      <div class="grouped-card">
         <button
           type="button"
-          class="toggle-row"
-          :class="{ active: developerModeEnabled }"
+          class="grouped-row"
           :aria-pressed="developerModeEnabled"
           @click="toggleDeveloperMode"
         >
@@ -189,6 +207,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { Check, RefreshRight } from '@element-plus/icons-vue'
 import { notify } from '@renderer/utils/uiFeedback'
 
 import { chatWorkspaceStore, type AppThemeMode } from '@renderer/stores/chatWorkspaceStore'
@@ -202,8 +221,8 @@ const themeOptions: ReadonlyArray<{
   desc: string
 }> = [
   { value: 'light', label: '浅色模式', desc: '明亮清透的日间视觉风格' },
-  { value: 'dark', label: '深色模式', desc: '低眩光暗色表面，适合夜间专注陪伴' },
-  { value: 'system', label: '跟随系统', desc: '自动与操作系统浅色 / 深色外观同步' }
+  { value: 'dark', label: '深色模式', desc: '低眩光暗色表面，适合夜间陪伴' },
+  { value: 'system', label: '跟随系统', desc: '自动同步操作系统浅色 / 深色' }
 ]
 
 const closeBehaviorOptions: ReadonlyArray<{
@@ -211,9 +230,21 @@ const closeBehaviorOptions: ReadonlyArray<{
   label: string
   desc: string
 }> = [
-  { value: 'ask', label: '每次询问', desc: '关闭窗口时弹出确认框选择托盘或退出' },
-  { value: 'minimize-to-tray', label: '最小化到托盘', desc: '直接隐藏到系统托盘继续后台陪伴' },
-  { value: 'quit', label: '直接退出应用', desc: '关闭主窗口时结束所有 EchoMate 进程' }
+  {
+    value: 'ask',
+    label: '每次询问',
+    desc: '关闭窗口时弹出确认框选择托盘或退出'
+  },
+  {
+    value: 'minimize-to-tray',
+    label: '最小化到托盘',
+    desc: '隐藏到系统托盘继续后台桌面陪伴'
+  },
+  {
+    value: 'quit',
+    label: '直接退出应用',
+    desc: '关闭主窗口时结束所有 EchoMate 进程'
+  }
 ]
 
 const closeBehavior = ref<MainWindowCloseBehavior>('ask')
@@ -334,7 +365,7 @@ onMounted(() => {
 }
 
 .settings-section {
-  padding: 24px 28px;
+  padding: 26px 32px;
   border-top: 1px solid var(--em-border);
 }
 
@@ -343,7 +374,7 @@ onMounted(() => {
 }
 
 .section-head {
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .section-head h2,
@@ -351,106 +382,262 @@ onMounted(() => {
   margin: 0;
 }
 
-.eyebrow {
-  margin: 0 0 6px;
-  color: var(--em-accent);
-  font-size: 12px;
-  font-weight: 800;
-}
-
 .section-head h2 {
   color: var(--em-text);
-  font-size: 19px;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
 }
 
-.section-head p:last-child {
-  margin-top: 6px;
+.section-head p {
+  margin-top: 5px;
   color: var(--em-muted);
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: var(--em-font-sm);
+  line-height: 1.5;
 }
 
+/* ── Miniature Theme Preview Cards ── */
+
+.theme-options,
 .behavior-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
+.theme-card,
 .behavior-card {
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--em-panel);
-  padding: 12px 13px;
+  padding: 12px;
   display: grid;
-  gap: 5px;
+  gap: 6px;
+  align-content: start;
   text-align: left;
   font: inherit;
   cursor: pointer;
   transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease;
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
-.behavior-card:hover:not(:disabled) {
-  border-color: rgba(82, 119, 255, 0.36);
-  background: rgba(82, 119, 255, 0.04);
+.behavior-card {
+  padding: 14px;
 }
 
+.theme-card:hover:not(:disabled):not(.active),
+.behavior-card:hover:not(:disabled):not(.active) {
+  border-color: var(--em-border-strong);
+  background: var(--em-panel-soft);
+}
+
+.theme-card.active,
 .behavior-card.active {
   border-color: var(--em-accent);
-  background: var(--em-accent-soft);
+  background: color-mix(in srgb, var(--em-accent-soft) 55%, var(--em-panel));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--em-accent) 24%, transparent);
 }
 
-.behavior-card strong {
+.theme-card:focus-visible,
+.behavior-card:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
+}
+
+.theme-card:disabled,
+.behavior-card:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.theme-preview {
+  position: relative;
+  height: 64px;
+  border-radius: 8px;
+  border: 1px solid rgba(130, 148, 190, 0.28);
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  margin-bottom: 4px;
+}
+
+.preview-rail {
+  border-right: 1px solid rgba(130, 148, 190, 0.2);
+}
+
+.preview-body {
+  padding: 7px;
+  display: grid;
+  grid-template-rows: 7px 14px 1fr;
+  gap: 5px;
+}
+
+.preview-bar {
+  width: 44%;
+  border-radius: 999px;
+}
+
+.preview-card-sm,
+.preview-card-lg {
+  border-radius: 4px;
+}
+
+.preview-light {
+  background: #f5f7ff;
+}
+
+.preview-light .preview-rail {
+  background: #edf1fc;
+}
+
+.preview-light .preview-bar {
+  background: #5277ff;
+}
+
+.preview-light .preview-card-sm,
+.preview-light .preview-card-lg {
+  background: #ffffff;
+  border: 1px solid #dfe5f4;
+}
+
+.preview-dark {
+  background: #0f131f;
+  border-color: #2a3450;
+}
+
+.preview-dark .preview-rail {
+  background: #171e31;
+  border-right-color: #2a3450;
+}
+
+.preview-dark .preview-bar {
+  background: #6c8eff;
+}
+
+.preview-dark .preview-card-sm,
+.preview-dark .preview-card-lg {
+  background: #1a2236;
+  border: 1px solid #2c3856;
+}
+
+.preview-system {
+  background: linear-gradient(135deg, #f5f7ff 50%, #0f131f 50%);
+}
+
+.preview-system .preview-rail {
+  background: linear-gradient(180deg, #edf1fc 50%, #171e31 50%);
+}
+
+.preview-system .preview-bar {
+  background: linear-gradient(90deg, #5277ff 50%, #6c8eff 50%);
+}
+
+.preview-system .preview-card-sm {
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(197, 208, 234, 0.65);
+}
+
+.preview-system .preview-card-lg {
+  background: rgba(22, 28, 44, 0.85);
+  border: 1px solid rgba(58, 71, 107, 0.7);
+}
+
+.card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.card-title-row strong {
   color: var(--em-text);
-  font-size: 13px;
+  font-size: 13.5px;
+  font-weight: 700;
 }
 
+.theme-card.active .card-title-row strong,
+.behavior-card.active .card-title-row strong {
+  color: var(--em-accent-strong);
+}
+
+.active-check {
+  margin-left: auto;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--em-accent);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.active-check svg {
+  width: 11px;
+  height: 11px;
+}
+
+.theme-card small,
 .behavior-card small {
   color: var(--em-muted);
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.45;
 }
 
-.toggle-list {
-  display: grid;
-  gap: 10px;
+/* ── Grouped Settings Rows (aligned with Live2DPreview) ── */
+
+.grouped-card {
+  border: 1px solid var(--em-border);
+  border-radius: 12px;
+  background: var(--em-panel);
+  overflow: hidden;
 }
 
-.toggle-row {
+.grouped-card.is-warning {
+  border-color: var(--em-warning-border);
+}
+
+.grouped-row {
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--em-border);
-  border-radius: 10px;
-  background: var(--em-panel);
+  gap: 16px;
+  padding: 13px 16px;
+  border: 0;
+  border-top: 1px solid var(--em-border);
+  background: transparent;
   text-align: left;
   font: inherit;
   cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease;
+  box-sizing: border-box;
+  transition: background-color var(--em-duration-fast) ease;
 }
 
-.toggle-row:hover:not(:disabled) {
-  border-color: rgba(82, 119, 255, 0.36);
+.grouped-row:first-child {
+  border-top: 0;
+}
+
+.grouped-row:hover:not(:disabled):not(.static-row) {
   background: var(--em-panel-soft);
 }
 
-.toggle-row.active {
-  border-color: rgba(82, 119, 255, 0.42);
-  background: var(--em-accent-soft);
+.grouped-row.static-row {
+  cursor: default;
 }
 
-.toggle-row.warning {
-  border-color: rgba(217, 130, 43, 0.48);
-  background: rgba(217, 130, 43, 0.14);
+.grouped-row.warning {
+  background: var(--em-warning-soft);
 }
 
-.toggle-row:disabled {
+.grouped-row:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: -2px;
+}
+
+.grouped-row:disabled {
   opacity: 0.65;
   cursor: not-allowed;
 }
@@ -463,12 +650,13 @@ onMounted(() => {
 
 .toggle-copy strong {
   color: var(--em-text);
-  font-size: 13px;
+  font-size: 13.5px;
+  font-weight: 600;
 }
 
 .toggle-copy small {
   color: var(--em-muted);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   line-height: 1.45;
 }
 
@@ -476,13 +664,13 @@ onMounted(() => {
   flex: 0 0 auto;
   width: 40px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   padding: 2px;
   box-sizing: border-box;
-  background: rgba(133, 146, 179, 0.36);
+  background: color-mix(in srgb, var(--em-muted) 38%, transparent);
   display: inline-flex;
   align-items: center;
-  transition: background-color 0.16s ease;
+  transition: background-color var(--em-duration-fast) ease;
 }
 
 .pill-switch.active {
@@ -490,7 +678,7 @@ onMounted(() => {
 }
 
 .pill-switch.warning {
-  background: #d9822b;
+  background: var(--em-warning);
 }
 
 .pill-thumb {
@@ -500,40 +688,53 @@ onMounted(() => {
   background: #ffffff;
   box-shadow: 0 1px 3px rgba(31, 38, 54, 0.22);
   transform: translateX(0);
-  transition: transform 0.16s ease;
+  transition: transform var(--em-duration-fast) ease;
 }
 
 .pill-switch.active .pill-thumb {
   transform: translateX(18px);
 }
 
-.inline-actions {
-  margin-top: 12px;
-  display: flex;
-  gap: 10px;
-}
-
 .secondary-button {
-  height: 36px;
-  border-radius: 8px;
+  height: var(--em-control-h-sm);
+  border-radius: var(--em-radius-sm);
   border: 1px solid var(--em-border);
   background: var(--em-panel);
   color: var(--em-text-soft);
-  padding: 0 14px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font: inherit;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--em-font-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
+}
+
+.btn-icon {
+  width: 14px;
+  height: 14px;
 }
 
 .secondary-button:hover:not(:disabled) {
-  border-color: rgba(82, 119, 255, 0.36);
+  border-color: color-mix(in srgb, var(--em-accent) 42%, var(--em-border));
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
 }
 
+.secondary-button:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
+}
+
 .secondary-button:disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
@@ -546,8 +747,14 @@ onMounted(() => {
     padding: 20px;
   }
 
+  .theme-options,
   .behavior-options {
     grid-template-columns: 1fr;
+  }
+
+  .grouped-row.static-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 </style>

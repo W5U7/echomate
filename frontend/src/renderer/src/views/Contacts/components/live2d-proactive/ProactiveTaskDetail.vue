@@ -38,7 +38,7 @@
           </p>
         </section>
 
-        <section v-if="activeDetail === 'model'" class="panel model-panel">
+        <section v-if="activeDetail === 'model'" class="panel model-panel em-panel-enter">
           <div class="model-column">
             <div class="section-title">
               <strong>最终 Prompt</strong>
@@ -81,7 +81,7 @@
           </div>
         </section>
 
-        <section v-if="activeDetail === 'raw'" class="panel raw-panel">
+        <section v-if="activeDetail === 'raw'" class="panel raw-panel em-panel-enter">
           <div class="section-title">
             <strong>任务原始数据</strong>
             <span>{{ task.task_id }}</span>
@@ -146,8 +146,8 @@ const detailTabs = [
 .panel {
   min-width: 0;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.9);
+  border-radius: var(--em-radius-md);
+  background: var(--em-panel);
   padding: 14px;
 }
 

@@ -119,14 +119,14 @@ defineExpose({ focus })
 
 .composer-shell {
   border: 1px solid var(--em-border);
-  border-radius: 16px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel);
-  box-shadow: var(--em-shadow-sm);
+  box-shadow: var(--em-shadow-card);
   display: flex;
   flex-direction: column;
   transition:
     border-color var(--em-duration-fast) ease,
-    box-shadow var(--em-duration-normal) ease;
+    box-shadow var(--em-duration-fast) ease;
 }
 
 .composer-shell:hover:not(.is-disabled) {
@@ -134,10 +134,16 @@ defineExpose({ focus })
 }
 
 .composer-shell:focus-within:not(.is-disabled) {
-  border-color: rgba(82, 119, 255, 0.56);
+  border-color: var(--em-accent);
   box-shadow:
     0 0 0 3px rgba(82, 119, 255, 0.14),
-    var(--em-shadow-sm);
+    var(--em-shadow-card);
+}
+
+:global(html[data-theme='dark']) .composer-shell:focus-within:not(.is-disabled) {
+  box-shadow:
+    0 0 0 3px rgba(108, 142, 255, 0.22),
+    var(--em-shadow-card);
 }
 
 .composer-shell.is-disabled {
@@ -154,7 +160,7 @@ defineExpose({ focus })
   border: 0;
   padding: 12px 15px 4px;
   outline: none;
-  font-size: 14px;
+  font-size: var(--em-font-base);
   line-height: 1.55;
   font-family: inherit;
   color: var(--em-text);
@@ -191,6 +197,7 @@ defineExpose({ focus })
 
 .char-counter {
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--em-muted);
   background: var(--em-panel-soft);
   border: 1px solid var(--em-border);
@@ -210,21 +217,21 @@ defineExpose({ focus })
   border: 0;
   height: 34px;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: var(--em-radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   background: var(--em-panel-soft);
   color: var(--em-muted-2);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   font-weight: 700;
   cursor: not-allowed;
   transition:
     background-color var(--em-duration-fast) ease,
     color var(--em-duration-fast) ease,
     box-shadow var(--em-duration-fast) ease,
-    transform 0.12s ease,
+    transform var(--em-duration-fast) ease,
     filter var(--em-duration-fast) ease;
 }
 
@@ -257,6 +264,13 @@ defineExpose({ focus })
 @media (max-width: 560px) {
   .shortcut-hint {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .send-btn.ready:hover:not(:disabled),
+  .send-btn.ready:active:not(:disabled) {
+    transform: none;
   }
 }
 </style>

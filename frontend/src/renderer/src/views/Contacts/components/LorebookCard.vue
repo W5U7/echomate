@@ -22,8 +22,23 @@
       </div>
     </header>
 
-    <p v-if="errorMessage" class="state error">{{ errorMessage }}</p>
-    <p v-else-if="loading" class="state">加载中...</p>
+    <StateBlock
+      v-if="errorMessage"
+      class="card-state"
+      title="加载世界观失败"
+      :description="errorMessage"
+      tone="danger"
+      compact
+    >
+      <button class="state-retry-btn" type="button" @click="loadEntries">重试</button>
+    </StateBlock>
+    <StateBlock
+      v-else-if="loading"
+      class="card-state"
+      title="正在加载世界观"
+      tone="loading"
+      compact
+    />
 
     <section class="preview-panel">
       <div class="preview-header">
@@ -63,7 +78,7 @@
           </div>
         </article>
       </div>
-      <p v-else-if="previewMessage" class="state">{{ previewMessage }}</p>
+      <StateBlock v-else-if="previewMessage" :title="previewMessage" compact />
     </section>
 
     <div class="lorebook-layout">
@@ -116,7 +131,12 @@
           </div>
         </article>
 
-        <p v-if="!loading && !sortedEntries.length" class="state">暂无世界观条目</p>
+        <StateBlock
+          v-if="!loading && !sortedEntries.length"
+          title="暂无世界观条目"
+          description="点击右上角「新增」或在右侧表单创建条目。"
+          compact
+        />
       </div>
 
       <form class="editor" @submit.prevent="handleSaveEntry">
@@ -230,6 +250,7 @@ import { ref } from 'vue'
 import { Delete, Hide, Plus, Refresh, Select, View } from '@element-plus/icons-vue'
 import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
+import StateBlock from '@renderer/components/StateBlock.vue'
 import type { LorebookEntry } from '@renderer/types/lorebookServiceType'
 import { LOREBOOK_TRIGGER_TYPE_LABELS as triggerTypeLabels } from '@renderer/views/Contacts/features/lorebook/rules'
 import { useLorebookEditor } from '@renderer/views/Contacts/features/lorebook/useLorebookEditor'
@@ -493,9 +514,9 @@ async function confirmRemoveEntry(entry: LorebookEntry): Promise<void> {
 
 .preview-panel {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel);
-  padding: 12px;
+  padding: 14px;
   margin-bottom: 12px;
   display: grid;
   gap: 8px;
@@ -517,7 +538,7 @@ async function confirmRemoveEntry(entry: LorebookEntry): Promise<void> {
 
 .preview-row {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel-soft);
   padding: 10px;
 }
@@ -546,24 +567,24 @@ async function confirmRemoveEntry(entry: LorebookEntry): Promise<void> {
 .entry-row {
   min-width: 0;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  padding: 12px;
+  border-radius: var(--em-radius-md);
+  padding: 12px 14px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
   cursor: pointer;
   background: var(--em-panel);
   transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease;
 }
 
 .entry-row:hover {
-  border-color: rgba(82, 119, 255, 0.24);
+  border-color: var(--em-border-strong);
 }
 
 .entry-row.active {
-  border-color: rgba(82, 119, 255, 0.42);
+  border-color: color-mix(in srgb, var(--em-accent) 44%, var(--em-border));
   background: var(--em-accent-soft);
 }
 
@@ -642,8 +663,8 @@ async function confirmRemoveEntry(entry: LorebookEntry): Promise<void> {
 
 .editor {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  padding: 12px;
+  border-radius: var(--em-radius-md);
+  padding: 14px;
   display: grid;
   gap: 10px;
   background: var(--em-panel);
@@ -661,12 +682,13 @@ async function confirmRemoveEntry(entry: LorebookEntry): Promise<void> {
 }
 
 .dirty-pill {
-  border-radius: 999px;
+  border: 1px solid var(--em-warning-border);
+  border-radius: var(--em-radius-pill);
   padding: 2px 8px;
   font-size: 11px;
   font-weight: 700;
-  color: #b45309;
-  background: rgba(245, 158, 11, 0.14);
+  color: var(--em-warning);
+  background: var(--em-warning-soft);
 }
 
 .field-label-row {
@@ -680,10 +702,11 @@ async function confirmRemoveEntry(entry: LorebookEntry): Promise<void> {
   font-size: 11px;
   font-weight: 600;
   color: var(--em-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .token-badge.over {
-  color: #b45309;
+  color: var(--em-warning);
   font-weight: 700;
 }
 
@@ -822,25 +845,28 @@ async function confirmRemoveEntry(entry: LorebookEntry): Promise<void> {
   gap: 8px;
 }
 
-.state {
-  margin: 10px 0 0;
-  border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: var(--em-panel-soft);
-  color: var(--em-muted);
-  padding: 9px 10px;
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.state.error {
-  color: var(--em-danger);
-  background: var(--em-danger-soft);
-  border-color: var(--em-danger-border);
-}
-
-.card > .state {
+.card-state {
   margin-bottom: 12px;
+}
+
+.state-retry-btn {
+  justify-self: start;
+  margin-top: 4px;
+  height: var(--em-control-h-sm);
+  padding: 0 11px;
+  border: 1px solid var(--em-danger-border);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
+  color: var(--em-danger);
+  font: inherit;
+  font-size: var(--em-font-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.state-retry-btn:hover {
+  border-color: var(--em-danger);
+  background: var(--em-danger-soft);
 }
 
 button:disabled {
@@ -851,6 +877,20 @@ button:disabled {
 @media (max-width: 920px) {
   .lorebook-layout {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn,
+  .icon-action,
+  .primary-btn,
+  .ghost-btn,
+  .text-btn,
+  .entry-row,
+  .field input,
+  .field textarea,
+  .field select {
+    transition: none;
   }
 }
 </style>

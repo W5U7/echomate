@@ -54,49 +54,51 @@
       </div>
 
       <div class="config-scroll">
-        <DetailedConfigCard
-          v-if="activeTab === 'detail'"
-          v-model:system-prompt="profileForm.system_prompt"
-          v-model:speaking-style="profileForm.speaking_style"
-          v-model:personality-traits="profileForm.personality_traits"
-          v-model:chunk-seconds-per-char="profileForm.chunk_seconds_per_char"
-          v-model:chunk-min-delay-seconds="profileForm.chunk_min_delay_seconds"
-          v-model:chunk-max-delay-seconds="profileForm.chunk_max_delay_seconds"
-          v-model:merge-window-seconds="profileForm.merge_window_seconds"
-          v-model:live2-d-model-id="profileForm.live2d_model_id"
-          v-model:live2-d-proactive-frequency-mode="profileForm.live2d_proactive_frequency_mode"
-          v-model:live2-d-proactive-custom-interval-minutes="
-            profileForm.live2d_proactive_custom_interval_minutes
-          "
-          v-model:live2-d-proactive-custom-probability="
-            profileForm.live2d_proactive_custom_probability
-          "
-          v-model:live2-d-proactive-screen-observation-enabled="
-            profileForm.live2d_proactive_screen_observation_enabled
-          "
-          v-model:live2-d-quiet-hours-enabled="profileForm.live2d_quiet_hours_enabled"
-          v-model:live2-d-quiet-hours-start-hour="profileForm.live2d_quiet_hours_start_hour"
-          v-model:live2-d-quiet-hours-end-hour="profileForm.live2d_quiet_hours_end_hour"
-        />
+        <div :key="activeTab" class="config-tab-body em-panel-enter">
+          <DetailedConfigCard
+            v-if="activeTab === 'detail'"
+            v-model:system-prompt="profileForm.system_prompt"
+            v-model:speaking-style="profileForm.speaking_style"
+            v-model:personality-traits="profileForm.personality_traits"
+            v-model:chunk-seconds-per-char="profileForm.chunk_seconds_per_char"
+            v-model:chunk-min-delay-seconds="profileForm.chunk_min_delay_seconds"
+            v-model:chunk-max-delay-seconds="profileForm.chunk_max_delay_seconds"
+            v-model:merge-window-seconds="profileForm.merge_window_seconds"
+            v-model:live2-d-model-id="profileForm.live2d_model_id"
+            v-model:live2-d-proactive-frequency-mode="profileForm.live2d_proactive_frequency_mode"
+            v-model:live2-d-proactive-custom-interval-minutes="
+              profileForm.live2d_proactive_custom_interval_minutes
+            "
+            v-model:live2-d-proactive-custom-probability="
+              profileForm.live2d_proactive_custom_probability
+            "
+            v-model:live2-d-proactive-screen-observation-enabled="
+              profileForm.live2d_proactive_screen_observation_enabled
+            "
+            v-model:live2-d-quiet-hours-enabled="profileForm.live2d_quiet_hours_enabled"
+            v-model:live2-d-quiet-hours-start-hour="profileForm.live2d_quiet_hours_start_hour"
+            v-model:live2-d-quiet-hours-end-hour="profileForm.live2d_quiet_hours_end_hour"
+          />
 
-        <BasicConfigCard
-          v-else-if="activeTab === 'basic'"
-          v-model:name="characterForm.name"
-          v-model:short-description="characterForm.short_description"
-          :avatar-url="characterForm.avatar_url"
-          :avatar-uploading="avatarUploading"
-          @avatar-file-selected="handleAvatarUpload"
-          @avatar-removed="handleAvatarRemove"
-        />
+          <BasicConfigCard
+            v-else-if="activeTab === 'basic'"
+            v-model:name="characterForm.name"
+            v-model:short-description="characterForm.short_description"
+            :avatar-url="characterForm.avatar_url"
+            :avatar-uploading="avatarUploading"
+            @avatar-file-selected="handleAvatarUpload"
+            @avatar-removed="handleAvatarRemove"
+          />
 
-        <MemoryReviewCard v-else-if="activeTab === 'memory'" :character-id="characterId" />
+          <MemoryReviewCard v-else-if="activeTab === 'memory'" :character-id="characterId" />
 
-        <LorebookCard v-else-if="activeTab === 'lorebook'" :character-id="characterId" />
+          <LorebookCard v-else-if="activeTab === 'lorebook'" :character-id="characterId" />
 
-        <DebugWorkspace
-          v-else-if="activeTab === 'debug' && debugEnabled"
-          :character-id="characterId"
-        />
+          <DebugWorkspace
+            v-else-if="activeTab === 'debug' && debugEnabled"
+            :character-id="characterId"
+          />
+        </div>
       </div>
 
       <footer v-if="activeTab !== 'debug'" class="actions">
@@ -297,11 +299,9 @@ onBeforeRouteLeave(async () => {
 
 <style scoped>
 .profile-page {
-  height: 100%;
-  min-height: 0;
-  padding: 10px;
+  min-height: 100%;
+  padding: 0;
   box-sizing: border-box;
-  overflow: auto;
 }
 
 .config-side {
@@ -312,7 +312,7 @@ onBeforeRouteLeave(async () => {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 12px;
   overflow: visible;
   border: 0;
   border-radius: 0;
@@ -324,32 +324,38 @@ onBeforeRouteLeave(async () => {
   min-height: 86px;
   padding: 18px 22px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-md);
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.14), transparent 42%),
     linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), var(--em-panel);
-  box-shadow: var(--em-shadow);
+  box-shadow: var(--em-shadow-card);
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   box-sizing: border-box;
 }
 
 .back-btn {
-  height: 34px;
+  height: var(--em-control-h-md);
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   color: var(--em-text-soft);
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 700;
-  padding: 0 12px;
+  font-size: var(--em-font-sm);
+  font-weight: 600;
+  padding: 0 13px;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .back-btn:hover {
   background: var(--em-panel-soft);
+  border-color: var(--em-border-strong);
+  color: var(--em-text);
 }
 
 .title-stack {
@@ -360,7 +366,7 @@ onBeforeRouteLeave(async () => {
   display: block;
   margin-bottom: 3px;
   color: var(--em-accent);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 800;
 }
 
@@ -376,9 +382,12 @@ onBeforeRouteLeave(async () => {
 
 .tabs {
   display: flex;
-  gap: 8px;
-  padding: 10px 0;
-  border-bottom: 0;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-md);
+  background: var(--em-panel);
+  box-shadow: var(--em-shadow-card);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -391,28 +400,29 @@ onBeforeRouteLeave(async () => {
 
 .tab {
   flex: 0 0 auto;
-  border: 1px solid var(--em-border);
-  background: var(--em-panel-soft);
-  height: 36px;
-  padding: 0 13px;
-  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  height: var(--em-control-h-md);
+  padding: 0 14px;
+  border-radius: var(--em-radius-sm);
   color: var(--em-muted);
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   font-weight: 700;
   position: relative;
   transition:
-    background-color 0.16s ease,
-    color 0.16s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .tab:hover {
   color: var(--em-text);
-  background: var(--em-panel);
+  background: var(--em-panel-soft);
 }
 
 .tab.active {
-  border-color: rgba(82, 119, 255, 0.28);
+  border-color: color-mix(in srgb, var(--em-accent) 28%, var(--em-border));
   color: var(--em-accent-strong);
   background: var(--em-accent-soft);
 }
@@ -420,15 +430,20 @@ onBeforeRouteLeave(async () => {
 .config-scroll {
   min-height: 0;
   overflow: visible;
-  padding: 0 0 8px;
+  padding: 4px 0 8px;
   scrollbar-width: thin;
+}
+
+.config-tab-body {
+  min-width: 0;
 }
 
 .actions {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel);
-  padding: 10px;
+  box-shadow: var(--em-shadow-card);
+  padding: 12px 16px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -436,28 +451,28 @@ onBeforeRouteLeave(async () => {
 }
 
 .unsaved-hint {
-  border-radius: 999px;
-  padding: 3px 10px;
-  font-size: 12px;
+  border: 1px solid var(--em-warning-border);
+  border-radius: var(--em-radius-pill);
+  padding: 4px 10px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
-  color: #b45309;
-  background: rgba(245, 158, 11, 0.14);
+  color: var(--em-warning);
+  background: var(--em-warning-soft);
 }
 
 .btn {
   border: 1px solid transparent;
-  border-radius: 8px;
-  height: 36px;
-  padding: 0 13px;
-  font-weight: 700;
+  border-radius: var(--em-radius-sm);
+  height: var(--em-control-h-md);
+  padding: 0 14px;
+  font-size: var(--em-font-sm);
+  font-weight: 600;
   cursor: pointer;
   transition:
-    background-color 0.16s ease,
-    color 0.16s ease;
-}
-
-.btn:not(:disabled):hover {
-  filter: brightness(0.98);
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
 .btn.ghost {
@@ -466,9 +481,20 @@ onBeforeRouteLeave(async () => {
   color: var(--em-text-soft);
 }
 
+.btn.ghost:not(:disabled):hover {
+  background: var(--em-panel-soft);
+  border-color: var(--em-border-strong);
+  color: var(--em-text);
+}
+
 .btn.primary {
   background: var(--em-accent);
-  color: #fff;
+  color: #ffffff;
+}
+
+.btn.primary:not(:disabled):hover {
+  background: var(--em-accent-hover);
+  box-shadow: 0 6px 16px rgba(82, 119, 255, 0.24);
 }
 
 .btn.danger {
@@ -476,6 +502,10 @@ onBeforeRouteLeave(async () => {
   background: var(--em-danger-soft);
   color: var(--em-danger);
   border: 1px solid var(--em-danger-border);
+}
+
+.btn.danger:not(:disabled):hover {
+  border-color: var(--em-danger);
 }
 
 .btn:disabled {
@@ -507,7 +537,7 @@ onBeforeRouteLeave(async () => {
 :deep(select),
 :deep(textarea) {
   border-color: var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   color: var(--em-text);
   background: var(--em-panel);
 }
@@ -519,12 +549,18 @@ onBeforeRouteLeave(async () => {
   box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
 }
 
+:global(html[data-theme='dark']) :deep(input:focus),
+:global(html[data-theme='dark']) :deep(select:focus),
+:global(html[data-theme='dark']) :deep(textarea:focus) {
+  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
+}
+
 :deep(.small-btn),
 :deep(.primary-btn),
 :deep(.secondary-btn),
 :deep(.action-btn) {
   border-color: var(--em-border);
-  border-radius: 7px;
+  border-radius: var(--em-radius-sm);
   color: var(--em-text-soft);
   background: var(--em-panel);
 }
@@ -537,10 +573,6 @@ onBeforeRouteLeave(async () => {
 }
 
 @media (max-width: 720px) {
-  .profile-page {
-    padding: 10px;
-  }
-
   .config-header {
     grid-template-columns: 1fr;
     align-items: start;
@@ -556,6 +588,14 @@ onBeforeRouteLeave(async () => {
 
   .btn.danger {
     margin-right: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .back-btn,
+  .tab,
+  .btn {
+    transition: none;
   }
 }
 </style>

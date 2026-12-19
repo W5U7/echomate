@@ -307,18 +307,18 @@ defineExpose({ getScrollElement })
   background: var(--em-panel);
   color: var(--em-accent-strong);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   cursor: pointer;
   transition:
     background-color var(--em-duration-fast) ease,
     border-color var(--em-duration-fast) ease,
-    transform 0.12s ease;
+    transform var(--em-duration-fast) ease;
 }
 
 .load-older-btn:hover {
   background: var(--em-accent-soft);
-  border-color: rgba(82, 119, 255, 0.35);
+  border-color: color-mix(in srgb, var(--em-accent) 36%, transparent);
 }
 
 .load-older-btn:active {
@@ -342,11 +342,19 @@ defineExpose({ getScrollElement })
   padding: 3px 11px;
   border-radius: var(--em-radius-pill);
   border: 1px solid var(--em-border);
-  background: color-mix(in srgb, var(--em-panel) 84%, transparent);
+  background: color-mix(in srgb, var(--em-panel) 90%, transparent);
   color: var(--em-muted);
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
+  box-shadow: var(--em-shadow-xs);
+}
+
+:global(html[data-theme='dark']) .date-divider span {
+  background: var(--em-panel);
+  border-color: var(--em-border-strong);
+  color: var(--em-text-soft);
 }
 
 .msg-row {
@@ -355,7 +363,7 @@ defineExpose({ getScrollElement })
   gap: 9px;
   content-visibility: auto;
   contain-intrinsic-size: auto 76px;
-  animation: bubble-appear 0.18s var(--em-ease-out);
+  animation: bubble-appear var(--em-duration-normal) var(--em-ease-out);
 }
 
 .msg-row.is-group-start {
@@ -383,13 +391,13 @@ defineExpose({ getScrollElement })
 
 .message-avatar {
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
   display: grid;
   place-items: center;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 800;
   margin-bottom: 18px;
 }
@@ -466,21 +474,26 @@ defineExpose({ getScrollElement })
 
 .msg-row.user .bubble {
   background: linear-gradient(135deg, rgba(82, 119, 255, 0.14), rgba(255, 111, 174, 0.12));
-  border: 1px solid rgba(82, 119, 255, 0.2);
+  border: 1px solid rgba(82, 119, 255, 0.24);
   color: var(--em-text);
   box-shadow: var(--em-shadow-xs);
 }
 
 :global(html[data-theme='dark']) .msg-row.user .bubble {
-  background: linear-gradient(135deg, rgba(108, 142, 255, 0.24), rgba(167, 139, 250, 0.2));
-  border-color: rgba(146, 173, 255, 0.3);
+  background: linear-gradient(135deg, rgba(108, 142, 255, 0.28), rgba(167, 139, 250, 0.22));
+  border-color: rgba(146, 173, 255, 0.36);
+  color: var(--em-text);
 }
 
 .msg-row.assistant .bubble {
   background: var(--em-panel);
   border: 1px solid var(--em-border);
-  color: var(--em-text-soft);
+  color: var(--em-text);
   box-shadow: var(--em-shadow-xs);
+}
+
+:global(html[data-theme='dark']) .msg-row.assistant .bubble {
+  border-color: var(--em-border-strong);
 }
 
 .user-quote-block {
@@ -489,16 +502,21 @@ defineExpose({ getScrollElement })
   margin-bottom: 6px;
   padding: 5px 9px;
   border-left: 3px solid var(--em-accent);
-  border-radius: 0 8px 8px 0;
-  background: color-mix(in srgb, var(--em-panel) 62%, transparent);
-  color: var(--em-muted);
+  border-radius: 0 var(--em-radius-sm) var(--em-radius-sm) 0;
+  background: color-mix(in srgb, var(--em-panel) 68%, transparent);
+  color: var(--em-text-soft);
   font-size: 12.5px;
   line-height: 1.45;
 }
 
+:global(html[data-theme='dark']) .user-quote-block {
+  background: color-mix(in srgb, var(--em-bg) 56%, transparent);
+  color: var(--em-text-soft);
+}
+
 .bubble-plain {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--em-font-base);
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.58;
@@ -510,9 +528,9 @@ defineExpose({ getScrollElement })
   align-items: center;
   gap: 3px;
   padding: 2px;
-  border-radius: 9px;
+  border-radius: var(--em-radius-sm);
   border: 1px solid var(--em-border);
-  background: color-mix(in srgb, var(--em-panel) 90%, transparent);
+  background: color-mix(in srgb, var(--em-panel) 94%, transparent);
   box-shadow: var(--em-shadow-xs);
   opacity: 0;
   transform: translateY(2px);
@@ -520,6 +538,11 @@ defineExpose({ getScrollElement })
   transition:
     opacity var(--em-duration-fast) ease,
     transform var(--em-duration-fast) ease;
+}
+
+:global(html[data-theme='dark']) .bubble-hover-tools {
+  border-color: var(--em-border-strong);
+  background: var(--em-panel);
 }
 
 .msg-row:hover .bubble-hover-tools,
@@ -533,9 +556,9 @@ defineExpose({ getScrollElement })
   width: 24px;
   height: 24px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--em-radius-xs);
   background: transparent;
-  color: var(--em-muted);
+  color: var(--em-text-soft);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -544,7 +567,7 @@ defineExpose({ getScrollElement })
   transition:
     background-color var(--em-duration-fast) ease,
     color var(--em-duration-fast) ease,
-    transform 0.1s ease;
+    transform var(--em-duration-fast) ease;
 }
 
 .hover-tool-btn svg {
@@ -576,6 +599,7 @@ defineExpose({ getScrollElement })
 .bubble-meta .bubble-time {
   color: var(--em-muted-2);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
 
@@ -602,7 +626,7 @@ defineExpose({ getScrollElement })
 .typing-dots span {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   background: var(--em-accent);
   animation: typing-dot-bounce 1.2s ease-in-out infinite;
 }
@@ -638,7 +662,7 @@ defineExpose({ getScrollElement })
 
 .failed-reason {
   color: var(--em-danger);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
 }
 
 .failed-actions {
@@ -649,7 +673,7 @@ defineExpose({ getScrollElement })
 
 .failed-action-btn {
   border: 1px solid var(--em-border);
-  border-radius: 6px;
+  border-radius: var(--em-radius-xs);
   background: var(--em-panel);
   color: var(--em-text-soft);
   padding: 2px 8px;
@@ -657,6 +681,9 @@ defineExpose({ getScrollElement })
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease;
 }
 
 .failed-action-btn.primary {
@@ -668,12 +695,13 @@ defineExpose({ getScrollElement })
   background: var(--em-panel-soft);
 }
 
-.chat-state {
+.chat-body .chat-state {
   margin: auto;
-  max-width: 360px;
+  width: min(360px, 100%);
 }
 
-.history-loading-tip {
+.chat-body .history-loading-tip {
+  width: auto;
   max-width: 240px;
   margin-bottom: 4px;
 }
@@ -701,6 +729,18 @@ defineExpose({ getScrollElement })
   40% {
     opacity: 1;
     transform: translateY(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-row,
+  .typing-dots span {
+    animation: none;
+  }
+
+  .load-older-btn:active,
+  .hover-tool-btn:active {
+    transform: none;
   }
 }
 </style>

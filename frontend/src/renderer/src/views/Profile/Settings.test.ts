@@ -16,8 +16,10 @@ const mockUser = {
   nickname: 'Echo',
   gender: null,
   birthday: null,
+  astro: null,
   avatar_url: null,
   created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-12-18T00:00:00Z',
   last_login_at: '2026-12-18T00:00:00Z'
 }
 
@@ -138,7 +140,11 @@ describe('Settings 5-tab shell & intra-page dirty guard', () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/profile', name: 'profile-home', component: { template: '<div id="home" />' } },
+        {
+          path: '/profile',
+          name: 'profile-home',
+          redirect: { name: 'profile-settings', query: { tab: 'profile' } }
+        },
         { path: '/profile/settings', name: 'profile-settings', component: Settings },
         { path: '/dashboard', name: 'dashboard', component: { template: '<div id="dash" />' } }
       ]
@@ -186,7 +192,7 @@ describe('Settings 5-tab shell & intra-page dirty guard', () => {
     expect(router.currentRoute.value.query.tab).toBe('ai-config')
 
     // 3. Leaving /profile/settings -> hits onBeforeRouteLeave
-    const leavePush = router.push({ name: 'profile-home' })
+    const leavePush = router.push({ name: 'dashboard' })
     await flushPromises()
     expect(activeConfirmDialog.value?.title).toBe('未保存的密钥配置')
     resolveActiveConfirmDialog('cancel')

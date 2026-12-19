@@ -277,11 +277,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .editor-page {
-  height: 100%;
+  min-height: 100%;
   display: block;
-  padding: 10px;
+  padding: 0;
   box-sizing: border-box;
-  overflow: auto;
 }
 
 .editor-card {
@@ -300,12 +299,11 @@ onBeforeUnmount(() => {
   align-content: end;
   padding: 26px 28px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-md);
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.14), transparent 42%),
-    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%),
-    color-mix(in srgb, var(--em-panel) 94%, transparent);
-  box-shadow: var(--em-shadow);
+    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), var(--em-panel);
+  box-shadow: var(--em-shadow-card);
   box-sizing: border-box;
 }
 
@@ -313,7 +311,7 @@ onBeforeUnmount(() => {
   display: block;
   margin-bottom: 5px;
   color: var(--em-accent);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 800;
 }
 
@@ -327,17 +325,19 @@ onBeforeUnmount(() => {
 .head p {
   margin: 6px 0 0;
   color: var(--em-muted);
+  font-size: var(--em-font-base);
 }
 
 .form {
-  margin-top: 12px;
+  margin-top: 14px;
   display: grid;
-  gap: 16px;
+  gap: 18px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--em-panel) 94%, transparent);
-  padding: 22px;
-  box-shadow: var(--em-shadow);
+  border-radius: var(--em-radius-md);
+  background: var(--em-panel);
+  padding: var(--em-space-6) var(--em-space-7);
+  box-shadow: var(--em-shadow-card);
+  box-sizing: border-box;
 }
 
 .template-section {
@@ -372,21 +372,21 @@ onBeforeUnmount(() => {
 
 .template-card {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
-  padding: 10px 11px;
+  padding: 11px 12px;
   text-align: left;
   font: inherit;
   cursor: pointer;
   display: grid;
   gap: 4px;
   transition:
-    border-color 0.14s ease,
-    background-color 0.14s ease;
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
 }
 
 .template-card:hover:not(:disabled) {
-  border-color: rgba(82, 119, 255, 0.36);
+  border-color: var(--em-border-strong);
   background: var(--em-panel-soft);
 }
 
@@ -397,7 +397,7 @@ onBeforeUnmount(() => {
 
 .template-card strong {
   color: var(--em-text);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
 }
 
 .template-card small {
@@ -413,23 +413,32 @@ label {
 
 label span {
   color: var(--em-text-soft);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   font-weight: 700;
 }
 
 input {
-  height: 40px;
+  height: var(--em-control-h-lg);
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   padding: 0 12px;
   outline: none;
   background: var(--em-panel);
   color: var(--em-text);
+  font-size: var(--em-font-base);
+  box-sizing: border-box;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
 input:focus {
   border-color: var(--em-accent);
   box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+}
+
+:global(html[data-theme='dark']) input:focus {
+  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
 }
 
 .avatar-upload-actions {
@@ -445,7 +454,7 @@ input:focus {
   align-items: center;
   gap: 12px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel-soft);
   padding: 12px;
 }
@@ -473,14 +482,19 @@ input:focus {
 }
 
 .small-btn {
-  height: 32px;
+  height: var(--em-control-h-sm);
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   color: var(--em-text-soft);
-  padding: 0 10px;
+  padding: 0 11px;
   cursor: pointer;
+  font-size: var(--em-font-xs);
   font-weight: 700;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .small-btn:disabled {
@@ -489,7 +503,7 @@ input:focus {
 }
 
 .small-btn:hover:not(:disabled) {
-  border-color: rgba(82, 119, 255, 0.34);
+  border-color: var(--em-accent);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
 }
@@ -497,7 +511,7 @@ input:focus {
 .file-name {
   min-width: 0;
   color: var(--em-muted);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -507,25 +521,34 @@ input:focus {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 2px;
+  margin-top: 4px;
+  padding-top: 16px;
+  border-top: 1px solid var(--em-border);
 }
 
 .btn {
   border: 1px solid transparent;
-  border-radius: 8px;
-  height: 38px;
+  border-radius: var(--em-radius-sm);
+  height: var(--em-control-h-md);
   padding: 0 14px;
+  font-size: var(--em-font-sm);
   font-weight: 600;
   cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
 .btn.primary {
   background: var(--em-accent);
-  color: #fff;
+  color: #ffffff;
 }
 
 .btn.primary:hover:not(:disabled) {
-  background: var(--em-accent-strong);
+  background: var(--em-accent-hover);
+  box-shadow: 0 6px 16px rgba(82, 119, 255, 0.24);
 }
 
 .btn.ghost {
@@ -534,23 +557,40 @@ input:focus {
   color: var(--em-text-soft);
 }
 
+.btn.ghost:hover:not(:disabled) {
+  background: var(--em-panel-soft);
+  border-color: var(--em-border-strong);
+  color: var(--em-text);
+}
+
 .btn:disabled {
   opacity: 0.65;
   cursor: not-allowed;
 }
 
-@media (max-width: 620px) {
-  .editor-page {
-    padding: 0;
+@media (max-width: 720px) {
+  .template-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
 
+@media (max-width: 620px) {
   .head,
   .form {
-    padding: 22px;
+    padding: 20px;
   }
 
   .avatar-create-row {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .template-card,
+  input,
+  .small-btn,
+  .btn {
+    transition: none;
   }
 }
 </style>

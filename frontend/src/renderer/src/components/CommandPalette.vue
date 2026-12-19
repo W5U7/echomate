@@ -10,6 +10,7 @@
     >
       <div class="palette-card">
         <div class="palette-search">
+          <Search class="palette-search-icon" aria-hidden="true" />
           <input
             ref="inputRef"
             v-model="query"
@@ -26,6 +27,7 @@
             <button
               v-for="(item, index) in filteredItems"
               :key="item.id"
+              :ref="(el) => setItemRef(index, el)"
               type="button"
               role="option"
               class="palette-item"
@@ -55,8 +57,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch, type ComponentPublicInstance } from 'vue'
 import { useRouter } from 'vue-router'
+import { Search } from '@element-plus/icons-vue'
 import { notify } from '@renderer/utils/uiFeedback'
 
 import { getCharacterList } from '@renderer/services/characterService'
@@ -82,9 +85,23 @@ const emit = defineEmits<{
 
 const router = useRouter()
 const inputRef = ref<HTMLInputElement | null>(null)
+const itemRefs = ref<Array<HTMLButtonElement | null>>([])
 const query = ref('')
 const selectedIndex = ref(0)
 const characters = ref<CharacterItem[]>([])
+
+function setItemRef(index: number, el: Element | ComponentPublicInstance | null): void {
+  itemRefs.value[index] = el instanceof HTMLButtonElement ? el : null
+}
+
+function scrollActiveItemIntoView(): void {
+  void nextTick(() => {
+    const activeEl = itemRefs.value[selectedIndex.value]
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' })
+    }
+  })
+}
 
 async function refreshCharacters(): Promise<void> {
   try {
@@ -158,9 +175,9 @@ const allItems = computed<PaletteItem[]>(() => {
       group: '导航',
       label: '打开桌面与应用设置',
       description: '配置关闭行为、主题外观与隐私开关',
-      keywords: 'settings preferences 设置 主题 托盘',
+      keywords: 'settings preferences 设置 主题 托盘 桌面',
       run: async () => {
-        await router.push({ name: 'profile-settings' })
+        await router.push({ name: 'profile-settings', query: { tab: 'desktop' } })
       }
     },
     {
@@ -186,11 +203,11 @@ const allItems = computed<PaletteItem[]>(() => {
     {
       id: 'nav:profile',
       group: '导航',
-      label: '打开个人中心',
-      description: '查看与编辑账号资料与头像',
-      keywords: 'profile account 个人中心 资料 头像',
+      label: '编辑个人资料',
+      description: '修改昵称、性别、生日与头像',
+      keywords: 'profile account 个人中心 个人资料 资料 头像 账号',
       run: async () => {
-        await router.push({ name: 'profile-home' })
+        await router.push({ name: 'profile-settings', query: { tab: 'profile' } })
       }
     }
   ]
@@ -257,6 +274,7 @@ const filteredItems = computed<PaletteItem[]>(() => {
 })
 
 watch(filteredItems, (items) => {
+  itemRefs.value = itemRefs.value.slice(0, items.length)
   if (selectedIndex.value >= items.length) {
     selectedIndex.value = 0
   }
@@ -295,6 +313,7 @@ function handleInputKeydown(event: KeyboardEvent): void {
     event.preventDefault()
     if (!filteredItems.value.length) return
     selectedIndex.value = (selectedIndex.value + 1) % filteredItems.value.length
+    scrollActiveItemIntoView()
     return
   }
   if (event.key === 'ArrowUp') {
@@ -302,6 +321,7 @@ function handleInputKeydown(event: KeyboardEvent): void {
     if (!filteredItems.value.length) return
     selectedIndex.value =
       (selectedIndex.value - 1 + filteredItems.value.length) % filteredItems.value.length
+    scrollActiveItemIntoView()
     return
   }
   if (event.key === 'Enter') {
@@ -331,12 +351,13 @@ function handleInputKeydown(event: KeyboardEvent): void {
 .palette-card {
   width: min(560px, calc(100vw - 32px));
   border: 1px solid var(--em-border);
-  border-radius: 12px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel);
-  box-shadow: 0 24px 60px rgba(15, 22, 39, 0.24);
+  box-shadow: var(--em-shadow-lg);
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  animation: palette-card-enter var(--em-duration-micro) var(--em-ease-out);
 }
 
 .palette-search {
@@ -345,6 +366,13 @@ function handleInputKeydown(event: KeyboardEvent): void {
   gap: 8px;
   padding: 12px 14px;
   border-bottom: 1px solid var(--em-border);
+}
+
+.palette-search-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  color: var(--em-muted);
 }
 
 .palette-input {
@@ -380,7 +408,7 @@ function handleInputKeydown(event: KeyboardEvent): void {
 .palette-item {
   width: 100%;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: transparent;
   padding: 9px 11px;
   display: flex;
@@ -390,6 +418,9 @@ function handleInputKeydown(event: KeyboardEvent): void {
   text-align: left;
   cursor: pointer;
   color: var(--em-text);
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease;
 }
 
 .palette-item.active {
@@ -446,5 +477,21 @@ function handleInputKeydown(event: KeyboardEvent): void {
   background: var(--em-panel-soft);
   color: var(--em-muted);
   font-size: 11px;
+}
+
+@keyframes palette-card-enter {
+  from {
+    opacity: 0.45;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .palette-card {
+    animation: none;
+  }
 }
 </style>

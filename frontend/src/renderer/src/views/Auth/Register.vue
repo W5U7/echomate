@@ -15,168 +15,173 @@
     @step-click="handleStepDotClick"
   >
     <form class="auth-form" :data-step="step" @submit.prevent="handleFormSubmit">
-      <template v-if="step === 'account'">
-        <div class="field">
-          <div class="field-head">
-            <label for="register-account">账号</label>
+      <div :key="step" class="auth-step-body em-panel-enter">
+        <template v-if="step === 'account'">
+          <div class="field">
+            <div class="field-head">
+              <label for="register-account">账号</label>
+            </div>
+            <div class="input-shell">
+              <User class="field-icon" />
+              <input
+                id="register-account"
+                ref="accountInputRef"
+                v-model="form.account"
+                type="text"
+                placeholder="4-32 位，字母 / 数字 / _ / -"
+                autocomplete="username"
+                :disabled="loading"
+              />
+            </div>
           </div>
-          <div class="input-shell">
-            <User class="field-icon" />
-            <input
-              id="register-account"
-              ref="accountInputRef"
-              v-model="form.account"
-              type="text"
-              placeholder="4-32 位，字母 / 数字 / _ / -"
-              autocomplete="username"
-              :disabled="loading"
-            />
-          </div>
-        </div>
 
-        <div class="field">
-          <div class="field-head">
-            <label for="register-password">密码</label>
+          <div class="field">
+            <div class="field-head">
+              <label for="register-password">密码</label>
+            </div>
+            <div class="input-shell" :class="{ 'has-caps': capsLockOn }">
+              <Lock class="field-icon" />
+              <input
+                id="register-password"
+                ref="passwordInputRef"
+                v-model="form.password"
+                :type="showPassword ? 'text' : 'password'"
+                placeholder="至少 8 位，且不能为纯数字"
+                autocomplete="new-password"
+                :disabled="loading"
+                @keydown="handlePasswordKeyEvent"
+                @keyup="handlePasswordKeyEvent"
+                @blur="capsLockOn = false"
+              />
+              <span v-if="capsLockOn" class="caps-pill">Caps</span>
+              <button
+                type="button"
+                class="toggle-btn"
+                :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                :disabled="loading"
+                @click="showPassword = !showPassword"
+              >
+                <component :is="showPassword ? Hide : View" class="toggle-icon" />
+              </button>
+            </div>
           </div>
-          <div class="input-shell" :class="{ 'has-caps': capsLockOn }">
-            <Lock class="field-icon" />
-            <input
-              id="register-password"
-              ref="passwordInputRef"
-              v-model="form.password"
-              :type="showPassword ? 'text' : 'password'"
-              placeholder="至少 8 位，且不能为纯数字"
-              autocomplete="new-password"
-              :disabled="loading"
-              @keydown="handlePasswordKeyEvent"
-              @keyup="handlePasswordKeyEvent"
-              @blur="capsLockOn = false"
-            />
-            <span v-if="capsLockOn" class="caps-pill">Caps</span>
-            <button
-              type="button"
-              class="toggle-btn"
-              :aria-label="showPassword ? '隐藏密码' : '显示密码'"
-              :disabled="loading"
-              @click="showPassword = !showPassword"
+
+          <div class="field">
+            <div class="field-head">
+              <label for="register-confirm-password">确认密码</label>
+            </div>
+            <div class="input-shell">
+              <Lock class="field-icon" />
+              <input
+                id="register-confirm-password"
+                v-model="form.confirmPassword"
+                :type="showPassword ? 'text' : 'password'"
+                placeholder="请再次输入密码"
+                autocomplete="new-password"
+                :disabled="loading"
+              />
+            </div>
+          </div>
+
+          <div v-if="showPasswordHints" class="pw-hints" aria-live="polite">
+            <span class="pw-hint-item" :class="{ ok: passwordHasMinLength }">
+              {{ passwordHasMinLength ? '✓' : '·' }} 至少 8 位
+            </span>
+            <span class="pw-hint-item" :class="{ ok: passwordNotNumericOnly }">
+              {{ passwordNotNumericOnly ? '✓' : '·' }} 非纯数字
+            </span>
+            <span
+              class="pw-hint-item"
+              :class="{
+                ok: passwordsMatch,
+                warn: Boolean(form.confirmPassword) && !passwordsMatch
+              }"
             >
-              <component :is="showPassword ? Hide : View" class="toggle-icon" />
-            </button>
+              {{ passwordsMatch ? '✓' : '·' }} 两次一致
+            </span>
           </div>
-        </div>
+        </template>
 
-        <div class="field">
-          <div class="field-head">
-            <label for="register-confirm-password">确认密码</label>
+        <template v-else-if="step === 'recovery'">
+          <div class="field">
+            <div class="field-head">
+              <label for="register-question">密保问题</label>
+            </div>
+            <div class="input-shell">
+              <UserFilled class="field-icon" />
+              <input
+                id="register-question"
+                ref="questionInputRef"
+                v-model="form.passwordResetQuestion"
+                type="text"
+                placeholder="例如：你的第一只桌宠叫什么？"
+                autocomplete="off"
+                :disabled="loading"
+              />
+            </div>
           </div>
-          <div class="input-shell">
-            <Lock class="field-icon" />
-            <input
-              id="register-confirm-password"
-              v-model="form.confirmPassword"
-              :type="showPassword ? 'text' : 'password'"
-              placeholder="请再次输入密码"
-              autocomplete="new-password"
+
+          <div class="field">
+            <div class="field-head">
+              <label for="register-answer">密保答案</label>
+            </div>
+            <div class="input-shell">
+              <Lock class="field-icon" />
+              <input
+                id="register-answer"
+                v-model="form.passwordResetAnswer"
+                :type="showRecoveryAnswer ? 'text' : 'password'"
+                placeholder="用于忘记密码时验证身份"
+                autocomplete="off"
+                :disabled="loading"
+              />
+              <button
+                type="button"
+                class="toggle-btn"
+                :aria-label="showRecoveryAnswer ? '隐藏密保答案' : '显示密保答案'"
+                :disabled="loading"
+                @click="showRecoveryAnswer = !showRecoveryAnswer"
+              >
+                <component :is="showRecoveryAnswer ? Hide : View" class="toggle-icon" />
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else>
+          <div class="field">
+            <div class="field-head">
+              <label for="register-nickname">昵称（可选）</label>
+            </div>
+            <div class="input-shell">
+              <UserFilled class="field-icon" />
+              <input
+                id="register-nickname"
+                ref="nicknameInputRef"
+                v-model="form.nickname"
+                type="text"
+                placeholder="不填默认使用账号"
+                autocomplete="nickname"
+                :disabled="loading"
+              />
+            </div>
+          </div>
+
+          <div class="field">
+            <span>性别</span>
+            <GenderChoice v-model="form.gender" :disabled="loading" />
+          </div>
+
+          <div class="field">
+            <span>生日</span>
+            <BirthdayFields
+              v-model="form.birthday"
               :disabled="loading"
+              @incomplete-change="birthdayIncomplete = $event"
             />
           </div>
-        </div>
-
-        <div v-if="showPasswordHints" class="pw-hints" aria-live="polite">
-          <span class="pw-hint-item" :class="{ ok: passwordHasMinLength }">
-            {{ passwordHasMinLength ? '✓' : '·' }} 至少 8 位
-          </span>
-          <span class="pw-hint-item" :class="{ ok: passwordNotNumericOnly }">
-            {{ passwordNotNumericOnly ? '✓' : '·' }} 非纯数字
-          </span>
-          <span
-            class="pw-hint-item"
-            :class="{ ok: passwordsMatch, warn: Boolean(form.confirmPassword) && !passwordsMatch }"
-          >
-            {{ passwordsMatch ? '✓' : '·' }} 两次一致
-          </span>
-        </div>
-      </template>
-
-      <template v-else-if="step === 'recovery'">
-        <div class="field">
-          <div class="field-head">
-            <label for="register-question">密保问题</label>
-          </div>
-          <div class="input-shell">
-            <UserFilled class="field-icon" />
-            <input
-              id="register-question"
-              ref="questionInputRef"
-              v-model="form.passwordResetQuestion"
-              type="text"
-              placeholder="例如：你的第一只桌宠叫什么？"
-              autocomplete="off"
-              :disabled="loading"
-            />
-          </div>
-        </div>
-
-        <div class="field">
-          <div class="field-head">
-            <label for="register-answer">密保答案</label>
-          </div>
-          <div class="input-shell">
-            <Lock class="field-icon" />
-            <input
-              id="register-answer"
-              v-model="form.passwordResetAnswer"
-              :type="showRecoveryAnswer ? 'text' : 'password'"
-              placeholder="用于忘记密码时验证身份"
-              autocomplete="off"
-              :disabled="loading"
-            />
-            <button
-              type="button"
-              class="toggle-btn"
-              :aria-label="showRecoveryAnswer ? '隐藏密保答案' : '显示密保答案'"
-              :disabled="loading"
-              @click="showRecoveryAnswer = !showRecoveryAnswer"
-            >
-              <component :is="showRecoveryAnswer ? Hide : View" class="toggle-icon" />
-            </button>
-          </div>
-        </div>
-      </template>
-
-      <template v-else>
-        <div class="field">
-          <div class="field-head">
-            <label for="register-nickname">昵称（可选）</label>
-          </div>
-          <div class="input-shell">
-            <UserFilled class="field-icon" />
-            <input
-              id="register-nickname"
-              ref="nicknameInputRef"
-              v-model="form.nickname"
-              type="text"
-              placeholder="不填默认使用账号"
-              autocomplete="nickname"
-              :disabled="loading"
-            />
-          </div>
-        </div>
-
-        <div class="field">
-          <span>性别</span>
-          <GenderChoice v-model="form.gender" :disabled="loading" />
-        </div>
-
-        <div class="field">
-          <span>生日</span>
-          <BirthdayFields
-            v-model="form.birthday"
-            :disabled="loading"
-            @incomplete-change="birthdayIncomplete = $event"
-          />
-        </div>
-      </template>
+        </template>
+      </div>
 
       <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
 

@@ -373,7 +373,7 @@ onBeforeUnmount(() => {
   display: block;
   margin-bottom: 3px;
   color: var(--em-accent);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 800;
 }
 
@@ -388,10 +388,10 @@ onBeforeUnmount(() => {
   position: relative;
   display: flex;
   align-items: center;
-  height: 36px;
+  height: var(--em-control-h-md);
   padding: 0 11px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   gap: 7px;
   box-sizing: border-box;
@@ -409,6 +409,10 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
 }
 
+:global(html[data-theme='dark']) .search-box:focus-within {
+  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
+}
+
 .search-icon {
   width: 14px;
   height: 14px;
@@ -423,8 +427,12 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--em-text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   outline: none;
+}
+
+.search-box input::placeholder {
+  color: var(--em-muted-2);
 }
 
 .search-box input::-webkit-search-cancel-button {
@@ -435,7 +443,7 @@ onBeforeUnmount(() => {
   width: 18px;
   height: 18px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   background: var(--em-panel-soft);
   color: var(--em-muted);
   display: inline-flex;
@@ -475,7 +483,7 @@ onBeforeUnmount(() => {
   min-height: 64px;
   text-align: left;
   padding: 9px 11px;
-  border-radius: 10px;
+  border-radius: var(--em-radius-sm);
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) auto;
   gap: 10px;
@@ -488,7 +496,7 @@ onBeforeUnmount(() => {
     background-color var(--em-duration-fast) ease,
     border-color var(--em-duration-fast) ease,
     box-shadow var(--em-duration-fast) ease,
-    transform 0.12s ease;
+    transform var(--em-duration-fast) ease;
 }
 
 .friend-item:hover {
@@ -501,7 +509,7 @@ onBeforeUnmount(() => {
 }
 
 .friend-item.active {
-  border-color: rgba(82, 119, 255, 0.3);
+  border-color: color-mix(in srgb, var(--em-accent) 34%, transparent);
   background: var(--em-accent-soft);
   box-shadow:
     inset 3px 0 0 var(--em-accent),
@@ -511,14 +519,14 @@ onBeforeUnmount(() => {
 .avatar {
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
   display: flex;
   align-items: center;
   justify-content: center;
   font-weight: 700;
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   overflow: hidden;
 }
 
@@ -577,6 +585,7 @@ onBeforeUnmount(() => {
 .friend-time {
   color: var(--em-muted-2);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -584,43 +593,57 @@ onBeforeUnmount(() => {
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   background: var(--em-accent);
   color: #ffffff;
   font-size: 11px;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   line-height: 18px;
   text-align: center;
   box-sizing: border-box;
 }
 
-.list-state {
-  margin: 10px;
+.friends-pane .list-state {
+  width: auto;
+  margin: var(--em-space-3);
 }
 
 .state-action-btn {
   margin-top: 6px;
   width: max-content;
-  height: 30px;
+  height: var(--em-control-h-sm);
   padding: 0 12px;
-  border: 1px solid var(--em-border-strong);
-  border-radius: 7px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   color: var(--em-text-soft);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
   cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
+}
+
+.state-action-btn:hover {
+  background: var(--em-panel-soft);
+  border-color: var(--em-border-strong);
+  color: var(--em-text);
 }
 
 .state-action-btn.primary {
-  border-color: var(--em-accent);
+  border-color: transparent;
   background: var(--em-accent);
   color: #ffffff;
 }
 
-.state-action-btn:hover {
-  filter: brightness(0.97);
+.state-action-btn.primary:hover {
+  background: var(--em-accent-hover);
+  border-color: transparent;
+  color: #ffffff;
 }
 
 @media (max-width: 960px) {
@@ -628,6 +651,19 @@ onBeforeUnmount(() => {
     max-height: 280px;
     border-right: 0;
     border-bottom: 1px solid var(--em-border);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .friend-item {
+    transition:
+      background-color var(--em-duration-fast) ease,
+      border-color var(--em-duration-fast) ease,
+      box-shadow var(--em-duration-fast) ease;
+  }
+
+  .friend-item:active {
+    transform: none;
   }
 }
 </style>

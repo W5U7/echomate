@@ -53,8 +53,23 @@
       </div>
     </div>
 
-    <p v-if="errorMessage" class="state error">{{ errorMessage }}</p>
-    <p v-else-if="loading && !snapshot" class="state">加载中...</p>
+    <StateBlock
+      v-if="errorMessage"
+      class="card-state"
+      title="加载记忆失败"
+      :description="errorMessage"
+      tone="danger"
+      compact
+    >
+      <button class="state-retry-btn" type="button" @click="loadSnapshot">重试</button>
+    </StateBlock>
+    <StateBlock
+      v-else-if="loading && !snapshot"
+      class="card-state"
+      title="正在加载记忆"
+      tone="loading"
+      compact
+    />
 
     <section v-if="snapshot?.conversation_summary" class="summary-panel">
       <div class="section-title">
@@ -203,7 +218,7 @@
         </div>
       </article>
 
-      <p v-if="!displayedRecords.length" class="state">{{ emptyText }}</p>
+      <StateBlock v-if="!displayedRecords.length" class="card-state" :title="emptyText" compact />
     </div>
   </section>
 </template>
@@ -212,6 +227,8 @@
 import { Box, Check, CircleClose, Clock, Delete, EditPen, Refresh } from '@element-plus/icons-vue'
 import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 import { ref } from 'vue'
+
+import StateBlock from '@renderer/components/StateBlock.vue'
 
 import type { MemoryType } from '@renderer/types/memoryServiceType'
 import { formatDebugDateTime as formatDate } from '@renderer/utils/debugDateTime'
@@ -463,23 +480,39 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
 
 .memory-search-input {
   width: min(260px, 100%);
-  height: 32px;
+  height: var(--em-control-h-sm);
   padding: 0 10px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   background: var(--em-panel);
   color: var(--em-text);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   box-sizing: border-box;
   outline: none;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.memory-search-input::placeholder {
+  color: var(--em-muted-2);
+}
+
+.memory-search-input:focus {
+  border-color: var(--em-accent);
+  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+}
+
+:global(html[data-theme='dark']) .memory-search-input:focus {
+  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
 }
 
 .confirmed-pill {
   padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(47, 158, 68, 0.14);
-  color: #217a34;
+  border-radius: var(--em-radius-pill);
+  background: color-mix(in srgb, var(--em-success) 14%, transparent);
+  color: var(--em-success);
   font-size: 11px;
   font-weight: 700;
 }
@@ -487,10 +520,10 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
 .status-tab {
   flex: 0 0 auto;
   min-width: 82px;
-  height: 36px;
+  height: var(--em-control-h-md);
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.72);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel-soft);
   color: var(--em-text-soft);
   display: flex;
   align-items: center;
@@ -501,31 +534,33 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
   position: relative;
   font-weight: 700;
   transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease,
-    color 0.16s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .status-tab:hover {
   color: var(--em-text);
   background: var(--em-panel);
+  border-color: var(--em-border-strong);
 }
 
 .status-tab.active {
-  border-color: rgba(82, 119, 255, 0.28);
+  border-color: color-mix(in srgb, var(--em-accent) 32%, var(--em-border));
   color: var(--em-accent-strong);
   background: var(--em-accent-soft);
 }
 
 .status-tab strong {
-  font-size: 13px;
+  font-size: var(--em-font-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .summary-panel {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
-  padding: 12px;
+  border-radius: var(--em-radius-md);
+  background: var(--em-panel);
+  padding: 14px;
   margin-bottom: 12px;
 }
 
@@ -560,20 +595,20 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
 
 .memory-row {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-md);
   background: var(--em-panel);
-  padding: 12px;
+  padding: 14px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
   align-items: start;
   transition:
-    background-color 0.16s ease,
-    border-color 0.16s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease;
 }
 
 .memory-row:hover {
-  border-color: rgba(82, 119, 255, 0.24);
+  border-color: color-mix(in srgb, var(--em-accent) 28%, var(--em-border));
 }
 
 .memory-main {
@@ -638,12 +673,27 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
 .edit-form textarea {
   width: 100%;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: #ffffff;
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   color: var(--em-text);
   padding: 8px 10px;
   box-sizing: border-box;
   font: inherit;
+  outline: none;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.edit-form input:focus,
+.edit-form textarea:focus {
+  border-color: var(--em-accent);
+  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+}
+
+:global(html[data-theme='dark']) .edit-form input:focus,
+:global(html[data-theme='dark']) .edit-form textarea:focus {
+  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
 }
 
 .edit-form textarea {
@@ -730,25 +780,28 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
   cursor: not-allowed;
 }
 
-.state {
-  margin: 10px 0 0;
-  border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: var(--em-panel-soft);
-  color: var(--em-muted);
-  padding: 9px 10px;
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.state.error {
-  color: var(--em-danger);
-  background: var(--em-danger-soft);
-  border-color: var(--em-danger-border);
-}
-
-.card > .state {
+.card-state {
   margin-bottom: 12px;
+}
+
+.state-retry-btn {
+  justify-self: start;
+  margin-top: 4px;
+  height: var(--em-control-h-sm);
+  padding: 0 11px;
+  border: 1px solid var(--em-danger-border);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
+  color: var(--em-danger);
+  font: inherit;
+  font-size: var(--em-font-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.state-retry-btn:hover {
+  border-color: var(--em-danger);
+  background: var(--em-danger-soft);
 }
 
 @media (max-width: 720px) {
@@ -771,6 +824,18 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
 
   .edit-form .wide {
     grid-column: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn,
+  .memory-search-input,
+  .status-tab,
+  .memory-row,
+  .edit-form input,
+  .edit-form textarea,
+  .action-btn {
+    transition: none;
   }
 }
 </style>
