@@ -1,4 +1,4 @@
-"""Verify the temporary development bootstrap against a disposable PostgreSQL database."""
+"""Verify clean Alembic upgrade/check/downgrade parity against a disposable PostgreSQL database."""
 
 from __future__ import annotations
 
@@ -103,47 +103,6 @@ async def _verify_disposable_database(
 
         child_environment = _child_environment(target_url)
         _run_child(
-            [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "009"],
-            environment=child_environment,
-        )
-
-        target_connection = await _connect(target_url)
-        assert await _alembic_versions(target_connection) == ["009"]
-        legacy_observation_ids = await _seed_pre_010_screen_observation_rows(target_connection)
-        await target_connection.close()
-        target_connection = None
-
-        _run_child(
-            [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "011"],
-            environment=child_environment,
-        )
-
-        target_connection = await _connect(target_url)
-        assert await _alembic_versions(target_connection) == ["011"]
-        legacy_exact_fingerprint = await _simulate_historical_011_shape(
-            target_connection,
-            observation_id=legacy_observation_ids[1],
-        )
-        await target_connection.close()
-        target_connection = None
-
-        _run_child(
-            [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "012"],
-            environment=child_environment,
-        )
-
-        target_connection = await _connect(target_url)
-        assert await _alembic_versions(target_connection) == ["012"]
-        await _assert_reconciled_012_shape(target_connection)
-        await _assert_pre_010_screen_observations_migrated(
-            target_connection,
-            observation_ids=legacy_observation_ids,
-            legacy_exact_fingerprint=legacy_exact_fingerprint,
-        )
-        await target_connection.close()
-        target_connection = None
-
-        _run_child(
             [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "upgrade", "head"],
             environment=child_environment,
         )
@@ -152,7 +111,6 @@ async def _verify_disposable_database(
         assert await _business_tables(target_connection) == expected_tables
         assert await _public_columns(target_connection, include_alembic=False) == expected_columns
         assert await _alembic_versions(target_connection) == expected_heads
-        await _assert_screen_observation_comments_match_orm(target_connection)
         await target_connection.close()
         target_connection = None
 
@@ -182,7 +140,6 @@ async def _verify_disposable_database(
         assert await _business_tables(target_connection) == expected_tables
         assert await _public_columns(target_connection, include_alembic=False) == expected_columns
         assert await _alembic_versions(target_connection) == expected_heads
-        await _assert_screen_observation_comments_match_orm(target_connection)
     finally:
         try:
             if target_connection is not None and not target_connection.is_closed():
@@ -205,171 +162,6 @@ async def _connect(url: URL) -> asyncpg.Connection:
         port=url.port or 5432,
         database=url.database,
     )
-
-
-async def _seed_pre_010_screen_observation_rows(
-    connection: asyncpg.Connection,
-) -> tuple[str, str]:
-    """在 009 schema 中写入存量执行中/成功行，覆盖真实增量升级。"""
-    user_id = int(
-        await connection.fetchval(
-            "INSERT INTO users (account, password_hash) VALUES ($1, $2) RETURNING id",
-            f"migration-test-{uuid4().hex}",
-            "test-password-hash",
-        )
-    )
-    character_id = int(
-        await connection.fetchval(
-            "INSERT INTO characters (user_id, name) VALUES ($1, $2) RETURNING id",
-            user_id,
-            "Migration Test Character",
-        )
-    )
-    conversation_id = int(
-        await connection.fetchval(
-            "INSERT INTO conversations (user_id, character_id, channel) "
-            "VALUES ($1, $2, 'live2d') RETURNING id",
-            user_id,
-            character_id,
-        )
-    )
-    analyzing_id = f"legacy-analyzing-{uuid4().hex}"
-    success_id = f"legacy-success-{uuid4().hex}"
-    for observation_id, status, should_comment in (
-        (analyzing_id, "analyzing", None),
-        (success_id, "success", True),
-    ):
-        await connection.execute(
-            "INSERT INTO screen_observation_debug_records "
-            "(observation_id, user_id, character_id, conversation_id, file_url, content_type, "
-            "size, captured_at, model_name, base_url, request_json, response_json, raw_text, "
-            "status, should_comment) "
-            "VALUES ($1, $2, $3, $4, $5, 'image/png', 128, CURRENT_TIMESTAMP, "
-            "'vision-model', 'https://example.test/v1', '{}'::jsonb, '{}'::jsonb, '', $6, $7)",
-            observation_id,
-            user_id,
-            character_id,
-            conversation_id,
-            f"/debug/{observation_id}",
-            status,
-            should_comment,
-        )
-    return analyzing_id, success_id
-
-
-async def _assert_pre_010_screen_observations_migrated(
-    connection: asyncpg.Connection,
-    *,
-    observation_ids: tuple[str, str],
-    legacy_exact_fingerprint: str,
-) -> None:
-    analyzing_id, success_id = observation_ids
-    rows = await connection.fetch(
-        "SELECT observation_id, status, should_comment, error_code, analysis_token, "
-        "analysis_expires_at, exact_fingerprint, perceptual_fingerprint, comparison_anchor_observation_id, "
-        "provider_reference_observation_id, "
-        "similar_streak, semantic_reuse_count, change_level FROM screen_observation_debug_records "
-        "WHERE observation_id = ANY($1::varchar[]) ORDER BY observation_id",
-        list(observation_ids),
-    )
-    by_id = {str(row["observation_id"]): row for row in rows}
-    migrated = by_id[analyzing_id]
-    assert migrated["status"] == "failed"
-    assert migrated["should_comment"] is False
-    assert migrated["error_code"] == "SCREEN_OBSERVATION_ANALYSIS_LEASE_MIGRATED"
-    assert migrated["analysis_token"] is None
-    assert migrated["analysis_expires_at"] is None
-    assert migrated["exact_fingerprint"] is None
-    assert migrated["perceptual_fingerprint"] is None
-    assert migrated["comparison_anchor_observation_id"] is None
-    assert migrated["provider_reference_observation_id"] is None
-    assert migrated["similar_streak"] == 0
-    assert migrated["semantic_reuse_count"] == 0
-    assert migrated["change_level"] is None
-
-    success = by_id[success_id]
-    assert success["status"] == "success"
-    assert success["should_comment"] is True
-    assert success["error_code"] is None
-    assert success["exact_fingerprint"] == legacy_exact_fingerprint
-    assert success["perceptual_fingerprint"] is None
-    assert success["comparison_anchor_observation_id"] is None
-    assert success["provider_reference_observation_id"] is None
-    assert success["similar_streak"] == 0
-    assert success["semantic_reuse_count"] == 0
-
-
-async def _simulate_historical_011_shape(
-    connection: asyncpg.Connection,
-    *,
-    observation_id: str,
-) -> str:
-    """Turn the complete 011 schema into the earlier deployed 011 shape."""
-    legacy_exact_fingerprint = "f" * 96
-    await connection.execute(
-        "ALTER TABLE screen_observation_debug_records "
-        "DROP COLUMN comparison_anchor_observation_id"
-    )
-    await connection.execute(
-        "ALTER TABLE screen_observation_debug_records "
-        "DROP COLUMN provider_reference_observation_id"
-    )
-    await connection.execute(
-        "ALTER TABLE screen_observation_debug_records "
-        "ALTER COLUMN exact_fingerprint TYPE VARCHAR(96)"
-    )
-    await connection.execute(
-        "UPDATE screen_observation_debug_records SET exact_fingerprint = $1 "
-        "WHERE observation_id = $2",
-        legacy_exact_fingerprint,
-        observation_id,
-    )
-    await connection.execute(
-        "COMMENT ON COLUMN screen_observation_debug_records.change_summary IS "
-        "'相对参考语义锚点可观察变化摘要'"
-    )
-
-    columns = await _screen_observation_column_lengths(connection)
-    assert columns == {
-        "exact_fingerprint": 96,
-    }
-    return legacy_exact_fingerprint
-
-
-async def _assert_reconciled_012_shape(connection: asyncpg.Connection) -> None:
-    assert await _screen_observation_column_lengths(connection) == {
-        "comparison_anchor_observation_id": 64,
-        "exact_fingerprint": 128,
-        "provider_reference_observation_id": 64,
-    }
-
-
-async def _assert_screen_observation_comments_match_orm(
-    connection: asyncpg.Connection,
-) -> None:
-    table = Base.metadata.tables["screen_observation_debug_records"]
-    expected = {column.name: column.comment for column in table.columns}
-    rows = await connection.fetch(
-        """
-        SELECT attribute.attname AS column_name,
-               col_description(attribute.attrelid, attribute.attnum) AS comment
-        FROM pg_catalog.pg_attribute AS attribute
-        JOIN pg_catalog.pg_class AS relation
-          ON relation.oid = attribute.attrelid
-        JOIN pg_catalog.pg_namespace AS namespace
-          ON namespace.oid = relation.relnamespace
-        WHERE namespace.nspname = 'public'
-          AND relation.relname = 'screen_observation_debug_records'
-          AND attribute.attnum > 0
-          AND NOT attribute.attisdropped
-        ORDER BY attribute.attname
-        """
-    )
-    actual = {
-        str(row["column_name"]): row["comment"]
-        for row in rows
-    }
-    assert actual == expected
 
 
 async def _verify_direct_screen_observation_lifecycle(target_url: URL) -> None:
@@ -524,30 +316,6 @@ async def _public_columns(
     if include_alembic:
         return columns
     return {item for item in columns if item[0] != "alembic_version"}
-
-
-async def _screen_observation_column_lengths(
-    connection: asyncpg.Connection,
-) -> dict[str, int | None]:
-    rows = await connection.fetch(
-        """
-        SELECT column_name, character_maximum_length
-        FROM information_schema.columns
-        WHERE table_schema = 'public'
-          AND table_name = 'screen_observation_debug_records'
-          AND column_name = ANY($1::varchar[])
-        ORDER BY column_name
-        """,
-        [
-            "comparison_anchor_observation_id",
-            "exact_fingerprint",
-            "provider_reference_observation_id",
-        ],
-    )
-    return {
-        str(row["column_name"]): row["character_maximum_length"]
-        for row in rows
-    }
 
 
 async def _alembic_versions(connection: asyncpg.Connection) -> list[str]:

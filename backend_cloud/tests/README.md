@@ -24,7 +24,7 @@ tests/
   architecture/            Module boundary & dependency direction tests
   character_config/        Character config rules tests
   character_runtime/       Runtime state, intent, and structured reply tests
-  contracts/               OpenAPI route hashes, schema, Alembic, bootstrap, and CI contracts
+  contracts/               OpenAPI route, Alembic, bootstrap, and CI contracts
   conversation/            Conversation endpoint & history query tests
   core/                    Settings, security, and core helper tests
   db/                      Database session/migration helper tests
@@ -37,7 +37,7 @@ tests/
   prompting/               Prompt assembler & report tests
   runtime_observability/   Prompt/LLM debug record tests
   schemas/                 Pydantic schema validation tests
-  screen_observation/      In-memory image safety, working memory, and blind eval tests
+  screen_observation/      In-memory image safety and working memory tests
   services/                Application service tests
   support/                 Shared test doubles and fixtures
   user_persona/            Account persona derivation tests

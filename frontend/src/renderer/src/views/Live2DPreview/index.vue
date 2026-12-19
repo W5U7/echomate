@@ -1343,16 +1343,6 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 
-@keyframes em-panel-enter {
-  from {
-    opacity: 0.4;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .inspector-body {
     animation: none;

@@ -403,7 +403,6 @@ export function mapStateToSemanticBucket(state: SpeciesIdleStateId): SemanticIdl
 }
 
 export const DEEP_NAP_STATES: ReadonlySet<string> = new Set([
-  'napping',
   'cat_loaf_nap',
   'dog_dream_run',
   'slime_nap_puddle'
@@ -412,7 +411,6 @@ export const DEEP_NAP_STATES: ReadonlySet<string> = new Set([
 export const DOZE_STATES: ReadonlySet<string> = new Set(['dozing', 'slime_doze_puddle'])
 
 export const CALM_IDLE_STATES: ReadonlySet<string> = new Set([
-  'base',
   'dozing',
   'base_aloof',
   'base_eager',
@@ -422,7 +420,6 @@ export const CALM_IDLE_STATES: ReadonlySet<string> = new Set([
 ])
 
 export const PHYSICAL_STATES: ReadonlySet<string> = new Set([
-  'drag_dangle',
   'drag_scruff_freeze',
   'drag_paddle',
   'drag_teardrop_stretch',
@@ -432,15 +429,12 @@ export const PHYSICAL_STATES: ReadonlySet<string> = new Set([
 ])
 
 export const DIRECT_INTERACTION_STATES: ReadonlySet<string> = new Set([
-  'headpat',
   'headpat_purr',
   'headpat_lean_in',
   'headpat_ripple',
-  'poke',
   'poke_annoyed',
   'poke_play_bow',
   'poke_squish_boing',
-  'poke_angry',
   'poke_hiss',
   'poke_flustered',
   'poke_pancake_burst',
@@ -450,7 +444,6 @@ export const DIRECT_INTERACTION_STATES: ReadonlySet<string> = new Set([
 ])
 
 export const BASE_IDLE_STATES: ReadonlySet<string> = new Set([
-  'base',
   'base_aloof',
   'base_eager',
   'base_jiggle'

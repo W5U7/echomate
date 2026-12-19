@@ -925,16 +925,6 @@ const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
   }
 }
 
-@keyframes em-panel-enter {
-  from {
-    opacity: 0.4;
-  }
-
-  to {
-    opacity: 1;
-  }
-}
-
 @keyframes auth-error-shake {
   0%,
   100% {

@@ -16,7 +16,6 @@ import type {
 } from '@renderer/pet/rendererContract'
 import type { PixelPetStyle } from '@shared/petRendererContract'
 
-import type { IdleBehaviorOverlay } from './idleBehaviorDirector'
 import {
   PIXEL_PET_LIP_SYNC_WINDOW_MS,
   advanceLipSyncWindow,
@@ -685,11 +684,9 @@ export class PixelPetRendererAdapter implements PetRendererAdapter {
   }
 }
 
-export type AnyIdleBehaviorOverlay = IdleBehaviorOverlay | SpeciesBehaviorOverlay
-
 export function applyIdleOverlayToPlan(
   basePlan: PixelPetFramePlan,
-  overlay: AnyIdleBehaviorOverlay
+  overlay: SpeciesBehaviorOverlay
 ): PixelPetFramePlan {
   const isPhysicalOverlay = isPhysicalIdleState(overlay.state)
   if (basePlan.activity !== 'idle' && !isPhysicalOverlay) {
@@ -697,15 +694,13 @@ export function applyIdleOverlayToPlan(
   }
 
   const isBaseState = isBaseIdleState(overlay.state)
-  const anatomyOverride =
-    'anatomyStateOverride' in overlay ? (overlay.anatomyStateOverride ?? null) : null
+  const anatomyOverride = overlay.anatomyStateOverride ?? null
   const overrideBaseOffset =
-    ('overrideBaseOffset' in overlay && overlay.overrideBaseOffset === true) ||
+    overlay.overrideBaseOffset === true ||
     isPhysicalOverlay ||
     isDirectInteractionState(overlay.state) ||
     isSleepState(overlay.state)
-  const suppressReactionVfx =
-    'suppressReactionVfx' in overlay && overlay.suppressReactionVfx === true
+  const suppressReactionVfx = overlay.suppressReactionVfx === true
 
   const hasDynamicIdle =
     !isBaseState ||

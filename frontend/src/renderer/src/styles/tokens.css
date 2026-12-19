@@ -3,20 +3,14 @@
   --app-window-radius: 12px;
 
   /* Spacing, typography & control scales */
-  --em-space-1: 4px;
-  --em-space-2: 8px;
   --em-space-3: 12px;
   --em-space-4: 16px;
-  --em-space-5: 20px;
   --em-space-6: 24px;
   --em-space-7: 28px;
 
   --em-font-xs: 12px;
   --em-font-sm: 13px;
   --em-font-base: 14px;
-  --em-font-md: 16px;
-  --em-font-lg: 20px;
-  --em-font-xl: 26px;
 
   --em-control-h-sm: 32px;
   --em-control-h-md: 36px;
@@ -52,7 +46,6 @@
   --em-pink-soft: #fff0f7;
   --em-violet: #9477ff;
   --em-cyan: #54c8ff;
-  --em-cyan-ink: #0e8ac9;
   --em-success: #2f9e44;
   --em-warning: #c2701c;
   --em-warning-soft: rgba(217, 130, 43, 0.12);
@@ -97,7 +90,6 @@ html[data-theme='dark'] {
   --em-pink-soft: rgba(255, 126, 184, 0.16);
   --em-violet: #a78bfa;
   --em-cyan: #67d4ff;
-  --em-cyan-ink: #67d4ff;
   --em-success: #4ade80;
   --em-warning: #fbbf24;
   --em-warning-soft: rgba(251, 191, 36, 0.14);
@@ -161,4 +153,24 @@ input:not([type='checkbox']):not([type='radio']):not([type='range']):focus-visib
 textarea:focus-visible,
 select:focus-visible {
   outline: none;
+}
+
+@keyframes em-panel-enter {
+  from {
+    opacity: 0.4;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.em-panel-enter {
+  animation: em-panel-enter var(--em-duration-micro) var(--em-ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .em-panel-enter {
+    animation: none;
+  }
 }

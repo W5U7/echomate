@@ -10,7 +10,7 @@ import {
   computeVisualSignature,
   resolvePixelPetFramePlan
 } from './pixelPetAnimation'
-import { IdleBehaviorDirector } from './idleBehaviorDirector'
+import { SpeciesStateMachine } from './speciesStateMachine'
 import { applyIdleOverlayToPlan } from './PixelPetRendererAdapter'
 
 describe('pixelPetAnimation', () => {
@@ -300,7 +300,7 @@ describe('pixelPetAnimation', () => {
   })
 
   it('recomputes visualSignature after applyIdleOverlayToPlan instead of freezing basePlan getter', () => {
-    const director = new IdleBehaviorDirector({ rng: () => 0.5 })
+    const dogMachine = new SpeciesStateMachine('dog', { rng: () => 0.5 })
     const basePlan = resolvePixelPetFramePlan({
       style: 'dog',
       emotion: 'happy',
@@ -310,16 +310,15 @@ describe('pixelPetAnimation', () => {
     })
 
     // Headpat suppresses ambient VFX and overrides bodyFrame/eye/mouth
-    director.handleInteraction({ type: 'headpat' }, 'dog')
-    const headpatOverlay = director.tick({
+    dogMachine.handleInteraction({ type: 'headpat' })
+    const headpatOverlay = dogMachine.tick({
       dtMs: 60,
-      style: 'dog',
       emotion: 'happy',
       activity: 'idle'
     })
     const overlaidHeadpat = applyIdleOverlayToPlan(basePlan, headpatOverlay)
     expect(overlaidHeadpat.primaryVfx).toBeNull()
-    expect(overlaidHeadpat.bodyFrame).toBe('normal_0')
+    expect(overlaidHeadpat.bodyFrame).toBe('happy_0')
     expect(overlaidHeadpat.mouthStyle).toBe('dog-pant')
     expect(overlaidHeadpat.visualSignature).toBe(computeVisualSignature(overlaidHeadpat))
     expect(overlaidHeadpat.visualSignature).not.toBe(basePlan.visualSignature)
@@ -332,11 +331,10 @@ describe('pixelPetAnimation', () => {
       elapsedMs: 0,
       lipSyncRemainingMs: 0
     })
-    director.reset()
-    director.handleInteraction({ type: 'poke', comboCount: 2 }, 'cat')
-    const angryOverlay = director.tick({
+    const catMachine = new SpeciesStateMachine('cat', { rng: () => 0.5 })
+    catMachine.handleInteraction({ type: 'poke', comboCount: 2 })
+    const angryOverlay = catMachine.tick({
       dtMs: 60,
-      style: 'cat',
       emotion: 'calm',
       activity: 'idle'
     })
@@ -346,7 +344,7 @@ describe('pixelPetAnimation', () => {
     expect(overlaidAngry.visualSignature).toBe(computeVisualSignature(overlaidAngry))
     expect(overlaidAngry.visualSignature).toContain('angry|angry|angry|fang')
 
-    // Physical drag_dangle overrides talking activity and updates visualSignature
+    // Physical drag overrides talking activity and updates visualSignature
     const talkingBase = resolvePixelPetFramePlan({
       style: 'slime',
       emotion: 'happy',
@@ -354,11 +352,10 @@ describe('pixelPetAnimation', () => {
       elapsedMs: 0,
       lipSyncRemainingMs: 300
     })
-    director.reset()
-    director.handleInteraction({ type: 'drag-start' }, 'slime')
-    const dragOverlay = director.tick({
+    const slimeMachine = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    slimeMachine.handleInteraction({ type: 'drag-start' })
+    const dragOverlay = slimeMachine.tick({
       dtMs: 40,
-      style: 'slime',
       emotion: 'happy',
       activity: 'talking'
     })
@@ -546,7 +543,7 @@ describe('pixelPetAnimation', () => {
     expect(slimeErr.anatomyState).toBe('crown-pop:core-jitter')
 
     // applyIdleOverlayToPlan refreshes anatomyState on headpat, poke_angry, napping, and crown slip
-    const director = new IdleBehaviorDirector({ rng: () => 0.5 })
+    const slimeMachine = new SpeciesStateMachine('slime', { rng: () => 0.5 })
     const slimeBase = resolvePixelPetFramePlan({
       style: 'slime',
       emotion: 'calm',
@@ -554,10 +551,9 @@ describe('pixelPetAnimation', () => {
       elapsedMs: 0,
       lipSyncRemainingMs: 0
     })
-    director.triggerBehavior('species_a')
-    const slipOverlay = director.tick({
+    slimeMachine.triggerBehavior('slime_crown_slip_recover')
+    const slipOverlay = slimeMachine.tick({
       dtMs: 400,
-      style: 'slime',
       emotion: 'calm',
       activity: 'idle'
     })
@@ -565,10 +561,9 @@ describe('pixelPetAnimation', () => {
     expect(slipped.anatomyState).toContain('crown-slip')
     expect(slipped.visualSignature).toBe(computeVisualSignature(slipped))
 
-    director.triggerBehavior('napping')
-    const napOverlay = director.tick({
+    slimeMachine.triggerBehavior('slime_nap_puddle')
+    const napOverlay = slimeMachine.tick({
       dtMs: 100,
-      style: 'slime',
       emotion: 'calm',
       activity: 'idle'
     })

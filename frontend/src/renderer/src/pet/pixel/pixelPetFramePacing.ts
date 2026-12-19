@@ -1,6 +1,5 @@
 import type { PetActivity } from '@shared/petRendererContract'
 
-import type { IdleBehaviorState } from './idleBehaviorDirector'
 import { isCalmIdleState, isDeepNapState, type SpeciesIdleStateId } from './species/speciesProfile'
 
 /**
@@ -14,11 +13,9 @@ export const PIXEL_PET_NAP_PARTICLE_FRAME_INTERVAL_MS = 32
 export const PIXEL_PET_CALM_IDLE_FRAME_INTERVAL_MS = 40
 export const PIXEL_PET_DEEP_NAP_FRAME_INTERVAL_MS = 65
 
-export type FramePacingIdleState = IdleBehaviorState | SpeciesIdleStateId
-
 export interface PixelPetFramePacingInput {
   activity: PetActivity
-  idleState: FramePacingIdleState
+  idleState: SpeciesIdleStateId
   particleCount: number
   hasActiveReaction?: boolean
 }

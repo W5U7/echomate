@@ -92,8 +92,6 @@ backend_cloud/
   docs/
     2_COMMUNITY_CHARACTER_ARCHITECTURE.md
   tests/                    Pytest unit, integration, architecture, and contract suites (see tests/README.md)
-  tools/
-    screen_observation_blind_eval.py
   .env.example
   alembic.ini
   main.py                   FastAPI entrypoint

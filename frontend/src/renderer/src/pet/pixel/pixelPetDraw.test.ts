@@ -18,7 +18,7 @@ import {
   type PixelMouthStyle,
   type PixelPetFramePlan
 } from './pixelPetAnimation'
-import { IdleBehaviorDirector } from './idleBehaviorDirector'
+import { SpeciesStateMachine } from './speciesStateMachine'
 import { applyIdleOverlayToPlan } from './PixelPetRendererAdapter'
 import {
   clampPixelPetTransform,
@@ -557,9 +557,9 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
   it('suppresses happy accents during error/drag/poke_angry and stays inside [0..63] across extreme drag sway overlays', () => {
     const dogManifest = getPixelPetManifest('dog')
     const catManifest = getPixelPetManifest('cat')
-    const director = new IdleBehaviorDirector({ rng: () => 0.5 })
+    const dogMachine = new SpeciesStateMachine('dog', { rng: () => 0.5 })
 
-    // Dog happy + drag_dangle with strong leftward velocity -> positive sway (+3..+4px) must NOT wag or clip past x=64
+    // Dog happy + drag_paddle with strong leftward velocity -> positive sway (+3..+4px) must suppress outer tail wag when near edge and never clip past x=64
     const dogHappyBase = resolvePixelPetFramePlan({
       style: 'dog',
       emotion: 'happy',
@@ -567,10 +567,11 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
       elapsedMs: 0,
       lipSyncRemainingMs: 0
     })
-    director.handleInteraction({ type: 'drag-start' }, 'dog')
+    dogMachine.handleInteraction({ type: 'drag-start' })
+    let sawStrongSway = false
     for (let step = 0; step < 15; step += 1) {
-      director.handleInteraction({ type: 'drag-move', velocityX: -40 }, 'dog')
-      const overlay = director.tick({ dtMs: 50, style: 'dog', emotion: 'happy', activity: 'idle' })
+      dogMachine.handleInteraction({ type: 'drag-move', velocityX: -40 })
+      const overlay = dogMachine.tick({ dtMs: 50, emotion: 'happy', activity: 'idle' })
       const plan = applyIdleOverlayToPlan(dogHappyBase, overlay)
       const { ctx, rects } = createRecordingContext()
       renderPixelPetToContext(ctx, {
@@ -584,7 +585,10 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
         pupilOffsetX: overlay.pupilOffsetX,
         pupilOffsetY: overlay.pupilOffsetY
       })
-      expect(rects.some((r) => r.color === '#FFE3A8')).toBe(false)
+      if (plan.bodyOffsetX > 2) {
+        sawStrongSway = true
+        expect(rects.some((r) => r.color === '#FFE3A8')).toBe(false)
+      }
       for (const rect of rects) {
         expect(rect.x).toBeGreaterThanOrEqual(0)
         expect(rect.y).toBeGreaterThanOrEqual(0)
@@ -592,6 +596,24 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
         expect(rect.y + rect.h).toBeLessThanOrEqual(PIXEL_PET_GRID_SIZE)
       }
     }
+    expect(sawStrongSway).toBe(true)
+
+    // Dog happy + poke_flustered (4-combo) must suppress happy wag accents
+    dogMachine.reset()
+    dogMachine.handleInteraction({ type: 'poke', comboCount: 4 })
+    const dogFlusteredOverlay = dogMachine.tick({ dtMs: 60, emotion: 'happy', activity: 'idle' })
+    const dogFlusteredPlan = applyIdleOverlayToPlan(dogHappyBase, dogFlusteredOverlay)
+    const dogFlusteredRender = createRecordingContext()
+    renderPixelPetToContext(dogFlusteredRender.ctx, {
+      manifest: dogManifest,
+      plan: dogFlusteredPlan,
+      destX: 0,
+      destY: 0,
+      scale: 1,
+      spriteSheet: fakeSpriteSheet,
+      vfxSheet: fakeSpriteSheet
+    })
+    expect(dogFlusteredRender.rects.some((r) => r.color === '#FFE3A8')).toBe(false)
 
     // Dog happy + error (glitch burst bodyOffsetX=+2) must NOT wag tail
     const dogHappyError = resolvePixelPetFramePlan({
@@ -634,7 +656,7 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
     })
     expect(catErrRender.rects.filter((r) => r.color === '#C99A8E')).toHaveLength(2)
 
-    director.reset()
+    const catMachine = new SpeciesStateMachine('cat', { rng: () => 0.5 })
     const catHappyBase = resolvePixelPetFramePlan({
       style: 'cat',
       emotion: 'happy',
@@ -642,10 +664,9 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
       elapsedMs: 0,
       lipSyncRemainingMs: 0
     })
-    director.handleInteraction({ type: 'poke', comboCount: 2 }, 'cat')
-    const angryOverlay = director.tick({
+    catMachine.handleInteraction({ type: 'poke', comboCount: 2 })
+    const angryOverlay = catMachine.tick({
       dtMs: 60,
-      style: 'cat',
       emotion: 'happy',
       activity: 'idle'
     })
@@ -943,8 +964,8 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
         }
       }
 
-      // Extreme compound drag_dangle + error AND poke_angry squash/stretch stay strictly inside [0..64]
-      const director = new IdleBehaviorDirector({ rng: () => 0.5 })
+      // Extreme compound drag + error AND poke_angry squash/stretch stay strictly inside [0..64]
+      const machine = new SpeciesStateMachine(style, { rng: () => 0.5 })
       const errBase = resolvePixelPetFramePlan({
         style,
         emotion: 'happy',
@@ -952,11 +973,11 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
         elapsedMs: 0,
         lipSyncRemainingMs: 0
       })
-      director.handleInteraction({ type: 'drag-start' }, style)
+      machine.handleInteraction({ type: 'drag-start' })
       for (let i = 0; i < 6; i += 1) {
-        director.handleInteraction({ type: 'drag-move', velocityX: -40 }, style)
+        machine.handleInteraction({ type: 'drag-move', velocityX: -40 })
       }
-      const dragOv = director.tick({ dtMs: 50, style, emotion: 'happy', activity: 'error' })
+      const dragOv = machine.tick({ dtMs: 50, emotion: 'happy', activity: 'error' })
       const dragPlan = applyIdleOverlayToPlan(errBase, dragOv)
       const dragBounds = measureTransformedBounds(style, dragPlan, dragOv.scaleX, dragOv.scaleY)
       expect(dragBounds.minX).toBeGreaterThanOrEqual(-0.01)
@@ -964,7 +985,7 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
       expect(dragBounds.maxX).toBeLessThanOrEqual(PIXEL_PET_GRID_SIZE + 0.01)
       expect(dragBounds.maxY).toBeLessThanOrEqual(PIXEL_PET_GRID_SIZE + 0.01)
 
-      director.reset()
+      machine.reset()
       const calmBase = resolvePixelPetFramePlan({
         style,
         emotion: 'calm',
@@ -972,9 +993,9 @@ describe('pixelPetDraw (Phase 2 modular anatomy & expression rendering)', () => 
         elapsedMs: 0,
         lipSyncRemainingMs: 0
       })
-      director.handleInteraction({ type: 'poke', comboCount: 3 }, style)
+      machine.handleInteraction({ type: 'poke', comboCount: 3 })
       for (const dt of [50, 300, 600]) {
-        const pokeOv = director.tick({ dtMs: dt, style, emotion: 'calm', activity: 'idle' })
+        const pokeOv = machine.tick({ dtMs: dt, emotion: 'calm', activity: 'idle' })
         const pokePlan = applyIdleOverlayToPlan(calmBase, pokeOv)
         const pokeBounds = measureTransformedBounds(style, pokePlan, pokeOv.scaleX, pokeOv.scaleY)
         expect(pokeBounds.minX).toBeGreaterThanOrEqual(-0.01)

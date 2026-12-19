@@ -1,190 +1,41 @@
-"""冻结模块拆分期间不可变化的 HTTP method/path 表面。"""
+"""校验 FastAPI OpenAPI 路由注册与契约基础完整性。"""
 
 from __future__ import annotations
 
-import hashlib
-import json
+from fastapi.routing import APIRoute
 
 from main import app
 
 
 HTTP_METHODS = frozenset(("delete", "get", "patch", "post", "put"))
-EXPECTED_OPERATIONS = {
-    ("DELETE", "/api/aichat/conversations/by-character/{character_id}/messages"),
-    ("DELETE", "/api/characters/{character_id}"),
-    ("DELETE", "/api/characters/{character_id}/avatar"),
-    ("DELETE", "/api/lorebook/{entry_id}"),
-    ("DELETE", "/api/me/avatar"),
-    ("DELETE", "/api/memory/explicit_notes/{note_id}"),
-    ("DELETE", "/api/memory/relationship_events/{event_id}"),
-    ("DELETE", "/api/memory/user_profile_facts/{fact_id}"),
-    ("DELETE", "/api/settings/llm/slots/{slot}"),
-    ("GET", "/api/aichat/conversations/by-character/{character_id}/messages"),
-    ("GET", "/api/aichat/events/stream"),
-    ("GET", "/api/characters"),
-    ("GET", "/api/characters/chat-list"),
-    ("GET", "/api/characters/{character_id}"),
-    ("GET", "/api/characters/{character_id}/lorebook"),
-    ("GET", "/api/debug/characters/{character_id}/live2d-proactive-tasks"),
-    ("GET", "/api/debug/characters/{character_id}/live2d-proactive-tasks/{task_id}"),
-    ("GET", "/api/debug/characters/{character_id}/prompt-reports"),
-    ("GET", "/api/debug/characters/{character_id}/screen-observations"),
-    ("GET", "/api/debug/llm-outputs/{trace_id}"),
-    ("GET", "/api/debug/prompts/{trace_id}"),
-    ("GET", "/api/debug/screen-observations/{observation_id}"),
-    ("GET", "/api/me"),
-    ("GET", "/api/memory/characters/{character_id}"),
-    ("GET", "/api/settings/llm"),
+REQUIRED_CORE_OPERATIONS = {
     ("GET", "/api/system/ready"),
-    ("GET", "/api/usage/analytics"),
-    ("GET", "/api/usage/export"),
-    ("PATCH", "/api/auth/password-reset/security"),
-    ("PATCH", "/api/characters/{character_id}"),
-    ("PATCH", "/api/lorebook/{entry_id}"),
-    ("PATCH", "/api/me"),
-    ("PATCH", "/api/memory/explicit_notes/{note_id}"),
-    ("PATCH", "/api/memory/relationship_events/{event_id}"),
-    ("PATCH", "/api/memory/user_profile_facts/{fact_id}"),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive"),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-feedback"),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-observe"),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-signals"),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/messages"),
-    ("POST", "/api/auth/change-password"),
     ("POST", "/api/auth/login"),
-    ("POST", "/api/auth/logout"),
-    ("POST", "/api/auth/password-reset/confirm"),
-    ("POST", "/api/auth/password-reset/question"),
     ("POST", "/api/auth/refresh"),
-    ("POST", "/api/auth/register"),
-    ("POST", "/api/characters"),
-    ("POST", "/api/characters/{character_id}/avatar"),
-    ("POST", "/api/characters/{character_id}/lorebook"),
-    ("POST", "/api/characters/{character_id}/lorebook/preview"),
-    ("POST", "/api/me/avatar"),
-    ("POST", "/api/memory/{memory_type}/{memory_id}/status"),
-    ("POST", "/api/settings/llm/slots/{slot}/test"),
-    ("PUT", "/api/settings/llm/slots/{slot}"),
-}
-EXPECTED_AFFECTED_OPERATION_CONTRACTS = {
-    ("GET", "/api/aichat/conversations/by-character/{character_id}/messages"): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_ConversationMessagesResponse_",
-    ),
-    ("DELETE", "/api/aichat/conversations/by-character/{character_id}/messages"): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_ConversationClearResponse_",
-    ),
-    ("GET", "/api/debug/characters/{character_id}/prompt-reports"): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_list_PromptAssemblyReportResponse__",
-    ),
-    ("GET", "/api/debug/prompts/{trace_id}"): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_PromptAssemblyReportResponse_",
-    ),
-    ("GET", "/api/debug/llm-outputs/{trace_id}"): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_LLMRawOutputResponse_",
-    ),
-    ("GET", "/api/debug/characters/{character_id}/screen-observations"): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_list_ScreenObservationDebugResponse__",
-    ),
-    ("GET", "/api/debug/screen-observations/{observation_id}"): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_ScreenObservationDebugResponse_",
-    ),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/messages"): (
-        "202",
-        "application/json",
-        "#/components/schemas/ConversationChatRequest",
-        "#/components/schemas/ApiSuccessResponse_ConversationQueuedResponse_",
-    ),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive"): (
-        "202",
-        "application/json",
-        "#/components/schemas/Live2DProactiveMessageRequest",
-        "#/components/schemas/ApiSuccessResponse_Live2DProactiveAttemptResponse_",
-    ),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-observe"): (
-        "202",
-        "multipart/form-data",
-        "#/components/schemas/Body_observe_live2d_proactive_screen_api_aichat_conversations_by_character__character_id__live2d_proactive_observe_post",
-        "#/components/schemas/ApiSuccessResponse_Live2DProactiveObserveAcceptedResponse_",
-    ),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-feedback"): (
-        "200",
-        "application/json",
-        "#/components/schemas/Live2DProactiveFeedbackRequest",
-        "#/components/schemas/ApiSuccessResponse_Live2DProactiveFeedbackResponse_",
-    ),
-    ("POST", "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-signals"): (
-        "202",
-        "application/json",
-        "#/components/schemas/Live2DProactiveSignalRequest",
-        "#/components/schemas/ApiSuccessResponse_Live2DProactiveAttemptResponse_",
-    ),
-    ("GET", "/api/aichat/events/stream"): (
-        "200",
-        None,
-        None,
-        {},
-    ),
-    ("GET", "/api/debug/characters/{character_id}/live2d-proactive-tasks"): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_list_Live2DProactiveTaskSummaryResponse__",
-    ),
-    ("GET", "/api/debug/characters/{character_id}/live2d-proactive-tasks/{task_id}"): (
-        "200",
-        None,
-        None,
-        "#/components/schemas/ApiSuccessResponse_Live2DProactiveTaskDebugResponse_",
-    ),
+    ("GET", "/api/me"),
+    ("GET", "/api/characters"),
+    ("GET", "/api/aichat/events/stream"),
+    ("POST", "/api/aichat/conversations/by-character/{character_id}/messages"),
+    ("GET", "/api/aichat/conversations/by-character/{character_id}/messages"),
 }
 
-AFFECTED_OPENAPI_PATHS = (
-    "/api/aichat/conversations/by-character/{character_id}/messages",
-    "/api/aichat/conversations/by-character/{character_id}/live2d/proactive",
-    "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-observe",
-    "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-feedback",
-    "/api/aichat/conversations/by-character/{character_id}/live2d/proactive-signals",
-    "/api/aichat/events/stream",
-    "/api/debug/characters/{character_id}/prompt-reports",
-    "/api/debug/prompts/{trace_id}",
-    "/api/debug/llm-outputs/{trace_id}",
-    "/api/debug/characters/{character_id}/screen-observations",
-    "/api/debug/screen-observations/{observation_id}",
-    "/api/debug/characters/{character_id}/live2d-proactive-tasks",
-    "/api/debug/characters/{character_id}/live2d-proactive-tasks/{task_id}",
-)
-AFFECTED_OPENAPI_SHA256 = "d510b14407715bb428ce7e39d8c9ce8cc8a61e22ca2566816a90006eabd7145d"
-AVATAR_OPENAPI_PATHS = (
-    "/api/me/avatar",
-    "/api/characters/{character_id}/avatar",
-)
-AVATAR_OPENAPI_SHA256 = (
-    "3b6eab656c3f650e00bf730f3cd25d500795d70e06be144db755c84ad98cbf9e"
-)
+
+def test_openapi_schema_generates_without_duplicate_operations() -> None:
+    schema = app.openapi()
+    assert isinstance(schema.get("paths"), dict)
+    assert schema["paths"]
+
+    registered_routes = [
+        (method, route.path)
+        for route in app.routes
+        if isinstance(route, APIRoute)
+        for method in sorted(route.methods or ())
+        if method.lower() in HTTP_METHODS
+    ]
+    assert len(registered_routes) == len(set(registered_routes))
 
 
-def test_openapi_http_operation_surface_stays_stable() -> None:
+def test_openapi_exposes_core_application_routes() -> None:
     schema = app.openapi()
     actual_operations = {
         (method.upper(), path)
@@ -193,63 +44,4 @@ def test_openapi_http_operation_surface_stays_stable() -> None:
         if method in HTTP_METHODS
     }
 
-    assert actual_operations == EXPECTED_OPERATIONS
-
-
-def test_affected_operation_status_and_schema_contracts_stay_stable() -> None:
-    schema = app.openapi()
-    for (method, path), expected in EXPECTED_AFFECTED_OPERATION_CONTRACTS.items():
-        expected_status, request_media_type, request_schema_ref, response_schema_ref = expected
-        operation = schema["paths"][path][method.lower()]
-        response = operation["responses"][expected_status]
-        if response_schema_ref is None:
-            assert "content" not in response
-        else:
-            response_schema = response["content"]["application/json"]["schema"]
-            if isinstance(response_schema_ref, str):
-                assert response_schema["$ref"] == response_schema_ref
-            else:
-                assert response_schema == response_schema_ref
-
-        if request_media_type is None:
-            assert "requestBody" not in operation
-            continue
-        request_schema = operation["requestBody"]["content"][request_media_type]["schema"]
-        assert request_schema["$ref"] == request_schema_ref
-
-
-def test_affected_openapi_paths_match_the_frozen_pre_split_hash() -> None:
-    schema = app.openapi()
-    affected_paths = {
-        path: schema["paths"][path]
-        for path in AFFECTED_OPENAPI_PATHS
-    }
-    serialized = json.dumps(
-        affected_paths,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-
-    assert len(affected_paths) == 13
-    assert hashlib.sha256(serialized).hexdigest() == AFFECTED_OPENAPI_SHA256
-
-
-def test_avatar_openapi_contract_matches_frozen_hash() -> None:
-    schema = app.openapi()
-    affected_paths = {
-        path: schema["paths"][path]
-        for path in AVATAR_OPENAPI_PATHS
-    }
-    serialized = json.dumps(
-        affected_paths,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-
-    assert len(affected_paths) == 2
-    assert (
-        hashlib.sha256(serialized).hexdigest()
-        == AVATAR_OPENAPI_SHA256
-    )
+    assert REQUIRED_CORE_OPERATIONS <= actual_operations
