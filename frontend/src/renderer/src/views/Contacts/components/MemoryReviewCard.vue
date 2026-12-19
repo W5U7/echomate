@@ -215,7 +215,7 @@
 
 <script setup lang="ts">
 import { Delete, EditPen, Plus, Refresh, Star, StarFilled } from '@element-plus/icons-vue'
-import { reactive, ref } from 'vue'
+import { reactive, ref, watch } from 'vue'
 
 import StateBlock from '@renderer/components/StateBlock.vue'
 import type { CharacterMemoryItem, MemoryCategory } from '@renderer/types/memoryServiceType'
@@ -291,6 +291,16 @@ interface EditDraft {
 }
 
 const editing = ref<EditDraft | null>(null)
+
+watch(
+  () => props.characterId,
+  () => {
+    editing.value = null
+    showCreateForm.value = false
+    createDraft.content = ''
+    createDraft.pinned = false
+  }
+)
 
 function startEdit(memory: CharacterMemoryItem): void {
   editing.value = {

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from datetime import datetime, timezone
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -141,6 +142,7 @@ class DatabaseUserRouteHooks:
                     record.last_error_message = redact_secret_preview(message, secret=secret)[:512]
                     if code in {"AUTH_FAILED", "SSRF_BLOCKED", "MODEL_OR_ENDPOINT_NOT_FOUND"}:
                         record.verification_status = "failed"
+                    record.updated_at = datetime.now(timezone.utc)
                     await self._repository.save_slot_config(db, record=record)
                     await db.commit()
         except Exception:

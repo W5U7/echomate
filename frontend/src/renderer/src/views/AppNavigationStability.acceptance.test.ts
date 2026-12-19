@@ -378,8 +378,7 @@ function createAcceptanceRouter(): Router {
 const commonGlobalStubs = {
   PixelPetStage: true,
   PixelPetThumbnail: true,
-  AvatarCropDialog: true,
-  UsageLineChart: true
+  AvatarCropDialog: true
 }
 
 describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout invariants', () => {

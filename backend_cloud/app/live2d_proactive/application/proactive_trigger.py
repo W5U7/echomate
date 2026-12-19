@@ -145,12 +145,6 @@ class Live2DProactiveTriggerExecutor:
     ) -> ProactiveMessageAttemptResult:
         """Validate ownership/cooldown and dispatch background proactive reply generation."""
         await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
-        conversation, _ = await get_or_create_conversation(
-            db=db,
-            user_id=user_id,
-            character_id=character_id,
-            channel=LIVE2D_CONVERSATION_CHANNEL,
-        )
 
         effective_candidate_id = normalize_candidate_id(candidate_id)
         dedup_key = (user_id, character_id, effective_candidate_id)
@@ -203,6 +197,19 @@ class Live2DProactiveTriggerExecutor:
                 retry_after_seconds=decision.retry_after_seconds,
                 next_check_after_seconds=next_check_after_seconds,
             )
+
+        try:
+            conversation, created = await get_or_create_conversation(
+                db=db,
+                user_id=user_id,
+                character_id=character_id,
+                channel=LIVE2D_CONVERSATION_CHANNEL,
+            )
+            if created:
+                await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
 
         effective_trace_id = normalize_trace_id(trace_id)
         task_id = uuid4().hex
@@ -338,17 +345,6 @@ class Live2DProactiveTriggerExecutor:
                 return
 
             await processor.save_prompt_report(batch, processed=processed, db=write_session)
-            profile_write = await get_profile_by_character_id(
-                db=write_session,
-                character_id=batch.character_id,
-            )
-            if profile_write is not None and batch.trigger_type == "schedule":
-                profile_write.proactive_policy_state = record_text_dispatch(
-                    profile_write.proactive_policy_state,
-                    base_interval_seconds=base_interval_seconds,
-                    now=datetime.now(timezone.utc),
-                )
-
             conversation = await get_conversation_by_id(
                 db=write_session,
                 conversation_id=batch.conversation_id,
@@ -363,6 +359,20 @@ class Live2DProactiveTriggerExecutor:
                 source_user_message_ids=[],
                 idempotency_key=idempotency_key,
             )
+
+            if batch.trigger_type == "schedule":
+                profile_write = await get_profile_by_character_id(
+                    db=write_session,
+                    character_id=batch.character_id,
+                    for_update=True,
+                )
+                if profile_write is not None:
+                    profile_write.proactive_policy_state = record_text_dispatch(
+                        profile_write.proactive_policy_state,
+                        base_interval_seconds=base_interval_seconds,
+                        now=datetime.now(timezone.utc),
+                    )
+                    await write_session.commit()
 
         # 4) Async SSE delivery (0 DB connections held)
         await sender.publish_reply_events(

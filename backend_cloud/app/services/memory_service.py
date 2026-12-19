@@ -108,16 +108,19 @@ async def update_character_memory(
     """编辑当前用户拥有的单条记忆（支持修改内容、分类与置顶状态）。"""
     if not updates:
         raise ValidationError("至少提供一个待更新字段", code="EMPTY_MEMORY_UPDATE")
+    if any(value is None for value in updates.values()):
+        raise ValidationError("更新字段不能为 null", code="INVALID_MEMORY_UPDATE")
     repo = repository or MemoryRepository()
     record = await _get_owned_memory(db, repo, user_id=user_id, memory_id=memory_id)
+    has_content_update = updates.get("content") is not None
     try:
         updated = await repo.update_character_memory(
             db,
             memory=record,
-            content=updates.get("content") if "content" in updates else None,  # type: ignore[arg-type]
+            content=updates.get("content") if has_content_update else None,  # type: ignore[arg-type]
             category=updates.get("category") if "category" in updates else None,  # type: ignore[arg-type]
             pinned=updates.get("pinned") if "pinned" in updates else None,  # type: ignore[arg-type]
-            locked_by_user=True if "content" in updates else None,
+            locked_by_user=True if has_content_update else None,
         )
         await db.commit()
     except Exception:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 MemoryCategoryLiteral = Literal["profile", "event", "note"]
@@ -73,6 +73,13 @@ class CharacterMemoryUpdateRequest(StrictMemoryRequest):
         if not cleaned:
             raise ValueError("记忆内容不能为空")
         return cleaned
+
+    @model_validator(mode="after")
+    def reject_explicit_null_fields(self) -> "CharacterMemoryUpdateRequest":
+        for field_name in self.model_fields_set:
+            if getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} 不能为 null")
+        return self
 
 
 class CharacterMemoryResponse(BaseModel):

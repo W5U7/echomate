@@ -404,6 +404,7 @@ class LLMSettingsService:
                 existing.last_latency_ms = result.latency_ms
                 existing.last_error_code = None if result.ok else result.error_code
                 existing.last_error_message = None if result.ok else result.message[:512]
+                existing.updated_at = now
                 await self._repository.save_slot_config(db, record=existing)
                 await db.commit()
                 updated_view = _build_slot_view(slot_key, existing)

@@ -289,3 +289,106 @@ async def test_proactive_trigger_suppresses_duplicate_reply_and_handles_inflight
     await executor2.shutdown()
     assert not executor2._tasks
     assert not executor2._inflight_owners
+
+
+@pytest.mark.asyncio
+async def test_proactive_trigger_commits_newly_created_conversation_and_locks_profile_on_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    strategy = default_reply_strategy_for_persist()
+    strategy["live2d"]["proactive_frequency"] = {
+        "mode": "custom",
+        "interval_minutes": 10,
+        "probability": 100,
+    }
+    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
+    conversation = SimpleNamespace(id=77, user_id=2, character_id=3, channel="live2d")
+
+    class _TrackingDb:
+        def __init__(self) -> None:
+            self.commits = 0
+            self.rollbacks = 0
+
+        async def commit(self) -> None:
+            self.commits += 1
+
+        async def rollback(self) -> None:
+            self.rollbacks += 1
+
+    req_db = _TrackingDb()
+    bg_dbs: list[_TrackingDb] = []
+    profile_for_update_flags: list[bool] = []
+    conv_create_calls = 0
+
+    @asynccontextmanager
+    async def session_factory():
+        bg_db = _TrackingDb()
+        bg_dbs.append(bg_db)
+        yield bg_db
+
+    async def fake_owned(**_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(id=3, user_id=2)
+
+    async def fake_get_or_create_conv(**_kwargs: object) -> tuple[SimpleNamespace, bool]:
+        nonlocal conv_create_calls
+        conv_create_calls += 1
+        return conversation, True
+
+    async def fake_get_conv(**_kwargs: object) -> SimpleNamespace:
+        return conversation
+
+    async def fake_profile(**kwargs: object) -> SimpleNamespace:
+        profile_for_update_flags.append(bool(kwargs.get("for_update", False)))
+        return profile
+
+    async def fake_recent(**_kwargs: object) -> list[SimpleNamespace]:
+        return []
+
+    monkeypatch.setattr(trigger_module, "assert_character_owned", fake_owned)
+    monkeypatch.setattr(trigger_module, "get_or_create_conversation", fake_get_or_create_conv)
+    monkeypatch.setattr(trigger_module, "get_conversation_by_id", fake_get_conv)
+    monkeypatch.setattr(trigger_module, "get_profile_by_character_id", fake_profile)
+    monkeypatch.setattr(trigger_module, "list_completed_merge_histories_by_conversation", fake_recent)
+
+    processor = _FakeProcessor()
+    sender = _FakeSender()
+    executor = Live2DProactiveTriggerExecutor(
+        session_factory=session_factory,  # type: ignore[arg-type]
+        processor=processor,  # type: ignore[arg-type]
+        message_sender=sender,  # type: ignore[arg-type]
+    )
+
+    # Skipped cooldown must NOT create a conversation or commit
+    profile.proactive_policy_state = {
+        "last_text_triggered_at": (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
+    }
+    skipped = await executor.trigger(
+        db=req_db,  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-skip-no-conv",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert skipped.status == "skipped"
+    assert conv_create_calls == 0
+    assert req_db.commits == 0
+
+    # Accepted schedule trigger commits newly created conversation before detached execution
+    profile.proactive_policy_state = {}
+    queued = await executor.trigger(
+        db=req_db,  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-commit-conv",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert queued.status == "queued"
+    assert conv_create_calls == 1
+    assert req_db.commits == 1
+
+    await executor.wait_for_idle()
+    assert True in profile_for_update_flags
+    assert any(db.commits >= 1 for db in bg_dbs)
+    assert isinstance(profile.proactive_policy_state.get("last_text_triggered_at"), str)

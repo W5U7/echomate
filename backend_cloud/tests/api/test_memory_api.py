@@ -236,6 +236,29 @@ async def test_memory_service_crud_and_ownership_guards(
             repository=repo,  # type: ignore[arg-type]
         )
 
+    # 8. Explicit null update values are rejected by both schema and service without mutating locked_by_user
+    import pydantic
+
+    with pytest.raises(pydantic.ValidationError):
+        memory.CharacterMemoryUpdateRequest.model_validate({"content": None})
+    with pytest.raises(pydantic.ValidationError):
+        memory.CharacterMemoryUpdateRequest.model_validate({"pinned": None})
+    with pytest.raises(pydantic.ValidationError):
+        memory.CharacterMemoryUpdateRequest.model_validate({"category": None})
+
+    target_before = next(m for m in repo.memories if m.id == 11)
+    assert target_before.locked_by_user is False
+    with pytest.raises(ValidationError) as exc_null:
+        await memory_service.update_character_memory(
+            db=db,  # type: ignore[arg-type]
+            user_id=2,
+            memory_id=11,
+            updates={"content": None},
+            repository=repo,  # type: ignore[arg-type]
+        )
+    assert exc_null.value.code == "INVALID_MEMORY_UPDATE"
+    assert target_before.locked_by_user is False
+
 
 @pytest.mark.asyncio
 async def test_memory_routes_delegate_to_service(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -74,6 +76,7 @@ class MemoryRepository:
         capture_key: str | None = None,
     ) -> CharacterMemory:
         character_id = self._require_character_id(character_id)
+        now = datetime.now(timezone.utc)
         record = CharacterMemory(
             user_id=user_id,
             character_id=character_id,
@@ -84,6 +87,8 @@ class MemoryRepository:
             pinned=bool(pinned),
             locked_by_user=bool(locked_by_user),
             salience=self._clamp_score(salience),
+            created_at=now,
+            updated_at=now,
         )
         db.add(record)
         await db.flush()
@@ -145,6 +150,7 @@ class MemoryRepository:
             memory.locked_by_user = bool(locked_by_user)
         if salience is not None:
             memory.salience = self._clamp_score(salience)
+        memory.updated_at = datetime.now(timezone.utc)
         await db.flush()
         return memory
 
