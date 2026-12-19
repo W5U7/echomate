@@ -191,17 +191,15 @@ vi.mock('@renderer/services/llmSettingsService', () => ({
 
 vi.mock('@renderer/services/memoryService', () => ({
   getMemorySnapshot: vi.fn(async () => ({
-    relationship_events: [],
-    user_profile_facts: [],
-    explicit_notes: []
+    user_id: 1,
+    character_id: 1,
+    conversation_id: null,
+    memories: [],
+    conversation_summary: null
   })),
-  updateMemoryStatus: vi.fn(),
-  updateRelationshipEvent: vi.fn(),
-  deleteRelationshipEvent: vi.fn(),
-  updateUserProfileFact: vi.fn(),
-  deleteUserProfileFact: vi.fn(),
-  updateExplicitNote: vi.fn(),
-  deleteExplicitNote: vi.fn()
+  createCharacterMemory: vi.fn(),
+  updateCharacterMemory: vi.fn(),
+  deleteCharacterMemory: vi.fn()
 }))
 
 vi.mock('@renderer/services/lorebookService', () => ({
@@ -280,7 +278,6 @@ function installWindowApiStub(): {
           scaleMultiplier: 1,
           context: { characterId: null, modelId: 'default', emotion: 'calm' },
           rendererPreferences: {
-            rendererMode: 'auto',
             defaultPixelStyle: 'cat',
             pixelStyleOverride: null
           },
@@ -291,7 +288,6 @@ function installWindowApiStub(): {
         onOpenMainChat: vi.fn(() => () => undefined),
         sendCommand: vi.fn(),
         setRendererPreferences: vi.fn(async () => ({
-          rendererMode: 'auto',
           defaultPixelStyle: 'cat',
           pixelStyleOverride: null
         })),

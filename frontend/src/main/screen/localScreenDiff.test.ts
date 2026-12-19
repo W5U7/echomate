@@ -131,7 +131,7 @@ describe('localScreenDiff', () => {
     const baseBgra = makeBgraFrame(width, height, (x, y) => [20 + x, 20 + y, 60])
     const base = extractLocalDiffFeaturesFromBgra(baseBgra, width, height)
 
-    cache.set('sess-1', {
+    cache.stagePending('sess-1', {
       sourceKey: 'window:1:0',
       features: base,
       frame: {
@@ -144,6 +144,7 @@ describe('localScreenDiff', () => {
       createdAtMs: 1000,
       suppressedCount: 0
     })
+    cache.commitPending('sess-1')
 
     // Identical frame is suppressed
     const identicalEval = evaluateFrameAgainstAnchor({

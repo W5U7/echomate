@@ -18,11 +18,11 @@ Tech stack:
 
 - Account registration, login, refresh token rotation, password reset, logout, and user profile/avatar management
 - Character creation, listing, configuration updates, avatar uploads, and Lorebook trigger rules
-- Long-term memory snapshots, status updates, and relationship event management
+- Long-term character memory CRUD (create, edit, pin/unpin, delete) and rolling conversation summaries
 - Conversation and message persistence (`chat` and `live2d` channels)
 - Redis message merge window and atomic CAS claiming
 - Separate `MessageWindowWorker` consuming due merge windows
-- Durable `ProactiveWorker` (running inside API lifespan) consuming PostgreSQL `live2d_proactive_tasks`
+- Lightweight in-memory async proactive trigger executor (`Live2DProactiveTriggerExecutor`) sharing unified cooldown state (`proactive_policy_state`) with screen observation
 - Screen observation in-memory validation, vision model analysis, and proactive observe orchestration
 - Per-user BYOK LLM slot configuration (`/api/settings/llm*`) and lightweight token usage summary (`/api/usage/summary`)
 - Redis Streams SSE event bridge (`/api/aichat/events/stream`)
@@ -35,7 +35,7 @@ The backend runs as two cooperating processes:
 ```text
 API process
   uvicorn main:app
-  FastAPI + ChatFlowService + ProactiveWorker
+  FastAPI + ChatFlowService + Live2DProactiveTriggerExecutor + ProactiveObserveExecutor
 
 Worker process
   python -m app.message.worker.runner
@@ -46,12 +46,12 @@ Data flow between API and Worker via PostgreSQL and Redis:
 
 ```text
 API
-  -> PostgreSQL: persist raw_user message
+  -> PostgreSQL: persist user message
   -> Redis: enqueue into message merge window
 
 MessageWindowWorker
   -> Redis: claim due merge window via version CAS
-  -> PostgreSQL: persist merge_history + assistant_chunk messages
+  -> PostgreSQL: persist merge_history + assistant messages
   -> Redis Stream: publish SSE events
 
 API SSE endpoint
@@ -59,9 +59,7 @@ API SSE endpoint
   -> StreamingResponse to client
 ```
 
-Proactive Live2D tasks use PostgreSQL `live2d_proactive_tasks` as a durable
-queue. `ProactiveWorker` claims tasks via `FOR UPDATE SKIP LOCKED` with lease
-fencing and stale-lease recovery, keeping execution serial per `(user_id, character_id)`.
+Proactive text triggers (`Live2DProactiveTriggerExecutor`) and screen-observation triggers (`ProactiveObserveExecutor`) both run as lightweight detached in-memory async tasks inside the API process, sharing per-character `proactive_policy_state` cooldown timestamps and AIMD backoff.
 
 ## Directory Structure
 
@@ -77,12 +75,12 @@ backend_cloud/
     core/                   Settings, security/JWT/cookies, storage paths, errors, trace IDs
     crud/                   Database persistence helpers
     db/                     SQLAlchemy async engine/session and migration check helpers
-    live2d_proactive/       Proactive task queue, policy state, worker, and delivery policies
+    live2d_proactive/       Lightweight in-memory proactive trigger executor, policy state, and delivery policies
     llm_gateway/            LLM contracts, resilient retrying client, BYOK runtime, DeepSeek & VL providers
     llm_output/             Structured LLM output schemas
     llm_settings/           Encrypted per-user LLM slot configs, endpoint probing, and usage summary
     lorebook/               Lorebook matching and preview engine
-    memory/                 Memory extraction, capture dispatcher, and snapshot service
+    memory/                 Unified character memory extraction, retrieval, and CRUD repository
     message/                Message merge window, processor, chunker, sender, and worker (see app/message/README.md)
     models/                 SQLAlchemy ORM models and enums (see app/models/README.md)
     prompting/              Prompt assembly and prompt report generation
@@ -180,8 +178,7 @@ On startup, the API lifespan runs:
   `test`/`production`
 - `llm_runtime.startup()`
 - `chat_flow_service.startup()` (Redis connection)
-- `proactive_worker.startup()` (claims durable proactive tasks and recovers
-  expired leases)
+- `live2d_proactive_executor.configure(...)` & `proactive_observe_executor.configure(...)` (in-memory proactive trigger & screen observation wiring)
 
 ### Database Migration & Startup Policy
 
@@ -292,13 +289,9 @@ Long-Term Memory:
 
 ```text
 GET    /api/memory/characters/{character_id}
-POST   /api/memory/{memory_type}/{memory_id}/status
-PATCH  /api/memory/relationship_events/{event_id}
-DELETE /api/memory/relationship_events/{event_id}
-PATCH  /api/memory/user_profile_facts/{fact_id}
-DELETE /api/memory/user_profile_facts/{fact_id}
-PATCH  /api/memory/explicit_notes/{note_id}
-DELETE /api/memory/explicit_notes/{note_id}
+POST   /api/memory/characters/{character_id}
+PATCH  /api/memory/{memory_id}
+DELETE /api/memory/{memory_id}
 ```
 
 LLM Settings & Usage Summary:
@@ -315,13 +308,13 @@ GET    /api/usage/summary
 
 1. **User message enqueue**: `POST /api/aichat/conversations/by-character/{character_id}/messages`
    -> `ChatFlowService.enqueue_user_message` -> `InboundMessageFactory` ->
-   PostgreSQL `raw_user` message -> `RedisMessageWindowCache.enqueue` -> HTTP `202 queued`.
+   PostgreSQL user message -> `RedisMessageWindowCache.enqueue` -> HTTP `202 queued`.
 2. **Worker processing**: `MessageWindowWorker.poll_once` ->
    `RedisMessageWindowCache.pop_due_batches` -> `MessageProcessor` ->
    `CharacterRuntimeService` -> `PromptAssembler` -> `ResilientLLMClient` ->
    `ReplySanitizer` -> `ReplyChunker` -> `MessageSender`.
 3. **Persistence & SSE dispatch**: `MessageSender` publishes `processing`,
-   writes `merge_history` and `assistant_chunk` rows, publishes delayed
+   writes `merge_history` and assistant `messages` rows, publishes delayed
    `reply_chunk` events, and publishes `reply_done` to `sse:stream:user:{user_id}`.
 4. **Client SSE consumption**: `GET /api/aichat/events/stream` reads from Redis
    Streams (`XREAD`) and emits `connected`, `heartbeat`, `processing`,

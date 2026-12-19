@@ -74,7 +74,6 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
         conversation_id=live2d_conv.id,
         sender_type=MessageSenderType.ASSISTANT,
         content="那个 TS2345 看起来是漏了空值判断，要不要顺手加上？",
-        message_group_type="assistant_full",
         merge_history_id=701,
         created_at=datetime(2026, 5, 24, 15, 0, tzinfo=timezone.utc),
     )
@@ -130,14 +129,12 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
         conversation_id: int,
         sender_type: MessageSenderType,
         content: str,
-        message_group_type: str,
     ) -> Message:
         msg = Message(
             id=1000 + len(chat_messages) + 1,
             conversation_id=conversation_id,
             sender_type=sender_type,
             content=content,
-            message_group_type=message_group_type,
             created_at=datetime(2026, 5, 24, 15, 1, tzinfo=timezone.utc),
         )
         chat_messages.append(msg)

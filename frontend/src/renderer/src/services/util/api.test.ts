@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiNetworkError, ApiServerError } from '@renderer/types/common'
 import { isSafeAppPath } from '@renderer/utils/authRedirect'
-import { openGlobalChatEventsSSE } from '@renderer/services/chatEventSource'
+import { openGlobalChatEventsSSE } from '@renderer/services/chatStreamManager'
 
 const expireSessionMock = vi.fn<() => Promise<void>>(async () => undefined)
 

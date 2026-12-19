@@ -22,11 +22,6 @@ export function isUserGender(value: string): value is UserGender {
   return USER_GENDER_OPTIONS.some((option) => option.value === value)
 }
 
-export function userGenderLabel(value: UserGender | null | undefined): string {
-  if (!value) return '-'
-  return USER_GENDER_OPTIONS.find((option) => option.value === value)?.label ?? '-'
-}
-
 export function birthdayFieldError(
   value: string,
   options: { required?: boolean; today?: Date } = {}

@@ -131,13 +131,6 @@ class Message(Base):
         default=None,
         comment="关联合并轮次 ID",
     )
-    turn_sequence: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None, comment="会话轮次序号")
-    message_group_type: Mapped[str] = mapped_column(
-        String(32),
-        nullable=False,
-        default="default",
-        comment="消息分组类型",
-    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

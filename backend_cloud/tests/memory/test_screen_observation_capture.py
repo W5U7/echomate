@@ -63,8 +63,8 @@ def test_screen_observation_capture_text_uses_facts_not_task_instruction() -> No
 def test_screen_observation_capture_text_empty_without_facts() -> None:
     text = build_screen_observation_capture_text(
         _batch(
-            source="proactive_idle",
-            trigger_type="idle",
+            source="system_nudge",
+            trigger_type="schedule",
             interaction_type="periodic_checkin",
             screen_summary=None,
             screen_activity=None,

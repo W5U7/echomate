@@ -200,18 +200,14 @@ async def create_message(
     content: str,
     emotion: str | None = None,
     merge_history_id: int | None = None,
-    turn_sequence: int | None = None,
-    message_group_type: str = "default",
 ) -> Message:
-    """创建一条会话消息，支持关联 merge history 和分片序号。"""
+    """创建一条会话消息，支持关联 merge history。"""
     message = Message(
         conversation_id=conversation_id,
         sender_type=sender_type,
         content=content,
         emotion=emotion,
         merge_history_id=merge_history_id,
-        turn_sequence=turn_sequence,
-        message_group_type=message_group_type,
     )
     db.add(message)
     await db.flush()

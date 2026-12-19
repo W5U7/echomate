@@ -163,9 +163,6 @@ def _wire_state_machine_harness(
     async def fake_lock_conv(**_kwargs: object) -> SimpleNamespace:
         return state["conversation"]  # type: ignore[return-value]
 
-    async def fake_latest_task(*_args: object, **_kwargs: object) -> None:
-        return None
-
     async def fake_recent_histories(**_kwargs: object) -> list[object]:
         return []
 
@@ -189,36 +186,17 @@ def _wire_state_machine_harness(
     async def fake_cross_channel(**_kwargs: object) -> tuple[str, ...]:
         return ()
 
-    async def fake_recall(**_kwargs: object) -> tuple[str, ...]:
-        return ()
-
-    async def fake_promote(
-        self: object,
-        *,
-        db: object,
-        user_id: int,
-        character_id: int,
-        now: datetime,
-    ) -> None:
-        state["promoted_feedback_calls"].append((user_id, character_id))  # type: ignore[attr-defined]
-
     monkeypatch.setattr(observe_module, "get_owned_character", fake_owned)
     monkeypatch.setattr(observe_module, "assert_character_owned", fake_owned)
     monkeypatch.setattr(observe_module, "get_profile_by_character_id", fake_profile)
     monkeypatch.setattr(observe_module, "get_or_create_conversation", fake_get_or_create_conv)
     monkeypatch.setattr(observe_module, "get_conversation_by_id", fake_get_conv)
     monkeypatch.setattr(observe_module, "lock_conversation_for_update", fake_lock_conv)
-    monkeypatch.setattr(observe_module, "get_latest_live2d_frequency_task", fake_latest_task)
     monkeypatch.setattr(observe_module, "list_completed_merge_histories_by_conversation", fake_recent_histories)
     monkeypatch.setattr(observe_module, "_is_main_chat_recently_active", fake_chat_active)
     monkeypatch.setattr(observe_module, "_load_cross_channel_readonly_context", fake_cross_channel)
     monkeypatch.setattr(sender, "persist_reply_plan", fake_persist_reply_plan)
     monkeypatch.setattr(sender, "publish_reply_events", fake_publish_reply_events)
-    monkeypatch.setattr(
-        ProactiveObserveExecutor,
-        "_promote_daily_screen_memory_on_positive_feedback",
-        fake_promote,
-    )
 
     executor = ProactiveObserveExecutor(
         session_factory=session_factory,
@@ -494,7 +472,7 @@ async def test_use_case_d_feedback_aimd_backoff_affinity_downgrade_and_recovery(
     assert low_aff_nodes[-1].action == "react_only"
     assert publisher2.events[0][1] == "pet_reaction"
 
-    # 正向 bubble_reply -> 清零连续忽略、恢复基准冷却 600s、触发 L2 记忆晋升
+    # 正向 bubble_reply -> 清零连续忽略、恢复基准冷却 600s
     recovered = await executor2.record_proactive_feedback(
         db=_FakeDb(),  # type: ignore[arg-type]
         user_id=2,
@@ -508,7 +486,6 @@ async def test_use_case_d_feedback_aimd_backoff_affinity_downgrade_and_recovery(
     )
     assert recovered.consecutive_ignores == 0
     assert recovered.effective_interval_seconds == 600
-    assert state2["promoted_feedback_calls"] == [(2, 3)]
 
 
 async def test_semantic_topic_duplicate_downgrades_bubble_comment_to_react_only(

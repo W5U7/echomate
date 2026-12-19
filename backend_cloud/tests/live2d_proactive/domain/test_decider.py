@@ -104,28 +104,6 @@ def test_probability_roll_equal_to_probability_is_a_miss(
     assert decision.reason == "probability_missed"
 
 
-@pytest.mark.parametrize(
-    ("trigger_type", "source"),
-    (
-        ("screen", "system_nudge"),
-        ("screen", "proactive_screen_observation"),
-        ("manual", "proactive_screen_observation"),
-    ),
-)
-def test_legacy_screen_proactive_enqueue_is_rejected(
-    trigger_type: str,
-    source: str,
-) -> None:
-    decision = Live2DProactiveDecider().decide(
-        trigger_type=trigger_type,  # type: ignore[arg-type]
-        source=source,  # type: ignore[arg-type]
-        now=NOW,
-    )
-
-    assert not decision.should_enqueue
-    assert decision.reason == "screen_observation_endpoint_migrated"
-
-
 def test_manual_trigger_bypasses_frequency_gates() -> None:
     silent = Live2DProactiveFrequencyConfig(
         mode="silent",

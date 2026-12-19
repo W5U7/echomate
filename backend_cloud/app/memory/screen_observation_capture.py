@@ -9,13 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.message import PendingMessageBatch
 from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
-from app.models.enums import MemoryRecordStatus
 
 SCREEN_OBSERVATION_EVENT_TYPE = "screen_observation"
+DAILY_SCREEN_CAPTURE_KEY_PREFIX = "relationship_event:daily_screen:"
 SCREEN_OBSERVATION_MAX_CONFIDENCE = 75
-SCREEN_OBSERVATION_CONSOLIDATION_MERGE_COUNT = 3
 SCREEN_OBSERVATION_MAX_SALIENCE = 55
-SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST = 20
+SCREEN_OBSERVATION_FEEDBACK_SALIENCE_BOOST = 15
 SCREEN_OBSERVATION_DIGEST_TIMEZONE = timezone(timedelta(hours=8))
 
 _STATEMENT_REWRITES: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -31,7 +30,7 @@ _TRAILING_PARTICLES_RE = re.compile(r"(?:[吗嘛么呢?？\s]+|(?<![贴酒网清
 
 
 def normalize_screen_observation_statement(text: str) -> str:
-    """将视觉摘要/草稿规范化为以 CONTACT_USER 为主语的确定性陈述句，兼容记忆审核护栏。"""
+    """将视觉摘要/草稿规范化为以 CONTACT_USER 为主语的确定性陈述句。"""
     cleaned = " ".join(str(text).split()).strip()
     if not cleaned:
         return ""
@@ -78,24 +77,14 @@ def build_daily_screen_digest_capture_key(
     character_id: int,
     day: date,
 ) -> str:
-    """同一用户、角色、自然日共用一个关系事件幂等键。"""
-    return f"relationship_event:daily_screen:{int(user_id)}:{int(character_id)}:{day.isoformat()}"
-
-
-def build_daily_screen_digest_title(day: date) -> str:
-    """记忆审核里展示的每日纪要标题。"""
-    return f"{day.isoformat()} 屏幕纪要"
-
-
-def digest_event_datetime(day: date) -> datetime:
-    """把纪要日期写成当天开始时刻，便于审核列表按天排序。"""
-    return datetime.combine(day, datetime.min.time(), tzinfo=SCREEN_OBSERVATION_DIGEST_TIMEZONE)
+    """同一用户、角色、自然日共用一个屏幕纪要幂等键。"""
+    return f"{DAILY_SCREEN_CAPTURE_KEY_PREFIX}{int(user_id)}:{int(character_id)}:{day.isoformat()}"
 
 
 def prepare_screen_observation_candidates(
     candidates: list[MemoryExtractionCandidate],
 ) -> list[MemoryExtractionCandidate]:
-    """屏幕观察只保留一条关系事件纪要，规范化陈述句并限制单次置信度与显著性。"""
+    """屏幕观察只保留一条事件纪要，规范化陈述句并限制单次显著性。"""
     prepared: list[MemoryExtractionCandidate] = []
     for candidate in candidates:
         if candidate.kind != MemoryCandidateKind.RELATIONSHIP_EVENT:
@@ -120,58 +109,33 @@ async def promote_daily_screen_observation_on_feedback(
     *,
     db: AsyncSession,
     repository: Any,
-    review_service: Any,
     user_id: int,
     character_id: int,
     now: datetime | None = None,
 ) -> Any | None:
-    """用户点击气泡续聊或点赞时，将当日候选屏幕纪要置信度 +20 并立即触发审核晋升。"""
+    """用户点击气泡续聊或点赞时，适度提升当日屏幕纪要的重要性权重。"""
     day = screen_observation_digest_day(now or datetime.now(timezone.utc))
-    base_key = build_daily_screen_digest_capture_key(
+    capture_key = build_daily_screen_digest_capture_key(
         user_id=user_id,
         character_id=character_id,
         day=day,
     )
-    for key in (f"{base_key}:auto_ext", base_key):
-        event = await repository.get_relationship_event_by_capture_key(
-            db,
-            capture_key=key,
-        )
-        if event is None or event.status != MemoryRecordStatus.CANDIDATE:
-            continue
-        if bool(getattr(event, "locked_by_user", False)):
-            continue
-        boosted_confidence = min(
-            100,
-            max(
-                85,
-                int(getattr(event, "confidence", 75) or 75)
-                + SCREEN_OBSERVATION_POSITIVE_FEEDBACK_CONFIDENCE_BOOST,
-            ),
-        )
-        event.confidence = boosted_confidence
-        await db.flush()
-        candidate = MemoryExtractionCandidate(
-            kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-            content=event.content,
-            confidence=boosted_confidence,
-            salience=min(
-                int(
-                    getattr(event, "salience", SCREEN_OBSERVATION_MAX_SALIENCE)
-                    or SCREEN_OBSERVATION_MAX_SALIENCE
-                ),
-                SCREEN_OBSERVATION_MAX_SALIENCE,
-            ),
-            reason="positive_proactive_feedback",
-            event_type=SCREEN_OBSERVATION_EVENT_TYPE,
-        )
-        await review_service.review_created_records(
-            db=db,
-            candidates=[candidate],
-            records=[event],
-        )
-        return event
-    return None
+    record = await repository.get_character_memory_by_capture_key(
+        db,
+        capture_key=capture_key,
+    )
+    if record is None or bool(getattr(record, "locked_by_user", False)):
+        return None
+    next_salience = min(
+        80,
+        int(getattr(record, "salience", SCREEN_OBSERVATION_MAX_SALIENCE) or SCREEN_OBSERVATION_MAX_SALIENCE)
+        + SCREEN_OBSERVATION_FEEDBACK_SALIENCE_BOOST,
+    )
+    return await repository.update_character_memory(
+        db,
+        memory=record,
+        salience=next_salience,
+    )
 
 
 def _normalized_text(value: str | None) -> str:

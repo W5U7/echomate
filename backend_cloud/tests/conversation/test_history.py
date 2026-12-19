@@ -26,8 +26,6 @@ def make_message(message_id: int) -> SimpleNamespace:
         content=f"message-{message_id}",
         emotion=None,
         merge_history_id=None,
-        turn_sequence=None,
-        message_group_type="raw_user",
         created_at=datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc),
     )
 

@@ -82,7 +82,6 @@ async def enqueue_user_message(
         conversation_id=conversation.id,
         sender_type=MessageSenderType.USER,
         content=command.normalized_text,
-        message_group_type="raw_user",
     )
     command.user_message_id = user_message.id
     update_conversation_last_message(conversation, command.normalized_text)

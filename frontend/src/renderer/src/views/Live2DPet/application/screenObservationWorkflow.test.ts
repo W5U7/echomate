@@ -18,7 +18,6 @@ const sampleFrame = {
 }
 
 const sampleDiff = {
-  dhashFingerprint: '0'.repeat(64),
   hashSimilarity: 0.5,
   changedPixelRatio: 0.42,
   maxBlockChangedRatio: 0.65,
@@ -115,8 +114,7 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
     expect(trigger).toHaveBeenCalledWith(7, {
       candidate_id: 'cand-fallback',
       trigger_type: 'schedule',
-      source: 'system_nudge',
-      observation_id: null
+      source: 'system_nudge'
     })
     expect(observe).not.toHaveBeenCalled()
   })

@@ -25,7 +25,7 @@ describe('windowStateContract', () => {
     })
   })
 
-  it('migrates legacy live2d rendererPreferences fields on disk without losing state', () => {
+  it('silently ignores unknown legacy keys in persisted rendererPreferences without losing state', () => {
     const parsed = parseLive2DPetWindowState(
       JSON.stringify({
         alwaysOnTop: true,
@@ -45,7 +45,6 @@ describe('windowStateContract', () => {
       gravityEnabled: undefined,
       scaleMultiplier: 1.2,
       rendererPreferences: {
-        rendererMode: 'auto',
         defaultPixelStyle: 'dog',
         pixelStyleOverride: null
       }
@@ -58,7 +57,6 @@ describe('windowStateContract', () => {
       gravityEnabled: true,
       scaleMultiplier: 0.8,
       rendererPreferences: {
-        rendererMode: 'pixel',
         defaultPixelStyle: 'dog',
         pixelStyleOverride: 'slime'
       }
@@ -70,7 +68,6 @@ describe('windowStateContract', () => {
       gravityEnabled: true,
       scaleMultiplier: 0.8,
       rendererPreferences: {
-        rendererMode: 'pixel',
         defaultPixelStyle: 'dog',
         pixelStyleOverride: 'slime'
       }
@@ -89,7 +86,6 @@ describe('windowStateContract', () => {
     expect(() =>
       decodeLive2DPetWindowState({
         rendererPreferences: {
-          rendererMode: 'pixel',
           defaultPixelStyle: 'dragon',
           pixelStyleOverride: null
         }

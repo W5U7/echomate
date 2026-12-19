@@ -200,7 +200,6 @@ export type CapturedRawFrame = {
 }
 
 export type LocalDiffMetrics = {
-  dhashFingerprint: string
   hashSimilarity: number | null
   changedPixelRatio: number | null
   maxBlockChangedRatio: number | null

@@ -5,7 +5,6 @@ import {
   DEFAULT_PET_RENDERER_PREFERENCES,
   PIXEL_PET_MODEL_IDS,
   PIXEL_PET_STYLES,
-  isPetRendererMode,
   isPetRendererPreferences,
   isPetRendererPreferencesPatch,
   isPixelPetStyle,
@@ -30,15 +29,10 @@ describe('petRendererContract', () => {
   it('validates type guards and preference normalization', () => {
     expect(isPixelPetStyle('cat')).toBe(true)
     expect(isPixelPetStyle('dragon')).toBe(false)
-    expect(isPetRendererMode('auto')).toBe(true)
-    expect(isPetRendererMode('pixel')).toBe(true)
-    expect(isPetRendererMode('live2d')).toBe(false)
-    expect(isPetRendererMode('force')).toBe(false)
 
     expect(isPetRendererPreferences(DEFAULT_PET_RENDERER_PREFERENCES)).toBe(true)
     expect(
       isPetRendererPreferences({
-        rendererMode: 'pixel',
         defaultPixelStyle: 'dog',
         pixelStyleOverride: null,
         extraKey: true
@@ -46,7 +40,6 @@ describe('petRendererContract', () => {
     ).toBe(false)
     expect(
       isPetRendererPreferencesPatch({
-        rendererMode: 'pixel',
         pixelStyleOverride: 'slime'
       })
     ).toBe(true)
@@ -58,11 +51,9 @@ describe('petRendererContract', () => {
 
     expect(
       normalizePetRendererPreferences({
-        rendererMode: 'pixel',
         defaultPixelStyle: 'dog'
       })
     ).toEqual({
-      rendererMode: 'pixel',
       defaultPixelStyle: 'dog',
       pixelStyleOverride: null
     })

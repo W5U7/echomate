@@ -1,6 +1,4 @@
 import { getCharacterDetail } from '@renderer/services/characterService'
-import { resolveCharacterLive2DProactiveFrequencyConfig } from '@renderer/services/live2dProactiveFrequency'
-import { resolveCharacterLive2DProactiveScreenObservationConfig } from '@renderer/services/live2dProactiveScreenObservation'
 import { reportLive2DProactiveSignalByCharacter } from '@renderer/services/live2dProactiveService'
 import { ApiAuthenticationExpiredError, ApiServerError } from '@renderer/types/common'
 import type { Live2DProactiveAttemptResult } from '@renderer/types/live2dProactiveContract'
@@ -43,6 +41,24 @@ export interface Live2DProactiveScheduler {
   setCharacter: (characterId: number | null) => Promise<void>
   handleCharacterConfigChanged: (characterId: number) => void
   setSystemPowerPaused: (paused: boolean) => void
+}
+
+function resolveCharacterLive2DProactiveFrequencyConfig(
+  character?: CharacterItem | null
+): Live2DProactiveFrequencyConfig {
+  if (!character?.profile) {
+    throw new Error('CHARACTER_PROFILE_REQUIRED')
+  }
+  return character.profile.reply_strategy.live2d.proactive_frequency
+}
+
+function resolveCharacterLive2DProactiveScreenObservationConfig(
+  character?: CharacterItem | null
+): Live2DProactiveScreenObservationConfig {
+  if (!character?.profile) {
+    throw new Error('CHARACTER_PROFILE_REQUIRED')
+  }
+  return character.profile.reply_strategy.live2d.proactive_screen_observation
 }
 
 function isTerminalSchedulerError(error: unknown): boolean {

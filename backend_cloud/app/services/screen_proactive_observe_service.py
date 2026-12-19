@@ -57,15 +57,15 @@ from app.live2d_proactive.public import (
     ProactiveReplyGuard,
     apply_feedback_signal,
     as_aware_utc,
-    get_latest_live2d_frequency_task,
     is_daily_bubble_budget_exhausted,
+    normalize_candidate_id,
     normalize_policy_state,
     record_screen_dispatch,
+    resolve_latest_proactive_timestamp,
     resolve_live2d_proactive_frequency,
 )
 from app.memory.repository import MemoryRepository
 from app.memory.retriever import MemoryRetriever
-from app.memory.review_service import MemoryReviewService
 from app.memory.screen_observation_capture import (
     SCREEN_OBSERVATION_EVENT_TYPE,
     normalize_screen_observation_statement,
@@ -121,7 +121,6 @@ end
 
 @dataclass(slots=True)
 class _ParsedLocalDiff:
-    dhash_fingerprint: str | None = None
     hash_similarity: float | None = None
     changed_pixel_ratio: float | None = None
     max_block_changed_ratio: float | None = None
@@ -200,7 +199,6 @@ class ProactiveObserveExecutor:
         working_memory_store: ScreenWorkingMemoryStore | None = None,
         memory_retriever: MemoryRetriever | None = None,
         memory_repository: MemoryRepository | None = None,
-        memory_review_service: MemoryReviewService | None = None,
         redis_client: Any | None = None,
         max_concurrency: int = SCREEN_OBSERVE_MAX_CONCURRENCY,
     ) -> None:
@@ -217,9 +215,6 @@ class ProactiveObserveExecutor:
         self._memory_retriever = memory_retriever or MemoryRetriever(
             repository=self._memory_repository,
             top_k=4,
-        )
-        self._memory_review_service = memory_review_service or MemoryReviewService(
-            repository=self._memory_repository
         )
         self._redis = redis_client
         self._lock_manager = _ObserveLeaseLockManager(redis_client=redis_client)
@@ -301,7 +296,7 @@ class ProactiveObserveExecutor:
     ) -> Live2DProactiveObserveAcceptedResponse:
         """<150ms 快速受理：前置鉴权/幂等/冷却/抑制/拿锁 → 通过后再纯内存解码图像 → 派生后台任务 → 返回 202。"""
         effective_trace_id = normalize_trace_id(trace_id)
-        effective_candidate_id = _normalize_candidate_id(candidate_id)
+        effective_candidate_id = normalize_candidate_id(candidate_id)
         validate_capture_session_id(capture_session_id)
         validate_captured_at(captured_at)
         safe_source_name = validate_source_name(source_name)
@@ -360,13 +355,8 @@ class ProactiveObserveExecutor:
         )
         effective_interval = int(policy_state["effective_interval_seconds"])  # type: ignore[arg-type]
 
-        # 统一冷却基准：同时检查 proactive_policy_state.last_screen_triggered_at 与最新任务时间戳
-        last_trigger_at = await _resolve_latest_cooldown_timestamp(
-            db=db,
-            user_id=user_id,
-            character_id=character_id,
-            policy_state=policy_state,
-        )
+        # 统一冷却基准：读取 proactive_policy_state 中的最近屏幕/定时主动时间戳
+        last_trigger_at = resolve_latest_proactive_timestamp(policy_state)
         if last_trigger_at is not None:
             elapsed = (now - last_trigger_at).total_seconds()
             if 0 <= elapsed < effective_interval:
@@ -1046,8 +1036,11 @@ class ProactiveObserveExecutor:
             if not content:
                 continue
             if (
-                item.memory_type == "relationship_event"
-                and getattr(item.source, "event_type", None) == SCREEN_OBSERVATION_EVENT_TYPE
+                item.memory_type == "screen_digest"
+                or (
+                    item.memory_type == "relationship_event"
+                    and getattr(item.source, "event_type", None) == SCREEN_OBSERVATION_EVENT_TYPE
+                )
             ):
                 lines.append(f"[过往屏幕纪要（系统曾观察到，非用户口述）] {content}")
             elif item.memory_type == "user_profile_fact":
@@ -1064,13 +1057,12 @@ class ProactiveObserveExecutor:
         character_id: int,
         now: datetime,
     ) -> None:
-        """用户点击气泡续聊/点赞时，为当日候选屏幕纪要加权 +20 并显式触发审核晋升。"""
+        """用户点击气泡续聊/点赞时，适度提升当日屏幕纪要的重要性权重。"""
         if not hasattr(db, "execute"):
             return
         await promote_daily_screen_observation_on_feedback(
             db=db,
             repository=self._memory_repository,
-            review_service=self._memory_review_service,
             user_id=user_id,
             character_id=character_id,
             now=now,
@@ -1132,31 +1124,6 @@ def _format_affinity_hint(affinity_map: dict[str, float]) -> str | None:
     return ", ".join(parts)
 
 
-async def _resolve_latest_cooldown_timestamp(
-    *,
-    db: AsyncSession,
-    user_id: int,
-    character_id: int,
-    policy_state: dict[str, object],
-) -> datetime | None:
-    candidates: list[datetime] = []
-    from_policy = as_aware_utc(policy_state.get("last_screen_triggered_at"))
-    if from_policy is not None:
-        candidates.append(from_policy)
-
-    latest_task = await get_latest_live2d_frequency_task(
-        db,
-        user_id=user_id,
-        character_id=character_id,
-    )
-    if latest_task is not None:
-        task_ts = as_aware_utc(latest_task.created_at)
-        if task_ts is not None:
-            candidates.append(task_ts)
-
-    return max(candidates) if candidates else None
-
-
 async def _is_main_chat_recently_active(
     *,
     db: AsyncSession,
@@ -1210,7 +1177,6 @@ def _parse_local_diff_json(raw: str | None) -> _ParsedLocalDiff:
             code="INVALID_LOCAL_DIFF_JSON",
         )
     return _ParsedLocalDiff(
-        dhash_fingerprint=_opt_str(parsed.get("dhashFingerprint") or parsed.get("dhash_fingerprint"), 96),
         hash_similarity=_opt_unit_float(parsed.get("hashSimilarity") if "hashSimilarity" in parsed else parsed.get("hash_similarity")),
         changed_pixel_ratio=_opt_unit_float(parsed.get("changedPixelRatio") if "changedPixelRatio" in parsed else parsed.get("changed_pixel_ratio")),
         max_block_changed_ratio=_opt_unit_float(parsed.get("maxBlockChangedRatio") if "maxBlockChangedRatio" in parsed else parsed.get("max_block_changed_ratio")),
@@ -1234,12 +1200,6 @@ def _format_local_diff_summary(diff: _ParsedLocalDiff) -> str | None:
     if diff.dwell_ms > 0:
         parts.append(f"dwell_s={diff.dwell_ms / 1000:.1f}")
     return ", ".join(parts) if parts else None
-
-
-def _normalize_candidate_id(value: str | None) -> str:
-    if isinstance(value, str) and value.strip():
-        return value.strip()[:64]
-    return uuid4().hex
 
 
 def _normalize_optional_label(value: str | None, max_len: int) -> str | None:

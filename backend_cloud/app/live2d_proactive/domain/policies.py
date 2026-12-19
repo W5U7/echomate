@@ -4,18 +4,32 @@ from __future__ import annotations
 
 import math
 import random
+import re
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from app.contracts.live2d import (
     Live2DProactiveSource,
     Live2DProactiveTriggerType,
 )
+from app.core.errors import ValidationError
 from app.live2d_proactive.contracts import (
-    DecisionView,
-    FrequencyConfigView,
     Live2DProactiveDecision,
     Live2DProactiveFrequencyConfig,
 )
+
+
+def normalize_candidate_id(candidate_id: str | None) -> str:
+    """规范化候选 ID；缺失时生成服务端 ID，拒绝不安全的字符。"""
+    value = candidate_id.strip() if isinstance(candidate_id, str) else ""
+    if not value:
+        return uuid4().hex
+    if len(value) > 64 or re.fullmatch(r"[A-Za-z0-9_-]+", value) is None:
+        raise ValidationError(
+            "Live2D proactive candidate_id is invalid",
+            code="LIVE2D_CANDIDATE_ID_INVALID",
+        )
+    return value
 
 
 def normalize_task_id(value: str | None) -> str:
@@ -48,8 +62,8 @@ def as_aware_utc(value: object) -> datetime | None:
 
 def resolve_next_check_after_seconds(
     *,
-    decision: DecisionView,
-    frequency_config: FrequencyConfigView | None,
+    decision: Live2DProactiveDecision,
+    frequency_config: Live2DProactiveFrequencyConfig | None,
     trigger_type: Live2DProactiveTriggerType,
     source: Live2DProactiveSource,
 ) -> int | None:
@@ -79,11 +93,6 @@ class Live2DProactiveDecider:
     ) -> Live2DProactiveDecision:
         checked_at = as_aware_utc(now or datetime.now(timezone.utc))
         assert checked_at is not None
-        if trigger_type == "screen" or source == "proactive_screen_observation":
-            return Live2DProactiveDecision(
-                should_enqueue=False,
-                reason="screen_observation_endpoint_migrated",
-            )
         if trigger_type == "manual":
             return Live2DProactiveDecision(should_enqueue=True)
 

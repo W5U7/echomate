@@ -63,7 +63,6 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
             scaleMultiplier: 1,
             context: { characterId: null, modelId: 'default', emotion: 'calm' },
             rendererPreferences: {
-              rendererMode: 'auto',
               defaultPixelStyle: 'dog',
               pixelStyleOverride: null
             }

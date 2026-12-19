@@ -7,11 +7,8 @@ from typing import Annotated, Final, Literal, TypeAlias
 from pydantic import StringConstraints
 
 
-Live2DProactiveTriggerType: TypeAlias = Literal["screen", "schedule", "manual"]
-Live2DProactiveSource: TypeAlias = Literal[
-    "proactive_screen_observation",
-    "system_nudge",
-]
+Live2DProactiveTriggerType: TypeAlias = Literal["schedule", "manual"]
+Live2DProactiveSource: TypeAlias = Literal["system_nudge"]
 Live2DProactiveInteractionType: TypeAlias = Literal[
     "periodic_checkin",
     "screen_comment",

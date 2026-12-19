@@ -5,7 +5,6 @@ import {
   type Live2DPetScaleMultiplier
 } from '../../shared/live2dModelContract'
 import {
-  isPetRendererMode,
   isPetRendererPreferences,
   isPixelPetStyle,
   type PetRendererPreferences
@@ -144,27 +143,17 @@ function readPersistedRendererPreferences(value: unknown): PetRendererPreference
   if (!isRecord(value)) {
     throw new Error('INVALID_LIVE2D_PET_RENDERER_PREFERENCES')
   }
-  const allowedLegacyKeys = new Set([
-    'rendererMode',
-    'defaultPixelStyle',
-    'pixelStyleOverride',
-    'preferredLive2DModelId'
-  ])
-  if (Object.keys(value).some((key) => !allowedLegacyKeys.has(key))) {
-    throw new Error('INVALID_LIVE2D_PET_RENDERER_PREFERENCES')
-  }
-  const rawMode = value.rendererMode === 'live2d' ? 'auto' : value.rendererMode
   if (
-    !isPetRendererMode(rawMode) ||
     !isPixelPetStyle(value.defaultPixelStyle) ||
-    (value.pixelStyleOverride !== null && !isPixelPetStyle(value.pixelStyleOverride))
+    (value.pixelStyleOverride !== undefined &&
+      value.pixelStyleOverride !== null &&
+      !isPixelPetStyle(value.pixelStyleOverride))
   ) {
     throw new Error('INVALID_LIVE2D_PET_RENDERER_PREFERENCES')
   }
   return {
-    rendererMode: rawMode,
     defaultPixelStyle: value.defaultPixelStyle,
-    pixelStyleOverride: value.pixelStyleOverride
+    pixelStyleOverride: value.pixelStyleOverride ?? null
   }
 }
 

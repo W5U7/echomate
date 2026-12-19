@@ -136,7 +136,6 @@ export function useLive2DPreview(): Live2DPreview {
     savingDefaultStyle.value = true
     try {
       const updated = await window.api.live2dPet.setRendererPreferences({
-        rendererMode: 'auto',
         defaultPixelStyle: previewState.pixelStyle,
         pixelStyleOverride: null
       })
@@ -162,7 +161,6 @@ export function useLive2DPreview(): Live2DPreview {
       }
 
       await window.api.live2dPet.setRendererPreferences({
-        rendererMode: 'auto',
         defaultPixelStyle: previewState.pixelStyle,
         pixelStyleOverride: null
       })

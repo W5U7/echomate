@@ -28,7 +28,7 @@ tests/
   conversation/            Conversation endpoint & history query tests
   core/                    Settings, security, and core helper tests
   db/                      Database session/migration helper tests
-  live2d_proactive/        Proactive task queue, policy state, and worker tests
+  live2d_proactive/        In-memory proactive trigger, policy state, and reply guard tests
   llm_gateway/             LLM runtime, provider, and retry client tests
   llm_settings/            Encrypted slot config, probe, security, and usage summary tests
   lorebook/                Lorebook matching and API tests

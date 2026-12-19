@@ -46,7 +46,6 @@ def test_runtime_state_resolver_maps_batch_and_character_context() -> None:
             id=1,
             sender_type="user",
             content="previous message",
-            message_group_type="merged_user",
             merge_history_id=1,
             created_at=created_at,
         )

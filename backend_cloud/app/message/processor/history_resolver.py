@@ -36,7 +36,6 @@ class ConversationHistoryResolver:
                         id=merge_history_id,
                         sender_type="user",
                         content=item.merged_user_content,
-                        message_group_type="merged_user",
                         merge_history_id=merge_history_id,
                         created_at=created_at,
                     )
@@ -47,7 +46,6 @@ class ConversationHistoryResolver:
                         id=merge_history_id,
                         sender_type="assistant",
                         content=item.assistant_content,
-                        message_group_type="assistant_full",
                         merge_history_id=merge_history_id,
                         created_at=created_at,
                     )

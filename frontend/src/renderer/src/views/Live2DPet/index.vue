@@ -454,7 +454,6 @@ watch(
 watch(
   () => [
     petState.modelId,
-    petState.rendererPreferences.rendererMode,
     petState.rendererPreferences.defaultPixelStyle,
     petState.rendererPreferences.pixelStyleOverride,
     bubbleVisible.value

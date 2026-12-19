@@ -30,8 +30,6 @@ def serialize_message(message: Message) -> dict[str, object]:
         "content": message.content,
         "emotion": message.emotion,
         "merge_history_id": message.merge_history_id,
-        "turn_sequence": message.turn_sequence,
-        "message_group_type": message.message_group_type,
         "created_at": message.created_at.isoformat(),
     }
 

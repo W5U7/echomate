@@ -1,276 +1,175 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.memory.idempotency import build_memory_capture_key
-from app.models.enums import MemoryRecordStatus
-from app.models.memory import ConversationSummary, ExplicitNote, RelationshipEvent, UserProfileFact
+from app.memory.types import MemoryCategory
+from app.models.memory import CharacterMemory, ConversationSummary
 
 
 class MemoryRepository:
-    """封装角色长期记忆、关系事件、摘要和显式笔记的数据访问。"""
+    """统一长期记忆表（character_memories）与独立会话摘要表（conversation_summaries）的数据访问层。"""
 
-    async def insert_user_profile_fact_on_conflict_do_nothing(
+    async def list_character_memories(
         self,
         db: AsyncSession,
         *,
         user_id: int,
         character_id: int,
-        fact_type: str,
-        content: str,
-        normalized_value: str | None = None,
-        source_message_ids: list[int] | None = None,
-        capture_key: str | None = None,
-        confidence: int = 60,
-        salience: int = 50,
-        status: MemoryRecordStatus = MemoryRecordStatus.CANDIDATE,
-    ) -> UserProfileFact | None:
-        """幂等写入用户画像事实；遇到 capture_key 并发冲突时静默跳过并返回 None。"""
+        limit: int = 100,
+        category: MemoryCategory | None = None,
+    ) -> list[CharacterMemory]:
         character_id = self._require_character_id(character_id)
-        source_message_ids = source_message_ids or []
-        effective_capture_key = capture_key or build_memory_capture_key(
-            memory_kind="user_profile_fact",
-            user_id=user_id,
-            character_id=character_id,
-            memory_type=fact_type,
-            content=content,
-            source_message_ids=source_message_ids,
+        stmt = select(CharacterMemory).where(
+            CharacterMemory.user_id == user_id,
+            CharacterMemory.character_id == character_id,
         )
+        if category is not None:
+            stmt = stmt.where(CharacterMemory.category == category)
         stmt = (
-            pg_insert(UserProfileFact)
-            .values(
-                user_id=user_id,
-                character_id=character_id,
-                fact_type=fact_type,
-                capture_key=effective_capture_key,
-                content=content,
-                normalized_value=normalized_value,
-                source_message_ids=source_message_ids,
-                confidence=self._require_score(confidence, "confidence"),
-                salience=self._require_score(salience, "salience"),
-                status=status,
+            stmt.order_by(
+                CharacterMemory.pinned.desc(),
+                CharacterMemory.salience.desc(),
+                CharacterMemory.updated_at.desc(),
+                CharacterMemory.id.desc(),
             )
-            .on_conflict_do_nothing(index_elements=["capture_key"])
-            .returning(UserProfileFact)
-        )
-        result = await db.execute(stmt)
-        return result.scalars().first()
-
-    async def list_active_user_profile_facts(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        character_id: int,
-        limit: int = 50,
-    ) -> list[UserProfileFact]:
-        """查询指定角色下已生效的用户画像事实。"""
-        return await self.list_user_profile_facts_by_status(
-            db,
-            user_id=user_id,
-            character_id=character_id,
-            status=MemoryRecordStatus.ACTIVE,
-            limit=limit,
-        )
-
-    async def list_user_profile_facts_by_status(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        character_id: int,
-        status: MemoryRecordStatus,
-        limit: int = 50,
-    ) -> list[UserProfileFact]:
-        """按状态查询用户画像事实，并按重要性和更新时间排序。"""
-        character_id = self._require_character_id(character_id)
-        stmt = (
-            select(UserProfileFact)
-            .where(
-                UserProfileFact.user_id == user_id,
-                UserProfileFact.status == status,
-                UserProfileFact.character_id == character_id,
-            )
-            .order_by(UserProfileFact.salience.desc(), UserProfileFact.updated_at.desc())
             .limit(self._safe_limit(limit))
         )
         result = await db.execute(stmt)
         return list(result.scalars().all())
 
-    async def get_user_profile_fact_by_id(
+    async def get_character_memory_by_id(
         self,
         db: AsyncSession,
         *,
-        fact_id: int,
-    ) -> UserProfileFact | None:
-        """按主键查询单条用户画像事实。"""
-        stmt = select(UserProfileFact).where(UserProfileFact.id == fact_id).limit(1)
+        memory_id: int,
+    ) -> CharacterMemory | None:
+        stmt = select(CharacterMemory).where(CharacterMemory.id == memory_id).limit(1)
         result = await db.execute(stmt)
         return result.scalars().first()
 
-    async def insert_relationship_event_on_conflict_do_nothing(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        character_id: int,
-        event_type: str,
-        content: str,
-        conversation_id: int | None = None,
-        event_date: datetime | None = None,
-        source_message_ids: list[int] | None = None,
-        capture_key: str | None = None,
-        confidence: int = 60,
-        salience: int = 50,
-        status: MemoryRecordStatus = MemoryRecordStatus.CANDIDATE,
-        title: str | None = None,
-    ) -> RelationshipEvent | None:
-        """幂等写入关系事件；遇到 capture_key 并发冲突时静默跳过并返回 None。"""
-        character_id = self._require_character_id(character_id)
-        source_message_ids = source_message_ids or []
-        effective_capture_key = capture_key or build_memory_capture_key(
-            memory_kind="relationship_event",
-            user_id=user_id,
-            character_id=character_id,
-            conversation_id=conversation_id,
-            memory_type=event_type,
-            content=content,
-            source_message_ids=source_message_ids,
-        )
-        stmt = (
-            pg_insert(RelationshipEvent)
-            .values(
-                user_id=user_id,
-                character_id=character_id,
-                conversation_id=conversation_id,
-                event_type=event_type,
-                capture_key=effective_capture_key,
-                content=content,
-                title=title,
-                event_date=event_date or datetime.now(timezone.utc),
-                source_message_ids=source_message_ids,
-                confidence=self._require_score(confidence, "confidence"),
-                salience=self._require_score(salience, "salience"),
-                status=status,
-            )
-            .on_conflict_do_nothing(index_elements=["capture_key"])
-            .returning(RelationshipEvent)
-        )
-        result = await db.execute(stmt)
-        return result.scalars().first()
-
-    async def get_relationship_event_by_capture_key(
+    async def get_character_memory_by_capture_key(
         self,
         db: AsyncSession,
         *,
         capture_key: str,
-    ) -> RelationshipEvent | None:
-        """按捕获幂等键查询关系事件。"""
-        stmt = select(RelationshipEvent).where(RelationshipEvent.capture_key == capture_key).limit(1)
+    ) -> CharacterMemory | None:
+        stmt = select(CharacterMemory).where(CharacterMemory.capture_key == capture_key).limit(1)
         result = await db.execute(stmt)
         return result.scalars().first()
 
-    async def list_active_relationship_events(
+    async def create_character_memory(
         self,
         db: AsyncSession,
         *,
         user_id: int,
         character_id: int,
-        limit: int = 50,
-    ) -> list[RelationshipEvent]:
-        """查询指定角色下已生效的关系事件。"""
-        return await self.list_relationship_events_by_status(
-            db,
+        category: MemoryCategory,
+        content: str,
+        conversation_id: int | None = None,
+        pinned: bool = False,
+        locked_by_user: bool = True,
+        salience: int = 75,
+        capture_key: str | None = None,
+    ) -> CharacterMemory:
+        character_id = self._require_character_id(character_id)
+        record = CharacterMemory(
             user_id=user_id,
             character_id=character_id,
-            status=MemoryRecordStatus.ACTIVE,
-            limit=limit,
+            conversation_id=conversation_id,
+            category=category,
+            content=content,
+            capture_key=capture_key,
+            pinned=bool(pinned),
+            locked_by_user=bool(locked_by_user),
+            salience=self._clamp_score(salience),
         )
+        db.add(record)
+        await db.flush()
+        return record
 
-    async def list_relationship_events_by_status(
+    async def insert_character_memory_on_conflict_do_nothing(
         self,
         db: AsyncSession,
         *,
         user_id: int,
         character_id: int,
-        status: MemoryRecordStatus,
-        limit: int = 50,
-    ) -> list[RelationshipEvent]:
-        """按状态查询关系事件，并按重要性和事件时间排序。"""
+        category: MemoryCategory,
+        content: str,
+        capture_key: str,
+        conversation_id: int | None = None,
+        pinned: bool = False,
+        locked_by_user: bool = False,
+        salience: int = 60,
+    ) -> CharacterMemory | None:
         character_id = self._require_character_id(character_id)
         stmt = (
-            select(RelationshipEvent)
-            .where(
-                RelationshipEvent.user_id == user_id,
-                RelationshipEvent.character_id == character_id,
-                RelationshipEvent.status == status,
+            pg_insert(CharacterMemory)
+            .values(
+                user_id=user_id,
+                character_id=character_id,
+                conversation_id=conversation_id,
+                category=category,
+                content=content,
+                capture_key=capture_key,
+                pinned=bool(pinned),
+                locked_by_user=bool(locked_by_user),
+                salience=self._clamp_score(salience),
             )
-            .order_by(RelationshipEvent.salience.desc(), RelationshipEvent.event_date.desc())
-            .limit(self._safe_limit(limit))
+            .on_conflict_do_nothing(constraint="uk_character_memories_capture_key")
+            .returning(CharacterMemory)
         )
         result = await db.execute(stmt)
-        return list(result.scalars().all())
-
-    async def get_relationship_event_by_id(
-        self,
-        db: AsyncSession,
-        *,
-        event_id: int,
-    ) -> RelationshipEvent | None:
-        """按主键查询单条关系事件。"""
-        stmt = select(RelationshipEvent).where(RelationshipEvent.id == event_id).limit(1)
-        result = await db.execute(stmt)
+        await db.flush()
         return result.scalars().first()
 
-    async def list_grouped_by_status(
+    async def update_character_memory(
         self,
         db: AsyncSession,
         *,
-        model: type[UserProfileFact] | type[RelationshipEvent] | type[ExplicitNote],
-        user_id: int,
-        character_id: int,
-        limit_per_status: int,
-    ) -> dict[MemoryRecordStatus, list[object]]:
-        """用一次窗口函数查询拉取单张记忆表全部 4 个状态的 Top-N，替代 4 次串行 SQL。"""
-        safe_limit = self._safe_limit(limit_per_status)
-        if model is UserProfileFact:
-            order_cols = (
-                UserProfileFact.salience.desc(),
-                UserProfileFact.updated_at.desc(),
-                UserProfileFact.id.desc(),
-            )
-        elif model is RelationshipEvent:
-            order_cols = (
-                RelationshipEvent.salience.desc(),
-                RelationshipEvent.event_date.desc(),
-                RelationshipEvent.id.desc(),
-            )
-        else:
-            order_cols = (ExplicitNote.updated_at.desc(), ExplicitNote.id.desc())
+        memory: CharacterMemory,
+        content: str | None = None,
+        category: MemoryCategory | None = None,
+        pinned: bool | None = None,
+        locked_by_user: bool | None = None,
+        salience: int | None = None,
+    ) -> CharacterMemory:
+        if content is not None:
+            memory.content = content
+        if category is not None:
+            memory.category = category
+        if pinned is not None:
+            memory.pinned = bool(pinned)
+        if locked_by_user is not None:
+            memory.locked_by_user = bool(locked_by_user)
+        if salience is not None:
+            memory.salience = self._clamp_score(salience)
+        await db.flush()
+        return memory
 
-        row_num = func.row_number().over(partition_by=model.status, order_by=order_cols).label("rn")
-        ranked = (
-            select(model.id.label("record_id"), row_num)
-            .where(model.user_id == user_id, model.character_id == character_id)
-            .subquery()
-        )
+    async def delete_character_memory(
+        self,
+        db: AsyncSession,
+        *,
+        memory: CharacterMemory,
+    ) -> None:
+        await db.delete(memory)
+        await db.flush()
+
+    async def get_conversation_summary(
+        self,
+        db: AsyncSession,
+        *,
+        conversation_id: int,
+    ) -> ConversationSummary | None:
         stmt = (
-            select(model)
-            .join(ranked, model.id == ranked.c.record_id)
-            .where(ranked.c.rn <= safe_limit)
-            .order_by(model.status, *order_cols)
+            select(ConversationSummary)
+            .where(ConversationSummary.conversation_id == conversation_id)
+            .limit(1)
         )
-        rows = list((await db.execute(stmt)).scalars().all())
-        grouped: dict[MemoryRecordStatus, list[object]] = {
-            status: [] for status in MemoryRecordStatus
-        }
-        for row in rows:
-            grouped[row.status].append(row)
-        return grouped
+        result = await db.execute(stmt)
+        return result.scalars().first()
 
     async def upsert_conversation_summary(
         self,
@@ -294,15 +193,19 @@ class MemoryRepository:
             summary_json=summary_json,
             token_estimate=safe_token_estimate,
         )
-        stmt = insert_stmt.on_conflict_do_update(
-            constraint="uk_conversation_summaries_conversation_id",
-            set_={
-                "summary_text": insert_stmt.excluded.summary_text,
-                "summary_json": insert_stmt.excluded.summary_json,
-                "token_estimate": insert_stmt.excluded.token_estimate,
-                "updated_at": func.now(),
-            },
-        ).returning(ConversationSummary).execution_options(populate_existing=True)
+        stmt = (
+            insert_stmt.on_conflict_do_update(
+                constraint="uk_conversation_summaries_conversation_id",
+                set_={
+                    "summary_text": insert_stmt.excluded.summary_text,
+                    "summary_json": insert_stmt.excluded.summary_json,
+                    "token_estimate": insert_stmt.excluded.token_estimate,
+                    "updated_at": func.now(),
+                },
+            )
+            .returning(ConversationSummary)
+            .execution_options(populate_existing=True)
+        )
         result = await db.execute(stmt)
         await db.flush()
         row = result.scalars().first()
@@ -317,267 +220,16 @@ class MemoryRepository:
             token_estimate=safe_token_estimate,
         )
 
-    async def get_conversation_summary(
-        self,
-        db: AsyncSession,
-        *,
-        conversation_id: int,
-    ) -> ConversationSummary | None:
-        """按会话查询当前摘要记录。"""
-        stmt = select(ConversationSummary).where(ConversationSummary.conversation_id == conversation_id).limit(1)
-        result = await db.execute(stmt)
-        return result.scalars().first()
-
-    async def insert_explicit_note_on_conflict_do_nothing(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        character_id: int,
-        content: str,
-        note_type: str,
-        conversation_id: int | None = None,
-        source_message_id: int | None = None,
-        capture_key: str | None = None,
-        status: MemoryRecordStatus = MemoryRecordStatus.CANDIDATE,
-    ) -> ExplicitNote | None:
-        """幂等写入显式笔记；遇到 capture_key 并发冲突时静默跳过并返回 None。"""
-        character_id = self._require_character_id(character_id)
-        source_message_ids = [source_message_id] if source_message_id is not None else []
-        effective_capture_key = capture_key or build_memory_capture_key(
-            memory_kind="explicit_note",
-            user_id=user_id,
-            character_id=character_id,
-            conversation_id=conversation_id,
-            memory_type=note_type,
-            content=content,
-            source_message_ids=source_message_ids,
-        )
-        stmt = (
-            pg_insert(ExplicitNote)
-            .values(
-                user_id=user_id,
-                character_id=character_id,
-                conversation_id=conversation_id,
-                content=content,
-                note_type=note_type,
-                capture_key=effective_capture_key,
-                source_message_id=source_message_id,
-                status=status,
-            )
-            .on_conflict_do_nothing(index_elements=["capture_key"])
-            .returning(ExplicitNote)
-        )
-        result = await db.execute(stmt)
-        return result.scalars().first()
-
-    async def list_active_explicit_notes(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        character_id: int,
-        limit: int = 50,
-    ) -> list[ExplicitNote]:
-        """查询指定角色下已生效的显式笔记。"""
-        return await self.list_explicit_notes_by_status(
-            db,
-            user_id=user_id,
-            character_id=character_id,
-            status=MemoryRecordStatus.ACTIVE,
-            limit=limit,
-        )
-
-    async def list_explicit_notes_by_status(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        character_id: int,
-        status: MemoryRecordStatus,
-        limit: int = 50,
-    ) -> list[ExplicitNote]:
-        """按状态查询显式笔记，并按更新时间排序。"""
-        character_id = self._require_character_id(character_id)
-        stmt = (
-            select(ExplicitNote)
-            .where(
-                ExplicitNote.user_id == user_id,
-                ExplicitNote.status == status,
-                ExplicitNote.character_id == character_id,
-            )
-            .order_by(ExplicitNote.updated_at.desc())
-            .limit(self._safe_limit(limit))
-        )
-        result = await db.execute(stmt)
-        return list(result.scalars().all())
-
-    async def get_explicit_note_by_id(
-        self,
-        db: AsyncSession,
-        *,
-        note_id: int,
-    ) -> ExplicitNote | None:
-        """按主键查询单条显式笔记。"""
-        stmt = select(ExplicitNote).where(ExplicitNote.id == note_id).limit(1)
-        result = await db.execute(stmt)
-        return result.scalars().first()
-
-    async def set_user_profile_fact_status(
-        self,
-        db: AsyncSession,
-        *,
-        fact: UserProfileFact,
-        status: MemoryRecordStatus,
-    ) -> UserProfileFact:
-        """更新用户画像事实的审核状态。"""
-        fact.status = status
-        await db.flush()
-        return fact
-
-    async def update_user_profile_fact(
-        self,
-        db: AsyncSession,
-        *,
-        fact: UserProfileFact,
-        updates: dict[str, object],
-    ) -> UserProfileFact:
-        """编辑用户画像事实的可编辑字段。"""
-        for field in ("fact_type", "content", "normalized_value"):
-            if field in updates:
-                setattr(fact, field, updates[field])
-        await db.flush()
-        return fact
-
-    async def delete_user_profile_fact(
-        self,
-        db: AsyncSession,
-        *,
-        fact: UserProfileFact,
-    ) -> None:
-        """永久删除用户画像事实。"""
-        await db.delete(fact)
-        await db.flush()
-
-    async def set_relationship_event_status(
-        self,
-        db: AsyncSession,
-        *,
-        event: RelationshipEvent,
-        status: MemoryRecordStatus,
-        confirmed: bool | None = None,
-        confirmed_at: datetime | None = None,
-    ) -> RelationshipEvent:
-        """更新关系事件的审核状态与可选确认元信息。"""
-        event.status = status
-        if confirmed is not None:
-            event.confirmed = confirmed
-        if confirmed_at is not None:
-            event.confirmed_at = confirmed_at
-        await db.flush()
-        return event
-
-    async def update_relationship_event(
-        self,
-        db: AsyncSession,
-        *,
-        event: RelationshipEvent,
-        updates: dict[str, object],
-    ) -> RelationshipEvent:
-        """编辑关系事件的标题、内容与元信息；人工修改内容或标题时自动锁定防覆写。"""
-        edited_by_user = False
-        for field in ("title", "content", "impact_scope", "topic_tags"):
-            if field in updates:
-                setattr(event, field, updates[field])
-                if field in {"title", "content"}:
-                    edited_by_user = True
-        if edited_by_user and hasattr(event, "locked_by_user"):
-            event.locked_by_user = True
-        await db.flush()
-        return event
-
-    async def replace_relationship_event_digest(
-        self,
-        db: AsyncSession,
-        *,
-        event: RelationshipEvent,
-        content: str,
-        title: str | None,
-        confidence: int,
-        salience: int,
-        merge_count: int | None = None,
-    ) -> RelationshipEvent:
-        """用合并后的每日纪要更新未被用户锁定的关系事件。"""
-        event.content = content
-        event.title = title
-        event.confidence = self._require_score(confidence, "confidence")
-        event.salience = self._require_score(salience, "salience")
-        if merge_count is not None and hasattr(event, "merge_count"):
-            event.merge_count = max(1, int(merge_count))
-        await db.flush()
-        return event
-
-    async def delete_relationship_event(
-        self,
-        db: AsyncSession,
-        *,
-        event: RelationshipEvent,
-    ) -> None:
-        """永久删除关系事件。"""
-        await db.delete(event)
-        await db.flush()
-
-    async def set_explicit_note_status(
-        self,
-        db: AsyncSession,
-        *,
-        note: ExplicitNote,
-        status: MemoryRecordStatus,
-    ) -> ExplicitNote:
-        """更新显式笔记的审核状态。"""
-        note.status = status
-        await db.flush()
-        return note
-
-    async def update_explicit_note(
-        self,
-        db: AsyncSession,
-        *,
-        note: ExplicitNote,
-        updates: dict[str, object],
-    ) -> ExplicitNote:
-        """编辑显式笔记的可编辑字段。"""
-        for field in ("note_type", "content"):
-            if field in updates:
-                setattr(note, field, updates[field])
-        await db.flush()
-        return note
-
-    async def delete_explicit_note(
-        self,
-        db: AsyncSession,
-        *,
-        note: ExplicitNote,
-    ) -> None:
-        """永久删除显式笔记。"""
-        await db.delete(note)
-        await db.flush()
+    @staticmethod
+    def _require_character_id(character_id: int) -> int:
+        if character_id is None:
+            raise ValueError("character_id is required for character-scoped memory queries")
+        return int(character_id)
 
     @staticmethod
-    def _require_score(value: int, field_name: str) -> int:
-        """校验记忆置信度和重要性分数的闭区间范围。"""
-        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:
-            raise ValueError(f"{field_name} must be an integer between 0 and 100")
-        return value
+    def _safe_limit(limit: int) -> int:
+        return max(1, min(int(limit), 200))
 
     @staticmethod
-    def _safe_limit(value: int) -> int:
-        """限制记忆查询条数，避免单次读取过多数据。"""
-        return min(max(1, int(value)), 200)
-
-    @staticmethod
-    def _require_character_id(value: int) -> int:
-        """校验角色记忆必须绑定明确的角色 ID。"""
-        if value is None:
-            raise ValueError("character_id is required for character memory")
-        return int(value)
+    def _clamp_score(value: int) -> int:
+        return max(0, min(100, int(value)))

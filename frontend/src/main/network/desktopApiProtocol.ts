@@ -281,16 +281,6 @@ export class DesktopApiProtocolHandler {
     }
   }
 
-  closeAllStreams(): void {
-    for (const controller of this.activeStreams) {
-      this.activeStreams.delete(controller)
-      this.activeRequests.delete(controller)
-      if (!controller.signal.aborted) {
-        controller.abort()
-      }
-    }
-  }
-
   getActiveStreamCount(): number {
     return this.activeStreams.size
   }

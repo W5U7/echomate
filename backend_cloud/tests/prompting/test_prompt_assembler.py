@@ -68,7 +68,6 @@ def make_history_item(
         id=item_id,
         sender_type=sender_type,
         content=content,
-        message_group_type="assistant_full" if sender_type == "assistant" else "merged_user",
         merge_history_id=item_id,
         created_at=datetime(2026, 5, 24, 11, 59, tzinfo=timezone.utc),
     )

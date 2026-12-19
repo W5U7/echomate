@@ -29,8 +29,6 @@ class MessageResponse(BaseModel):
     content: str
     emotion: str | None = None
     merge_history_id: int | None = None
-    turn_sequence: int | None = None
-    message_group_type: str
     created_at: datetime
 
 
@@ -64,7 +62,6 @@ class Live2DProactiveMessageRequest(StrictChatRequest):
     topic: str | None = Field(default=None, max_length=240)
     trigger_type: Live2DProactiveTriggerType = "schedule"
     source: Live2DProactiveSource = "system_nudge"
-    observation_id: str | None = Field(default=None, max_length=128)
 
 
 class Live2DProactiveSignalRequest(StrictChatRequest):

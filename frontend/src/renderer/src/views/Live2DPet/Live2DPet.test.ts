@@ -107,7 +107,6 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
             scaleMultiplier: 1,
             context: { characterId: 1, modelId: 'pixel-dog', emotion: 'calm' },
             rendererPreferences: {
-              rendererMode: 'auto',
               defaultPixelStyle: 'dog',
               pixelStyleOverride: null
             }
@@ -192,7 +191,6 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
     commandHandler?.({
       type: 'set-renderer-preference',
       preferences: {
-        rendererMode: 'auto',
         defaultPixelStyle: 'dog',
         pixelStyleOverride: 'cat'
       }
@@ -222,7 +220,6 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
     commandHandler?.({
       type: 'set-renderer-preference',
       preferences: {
-        rendererMode: 'auto',
         defaultPixelStyle: 'dog',
         pixelStyleOverride: 'slime'
       }

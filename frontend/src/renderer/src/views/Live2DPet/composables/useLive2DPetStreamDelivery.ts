@@ -249,11 +249,7 @@ export function shouldRenderInLive2D(payload: ChatDeliveryMetadata): boolean {
 }
 
 function isScreenObservationEvent(payload: ChatDeliveryMetadata): boolean {
-  return (
-    payload.source === 'proactive_screen_observation' ||
-    payload.source === 'screen_observation' ||
-    payload.trigger_type === 'screen'
-  )
+  return payload.source === 'proactive_screen_observation' || payload.trigger_type === 'screen'
 }
 
 function resolveLastAssistantEmotion(payload: ChatReplyDoneEventData): Live2DEmotion | null {

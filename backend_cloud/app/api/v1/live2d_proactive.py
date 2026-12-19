@@ -53,7 +53,6 @@ async def trigger_live2d_proactive_message(
         trace_id=_request_trace_id(request),
         trigger_type=payload.trigger_type,
         source=payload.source,
-        observation_id=payload.observation_id,
     )
     response_message = "accepted" if result.status == "queued" else "skipped"
     return success_response(_serialize_live2d_proactive_attempt_result(result), message=response_message)
@@ -152,7 +151,6 @@ async def report_live2d_proactive_signal(
         trace_id=_request_trace_id(request),
         trigger_type="schedule",
         source="system_nudge",
-        observation_id=None,
     )
     response_message = "accepted" if result.status == "queued" else "skipped"
     return success_response(_serialize_live2d_proactive_attempt_result(result), message=response_message)

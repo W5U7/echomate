@@ -102,8 +102,6 @@ class MessageSender:
                         content=chunk,
                         emotion=plan.emotion,
                         merge_history_id=merge_history.id,
-                        turn_sequence=turn_index,
-                        message_group_type="assistant_chunk",
                     )
                     assistant_messages.append(message)
 

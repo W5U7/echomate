@@ -116,7 +116,6 @@ class FakeHistoryResolver:
                 id=1,
                 sender_type="user",
                 content=f"history for {conversation_id}",
-                message_group_type="merged_user",
                 merge_history_id=1,
                 created_at=datetime.now(timezone.utc),
             )

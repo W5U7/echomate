@@ -1,19 +1,11 @@
-"""Live2D 主动消息模块的稳定 DTO 与端口契约。
-
-本模块只保留 dataclass 和 Protocol；策略常量、默认值构造以及运行时框架、
-ORM 实体和具体 Repository 均不得进入这里。
-"""
+"""Live2D 主动消息模块的稳定 DTO 契约。"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Protocol
 
 from app.contracts.live2d import (
     Live2DProactiveFrequencyMode as _Live2DProactiveFrequencyMode,
-    Live2DProactiveSource as _Live2DProactiveSource,
-    Live2DProactiveTriggerType as _Live2DProactiveTriggerType,
 )
 
 
@@ -47,54 +39,7 @@ class Live2DProactiveFrequencyConfig:
         return self.mode != "silent" and self.probability > 0
 
 
-class FrequencyConfigView(Protocol):
-    @property
-    def enabled(self) -> bool: ...
-
-    @property
-    def interval_seconds(self) -> int: ...
-
-
-class DecisionView(Protocol):
-    @property
-    def should_enqueue(self) -> bool: ...
-
-    @property
-    def reason(self) -> str: ...
-
-    @property
-    def retry_after_seconds(self) -> int | None: ...
-
-
-class FrequencyResolver(Protocol):
-    def __call__(
-        self,
-        reply_strategy: object | None,
-    ) -> Live2DProactiveFrequencyConfig: ...
-
-
-class DecisionResolver(Protocol):
-    def __call__(
-        self,
-        *,
-        trigger_type: _Live2DProactiveTriggerType,
-        source: _Live2DProactiveSource,
-        frequency_config: Live2DProactiveFrequencyConfig | None = None,
-        last_frequency_attempt_at: datetime | None = None,
-        now: datetime | None = None,
-    ) -> DecisionView: ...
-
-
-class TraceIdNormalizer(Protocol):
-    def __call__(self, value: object) -> str: ...
-
-
 __all__ = [
-    "DecisionResolver",
-    "DecisionView",
-    "FrequencyConfigView",
-    "FrequencyResolver",
     "Live2DProactiveDecision",
     "Live2DProactiveFrequencyConfig",
-    "TraceIdNormalizer",
 ]

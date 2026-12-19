@@ -22,10 +22,3 @@ class MessageSenderType(StrEnum):
 class ConversationChannel(StrEnum):
     CHAT = "chat"
     LIVE2D = "live2d"
-
-
-class MemoryRecordStatus(StrEnum):
-    CANDIDATE = "candidate"
-    ACTIVE = "active"
-    ARCHIVED = "archived"
-    CONTRADICTED = "contradicted"

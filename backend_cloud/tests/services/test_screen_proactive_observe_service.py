@@ -169,9 +169,6 @@ def _wire_executor_harness(
     async def fake_lock_conv(**_kwargs: object) -> SimpleNamespace:
         return state["conversation"]  # type: ignore[return-value]
 
-    async def fake_latest_task(*_args: object, **_kwargs: object) -> None:
-        return None
-
     async def fake_recent_histories(**_kwargs: object) -> list[object]:
         return []
 
@@ -203,7 +200,6 @@ def _wire_executor_harness(
     monkeypatch.setattr(observe_module, "get_or_create_conversation", fake_get_or_create_conv)
     monkeypatch.setattr(observe_module, "get_conversation_by_id", fake_get_conv)
     monkeypatch.setattr(observe_module, "lock_conversation_for_update", fake_lock_conv)
-    monkeypatch.setattr(observe_module, "get_latest_live2d_frequency_task", fake_latest_task)
     monkeypatch.setattr(
         observe_module,
         "list_completed_merge_histories_by_conversation",

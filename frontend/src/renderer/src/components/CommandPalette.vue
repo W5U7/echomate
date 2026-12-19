@@ -144,7 +144,7 @@ const allItems = computed<PaletteItem[]>(() => {
       id: 'nav:contacts',
       group: '导航',
       label: '前往伙伴管理',
-      description: '管理角色档案、记忆审核与世界观',
+      description: '管理角色档案、长期记忆与世界观',
       keywords: 'contacts 伙伴 角色 记忆 世界观',
       run: async () => {
         await router.push({ name: 'contacts' })

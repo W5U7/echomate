@@ -2,55 +2,93 @@
   <section class="card">
     <header class="card-header">
       <div>
-        <h2>记忆审核</h2>
-        <p class="subtitle">仅生效记忆会进入聊天上下文。</p>
+        <h2>长期记忆</h2>
+        <p class="subtitle">所有记忆会自动参与对话上下文，可随时新增、编辑、置顶或删除。</p>
       </div>
-      <button
-        class="icon-btn"
-        type="button"
-        title="刷新记忆"
-        :disabled="loading"
-        @click="loadSnapshot"
-      >
-        <Refresh class="icon" />
-      </button>
-    </header>
-
-    <div class="filter-bar">
-      <div class="status-tabs">
+      <div class="header-actions">
         <button
-          v-for="item in statusTabs"
-          :key="item.value"
-          class="status-tab"
-          :class="{ active: selectedStatus === item.value }"
+          class="action-btn confirm"
           type="button"
-          @click="selectedStatus = item.value"
+          :disabled="mutationPending"
+          @click="toggleCreateForm"
         >
-          <span>{{ item.label }}</span>
-          <strong>{{ getStatusCount(item.value) }}</strong>
+          <Plus class="icon" />
+          <span>{{ showCreateForm ? '收起表单' : '新增记忆' }}</span>
+        </button>
+        <button
+          class="icon-btn"
+          type="button"
+          title="刷新记忆"
+          :disabled="loading"
+          @click="loadSnapshot"
+        >
+          <Refresh class="icon" />
         </button>
       </div>
-      <div class="filter-controls">
-        <div class="type-pills" role="group" aria-label="按类型筛选">
-          <button
-            v-for="option in memoryTypeOptions"
-            :key="option.value"
-            type="button"
-            class="type-pill"
-            :class="{ active: selectedType === option.value }"
-            @click="selectedType = option.value"
-          >
-            {{ option.label }}
-          </button>
-        </div>
-        <input
-          v-model="searchQuery"
-          type="search"
-          class="memory-search-input"
-          placeholder="搜索记忆内容、标题或标签..."
-          aria-label="搜索记忆"
-        />
+    </header>
+
+    <form v-if="showCreateForm" class="create-panel" @submit.prevent="submitCreate">
+      <div class="create-row">
+        <label class="field-inline">
+          <span>分类</span>
+          <select v-model="createDraft.category" class="select-input">
+            <option value="profile">用户画像</option>
+            <option value="event">共同经历</option>
+            <option value="note">备忘记录</option>
+          </select>
+        </label>
+        <label class="pin-checkbox">
+          <input v-model="createDraft.pinned" type="checkbox" />
+          <span>置顶（高优先级注入上下文）</span>
+        </label>
       </div>
+      <label class="field-block">
+        <span>记忆内容</span>
+        <textarea
+          v-model="createDraft.content"
+          rows="3"
+          maxlength="2000"
+          placeholder="例如：喜欢喝不加糖的冰美式；工作日晚上 11 点后通常在写代码..."
+          required
+        ></textarea>
+      </label>
+      <div class="edit-actions">
+        <button class="action-btn" type="button" :disabled="creating" @click="toggleCreateForm">
+          取消
+        </button>
+        <button
+          class="action-btn confirm"
+          type="submit"
+          :disabled="creating || !createDraft.content.trim()"
+        >
+          {{ creating ? '保存中...' : '添加记忆' }}
+        </button>
+      </div>
+    </form>
+
+    <div class="filter-bar">
+      <div class="category-tabs" role="tablist" aria-label="记忆分类">
+        <button
+          v-for="option in MEMORY_CATEGORY_OPTIONS"
+          :key="option.value"
+          class="category-tab"
+          :class="{ active: selectedCategory === option.value }"
+          type="button"
+          role="tab"
+          :aria-selected="selectedCategory === option.value"
+          @click="selectedCategory = option.value"
+        >
+          <span>{{ option.label }}</span>
+          <strong>{{ getCategoryCount(option.value) }}</strong>
+        </button>
+      </div>
+      <input
+        v-model="searchQuery"
+        type="search"
+        class="memory-search-input"
+        placeholder="搜索记忆内容..."
+        aria-label="搜索记忆"
+      />
     </div>
 
     <StateBlock
@@ -71,79 +109,34 @@
       compact
     />
 
-    <section v-if="snapshot?.conversation_summary" class="summary-panel">
-      <div class="section-title">
-        <span>会话摘要</span>
-        <small>{{ formatDate(snapshot.conversation_summary.updated_at) }}</small>
-      </div>
-      <p>{{ snapshot.conversation_summary.summary_text }}</p>
-    </section>
-
     <div v-if="(!loading || snapshot) && !errorMessage" class="memory-list">
-      <article v-for="record in displayedRecords" :key="record.key" class="memory-row">
+      <article
+        v-for="memory in displayedMemories"
+        :key="memory.id"
+        class="memory-row"
+        :class="{ pinned: memory.pinned }"
+      >
         <div class="memory-main">
           <div class="memory-meta">
-            <span class="type">{{ memoryTypeLabels[record.memory_type] }}</span>
-            <span>{{ record.detail }}</span>
-            <span v-if="record.confirmed" class="confirmed-pill">已确认</span>
-            <span>{{
-              formatDate(record.eventDate || record.updated_at || record.created_at)
-            }}</span>
-            <span v-if="record.conversationId">来源会话 #{{ record.conversationId }}</span>
+            <span class="type">{{ MEMORY_CATEGORY_LABELS[memory.category] }}</span>
+            <span v-if="memory.pinned" class="pinned-pill">置顶</span>
+            <span>{{ formatDate(memory.updated_at || memory.created_at) }}</span>
+            <span v-if="memory.conversation_id">来源会话 #{{ memory.conversation_id }}</span>
           </div>
-          <template v-if="editing?.key === record.key">
-            <div v-if="record.memory_type === 'relationship_event'" class="edit-form">
-              <label>
-                <span>标题</span>
-                <input v-model="editing.title" maxlength="255" placeholder="共同经历标题（可选）" />
+
+          <template v-if="editing?.id === memory.id">
+            <div class="edit-form">
+              <label class="field-inline">
+                <span>分类</span>
+                <select v-model="editing.category" class="select-input">
+                  <option value="profile">用户画像</option>
+                  <option value="event">共同经历</option>
+                  <option value="note">备忘记录</option>
+                </select>
               </label>
-              <label class="wide">
-                <span>摘要</span>
-                <textarea v-model="editing.content" rows="3" required></textarea>
-              </label>
-              <label>
-                <span>影响范围</span>
-                <input v-model="editing.impactScope" maxlength="64" placeholder="例如：学习陪伴" />
-              </label>
-              <label>
-                <span>标签</span>
-                <input v-model="editing.tags" placeholder="使用逗号分隔" />
-              </label>
-            </div>
-            <div v-else-if="record.memory_type === 'user_profile_fact'" class="edit-form">
-              <label>
-                <span>事实类别</span>
-                <input
-                  v-model="editing.factType"
-                  maxlength="64"
-                  placeholder="例如：preference / occupation"
-                />
-              </label>
-              <label>
-                <span>标准值（可选）</span>
-                <input
-                  v-model="editing.normalizedValue"
-                  maxlength="255"
-                  placeholder="例如：冰美式"
-                />
-              </label>
-              <label class="wide">
-                <span>事实内容</span>
-                <textarea v-model="editing.content" rows="3" required></textarea>
-              </label>
-            </div>
-            <div v-else class="edit-form">
-              <label>
-                <span>备注类别</span>
-                <input
-                  v-model="editing.noteType"
-                  maxlength="64"
-                  placeholder="例如：memo / reminder / boundary"
-                />
-              </label>
-              <label class="wide">
-                <span>备注内容</span>
-                <textarea v-model="editing.content" rows="3" required></textarea>
+              <label class="field-block">
+                <span>记忆内容</span>
+                <textarea v-model="editing.content" rows="3" maxlength="2000" required></textarea>
               </label>
             </div>
             <div class="edit-actions">
@@ -159,34 +152,37 @@
                 class="action-btn confirm"
                 type="button"
                 :disabled="mutationPending || !editing.content.trim()"
-                @click="saveEdit(record)"
+                @click="saveEdit(memory)"
               >
-                {{ isRunning(record, 'edit') ? '保存中...' : '保存' }}
+                {{ isRunning(memory.id, 'edit') ? '保存中...' : '保存' }}
               </button>
             </div>
           </template>
-          <template v-else>
-            <h3 v-if="record.title" class="memory-title">{{ record.title }}</h3>
-            <p class="memory-content">{{ record.content }}</p>
-            <div v-if="record.impactScope || record.topicTags?.length" class="memory-details">
-              <span v-if="record.impactScope">影响范围：{{ record.impactScope }}</span>
-              <span v-if="record.topicTags?.length">标签：{{ record.topicTags.join('、') }}</span>
-            </div>
-          </template>
-          <div class="memory-score">
-            <span v-if="record.confidence !== undefined">置信 {{ record.confidence }}</span>
-            <span v-if="record.salience !== undefined">显著 {{ record.salience }}</span>
-            <span>ID {{ record.id }}</span>
-          </div>
+
+          <p v-else class="memory-content">{{ memory.content }}</p>
         </div>
 
         <div class="memory-actions">
           <button
             class="action-btn"
+            :class="{ pinned: memory.pinned }"
+            type="button"
+            :title="memory.pinned ? '取消置顶' : '置顶记忆'"
+            :disabled="mutationPending"
+            @click="togglePin(memory)"
+          >
+            <StarFilled v-if="memory.pinned" class="icon" />
+            <Star v-else class="icon" />
+            <span>{{
+              isRunning(memory.id, 'pin') ? '处理中...' : memory.pinned ? '已置顶' : '置顶'
+            }}</span>
+          </button>
+          <button
+            class="action-btn"
             type="button"
             title="编辑记忆"
             :disabled="mutationPending"
-            @click="startEdit(record)"
+            @click="startEdit(memory)"
           >
             <EditPen class="icon" />
             <span>编辑</span>
@@ -194,50 +190,42 @@
           <button
             class="action-btn delete"
             type="button"
-            title="永久删除记忆"
+            title="删除记忆"
             :disabled="mutationPending"
-            @click="confirmDelete(record)"
+            @click="confirmDelete(memory)"
           >
             <Delete class="icon" />
-            <span>{{ isRunning(record, 'delete') ? '删除中...' : '删除' }}</span>
-          </button>
-          <button
-            v-for="action in statusActions"
-            v-show="record.status !== action.value"
-            :key="action.value"
-            class="action-btn"
-            :class="action.value"
-            type="button"
-            :title="action.title"
-            :disabled="mutationPending"
-            @click="changeStatus(record, action.value)"
-          >
-            <component :is="action.icon" class="icon" />
-            <span>{{ action.label }}</span>
+            <span>{{ isRunning(memory.id, 'delete') ? '删除中...' : '删除' }}</span>
           </button>
         </div>
       </article>
 
-      <StateBlock v-if="!displayedRecords.length" class="card-state" :title="emptyText" compact />
+      <StateBlock v-if="!displayedMemories.length" class="card-state" :title="emptyText" compact />
     </div>
+
+    <section v-if="snapshot?.conversation_summary" class="summary-panel">
+      <div class="section-title">
+        <span>当前会话摘要</span>
+        <small>{{ formatDate(snapshot.conversation_summary.updated_at) }}</small>
+      </div>
+      <p>{{ snapshot.conversation_summary.summary_text }}</p>
+    </section>
   </section>
 </template>
 
 <script setup lang="ts">
-import { Box, Check, CircleClose, Clock, Delete, EditPen, Refresh } from '@element-plus/icons-vue'
-import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
-import { ref } from 'vue'
+import { Delete, EditPen, Plus, Refresh, Star, StarFilled } from '@element-plus/icons-vue'
+import { reactive, ref } from 'vue'
 
 import StateBlock from '@renderer/components/StateBlock.vue'
-
-import type { MemoryType } from '@renderer/types/memoryServiceType'
+import type { CharacterMemoryItem, MemoryCategory } from '@renderer/types/memoryServiceType'
 import { formatDateTime as formatDate } from '@renderer/utils/dateTime'
+import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 import {
-  MEMORY_STATUS_TABS as statusTabs,
-  MEMORY_TYPE_LABELS as memoryTypeLabels,
-  type MemoryReviewRecord
-} from '@renderer/views/Contacts/features/memory-review/presentation'
-import { useMemoryReview } from '@renderer/views/Contacts/features/memory-review/useMemoryReview'
+  MEMORY_CATEGORY_LABELS,
+  MEMORY_CATEGORY_OPTIONS,
+  useMemoryReview
+} from '@renderer/views/Contacts/features/memory-review/useMemoryReview'
 
 interface Props {
   characterId: number
@@ -245,68 +233,70 @@ interface Props {
 
 const props = defineProps<Props>()
 
-const memoryTypeOptions: ReadonlyArray<{ value: MemoryType | 'all'; label: string }> = [
-  { value: 'all', label: '全部类型' },
-  { value: 'user_profile_fact', label: '用户事实' },
-  { value: 'relationship_event', label: '关系事件' },
-  { value: 'explicit_note', label: '显式备注' }
-]
-
-const statusActions = [
-  { value: 'active' as const, label: '激活', title: '设为生效记忆', icon: Check },
-  { value: 'candidate' as const, label: '候选', title: '退回候选池', icon: Clock },
-  { value: 'archived' as const, label: '归档', title: '不再注入上下文', icon: Box },
-  { value: 'contradicted' as const, label: '冲突', title: '标记为冲突记忆', icon: CircleClose }
-]
-
 const {
-  changeStatus,
-  deleteExplicitNote,
-  deleteRelationshipEvent,
-  deleteUserProfileFact,
-  displayedRecords,
+  createMemory,
+  creating,
+  deleteMemory,
+  displayedMemories,
   emptyText,
   errorMessage,
-  getStatusCount,
+  getCategoryCount,
   isRunning,
   loading,
   loadSnapshot,
   mutationPending,
   searchQuery,
-  saveExplicitNote,
-  saveRelationshipEvent,
-  saveUserProfileFact,
-  selectedStatus,
-  selectedType,
-  snapshot
+  selectedCategory,
+  snapshot,
+  togglePin,
+  updateMemory
 } = useMemoryReview(() => props.characterId, {
   notifyError: (message) => notify.error(message),
   notifySuccess: (message) => notify.success(message)
 })
 
+const showCreateForm = ref(false)
+const createDraft = reactive<{ category: MemoryCategory; content: string; pinned: boolean }>({
+  category: 'note',
+  content: '',
+  pinned: false
+})
+
+function toggleCreateForm(): void {
+  showCreateForm.value = !showCreateForm.value
+  if (!showCreateForm.value) {
+    createDraft.content = ''
+    createDraft.pinned = false
+  }
+}
+
+async function submitCreate(): Promise<void> {
+  if (!createDraft.content.trim()) return
+  const ok = await createMemory({
+    category: createDraft.category,
+    content: createDraft.content.trim(),
+    pinned: createDraft.pinned
+  })
+  if (ok) {
+    createDraft.content = ''
+    createDraft.pinned = false
+    showCreateForm.value = false
+  }
+}
+
 interface EditDraft {
-  key: string
-  title: string
+  id: number
+  category: MemoryCategory
   content: string
-  impactScope: string
-  tags: string
-  factType: string
-  normalizedValue: string
-  noteType: string
 }
 
 const editing = ref<EditDraft | null>(null)
 
-function startEdit(record: MemoryReviewRecord): void {
+function startEdit(memory: CharacterMemoryItem): void {
   editing.value = {
-    key: record.key,
-    title: record.title || '',
-    content: record.content,
-    impactScope: record.impactScope || '',
-    tags: record.topicTags?.join('，') || '',
-    factType: record.factType || 'general',
-    normalizedValue: record.normalizedValue || '',
-    noteType: record.noteType || 'memo'
+    id: memory.id,
+    category: memory.category,
+    content: memory.content
   }
 }
 
@@ -314,39 +304,19 @@ function cancelEdit(): void {
   editing.value = null
 }
 
-async function saveEdit(record: MemoryReviewRecord): Promise<void> {
+async function saveEdit(memory: CharacterMemoryItem): Promise<void> {
   const draft = editing.value
-  if (!draft || draft.key !== record.key || !draft.content.trim()) return
-  let saved = false
-  if (record.memory_type === 'relationship_event') {
-    saved = await saveRelationshipEvent(record, {
-      title: draft.title.trim() || null,
-      content: draft.content.trim(),
-      impact_scope: draft.impactScope.trim() || null,
-      topic_tags: draft.tags
-        .split(/[,，]/)
-        .map((tag) => tag.trim())
-        .filter(Boolean)
-    })
-  } else if (record.memory_type === 'user_profile_fact') {
-    saved = await saveUserProfileFact(record, {
-      fact_type: draft.factType.trim() || undefined,
-      content: draft.content.trim(),
-      normalized_value: draft.normalizedValue.trim() || null
-    })
-  } else {
-    saved = await saveExplicitNote(record, {
-      note_type: draft.noteType.trim() || undefined,
-      content: draft.content.trim()
-    })
-  }
+  if (!draft || draft.id !== memory.id || !draft.content.trim()) return
+  const saved = await updateMemory(memory, {
+    category: draft.category,
+    content: draft.content.trim()
+  })
   if (saved) cancelEdit()
 }
 
-async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
-  const label = memoryTypeLabels[record.memory_type]
+async function confirmDelete(memory: CharacterMemoryItem): Promise<void> {
   try {
-    await confirmDialog('删除后无法恢复，是否继续？', `删除${label}`, {
+    await confirmDialog('删除后无法恢复，是否继续？', '删除记忆', {
       confirmButtonText: '删除',
       cancelButtonText: '取消',
       type: 'warning'
@@ -357,15 +327,8 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
     }
     return
   }
-  let deleted = false
-  if (record.memory_type === 'relationship_event') {
-    deleted = await deleteRelationshipEvent(record)
-  } else if (record.memory_type === 'user_profile_fact') {
-    deleted = await deleteUserProfileFact(record)
-  } else {
-    deleted = await deleteExplicitNote(record)
-  }
-  if (deleted && editing.value?.key === record.key) cancelEdit()
+  const deleted = await deleteMemory(memory)
+  if (deleted && editing.value?.id === memory.id) cancelEdit()
 }
 </script>
 
@@ -389,6 +352,13 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
   padding-bottom: 12px;
   margin-bottom: 14px;
   border-bottom: 1px solid var(--em-border);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .card h2 {
@@ -430,56 +400,140 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
   background: var(--em-accent-soft);
 }
 
-.filter-bar {
+.create-panel {
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-md);
+  background: var(--em-panel);
+  padding: 14px;
+  margin-bottom: 12px;
   display: grid;
   gap: 10px;
-  margin-bottom: 12px;
 }
 
-.status-tabs {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 0;
-  border-bottom: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.filter-controls {
+.create-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+}
+
+.field-inline {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
-}
-
-.type-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.type-pill {
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--em-border);
-  border-radius: 999px;
-  background: var(--em-panel);
-  color: var(--em-muted);
-  font: inherit;
   font-size: 12px;
-  font-weight: 700;
+  color: var(--em-text-soft);
+}
+
+.field-block {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--em-text-soft);
+}
+
+.pin-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--em-text-soft);
   cursor: pointer;
 }
 
-.type-pill.active {
-  border-color: rgba(82, 119, 255, 0.36);
-  background: var(--em-accent-soft);
+.select-input,
+.field-block textarea {
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
+  color: var(--em-text);
+  font: inherit;
+  outline: none;
+  box-sizing: border-box;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.select-input {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.field-block textarea {
+  width: 100%;
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+.select-input:focus,
+.field-block textarea:focus,
+.memory-search-input:focus {
+  border-color: var(--em-accent);
+  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+}
+
+:global(html[data-theme='dark']) .select-input:focus,
+:global(html[data-theme='dark']) .field-block textarea:focus,
+:global(html[data-theme='dark']) .memory-search-input:focus {
+  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.category-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.category-tab {
+  min-width: 78px;
+  height: var(--em-control-h-md);
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel-soft);
+  color: var(--em-text-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px;
+  cursor: pointer;
+  font-weight: 700;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
+}
+
+.category-tab:hover {
+  color: var(--em-text);
+  background: var(--em-panel);
+  border-color: var(--em-border-strong);
+}
+
+.category-tab.active {
+  border-color: color-mix(in srgb, var(--em-accent) 32%, var(--em-border));
   color: var(--em-accent-strong);
+  background: var(--em-accent-soft);
+}
+
+.category-tab strong {
+  font-size: var(--em-font-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .memory-search-input {
-  width: min(260px, 100%);
+  width: min(240px, 100%);
   height: var(--em-control-h-sm);
   padding: 0 10px;
   border: 1px solid var(--em-border);
@@ -497,95 +551,6 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
 
 .memory-search-input::placeholder {
   color: var(--em-muted-2);
-}
-
-.memory-search-input:focus {
-  border-color: var(--em-accent);
-  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
-}
-
-:global(html[data-theme='dark']) .memory-search-input:focus {
-  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
-}
-
-.confirmed-pill {
-  padding: 1px 6px;
-  border-radius: var(--em-radius-pill);
-  background: color-mix(in srgb, var(--em-success) 14%, transparent);
-  color: var(--em-success);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.status-tab {
-  flex: 0 0 auto;
-  min-width: 82px;
-  height: var(--em-control-h-md);
-  border: 1px solid var(--em-border);
-  border-radius: var(--em-radius-sm);
-  background: var(--em-panel-soft);
-  color: var(--em-text-soft);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 12px;
-  cursor: pointer;
-  position: relative;
-  font-weight: 700;
-  transition:
-    background-color var(--em-duration-fast) ease,
-    border-color var(--em-duration-fast) ease,
-    color var(--em-duration-fast) ease;
-}
-
-.status-tab:hover {
-  color: var(--em-text);
-  background: var(--em-panel);
-  border-color: var(--em-border-strong);
-}
-
-.status-tab.active {
-  border-color: color-mix(in srgb, var(--em-accent) 32%, var(--em-border));
-  color: var(--em-accent-strong);
-  background: var(--em-accent-soft);
-}
-
-.status-tab strong {
-  font-size: var(--em-font-sm);
-  font-variant-numeric: tabular-nums;
-}
-
-.summary-panel {
-  border: 1px solid var(--em-border);
-  border-radius: var(--em-radius-md);
-  background: var(--em-panel);
-  padding: 14px;
-  margin-bottom: 12px;
-}
-
-.section-title {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 6px;
-  color: var(--em-text);
-  font-weight: 700;
-  font-size: 13px;
-}
-
-.section-title small {
-  color: var(--em-muted);
-  font-weight: 500;
-}
-
-.summary-panel p,
-.memory-content {
-  margin: 0;
-  color: var(--em-text-soft);
-  line-height: 1.55;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .memory-list {
@@ -607,25 +572,26 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
     border-color var(--em-duration-fast) ease;
 }
 
+.memory-row.pinned {
+  border-color: color-mix(in srgb, var(--em-accent) 32%, var(--em-border));
+}
+
 .memory-row:hover {
-  border-color: color-mix(in srgb, var(--em-accent) 28%, var(--em-border));
+  border-color: color-mix(in srgb, var(--em-accent) 38%, var(--em-border));
 }
 
 .memory-main {
   min-width: 0;
 }
 
-.memory-meta,
-.memory-score {
+.memory-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+  margin-bottom: 6px;
   color: var(--em-muted);
   font-size: 12px;
-}
-
-.memory-meta {
-  margin-bottom: 5px;
 }
 
 .type {
@@ -633,71 +599,28 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
   font-weight: 700;
 }
 
-.memory-content {
+.pinned-pill {
+  padding: 1px 7px;
+  border-radius: var(--em-radius-pill);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.memory-content,
+.summary-panel p {
+  margin: 0;
+  color: var(--em-text-soft);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
   font-size: 14px;
-}
-
-.memory-title {
-  margin: 0 0 5px;
-  color: var(--em-text);
-  font-size: 15px;
-}
-
-.memory-details {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin-top: 7px;
-  color: var(--em-muted);
-  font-size: 12px;
 }
 
 .edit-form {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.edit-form label {
-  display: grid;
-  gap: 4px;
-  color: var(--em-text-soft);
-  font-size: 12px;
-}
-
-.edit-form .wide {
-  grid-column: 1 / -1;
-}
-
-.edit-form input,
-.edit-form textarea {
-  width: 100%;
-  border: 1px solid var(--em-border);
-  border-radius: var(--em-radius-sm);
-  background: var(--em-panel);
-  color: var(--em-text);
-  padding: 8px 10px;
-  box-sizing: border-box;
-  font: inherit;
-  outline: none;
-  transition:
-    border-color var(--em-duration-fast) ease,
-    box-shadow var(--em-duration-fast) ease;
-}
-
-.edit-form input:focus,
-.edit-form textarea:focus {
-  border-color: var(--em-accent);
-  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
-}
-
-:global(html[data-theme='dark']) .edit-form input:focus,
-:global(html[data-theme='dark']) .edit-form textarea:focus {
-  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
-}
-
-.edit-form textarea {
-  resize: vertical;
+  gap: 8px;
 }
 
 .edit-actions {
@@ -707,16 +630,11 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
   margin-top: 8px;
 }
 
-.memory-score {
-  margin-top: 7px;
-}
-
 .memory-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
-  width: 188px;
 }
 
 .action-btn {
@@ -725,7 +643,7 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
   background: var(--em-panel);
   color: var(--em-text-soft);
   height: 30px;
-  padding: 0 8px;
+  padding: 0 9px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -738,34 +656,12 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
     color 0.16s ease;
 }
 
-.action-btn:not(:disabled):hover {
-  border-color: rgba(82, 119, 255, 0.34);
-  background: var(--em-accent-soft);
-  color: var(--em-accent-strong);
-}
-
-.action-btn.active {
-  color: var(--em-accent-strong);
-  border-color: rgba(82, 119, 255, 0.34);
-  background: var(--em-accent-soft);
-}
-
-.action-btn.archived {
-  color: var(--em-muted);
-  border-color: var(--em-border-strong);
-  background: var(--em-panel-soft);
-}
-
-.action-btn.contradicted {
-  color: var(--em-danger);
-  border-color: var(--em-danger-border);
-  background: var(--em-danger-soft);
-}
-
+.action-btn:not(:disabled):hover,
+.action-btn.pinned,
 .action-btn.confirm {
-  color: var(--em-accent-strong);
   border-color: rgba(82, 119, 255, 0.34);
   background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
 }
 
 .action-btn.delete {
@@ -778,6 +674,29 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
 .icon-btn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.summary-panel {
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-md);
+  background: var(--em-panel-soft);
+  padding: 14px;
+  margin-top: 14px;
+}
+
+.section-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  color: var(--em-text);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+.section-title small {
+  color: var(--em-muted);
+  font-weight: 500;
 }
 
 .card-state {
@@ -805,35 +724,22 @@ async function confirmDelete(record: MemoryReviewRecord): Promise<void> {
 }
 
 @media (max-width: 720px) {
-  .status-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .memory-row {
     grid-template-columns: 1fr;
   }
 
   .memory-actions {
-    width: auto;
     justify-content: flex-start;
-  }
-
-  .edit-form {
-    grid-template-columns: 1fr;
-  }
-
-  .edit-form .wide {
-    grid-column: auto;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .icon-btn,
   .memory-search-input,
-  .status-tab,
+  .category-tab,
   .memory-row,
-  .edit-form input,
-  .edit-form textarea,
+  .select-input,
+  .field-block textarea,
   .action-btn {
     transition: none;
   }

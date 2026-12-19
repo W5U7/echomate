@@ -46,15 +46,13 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         async def shutdown(self) -> None:
             events.append("memory_capture:shutdown")
 
-    class FakeProactiveWorker:
-        def __init__(self, *, processor: object) -> None:
+    class FakeProactiveExecutor:
+        def configure(self, *, processor: object, message_sender: object) -> None:
             created["processor"] = processor
-
-        async def startup(self) -> None:
-            events.append("worker:start")
+            created["proactive_message_sender"] = message_sender
 
         async def shutdown(self) -> None:
-            events.append("worker:shutdown")
+            events.append("proactive:shutdown")
 
     class FakeObserveRedisClient:
         async def aclose(self) -> None:
@@ -87,13 +85,6 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         async def shutdown(self) -> None:
             events.append("chat:shutdown")
 
-    class FakeRetentionWorker:
-        async def startup(self) -> None:
-            events.append("retention:start")
-
-        async def shutdown(self) -> None:
-            events.append("retention:shutdown")
-
     class FakeEngine:
         async def dispose(self) -> None:
             events.append("db:dispose")
@@ -118,7 +109,7 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         FakeCharacterRuntimeService,
     )
     monkeypatch.setattr(main_module, "MessageProcessor", FakeMessageProcessor)
-    monkeypatch.setattr(main_module, "ProactiveWorker", FakeProactiveWorker)
+    monkeypatch.setattr(main_module, "live2d_proactive_executor", FakeProactiveExecutor())
     monkeypatch.setattr(main_module, "MemoryCaptureDispatcher", FakeMemoryCaptureDispatcher)
     monkeypatch.setattr(main_module, "MemoryCaptureService", FakeMemoryCaptureService)
     monkeypatch.setattr(main_module, "MemoryLLMExtractor", FakeMemoryLLMExtractor)
@@ -126,7 +117,6 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
     monkeypatch.setattr(main_module, "proactive_observe_executor", FakeProactiveObserveExecutor())
     monkeypatch.setattr(main_module, "redis_from_url", lambda *_args, **_kwargs: fake_redis)
     monkeypatch.setattr(main_module, "prepare_database", fake_prepare_database)
-    monkeypatch.setattr(main_module, "DiagnosticRetentionWorker", FakeRetentionWorker)
     monkeypatch.setattr(main_module, "engine", FakeEngine())
     monkeypatch.setattr(main_module, "get_upload_root", lambda: tmp_path)
 
@@ -144,11 +134,8 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         "runtime:start",
         "chat:start",
         "observe:start",
-        "worker:start",
-        "retention:start",
         "serve",
-        "retention:shutdown",
-        "worker:shutdown",
+        "proactive:shutdown",
         "observe:shutdown",
         "memory_capture:shutdown",
         "observe_redis:close",

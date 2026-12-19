@@ -23,24 +23,47 @@ const RENDERER_DIR = join(ROOT, 'out', 'renderer')
 const RENDERER_PATH = join(RENDERER_DIR, 'index.html')
 const TIMEOUT_MS = 60000
 
+function loadSharedContracts() {
+  const bundled = esbuild.buildSync({
+    stdin: {
+      contents: [
+        "export { IPC_CHANNELS } from './src/shared/electronIpcContract.ts'",
+        "export { DEFAULT_PET_RENDERER_PREFERENCES } from './src/shared/petRendererContract.ts'"
+      ].join('\n'),
+      resolveDir: ROOT,
+      loader: 'ts'
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    write: false
+  })
+  const mod = { exports: {} }
+  const runner = new Function('require', 'module', 'exports', bundled.outputFiles[0].text)
+  runner(require, mod, mod.exports)
+  return mod.exports
+}
+
+const { IPC_CHANNELS, DEFAULT_PET_RENDERER_PREFERENCES } = loadSharedContracts()
+
 const CHANNELS = {
-  getServerOrigin: 'server-config:get-origin',
-  chatStreamReportStatus: 'chat-stream:status',
-  chatStreamGetStatus: 'chat-stream:get-status',
-  completeStartup: 'main-window:complete-startup',
-  getMainWindowState: 'main-window:get-state',
-  getPetSyncSnapshot: 'live2d-pet:get-sync-snapshot',
-  setPetGravityEnabled: 'live2d-pet:set-gravity-enabled',
-  setPetRendererPreferences: 'live2d-pet:set-renderer-preferences',
-  captureAndDiff: 'screen-observation:capture-and-diff',
-  clearScreenObservationGrants: 'screen-observation:clear-session-grants',
-  reportChatActivity: 'screen-observation:report-chat-activity',
-  setScreenObservationPaused: 'screen-observation:set-paused',
-  dragStart: 'live2d-pet:drag-start',
-  dragMove: 'live2d-pet:drag-move',
-  dragEnd: 'live2d-pet:drag-end',
-  command: 'live2d-pet:command',
-  openMainChat: 'live2d-pet:open-main-chat'
+  getServerOrigin: IPC_CHANNELS.serverConfig.getOrigin,
+  chatStreamReportStatus: IPC_CHANNELS.chatStream.status,
+  chatStreamGetStatus: IPC_CHANNELS.chatStream.getStatus,
+  completeStartup: IPC_CHANNELS.mainWindow.completeStartup,
+  getMainWindowState: IPC_CHANNELS.mainWindow.getState,
+  getPetSyncSnapshot: IPC_CHANNELS.live2dPet.getSyncSnapshot,
+  setPetGravityEnabled: IPC_CHANNELS.live2dPet.setGravityEnabled,
+  setPetRendererPreferences: IPC_CHANNELS.live2dPet.setRendererPreferences,
+  captureAndDiff: IPC_CHANNELS.screenObservation.captureAndDiff,
+  clearScreenObservationGrants: IPC_CHANNELS.screenObservation.clearSessionGrants,
+  reportChatActivity: IPC_CHANNELS.screenObservation.reportChatActivity,
+  setScreenObservationPaused: IPC_CHANNELS.screenObservation.setPaused,
+  dragStart: IPC_CHANNELS.live2dPet.dragStart,
+  dragMove: IPC_CHANNELS.live2dPet.dragMove,
+  dragEnd: IPC_CHANNELS.live2dPet.dragEnd,
+  command: IPC_CHANNELS.live2dPet.command,
+  openMainChat: IPC_CHANNELS.live2dPet.openMainChat
 }
 
 const LIVE2D_CONTEXT = {
@@ -56,11 +79,7 @@ const LIVE2D_COMMAND = {
   emotion: 'happy'
 }
 
-const DEFAULT_RENDERER_PREFERENCES = {
-  rendererMode: 'auto',
-  defaultPixelStyle: 'cat',
-  pixelStyleOverride: null
-}
+const DEFAULT_RENDERER_PREFERENCES = { ...DEFAULT_PET_RENDERER_PREFERENCES }
 
 const windows = new Map()
 const senderIds = new Map()
@@ -292,10 +311,9 @@ async function verifyWindowSecurity() {
     assert.equal(preferences.sandbox, true, mode + ' sandbox')
 
     const globals = await window.webContents.executeJavaScript(
-      '({ platform: window.api && window.api.platform, desktopNetType: typeof (window.api && window.api.desktopNet), requireType: typeof require, processType: typeof process })'
+      '({ platform: window.api && window.api.platform, requireType: typeof require, processType: typeof process })'
     )
     assert.equal(typeof globals.platform, 'string', mode + ' preload platform')
-    assert.equal(globals.desktopNetType, 'undefined', mode + ' desktopNet removed')
     assert.equal(globals.requireType, 'undefined', mode + ' renderer require')
     assert.equal(globals.processType, 'undefined', mode + ' renderer process')
   }
@@ -688,7 +706,7 @@ async function verifyDesktopApiProtocol() {
       return
     }
 
-    if (req.method === 'GET' && req.url && req.url.startsWith('/api/usage/export')) {
+    if (req.method === 'GET' && req.url && req.url.startsWith('/api/download-probe')) {
       res.writeHead(200, {
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': 'attachment; filename="smoke-usage.csv"'
@@ -766,7 +784,7 @@ async function verifyDesktopApiProtocol() {
       })
       const redirectJson = await redirectRes.json()
 
-      const csvRes = await fetch('echomate-api://backend/api/usage/export?preset=7d', {
+      const csvRes = await fetch('echomate-api://backend/api/download-probe', {
         credentials: 'omit'
       })
       const csvDisposition = csvRes.headers.get('content-disposition')
@@ -908,7 +926,6 @@ async function captureSmokeDiffFrame() {
     },
     anchorFrame: null,
     diffMetrics: {
-      dhashFingerprint: 'dhash256-v1:' + '0'.repeat(64),
       hashSimilarity: null,
       changedPixelRatio: null,
       maxBlockChangedRatio: null,

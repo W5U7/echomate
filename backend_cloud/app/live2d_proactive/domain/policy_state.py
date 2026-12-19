@@ -70,6 +70,11 @@ def normalize_policy_state(
             if isinstance(source.get("last_screen_triggered_at"), str)
             else None
         ),
+        "last_text_triggered_at": (
+            source.get("last_text_triggered_at")
+            if isinstance(source.get("last_text_triggered_at"), str)
+            else None
+        ),
         "last_feedback_signal": (
             source.get("last_feedback_signal")
             if isinstance(source.get("last_feedback_signal"), str)
@@ -143,6 +148,44 @@ def record_screen_dispatch(
     return state
 
 
+def record_text_dispatch(
+    raw_state: object,
+    *,
+    base_interval_seconds: int,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    """Record unified cooldown timestamp for timed text proactive messages."""
+    current = now or datetime.now(timezone.utc)
+    state = normalize_policy_state(
+        raw_state,
+        base_interval_seconds=base_interval_seconds,
+        now=current,
+    )
+    state["last_text_triggered_at"] = current.isoformat()
+    return state
+
+
+def resolve_latest_proactive_timestamp(
+    policy_state: dict[str, object] | None,
+    *,
+    memory_last_at: datetime | None = None,
+) -> datetime | None:
+    """Return the latest proactive trigger timestamp shared across text and screen triggers."""
+    from app.live2d_proactive.domain.policies import as_aware_utc
+
+    candidates: list[datetime] = []
+    if isinstance(policy_state, dict):
+        for key in ("last_screen_triggered_at", "last_text_triggered_at"):
+            parsed = as_aware_utc(policy_state.get(key))
+            if parsed is not None:
+                candidates.append(parsed)
+    if memory_last_at is not None:
+        parsed_mem = as_aware_utc(memory_last_at)
+        if parsed_mem is not None:
+            candidates.append(parsed_mem)
+    return max(candidates) if candidates else None
+
+
 def is_daily_bubble_budget_exhausted(state: dict[str, object]) -> bool:
     used = _safe_non_negative_int(state.get("daily_bubble_used"), 0)
     budget = max(1, _safe_non_negative_int(state.get("daily_bubble_budget"), DEFAULT_DAILY_BUBBLE_BUDGET))
@@ -179,4 +222,6 @@ __all__ = [
     "is_daily_bubble_budget_exhausted",
     "normalize_policy_state",
     "record_screen_dispatch",
+    "record_text_dispatch",
+    "resolve_latest_proactive_timestamp",
 ]

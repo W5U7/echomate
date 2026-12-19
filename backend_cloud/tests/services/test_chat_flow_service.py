@@ -111,7 +111,6 @@ async def test_enqueue_user_message_generates_trace_id_when_missing() -> None:
         conversation_id=conversation.id,
         sender_type=MessageSenderType.USER,
         content="hello",
-        message_group_type="raw_user",
     )
     captured_trace_id: list[str] = []
 

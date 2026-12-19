@@ -15,17 +15,13 @@ from typing import Literal, TypeAlias
 
 MessageBatchSource: TypeAlias = Literal[
     "user_message",
-    "proactive_idle",
-    "screen_observation",
     "proactive_screen_observation",
     "system_nudge",
 ]
 MessageDisplayTarget: TypeAlias = Literal["chat", "live2d"]
-MessageTriggerType: TypeAlias = Literal["idle", "screen", "schedule", "manual"]
+MessageTriggerType: TypeAlias = Literal["screen", "schedule", "manual"]
 MessageTurnKind: TypeAlias = Literal["user", "proactive"]
 ProactiveMessageSource: TypeAlias = Literal[
-    "proactive_idle",
-    "screen_observation",
     "proactive_screen_observation",
     "system_nudge",
 ]

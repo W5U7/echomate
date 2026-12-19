@@ -23,10 +23,9 @@ from app.core.storage_paths import get_upload_root
 from app.core.trace_ids import normalize_trace_id
 from app.db.database import engine
 from app.db.migrations import prepare_database
-from app.db.retention import DiagnosticRetentionWorker
 from app.llm_gateway.public import build_llm_runtime
 from app.llm_settings.routing import build_user_llm_route_hooks
-from app.live2d_proactive.worker.proactive_worker import ProactiveWorker
+from app.live2d_proactive.public import live2d_proactive_executor
 from app.memory.capture_dispatcher import MemoryCaptureDispatcher
 from app.memory.capture_service import MemoryCaptureService
 from app.memory.llm_extractor import MemoryLLMExtractor
@@ -49,16 +48,19 @@ async def lifespan(app: FastAPI):
             llm_extractor=MemoryLLMExtractor(llm_client=llm_runtime.client)
         )
     )
-    proactive_worker = ProactiveWorker(processor=processor)
     observe_redis_client = redis_from_url(settings.REDIS_URL, decode_responses=True)
     observe_publisher = SSEEventPublisher(redis_client=observe_redis_client)
+    shared_proactive_sender = MessageSender(observe_publisher)
+    live2d_proactive_executor.configure(
+        processor=processor,
+        message_sender=shared_proactive_sender,
+    )
     proactive_observe_executor.configure(
         runtime_service=runtime_service,
-        message_sender=MessageSender(observe_publisher),
+        message_sender=shared_proactive_sender,
         memory_capture_dispatcher=memory_capture_dispatcher,
         redis_client=observe_redis_client,
     )
-    retention_worker = DiagnosticRetentionWorker()
     get_upload_root().mkdir(parents=True, exist_ok=True)
     await prepare_database(auto_upgrade=settings.ENV == "development")
     async with AsyncExitStack() as stack:
@@ -72,10 +74,7 @@ async def lifespan(app: FastAPI):
         stack.push_async_callback(memory_capture_dispatcher.shutdown)
         await proactive_observe_executor.startup()
         stack.push_async_callback(proactive_observe_executor.shutdown)
-        await proactive_worker.startup()
-        stack.push_async_callback(proactive_worker.shutdown)
-        await retention_worker.startup()
-        stack.push_async_callback(retention_worker.shutdown)
+        stack.push_async_callback(live2d_proactive_executor.shutdown)
         yield
 
 

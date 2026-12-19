@@ -8,17 +8,6 @@ import {
   type CompanionUserRef
 } from './companionFeedbackCopy'
 
-export {
-  buildCharacterCreatedMessage,
-  buildFarewellMessage,
-  buildWelcomeBackMessage,
-  buildWelcomeNewUserMessage,
-  formatCompanionDisplayName,
-  resolveCompanionDaypart,
-  type CompanionDaypart,
-  type CompanionUserRef
-} from './companionFeedbackCopy'
-
 export function notifyWelcomeBack(user?: CompanionUserRef | null, now = new Date()): void {
   notify({
     message: buildWelcomeBackMessage(user, now),

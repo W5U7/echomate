@@ -2,52 +2,40 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from dataclasses import replace
-from datetime import datetime
+import re
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.contracts.message import PendingMessageBatch
 from app.contracts.runtime import RuntimeReplyResult
 from app.memory.idempotency import build_memory_capture_key
 from app.memory.llm_extractor import MemoryLLMExtractor
 from app.memory.repository import MemoryRepository
-from app.memory.review_service import MemoryReviewService
 from app.memory.screen_observation_capture import (
-    SCREEN_OBSERVATION_CONSOLIDATION_MERGE_COUNT,
-    SCREEN_OBSERVATION_EVENT_TYPE,
     SCREEN_OBSERVATION_MAX_SALIENCE,
     build_daily_screen_digest_capture_key,
-    build_daily_screen_digest_title,
     build_screen_observation_capture_text,
-    digest_event_datetime,
     prepare_screen_observation_candidates,
-    promote_daily_screen_observation_on_feedback as promote_daily_screen_digest,
     screen_observation_digest_day,
 )
-from app.memory.types import MemoryCandidateKind, MemoryCaptureResult, MemoryExtractionCandidate, MemoryRecord
-from app.contracts.message import PendingMessageBatch
-from app.models.enums import MemoryRecordStatus
+from app.memory.types import MemoryCaptureResult, MemoryExtractionCandidate, MemoryRecord
+
+
+_MIN_CAPTURE_CONFIDENCE = 60
+_QUESTION_RE = re.compile(r"[?？]$")
 
 
 class MemoryCaptureService:
-    """从一轮对话中抽取可沉淀的长期记忆候选。
-
-    创建记录时使用 capture_key 做幂等，避免 worker 重试导致同一条事实重复入库。
-    """
+    """从对话或屏幕观察中抽取长期记忆并直接幂等写入统一 character_memories 表。"""
 
     def __init__(
         self,
         *,
         llm_extractor: MemoryLLMExtractor,
         repository: MemoryRepository | None = None,
-        review_service: MemoryReviewService | None = None,
-        auto_review: bool = True,
     ) -> None:
-        """初始化记忆抽取、持久化和自动审核依赖。"""
         self._llm_extractor = llm_extractor
         self._repository = repository or MemoryRepository()
-        self._review_service = review_service or MemoryReviewService(repository=self._repository)
-        self._auto_review = auto_review
 
     async def capture_turn_with_short_transactions(
         self,
@@ -56,7 +44,7 @@ class MemoryCaptureService:
         batch: PendingMessageBatch,
         runtime_result: RuntimeReplyResult,
     ) -> MemoryCaptureResult:
-        """三段式短事务记忆捕获：确保 20s LLM 提取期间不持有任何数据库连接。"""
+        """短事务记忆捕获：LLM 抽取期间不持有任何数据库连接。"""
         if batch.turn_kind == "proactive":
             return await self._capture_screen_observation_turn_short_tx(
                 session_factory=session_factory,
@@ -64,7 +52,6 @@ class MemoryCaptureService:
                 runtime_result=runtime_result,
             )
 
-        # 普通聊天提取无需预读 DB，纯异步 LLM 提取完成后再开短事务落库
         extract_kwargs: dict[str, object] = {
             "user_text": batch.merged_text,
             "assistant_text": runtime_result.visible_text,
@@ -73,17 +60,19 @@ class MemoryCaptureService:
             extract_kwargs["user_id"] = batch.user_id
             extract_kwargs["trace_id"] = batch.trace_id
         candidates = await self._llm_extractor.extract(**extract_kwargs)  # type: ignore[arg-type]
-        if not candidates:
-            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+        accepted = [item for item in candidates if _is_persistable_candidate(item)]
+        if not accepted:
+            return MemoryCaptureResult(candidates=candidates, created_records=[])
+
         async with session_factory() as write_db:
             try:
-                result = await self._persist_candidates(
+                created = await self._persist_candidates(
                     db=write_db,
                     batch=batch,
-                    candidates=candidates,
+                    candidates=accepted,
                 )
                 await write_db.commit()
-                return result
+                return MemoryCaptureResult(candidates=candidates, created_records=created)
             except Exception:
                 await write_db.rollback()
                 raise
@@ -97,20 +86,23 @@ class MemoryCaptureService:
     ) -> MemoryCaptureResult:
         observation_text = build_screen_observation_capture_text(batch)
         if observation_text is None:
-            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+            return MemoryCaptureResult(candidates=[], created_records=[])
 
         day = screen_observation_digest_day(batch.window_closed_at)
+        capture_key = build_daily_screen_digest_capture_key(
+            user_id=batch.user_id,
+            character_id=batch.character_id,
+            day=day,
+        )
         async with session_factory() as read_db:
-            capture_key, existing_digest, blocked = await self._load_daily_screen_digest_state(
-                db=read_db,
-                user_id=batch.user_id,
-                character_id=batch.character_id,
-                day=day,
+            existing = await self._repository.get_character_memory_by_capture_key(
+                read_db,
+                capture_key=capture_key,
             )
-        if blocked:
-            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+            if existing is not None and bool(getattr(existing, "locked_by_user", False)):
+                return MemoryCaptureResult(candidates=[], created_records=[])
+            existing_digest = existing.content if existing is not None else None
 
-        # 纯异步调用 DeepSeek 提取每日屏幕纪要（0 DB 连接）
         screen_extract_kwargs: dict[str, object] = {
             "observation_text": observation_text,
             "assistant_text": runtime_result.visible_text,
@@ -123,173 +115,47 @@ class MemoryCaptureService:
             await self._llm_extractor.extract_screen_observation(**screen_extract_kwargs)  # type: ignore[arg-type]
         )
         if not candidates:
-            return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
+            return MemoryCaptureResult(candidates=[], created_records=[])
 
+        candidate = candidates[0]
         async with session_factory() as write_db:
             try:
-                # 写前复查当前行（避免期间已被用户编辑锁定或归档）
-                capture_key, _, blocked = await self._load_daily_screen_digest_state(
-                    db=write_db,
-                    user_id=batch.user_id,
-                    character_id=batch.character_id,
-                    day=day,
-                )
-                if blocked:
-                    return MemoryCaptureResult(candidates=[], created_records=[], review_result=None)
-                existing = await self._repository.get_relationship_event_by_capture_key(
+                existing = await self._repository.get_character_memory_by_capture_key(
                     write_db,
                     capture_key=capture_key,
                 )
-                result = await self._persist_screen_observation_candidate(
-                    db=write_db,
-                    batch=batch,
-                    day=day,
+                if existing is not None:
+                    if bool(getattr(existing, "locked_by_user", False)):
+                        return MemoryCaptureResult(candidates=candidates, created_records=[])
+                    if existing.content.strip() == candidate.content.strip():
+                        return MemoryCaptureResult(candidates=candidates, created_records=[])
+                    updated = await self._repository.update_character_memory(
+                        write_db,
+                        memory=existing,
+                        content=candidate.content,
+                        salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
+                    )
+                    await write_db.commit()
+                    return MemoryCaptureResult(candidates=candidates, created_records=[updated])
+
+                record = await self._repository.insert_character_memory_on_conflict_do_nothing(
+                    write_db,
+                    user_id=batch.user_id,
+                    character_id=batch.character_id,
+                    conversation_id=batch.conversation_id,
+                    category="event",
+                    content=candidate.content,
                     capture_key=capture_key,
-                    existing=existing,
-                    candidates=candidates,
+                    salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
                 )
                 await write_db.commit()
-                return result
+                return MemoryCaptureResult(
+                    candidates=candidates,
+                    created_records=[record] if record is not None else [],
+                )
             except Exception:
                 await write_db.rollback()
                 raise
-
-    async def _load_daily_screen_digest_state(
-        self,
-        *,
-        db: AsyncSession,
-        user_id: int,
-        character_id: int,
-        day: object,
-    ) -> tuple[str, str | None, bool]:
-        capture_key = build_daily_screen_digest_capture_key(
-            user_id=user_id,
-            character_id=character_id,
-            day=day,  # type: ignore[arg-type]
-        )
-        existing = await self._repository.get_relationship_event_by_capture_key(
-            db,
-            capture_key=capture_key,
-        )
-        if existing is not None and (
-            existing.status == MemoryRecordStatus.ARCHIVED
-            or bool(getattr(existing, "locked_by_user", False))
-        ):
-            capture_key = f"{capture_key}:auto_ext"
-            existing = await self._repository.get_relationship_event_by_capture_key(
-                db,
-                capture_key=capture_key,
-            )
-            if existing is not None and (
-                existing.status == MemoryRecordStatus.ARCHIVED
-                or bool(getattr(existing, "locked_by_user", False))
-            ):
-                return capture_key, None, True
-        return capture_key, (existing.content if existing is not None else None), False
-
-    async def _persist_screen_observation_candidate(
-        self,
-        *,
-        db: AsyncSession,
-        batch: PendingMessageBatch,
-        day: object,
-        capture_key: str,
-        existing: object | None,
-        candidates: list[MemoryExtractionCandidate],
-    ) -> MemoryCaptureResult:
-        candidate = candidates[0]
-        title = build_daily_screen_digest_title(day)  # type: ignore[arg-type]
-        if existing is not None:
-            next_merge_count = int(getattr(existing, "merge_count", 1) or 1) + 1
-            consolidated_confidence = candidate.confidence
-            if next_merge_count >= SCREEN_OBSERVATION_CONSOLIDATION_MERGE_COUNT:
-                consolidated_confidence = max(
-                    int(getattr(existing, "confidence", 0) or 0),
-                    candidate.confidence,
-                    min(88, 70 + next_merge_count * 5),
-                )
-            if hasattr(existing, "merge_count"):
-                existing.merge_count = next_merge_count  # type: ignore[attr-defined]
-
-            if (
-                existing.content.strip() == candidate.content.strip()  # type: ignore[attr-defined]
-                and consolidated_confidence <= int(getattr(existing, "confidence", 0) or 0)
-            ):
-                return MemoryCaptureResult(
-                    candidates=candidates,
-                    created_records=[],
-                    review_result=None,
-                )
-
-            updated = await self._repository.replace_relationship_event_digest(
-                db,
-                event=existing,  # type: ignore[arg-type]
-                content=candidate.content,
-                title=title,
-                confidence=consolidated_confidence,
-                salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
-            )
-            review_result = None
-            if self._auto_review and updated.status == MemoryRecordStatus.CANDIDATE:
-                review_candidate = replace(candidate, confidence=consolidated_confidence)
-                review_result = await self._review_service.review_created_records(
-                    db=db,
-                    candidates=[review_candidate],
-                    records=[updated],
-                )
-            return MemoryCaptureResult(
-                candidates=candidates,
-                created_records=[updated],
-                review_result=review_result,
-            )
-
-        record = await self._repository.insert_relationship_event_on_conflict_do_nothing(
-            db,
-            user_id=batch.user_id,
-            character_id=batch.character_id,
-            conversation_id=batch.conversation_id,
-            event_type=candidate.event_type or SCREEN_OBSERVATION_EVENT_TYPE,
-            content=candidate.content,
-            event_date=digest_event_datetime(day),  # type: ignore[arg-type]
-            source_message_ids=[],
-            capture_key=capture_key,
-            confidence=candidate.confidence,
-            salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
-            status=MemoryRecordStatus.CANDIDATE,
-            title=title,
-        )
-        if record is None:
-            return MemoryCaptureResult(candidates=candidates, created_records=[], review_result=None)
-        review_result = None
-        if self._auto_review:
-            review_result = await self._review_service.review_created_records(
-                db=db,
-                candidates=[candidate],
-                records=[record],
-            )
-        return MemoryCaptureResult(
-            candidates=candidates,
-            created_records=[record],
-            review_result=review_result,
-        )
-
-    async def promote_daily_screen_observation_on_feedback(
-        self,
-        *,
-        db: AsyncSession,
-        user_id: int,
-        character_id: int,
-        now: datetime | None = None,
-    ) -> MemoryRecord | None:
-        """用户点击气泡续聊或点赞时，将当日候选屏幕纪要置信度 +20 并立即触发审核晋升。"""
-        return await promote_daily_screen_digest(
-            db=db,
-            repository=self._repository,
-            review_service=self._review_service,
-            user_id=user_id,
-            character_id=character_id,
-            now=now,
-        )
 
     async def _persist_candidates(
         self,
@@ -297,145 +163,37 @@ class MemoryCaptureService:
         db: AsyncSession,
         batch: PendingMessageBatch,
         candidates: list[MemoryExtractionCandidate],
-    ) -> MemoryCaptureResult:
-        """把抽取结果幂等写入记忆表，并按配置自动审核。"""
-        created_records: list[MemoryRecord] = []
-        source_message_ids = self._source_message_ids(batch)
-        first_source_message_id = source_message_ids[0] if source_message_ids else None
-        candidates_to_review: list[MemoryExtractionCandidate] = []
-
+    ) -> list[MemoryRecord]:
+        created: list[MemoryRecord] = []
         for candidate in candidates:
-            capture_key = self._build_capture_key(
-                batch=batch,
-                candidate=candidate,
-                source_message_ids=source_message_ids,
-                first_source_message_id=first_source_message_id,
+            memory_type = candidate.fact_type or candidate.event_type or candidate.note_type
+            capture_key = build_memory_capture_key(
+                memory_kind=candidate.kind.value,
+                user_id=batch.user_id,
+                character_id=batch.character_id,
+                conversation_id=batch.conversation_id if candidate.kind.category != "profile" else None,
+                memory_type=memory_type,
+                content=candidate.content,
             )
-            record = await self._create_candidate_record(
-                db=db,
-                batch=batch,
-                candidate=candidate,
-                capture_key=capture_key,
-                source_message_ids=source_message_ids,
-                first_source_message_id=first_source_message_id,
-            )
-            if record is None:
-                continue
-            created_records.append(record)
-            candidates_to_review.append(candidate)
-
-        review_result = None
-        if self._auto_review and created_records:
-            review_result = await self._review_service.review_created_records(
-                db=db,
-                candidates=candidates_to_review,
-                records=created_records,
-            )
-        return MemoryCaptureResult(
-            candidates=candidates,
-            created_records=created_records,
-            review_result=review_result,
-        )
-
-    async def _create_candidate_record(
-        self,
-        *,
-        db: AsyncSession,
-        batch: PendingMessageBatch,
-        candidate: MemoryExtractionCandidate,
-        capture_key: str,
-        source_message_ids: list[int],
-        first_source_message_id: int | None,
-    ) -> MemoryRecord | None:
-        """根据候选类型通过 ON CONFLICT DO NOTHING 幂等写入对应的记忆表。"""
-        if candidate.kind == MemoryCandidateKind.USER_PROFILE_FACT:
-            return await self._repository.insert_user_profile_fact_on_conflict_do_nothing(
+            record = await self._repository.insert_character_memory_on_conflict_do_nothing(
                 db,
                 user_id=batch.user_id,
                 character_id=batch.character_id,
-                fact_type=candidate.fact_type or "general",
+                conversation_id=batch.conversation_id if candidate.kind.category != "profile" else None,
+                category=candidate.kind.category,
                 content=candidate.content,
-                source_message_ids=source_message_ids,
                 capture_key=capture_key,
-                confidence=candidate.confidence,
                 salience=candidate.salience,
-                status=MemoryRecordStatus.CANDIDATE,
             )
-        if candidate.kind == MemoryCandidateKind.RELATIONSHIP_EVENT:
-            return await self._repository.insert_relationship_event_on_conflict_do_nothing(
-                db,
-                user_id=batch.user_id,
-                character_id=batch.character_id,
-                conversation_id=batch.conversation_id,
-                event_type=candidate.event_type or "conversation_event",
-                content=candidate.content,
-                event_date=batch.window_closed_at,
-                source_message_ids=source_message_ids,
-                capture_key=capture_key,
-                confidence=candidate.confidence,
-                salience=candidate.salience,
-                status=MemoryRecordStatus.CANDIDATE,
-            )
-        if candidate.kind == MemoryCandidateKind.EXPLICIT_NOTE:
-            return await self._repository.insert_explicit_note_on_conflict_do_nothing(
-                db,
-                user_id=batch.user_id,
-                character_id=batch.character_id,
-                conversation_id=batch.conversation_id,
-                content=candidate.content,
-                note_type=candidate.note_type or "memo",
-                source_message_id=first_source_message_id,
-                capture_key=capture_key,
-                status=MemoryRecordStatus.CANDIDATE,
-            )
-        raise ValueError(f"Unsupported memory candidate kind: {candidate.kind}")
+            if record is not None:
+                created.append(record)
+        return created
 
-    def _build_capture_key(
-        self,
-        *,
-        batch: PendingMessageBatch,
-        candidate: MemoryExtractionCandidate,
-        source_message_ids: list[int],
-        first_source_message_id: int | None,
-    ) -> str:
-        """为不同记忆类型构造稳定幂等键。"""
-        if candidate.kind == MemoryCandidateKind.USER_PROFILE_FACT:
-            return build_memory_capture_key(
-                memory_kind="user_profile_fact",
-                user_id=batch.user_id,
-                character_id=batch.character_id,
-                memory_type=candidate.fact_type or "general",
-                content=candidate.content,
-                source_message_ids=source_message_ids,
-            )
-        if candidate.kind == MemoryCandidateKind.RELATIONSHIP_EVENT:
-            return build_memory_capture_key(
-                memory_kind="relationship_event",
-                user_id=batch.user_id,
-                character_id=batch.character_id,
-                conversation_id=batch.conversation_id,
-                memory_type=candidate.event_type or "conversation_event",
-                content=candidate.content,
-                source_message_ids=source_message_ids,
-            )
-        if candidate.kind == MemoryCandidateKind.EXPLICIT_NOTE:
-            note_source_ids = [first_source_message_id] if first_source_message_id is not None else []
-            return build_memory_capture_key(
-                memory_kind="explicit_note",
-                user_id=batch.user_id,
-                character_id=batch.character_id,
-                conversation_id=batch.conversation_id,
-                memory_type=candidate.note_type or "memo",
-                content=candidate.content,
-                source_message_ids=note_source_ids,
-            )
-        raise ValueError(f"Unsupported memory candidate kind: {candidate.kind}")
 
-    @staticmethod
-    def _source_message_ids(batch: PendingMessageBatch) -> list[int]:
-        """提取本轮 batch 对应的已落库用户消息 ID。"""
-        return [
-            int(message.user_message_id)
-            for message in batch.messages
-            if message.user_message_id is not None
-        ]
+def _is_persistable_candidate(candidate: MemoryExtractionCandidate) -> bool:
+    content = " ".join((candidate.content or "").split()).strip()
+    if not content or len(content) < 2:
+        return False
+    if _QUESTION_RE.search(content):
+        return False
+    return int(candidate.confidence) >= _MIN_CAPTURE_CONFIDENCE

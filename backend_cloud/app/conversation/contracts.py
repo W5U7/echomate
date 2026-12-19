@@ -26,8 +26,6 @@ class MessageSource(Protocol):
     content: str
     emotion: str | None
     merge_history_id: int | None
-    turn_sequence: int | None
-    message_group_type: str
     created_at: datetime
 
 
@@ -61,8 +59,6 @@ class MessageDTO:
     content: str
     emotion: str | None
     merge_history_id: int | None
-    turn_sequence: int | None
-    message_group_type: str
     created_at: datetime
 
     @classmethod
@@ -76,8 +72,6 @@ class MessageDTO:
             content=source.content,
             emotion=source.emotion,
             merge_history_id=source.merge_history_id,
-            turn_sequence=source.turn_sequence,
-            message_group_type=source.message_group_type,
             created_at=source.created_at,
         )
 

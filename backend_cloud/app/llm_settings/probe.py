@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 import httpx
+
+from app.core.llm_http_utils import (
+    build_chat_completions_endpoint,
+    redact_secret_preview,
+)
 
 from app.llm_gateway.public import (
     LLMAuthenticationError,
@@ -25,9 +29,6 @@ from app.llm_settings.security import (
 
 
 _PROBE_TIMEOUT_SECONDS = 15.0
-_CHAT_COMPLETIONS_PATH = "/chat/completions"
-_MAX_PREVIEW_LEN = 500
-_BEARER_TOKEN_PATTERN = re.compile(r"(?i)\bbearer\s+[^\s,;\"'}]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,21 +37,6 @@ class LLMProbeResult:
     latency_ms: int | None
     error_code: str | None
     message: str
-
-
-def redact_secret_preview(value: str, *, secret: str) -> str:
-    sanitized = value.replace(secret, "[REDACTED]") if secret else value
-    sanitized = _BEARER_TOKEN_PATTERN.sub("Bearer [REDACTED]", sanitized)
-    return sanitized[:_MAX_PREVIEW_LEN]
-
-
-def build_chat_completions_endpoint(base_url: str) -> str:
-    normalized = base_url.strip().rstrip("/")
-    if normalized.endswith(_CHAT_COMPLETIONS_PATH):
-        return normalized
-    if normalized.endswith("/v1"):
-        return f"{normalized}{_CHAT_COMPLETIONS_PATH}"
-    return f"{normalized}/v1{_CHAT_COMPLETIONS_PATH}"
 
 
 async def probe_llm_endpoint(

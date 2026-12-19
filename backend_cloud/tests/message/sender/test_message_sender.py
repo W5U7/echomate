@@ -91,8 +91,6 @@ async def test_send_reply_plan_writes_assistant_messages_and_publishes_events(
         content: str,
         emotion: str | None = None,
         merge_history_id: int | None = None,
-        turn_sequence: int | None = None,
-        message_group_type: str = "default",
     ) -> object:
         message = SimpleNamespace(
             id=700 + len(created_messages) + 1,
@@ -101,8 +99,6 @@ async def test_send_reply_plan_writes_assistant_messages_and_publishes_events(
             content=content,
             emotion=emotion,
             merge_history_id=merge_history_id,
-            turn_sequence=turn_sequence,
-            message_group_type=message_group_type,
             created_at=datetime.now(timezone.utc),
         )
         created_messages.append(message)
@@ -156,8 +152,6 @@ async def test_send_reply_plan_writes_assistant_messages_and_publishes_events(
     assert [message.content for message in created_messages] == ["first", "second"]
     assert [message.emotion for message in created_messages] == ["happy", "happy"]
     assert [message.merge_history_id for message in created_messages] == [900, 900]
-    assert [message.turn_sequence for message in created_messages] == [3, 3]
-    assert [message.message_group_type for message in created_messages] == ["assistant_chunk", "assistant_chunk"]
 
     assert created_merge_history_kwargs["turn_index"] == 3
     assert created_merge_history_kwargs["source_user_message_ids"] == [501, 502]
@@ -193,8 +187,6 @@ async def test_send_reply_plan_reuses_existing_merge_history_without_creating_me
             content="first",
             emotion="sad",
             merge_history_id=900,
-            turn_sequence=3,
-            message_group_type="assistant_chunk",
             created_at=datetime.now(timezone.utc),
         ),
         SimpleNamespace(
@@ -204,8 +196,6 @@ async def test_send_reply_plan_reuses_existing_merge_history_without_creating_me
             content="second",
             emotion="sad",
             merge_history_id=900,
-            turn_sequence=3,
-            message_group_type="assistant_chunk",
             created_at=datetime.now(timezone.utc),
         ),
     ]
@@ -312,8 +302,6 @@ async def test_send_reply_plan_does_not_requery_conversation_after_commit(
             content=kwargs["content"],
             emotion=kwargs["emotion"],
             merge_history_id=kwargs["merge_history_id"],
-            turn_sequence=kwargs["turn_sequence"],
-            message_group_type=kwargs["message_group_type"],
             created_at=datetime.now(timezone.utc),
         )
 
@@ -379,8 +367,6 @@ async def test_send_existing_reply_preserves_live2d_delivery_metadata() -> None:
             content="我来看看你在忙什么。",
             emotion="happy",
             merge_history_id=900,
-            turn_sequence=3,
-            message_group_type="assistant_chunk",
             created_at=datetime.now(timezone.utc),
         )
     ]
@@ -393,18 +379,18 @@ async def test_send_existing_reply_preserves_live2d_delivery_metadata() -> None:
         trace_id="trace-live2d",
         merge_history_id=900,
         assistant_messages=assistant_messages,
-        source="proactive_idle",
+        source="system_nudge",
         display_target="live2d",
-        trigger_type="idle",
+        trigger_type="schedule",
         observation_id="obs-1",
         companion_mode=True,
     )
 
     assert [event for _, event, _ in publisher.published] == ["processing", "reply_chunk", "reply_done"]
     for _, _, payload in publisher.published:
-        assert payload["source"] == "proactive_idle"
+        assert payload["source"] == "system_nudge"
         assert payload["display_target"] == "live2d"
-        assert payload["trigger_type"] == "idle"
+        assert payload["trigger_type"] == "schedule"
         assert payload["observation_id"] == "obs-1"
         assert payload["companion_mode"] is True
 
@@ -421,8 +407,6 @@ async def test_send_existing_reply_rejects_empty_request_ids() -> None:
             content="reply",
             emotion=None,
             merge_history_id=900,
-            turn_sequence=3,
-            message_group_type="assistant_chunk",
             created_at=datetime.now(timezone.utc),
         )
     ]
@@ -476,7 +460,10 @@ async def test_send_reply_plan_retries_on_turn_index_integrity_race(
     async def fake_none(**kwargs: object) -> None:
         return None
 
+    created_turn_indices: list[object] = []
+
     async def fake_create_merge_history(**kwargs: object) -> object:
+        created_turn_indices.append(kwargs["turn_index"])
         return SimpleNamespace(
             id=901,
             turn_index=kwargs["turn_index"],
@@ -492,8 +479,6 @@ async def test_send_reply_plan_retries_on_turn_index_integrity_race(
             content=kwargs["content"],
             emotion=kwargs["emotion"],
             merge_history_id=kwargs["merge_history_id"],
-            turn_sequence=kwargs["turn_sequence"],
-            message_group_type=kwargs["message_group_type"],
             created_at=datetime.now(timezone.utc),
         )
 
@@ -531,7 +516,8 @@ async def test_send_reply_plan_retries_on_turn_index_integrity_race(
     )
 
     assert merge_history_id == 901
-    assert messages[0].turn_sequence == 4
+    assert created_turn_indices == [3, 4]
+    assert len(messages) == 1
     assert db.rollback_count == 1
     assert db.commit_count == 2
     assert len(db.executed) == 2
@@ -550,8 +536,7 @@ async def test_send_existing_reply_skips_delay_for_first_chunk_and_paces_subsequ
     assistant_messages = [
         SimpleNamespace(
             id=700 + i, conversation_id=100, sender_type=MessageSenderType.ASSISTANT,
-            content=text, emotion="calm", merge_history_id=900, turn_sequence=1,
-            message_group_type="assistant_chunk", created_at=now,
+            content=text, emotion="calm", merge_history_id=900, created_at=now,
         )
         for i, text in enumerate(("first chunk", "second chunk"), start=1)
     ]

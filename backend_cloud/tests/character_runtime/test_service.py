@@ -138,7 +138,6 @@ def make_history_item() -> ConversationHistoryItem:
         id=1,
         sender_type="assistant",
         content="previous reply",
-        message_group_type="assistant_full",
         merge_history_id=1,
         created_at=datetime(2026, 5, 24, 11, 59, tzinfo=timezone.utc),
     )

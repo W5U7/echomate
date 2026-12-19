@@ -32,7 +32,7 @@ class LorebookEntry(Base):
         nullable=False,
         default="keyword",
         server_default=text("'keyword'"),
-        comment="触发类型：keyword、regex、semantic、always",
+        comment="触发类型：keyword、regex、always",
     )
     trigger_keys: Mapped[list[str]] = mapped_column(
         "keys",

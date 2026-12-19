@@ -845,8 +845,6 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
             content=kwargs["content"],
             emotion=kwargs["emotion"],
             merge_history_id=kwargs["merge_history_id"],
-            turn_sequence=kwargs["turn_sequence"],
-            message_group_type=kwargs["message_group_type"],
             created_at=datetime.now(timezone.utc),
         )
         assistant_messages.append(message)

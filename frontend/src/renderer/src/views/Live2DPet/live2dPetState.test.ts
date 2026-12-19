@@ -99,7 +99,6 @@ describe('live2dPetState', () => {
       machine.dispatch({
         type: 'set-renderer-preference',
         preferences: {
-          rendererMode: 'pixel',
           defaultPixelStyle: 'dog',
           pixelStyleOverride: 'dog'
         }

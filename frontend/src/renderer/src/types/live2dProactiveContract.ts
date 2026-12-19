@@ -1,9 +1,8 @@
 export interface Live2DProactiveMessageRequest {
   candidate_id?: string | null
   topic?: string | null
-  trigger_type?: 'screen' | 'schedule' | 'manual'
-  source?: 'proactive_screen_observation' | 'system_nudge'
-  observation_id?: string | null
+  trigger_type?: 'schedule' | 'manual'
+  source?: 'system_nudge'
 }
 
 export interface Live2DProactiveSignalRequest {

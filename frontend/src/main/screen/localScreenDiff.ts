@@ -275,7 +275,6 @@ export function evaluateFrameAgainstAnchor(options: {
       shouldPass: true,
       classification: 'initial',
       metrics: {
-        dhashFingerprint: current.dhashFingerprint,
         hashSimilarity: null,
         changedPixelRatio: null,
         maxBlockChangedRatio: null,
@@ -328,7 +327,6 @@ export function evaluateFrameAgainstAnchor(options: {
       shouldPass: true,
       classification: contextSwitched ? 'candidate_major' : classification,
       metrics: {
-        dhashFingerprint: current.dhashFingerprint,
         hashSimilarity: similarity,
         changedPixelRatio,
         maxBlockChangedRatio,
@@ -352,7 +350,6 @@ export function evaluateFrameAgainstAnchor(options: {
       shouldPass: true,
       classification,
       metrics: {
-        dhashFingerprint: current.dhashFingerprint,
         hashSimilarity: similarity,
         changedPixelRatio,
         maxBlockChangedRatio,
@@ -368,7 +365,6 @@ export function evaluateFrameAgainstAnchor(options: {
     shouldPass: false,
     classification,
     metrics: {
-      dhashFingerprint: current.dhashFingerprint,
       hashSimilarity: similarity,
       changedPixelRatio,
       maxBlockChangedRatio,
@@ -424,13 +420,6 @@ export class MemoryAnchorRingCache {
       return null
     }
     return this.entry
-  }
-
-  set(captureSessionId: string, entry: ScreenAnchorEntry): void {
-    this.sessionId = captureSessionId
-    this.entry = entry
-    this.pendingSessionId = null
-    this.pendingEntry = null
   }
 
   stagePending(captureSessionId: string, entry: ScreenAnchorEntry): void {

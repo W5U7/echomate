@@ -111,12 +111,10 @@ def install_enqueue_dependencies(
         conversation_id: int,
         sender_type: MessageSenderType,
         content: str,
-        message_group_type: str,
     ) -> Message:
         assert conversation_id == conversation.id
         assert sender_type == MessageSenderType.USER
         assert content == "hello"
-        assert message_group_type == "raw_user"
         events.append("create_message")
         return user_message
 
@@ -172,7 +170,6 @@ async def test_enqueue_user_message_preserves_effect_order_and_single_outer_comm
         conversation_id=conversation.id,
         sender_type=MessageSenderType.USER,
         content="hello",
-        message_group_type="raw_user",
         created_at=datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc),
     )
     cache = TrackingWindowCache(events)

@@ -248,8 +248,11 @@ class ContextPlanner:
             if not content:
                 continue
             if (
-                item.memory_type == "relationship_event"
-                and getattr(item.source, "event_type", None) == "screen_observation"
+                item.memory_type == "screen_digest"
+                or (
+                    item.memory_type == "relationship_event"
+                    and getattr(item.source, "event_type", None) == "screen_observation"
+                )
             ):
                 memory_lines.append(
                     f"- [过往屏幕纪要（系统曾观察到，非用户口述）:{item.memory_id}] {content}"

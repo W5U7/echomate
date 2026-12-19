@@ -11,8 +11,7 @@ import type {
   PetBubbleAnchor,
   PetInteractionEvent,
   PetInteractiveBounds,
-  PetRenderState,
-  PetRendererAdapter
+  PetRenderState
 } from '@renderer/pet/rendererContract'
 import type { PixelPetStyle } from '@shared/petRendererContract'
 
@@ -135,7 +134,7 @@ function resolveHitMaskForFrame(
 
 export type PixelPetRendererAdapterOptions = SpeciesStateMachineOptions
 
-export class PixelPetRendererAdapter implements PetRendererAdapter {
+export class PixelPetRendererAdapter {
   private readonly stateMachineOptions: SpeciesStateMachineOptions
   private host: HTMLElement | null = null
   private canvas: HTMLCanvasElement | null = null

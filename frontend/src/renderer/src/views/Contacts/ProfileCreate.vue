@@ -32,7 +32,7 @@
           type="button"
           @click="activeTab = 'memory'"
         >
-          记忆审核
+          长期记忆
         </button>
         <button
           class="tab"

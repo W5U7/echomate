@@ -68,17 +68,3 @@ export type PetInteractionEvent =
       vy: number
     }
   | { type: 'preview-action'; action: PetPreviewAction }
-
-export interface PetRendererAdapter {
-  mount(host: HTMLElement, initialState: PetRenderState): Promise<void> | void
-  updateState(nextState: PetRenderState): void
-  resize(width: number, height: number, dpr: number): void
-  hitTest(clientX: number, clientY: number): boolean
-  getInteractiveBounds(): PetInteractiveBounds
-  getBubbleAnchor(): PetBubbleAnchor
-  handleInteraction?(event: PetInteractionEvent): void
-  setPowerPaused?(paused: boolean): void
-  resetSession?(reason?: 'character-changed' | 'style-changed' | 'manual'): void
-  setBubbleAnchorListener?(listener: ((anchor: PetBubbleAnchor) => void) | null): void
-  unmount(): void
-}

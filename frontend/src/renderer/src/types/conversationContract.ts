@@ -19,8 +19,6 @@ export interface ConversationMessage {
   content: string
   emotion?: ReplyEmotion | null
   merge_history_id?: number | null
-  turn_sequence?: number | null
-  message_group_type?: string
   created_at: string
 }
 

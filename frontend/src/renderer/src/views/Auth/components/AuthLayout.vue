@@ -79,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { resolveRendererPublicAssetUrl } from '@renderer/services/rendererPublicAssetUrl'
+import appIconUrl from '@renderer/assets/echomate-auth-icon.png'
 
 interface AuthLayoutProps {
   labelledBy: string
@@ -110,8 +110,6 @@ withDefaults(defineProps<AuthLayoutProps>(), {
 const emit = defineEmits<{
   stepClick: [stepIndex: number]
 }>()
-
-const appIconUrl = resolveRendererPublicAssetUrl('echomate-auth-icon.png')
 </script>
 
 <style scoped>

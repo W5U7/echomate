@@ -63,8 +63,7 @@ export function createScreenObservationWorkflow(
         return dependencies.trigger(request.characterId, {
           candidate_id: request.candidateId,
           trigger_type: 'schedule',
-          source: 'system_nudge',
-          observation_id: null
+          source: 'system_nudge'
         })
       }
       return {

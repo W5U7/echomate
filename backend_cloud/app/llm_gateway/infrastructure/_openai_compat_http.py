@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping
 
 import httpx
+
+from app.core.llm_http_utils import (
+    build_chat_completions_endpoint,
+    redact_secret_preview,
+)
 
 from app.llm_gateway.contracts import LLMUsage
 from app.llm_gateway.errors import (
@@ -20,9 +24,7 @@ from app.llm_gateway.errors import (
 )
 
 
-_CHAT_COMPLETIONS_PATH = "/chat/completions"
 _MAX_ERROR_PREVIEW_LENGTH = 500
-_BEARER_TOKEN_PATTERN = re.compile(r"(?i)\bbearer\s+[^\s,;\"'}]+")
 
 
 def chat_completions_endpoint(base_url: str, *, label: str) -> str:
@@ -37,12 +39,7 @@ def chat_completions_endpoint(base_url: str, *, label: str) -> str:
         raise LLMConfigurationError(f"{label} base URL must be an absolute HTTP URL")
     if parsed.query or parsed.fragment:
         raise LLMConfigurationError(f"{label} base URL must not contain query or fragment")
-
-    if normalized.endswith(_CHAT_COMPLETIONS_PATH):
-        return normalized
-    if normalized.endswith("/v1"):
-        return f"{normalized}{_CHAT_COMPLETIONS_PATH}"
-    return f"{normalized}/v1{_CHAT_COMPLETIONS_PATH}"
+    return build_chat_completions_endpoint(normalized)
 
 
 def response_json(
@@ -318,9 +315,7 @@ def retry_after_seconds(value: str | None) -> float | None:
 
 
 def safe_preview(value: str, *, secret: str) -> str:
-    sanitized = value.replace(secret, "[REDACTED]") if secret else value
-    sanitized = _BEARER_TOKEN_PATTERN.sub("Bearer [REDACTED]", sanitized)
-    return sanitized[:_MAX_ERROR_PREVIEW_LENGTH]
+    return redact_secret_preview(value, secret=secret, max_length=_MAX_ERROR_PREVIEW_LENGTH)
 
 
 __all__ = [

@@ -1,4 +1,4 @@
-"""用例 E：分层屏幕记忆闭环（陈述句规范化、增量重审激活、正向反馈晋升、人工编辑防覆写、双路召回）。"""
+"""用例 E：统一 character_memories 表下的屏幕纪要闭环（规范化、同日覆盖、正向反馈提权、人工编辑锁定、双路召回）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from app.character_runtime.context_planner import ContextPlanner
-from app.character_runtime.intent_classifier import IntentClassifier
 from app.contracts.message import (
     InboundUserMessageCommand,
     PendingMessageBatch,
@@ -15,33 +14,28 @@ from app.contracts.message import (
 )
 from app.contracts.runtime import (
     CharacterRuntimeState,
-    RetrievedMemory,
+    RuntimeIntent,
     RuntimeReplyResult,
 )
 from app.db.database import import_models
 from app.memory.capture_service import MemoryCaptureService
 from app.memory.llm_extractor import MemoryDigestCandidatePayload, is_unusable_memory_text
-from app.memory.repository import MemoryRepository
+from app.memory.retriever import MemoryRetriever
 from app.memory.screen_observation_capture import (
     SCREEN_OBSERVATION_EVENT_TYPE,
-    SCREEN_OBSERVATION_MAX_SALIENCE,
     normalize_screen_observation_statement,
-    prepare_screen_observation_candidates,
+    promote_daily_screen_observation_on_feedback,
 )
 from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
-from app.models.enums import MemoryRecordStatus
-from app.models.memory import RelationshipEvent
+from app.models.memory import CharacterMemory
 
 
 import_models()
 
 
 class _FakeDb:
-    def __init__(self) -> None:
-        self.flush_count = 0
-
     async def flush(self) -> None:
-        self.flush_count += 1
+        return None
 
     async def commit(self) -> None:
         return None
@@ -58,163 +52,117 @@ def _session_factory(db: object):
     return _ctx
 
 
-class _InMemoryEventRepository:
-    """支持真实 RelationshipEvent 模型字段（merge_count / locked_by_user / status）的状态化内存仓库。"""
-
+class _InMemoryMemoryRepository:
     def __init__(self) -> None:
         self._next_id = 1
-        self.by_capture_key: dict[str, RelationshipEvent] = {}
-        self.events: list[RelationshipEvent] = []
-        self._real_repo = MemoryRepository()
+        self.by_capture_key: dict[str, CharacterMemory] = {}
+        self.memories: list[CharacterMemory] = []
 
-    async def get_relationship_event_by_capture_key(
-        self,
-        db: object,
-        *,
-        capture_key: str,
-    ) -> RelationshipEvent | None:
+    async def get_character_memory_by_capture_key(self, db: object, *, capture_key: str) -> CharacterMemory | None:
+        _ = db
         return self.by_capture_key.get(capture_key)
 
-    async def insert_relationship_event_on_conflict_do_nothing(
+    async def insert_character_memory_on_conflict_do_nothing(
         self,
         db: object,
         *,
         user_id: int,
         character_id: int,
-        conversation_id: int | None,
-        event_type: str,
+        category: str,
         content: str,
-        event_date: datetime,
-        source_message_ids: list[int],
         capture_key: str,
-        confidence: int,
-        salience: int,
-        status: MemoryRecordStatus,
-        title: str | None = None,
-    ) -> RelationshipEvent:
-        row = RelationshipEvent(
+        conversation_id: int | None = None,
+        pinned: bool = False,
+        locked_by_user: bool = False,
+        salience: int = 60,
+    ) -> CharacterMemory | None:
+        _ = db
+        if capture_key in self.by_capture_key:
+            return None
+        now = datetime.now(timezone.utc)
+        row = CharacterMemory(
             id=self._next_id,
             user_id=user_id,
             character_id=character_id,
             conversation_id=conversation_id,
-            event_type=event_type,
-            title=title,
+            category=category,
             content=content,
-            event_date=event_date,
-            source_message_ids=list(source_message_ids),
             capture_key=capture_key,
-            confidence=confidence,
+            pinned=pinned,
+            locked_by_user=locked_by_user,
             salience=salience,
-            status=status,
-            merge_count=1,
-            locked_by_user=False,
+            created_at=now,
+            updated_at=now,
         )
         self._next_id += 1
-        self.events.append(row)
+        self.memories.append(row)
         self.by_capture_key[capture_key] = row
         return row
 
-    async def replace_relationship_event_digest(
+    async def update_character_memory(
         self,
         db: object,
         *,
-        event: RelationshipEvent,
-        content: str,
-        title: str | None = None,
-        confidence: int,
-        salience: int,
-        merge_count: int | None = None,
-    ) -> RelationshipEvent:
-        return await self._real_repo.replace_relationship_event_digest(
-            db,  # type: ignore[arg-type]
-            event=event,
-            content=content,
-            title=title,
-            confidence=confidence,
-            salience=salience,
-            merge_count=merge_count,
-        )
+        memory: CharacterMemory,
+        content: str | None = None,
+        category: str | None = None,
+        pinned: bool | None = None,
+        locked_by_user: bool | None = None,
+        salience: int | None = None,
+    ) -> CharacterMemory:
+        _ = db
+        if content is not None:
+            memory.content = content
+        if category is not None:
+            memory.category = category
+        if pinned is not None:
+            memory.pinned = pinned
+        if locked_by_user is not None:
+            memory.locked_by_user = locked_by_user
+        if salience is not None:
+            memory.salience = salience
+        return memory
 
-    async def update_relationship_event(
-        self,
-        db: object,
-        *,
-        event: RelationshipEvent,
-        updates: dict[str, object],
-    ) -> RelationshipEvent:
-        return await self._real_repo.update_relationship_event(
-            db,  # type: ignore[arg-type]
-            event=event,
-            updates=updates,
-        )
-
-    async def list_active_relationship_events(
+    async def list_character_memories(
         self,
         db: object,
         *,
         user_id: int,
         character_id: int,
-        limit: int = 50,
-    ) -> list[RelationshipEvent]:
+        limit: int = 60,
+    ) -> list[CharacterMemory]:
+        _ = db
         return [
-            item
-            for item in self.events
-            if item.user_id == user_id
-            and item.character_id == character_id
-            and item.status == MemoryRecordStatus.ACTIVE
+            m
+            for m in self.memories
+            if m.user_id == user_id and m.character_id == character_id
         ][:limit]
 
-    async def set_relationship_event_status(
-        self,
-        db: object,
-        *,
-        event: RelationshipEvent,
-        status: MemoryRecordStatus,
-    ) -> RelationshipEvent:
-        event.status = status
-        return event
+    async def get_conversation_summary(self, db: object, *, conversation_id: int) -> None:
+        _ = db, conversation_id
+        return None
 
 
 class _StubScreenExtractor:
     def __init__(self, payloads: list[list[MemoryExtractionCandidate]]) -> None:
         self._payloads = list(payloads)
-        self.calls: list[dict[str, object]] = []
 
-    async def extract_screen_observation(
-        self,
-        *,
-        observation_text: str,
-        assistant_text: str | None = None,
-        existing_digest: str | None = None,
-    ) -> list[MemoryExtractionCandidate]:
-        self.calls.append(
-            {
-                "observation_text": observation_text,
-                "assistant_text": assistant_text,
-                "existing_digest": existing_digest,
-            }
-        )
+    async def extract_screen_observation(self, **_kwargs: object) -> list[MemoryExtractionCandidate]:
         return self._payloads.pop(0)
 
 
-def _make_screen_batch(
-    *,
-    user_id: int,
-    character_id: int,
-    conversation_id: int,
-    summary: str,
-) -> PendingMessageBatch:
+def _make_screen_batch(summary: str) -> PendingMessageBatch:
     now = datetime(2026, 5, 24, 14, 0, tzinfo=timezone.utc)
     return PendingMessageBatch(
-        user_id=user_id,
-        character_id=character_id,
-        conversation_id=conversation_id,
+        user_id=2,
+        character_id=3,
+        conversation_id=41,
         request_ids=[f"req_{uuid4().hex[:8]}"],
         messages=[
             InboundUserMessageCommand(
-                user_id=user_id,
-                character_id=character_id,
-                conversation_id=conversation_id,
+                user_id=2,
+                character_id=3,
+                conversation_id=41,
                 user_message_id=None,
                 raw_text=summary,
                 normalized_text=summary,
@@ -247,7 +195,7 @@ def _make_screen_batch(
     )
 
 
-def test_vlm_question_style_summary_is_normalized_and_passes_review_validators() -> None:
+def test_vlm_question_style_summary_is_normalized_cleanly() -> None:
     raw_vlm_summary = "在 VS Code 中排查为什么异步数据库连接超时，怎么修好呢？"
     normalized = normalize_screen_observation_statement(raw_vlm_summary)
 
@@ -257,294 +205,101 @@ def test_vlm_question_style_summary_is_normalized_and_passes_review_validators()
     assert "?" not in normalized and "？" not in normalized
     assert is_unusable_memory_text(normalized) is False
 
-    # MemoryDigestCandidatePayload 校验器自动规范化并放行
-    payload = MemoryDigestCandidatePayload.model_validate(
-        {
-            "type": "relationship_event",
-            "event_type": "screen_observation",
-            "content": raw_vlm_summary,
-            "confidence": 75,
-            "salience": 65,
-        }
+    payload = MemoryDigestCandidatePayload(
+        type="relationship_event",
+        event_type=SCREEN_OBSERVATION_EVENT_TYPE,
+        content=raw_vlm_summary,
+        confidence=70,
+        salience=55,
     )
-    assert payload.content.startswith("CONTACT_USER")
-    assert is_unusable_memory_text(payload.content) is False
-
-    prepared = prepare_screen_observation_candidates(
-        [
-            MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-                content=raw_vlm_summary,
-                confidence=75,
-                salience=70,
-                reason="vlm_screen",
-                event_type="screen_observation",
-            )
-        ]
-    )
-    assert len(prepared) == 1
-    assert prepared[0].salience <= SCREEN_OBSERVATION_MAX_SALIENCE
-    assert is_unusable_memory_text(prepared[0].content) is False
+    assert "CONTACT_USER" in payload.content
+    assert "？" not in payload.content
 
 
-async def test_screen_observation_incremental_consolidation_promotes_and_respects_user_lock() -> None:
+async def test_screen_memory_capture_feedback_boost_lock_and_prompt_attribution() -> None:
+    repo = _InMemoryMemoryRepository()
     db = _FakeDb()
-    repo = _InMemoryEventRepository()
     extractor = _StubScreenExtractor(
         [
             [
                 MemoryExtractionCandidate(
                     kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-                    content="在 VS Code 中排查为什么数据库连接超时",
+                    content="CONTACT_USER 在 VS Code 中排查异步数据库连接超时",
                     confidence=72,
-                    salience=65,
-                    reason="vlm",
+                    salience=55,
+                    reason="screen_digest",
                     event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 )
             ],
             [
                 MemoryExtractionCandidate(
                     kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-                    content="CONTACT_USER 先排查连接池超时，又修改了异步事务配置",
+                    content="CONTACT_USER 在 VS Code 中修复了异步连接池超时问题",
                     confidence=74,
-                    salience=60,
-                    reason="vlm",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
-                )
-            ],
-            [
-                MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-                    content="CONTACT_USER 连续排查连接池超时、修改异步配置并运行 pytest 回归",
-                    confidence=75,
-                    salience=60,
-                    reason="vlm",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
-                )
-            ],
-            [
-                MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-                    content="CONTACT_USER 下午继续重构前端渲染器并通过了全部单测",
-                    confidence=75,
                     salience=55,
-                    reason="vlm",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
-                )
-            ],
-            [
-                MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-                    content="CONTACT_USER 晚上开始编写盲测评测脚本",
-                    confidence=75,
-                    salience=55,
-                    reason="vlm",
+                    reason="screen_digest",
                     event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 )
             ],
         ]
     )
-    service = MemoryCaptureService(repository=repo, llm_extractor=extractor)  # type: ignore[arg-type]
-    runtime_result = RuntimeReplyResult(raw_output_text="{}", visible_text="辛苦啦", emotion="calm")
+    service = MemoryCaptureService(llm_extractor=extractor, repository=repo)  # type: ignore[arg-type]
+    runtime_result = RuntimeReplyResult(raw_output_text="{}", visible_text="加油！", emotion="calm")
 
-    # 第 1 次观察：保持 CANDIDATE（防止碎屏污染）
+    # 1. Initial capture creates unified character_memories row with category='event'
     r1 = await service.capture_turn_with_short_transactions(
         session_factory=_session_factory(db),  # type: ignore[arg-type]
-        batch=_make_screen_batch(
-            user_id=1,
-            character_id=10,
-            conversation_id=100,
-            summary="第1帧：VS Code 连接超时",
-        ),
+        batch=_make_screen_batch("排查数据库连接超时"),
         runtime_result=runtime_result,
     )
-    event = r1.created_records[0]
-    assert isinstance(event, RelationshipEvent)
-    assert event.status == MemoryRecordStatus.CANDIDATE
-    assert event.salience <= SCREEN_OBSERVATION_MAX_SALIENCE
-    assert event.merge_count == 1
+    assert len(r1.created_records) == 1
+    record = r1.created_records[0]
+    assert record.category == "event"
+    assert record.salience == 55
 
-    # 第 2 次合并：仍为 CANDIDATE，但显式执行审核
+    # 2. Positive feedback boosts salience on today's screen digest
+    boosted = await promote_daily_screen_observation_on_feedback(
+        db=db,  # type: ignore[arg-type]
+        repository=repo,
+        user_id=2,
+        character_id=3,
+        now=datetime(2026, 5, 24, 14, 5, tzinfo=timezone.utc),
+    )
+    assert boosted is record
+    assert record.salience == 70
+
+    # 3. Retriever returns screen_digest memory_type and ContextPlanner attributes it as observed (not spoken)
+    retriever = MemoryRetriever(repository=repo)  # type: ignore[arg-type]
+    state = CharacterRuntimeState(
+        user_id=2,
+        character_id=3,
+        conversation_id=41,
+        current_user_message="数据库连接超时修好了吗",
+        current_message_time=None,
+        trace_id="trace_recall",
+    )
+    recalled = await retriever.retrieve(
+        db,  # type: ignore[arg-type]
+        state=state,
+        intent=RuntimeIntent(needs_memory=True),
+    )
+    assert len(recalled.memories) == 1
+    assert recalled.memories[0].memory_type == "screen_digest"
+    state.retrieved_memories = recalled.memories
+    formatted = ContextPlanner._format_retrieved_memories(state)
+    assert "过往屏幕纪要（系统曾观察到，非用户口述）" in formatted
+
+    # 4. User edit locks the record so subsequent screen digests won't overwrite it
+    await repo.update_character_memory(
+        db,
+        memory=record,
+        content="用户手动备注：已改用连接池预热解决",
+        locked_by_user=True,
+    )
     r2 = await service.capture_turn_with_short_transactions(
         session_factory=_session_factory(db),  # type: ignore[arg-type]
-        batch=_make_screen_batch(
-            user_id=1,
-            character_id=10,
-            conversation_id=100,
-            summary="第2帧：修改异步事务配置",
-        ),
+        batch=_make_screen_batch("修复连接池超时"),
         runtime_result=runtime_result,
     )
-    assert r2.review_result is not None
-    assert event.merge_count == 2
-    assert event.status == MemoryRecordStatus.CANDIDATE
-
-    # 第 3 次合并：merge_count == 3 -> 置信度巩固至 >=85 并自动晋升 ACTIVE
-    r3 = await service.capture_turn_with_short_transactions(
-        session_factory=_session_factory(db),  # type: ignore[arg-type]
-        batch=_make_screen_batch(
-            user_id=1,
-            character_id=10,
-            conversation_id=100,
-            summary="第3帧：运行 pytest 回归",
-        ),
-        runtime_result=runtime_result,
-    )
-    assert r3.review_result is not None
-    assert event.merge_count == 3
-    assert event.confidence >= 85
-    assert event.status == MemoryRecordStatus.ACTIVE
-    assert event.locked_by_user is False
-
-    # 第 4 次合并：已自动 ACTIVE 但未人工锁定 -> 允许继续增量更新（不丢下午活动）
-    await service.capture_turn_with_short_transactions(
-        session_factory=_session_factory(db),  # type: ignore[arg-type]
-        batch=_make_screen_batch(
-            user_id=1,
-            character_id=10,
-            conversation_id=100,
-            summary="第4帧：重构前端渲染器",
-        ),
-        runtime_result=runtime_result,
-    )
-    assert "重构前端渲染器" in event.content
-    assert event.merge_count == 4
-
-    # 用户手工修订纪要 -> MemoryRepository.update_relationship_event 将 locked_by_user 置为 True
-    await repo.update_relationship_event(
-        db,
-        event=event,
-        updates={"content": "CONTACT_USER 今天手动确认的重点：完成异步连接池修复"},
-    )
-    assert event.locked_by_user is True
-
-    # 此后绝不覆写原记录，新观察写入 :auto_ext
-    r5 = await service.capture_turn_with_short_transactions(
-        session_factory=_session_factory(db),  # type: ignore[arg-type]
-        batch=_make_screen_batch(
-            user_id=1,
-            character_id=10,
-            conversation_id=100,
-            summary="第5帧：编写盲测评测脚本",
-        ),
-        runtime_result=runtime_result,
-    )
-    assert event.content == "CONTACT_USER 今天手动确认的重点：完成异步连接池修复"
-    assert len(r5.created_records) == 1
-    ext_event = r5.created_records[0]
-    assert isinstance(ext_event, RelationshipEvent)
-    assert ext_event.id != event.id
-    assert ext_event.capture_key.endswith(":auto_ext")
-    assert "盲测评测脚本" in ext_event.content
-
-
-async def test_positive_feedback_boosts_candidate_digest_to_active() -> None:
-    db = _FakeDb()
-    repo = _InMemoryEventRepository()
-    extractor = _StubScreenExtractor(
-        [
-            [
-                MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
-                    content="CONTACT_USER 在排查 TypeScript 类型错误 TS2345",
-                    confidence=75,
-                    salience=55,
-                    reason="vlm",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
-                )
-            ]
-        ]
-    )
-    service = MemoryCaptureService(repository=repo, llm_extractor=extractor)  # type: ignore[arg-type]
-    now = datetime(2026, 5, 24, 14, 0, tzinfo=timezone.utc)
-    r1 = await service.capture_turn_with_short_transactions(
-        session_factory=_session_factory(db),  # type: ignore[arg-type]
-        batch=_make_screen_batch(
-            user_id=1,
-            character_id=10,
-            conversation_id=100,
-            summary="排查 TS2345",
-        ),
-        runtime_result=RuntimeReplyResult(raw_output_text="{}", visible_text="加油", emotion="calm"),
-    )
-    event = r1.created_records[0]
-    assert event.status == MemoryRecordStatus.CANDIDATE
-
-    promoted = await service.promote_daily_screen_observation_on_feedback(
-        db=db,  # type: ignore[arg-type]
-        user_id=1,
-        character_id=10,
-        now=now,
-    )
-    assert promoted is not None
-    assert promoted.id == event.id
-    assert promoted.confidence == 95
-    assert promoted.status == MemoryRecordStatus.ACTIVE
-
-
-def test_dual_path_recall_tags_screen_observation_in_proactive_and_regular_chat() -> None:
-    screen_memory = RetrievedMemory(
-        memory_type="relationship_event",
-        memory_id=42,
-        content="CONTACT_USER 昨天在 VS Code 中排查 TS2345 空值错误",
-        score=0.91,
-        salience=55,
-        source=RelationshipEvent(
-            id=42,
-            user_id=1,
-            character_id=10,
-            event_type="screen_observation",
-            content="CONTACT_USER 昨天在 VS Code 中排查 TS2345 空值错误",
-            confidence=90,
-            salience=55,
-            status=MemoryRecordStatus.ACTIVE,
-        ),
-    )
-
-    classifier = IntentClassifier()
-    planner = ContextPlanner()
-
-    # 路径 1：后续主动话题互动召回
-    screen_state = CharacterRuntimeState(
-        user_id=1,
-        character_id=10,
-        conversation_id=100,
-        current_user_message="",
-        current_message_time=None,
-        trace_id="trace_recall_screen",
-        turn_kind="proactive",
-        retrieval_query="VS Code TS2345",
-        proactive_context=ProactiveRuntimeContext(
-            source="system_nudge",
-            trigger_type="manual",
-            display_target="live2d",
-            companion_mode=True,
-            interaction_type="manual_topic",
-            suggested_topic="VS Code 修复类型问题",
-        ),
-        retrieved_memories=[screen_memory],
-    )
-    screen_intent = classifier.classify(screen_state)
-    assert screen_intent.needs_memory is True
-    screen_plan = planner.plan(state=screen_state, intent=screen_intent)
-    memory_blocks = [b for b in screen_plan.blocks if b.name == "relevant_user_facts"]
-    assert len(memory_blocks) == 1
-    assert "[过往屏幕纪要（系统曾观察到，非用户口述）:42]" in memory_blocks[0].content
-
-    # 路径 2：日常主聊天 chat 召回
-    chat_state = CharacterRuntimeState(
-        user_id=1,
-        character_id=10,
-        conversation_id=101,
-        current_user_message="昨晚那个 TypeScript 报错我终于修完啦",
-        current_message_time=None,
-        trace_id="trace_recall_chat",
-        turn_kind="user",
-        retrieved_memories=[screen_memory],
-    )
-    chat_intent = classifier.classify(chat_state)
-    assert chat_intent.needs_memory is True
-    chat_plan = planner.plan(state=chat_state, intent=chat_intent)
-    chat_memory_blocks = [b for b in chat_plan.blocks if b.name == "relevant_user_facts"]
-    assert len(chat_memory_blocks) == 1
-    assert "[过往屏幕纪要（系统曾观察到，非用户口述）:42]" in chat_memory_blocks[0].content
+    assert r2.created_records == []
+    assert record.content == "用户手动备注：已改用连接池预热解决"

@@ -10,44 +10,41 @@ import {
 } from 'vue'
 
 import {
-  deleteExplicitNote as deleteExplicitNoteRequest,
-  deleteRelationshipEvent as deleteRelationshipEventRequest,
-  deleteUserProfileFact as deleteUserProfileFactRequest,
+  createCharacterMemory,
+  deleteCharacterMemory,
   getMemorySnapshot,
-  updateExplicitNote as updateExplicitNoteRequest,
-  updateMemoryStatus,
-  updateRelationshipEvent as updateRelationshipEventRequest,
-  updateUserProfileFact as updateUserProfileFactRequest
+  updateCharacterMemory
 } from '@renderer/services/memoryService'
 import type {
-  ExplicitNoteEditRequest,
-  ExplicitNoteMemoryRecord,
-  MemoryRecordGroups,
-  MemoryRecordStatus,
-  MemorySnapshot,
-  MemoryType,
-  RelationshipEventEditRequest,
-  RelationshipEventMemoryRecord,
-  UserProfileFactEditRequest,
-  UserProfileFactMemoryRecord
+  CharacterMemoryCreateRequest,
+  CharacterMemoryItem,
+  CharacterMemoryUpdateRequest,
+  MemoryCategory,
+  MemorySnapshot
 } from '@renderer/types/memoryServiceType'
 import { getErrorMessage } from '@renderer/utils'
-import {
-  countMemoryRecords,
-  memoryStatusEmptyText,
-  selectMemoryReviewRecords,
-  type MemoryReviewRecord
-} from './presentation'
+
+export const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, string> = {
+  profile: '用户画像',
+  event: '共同经历',
+  note: '备忘记录'
+}
+
+export const MEMORY_CATEGORY_OPTIONS: ReadonlyArray<{
+  value: MemoryCategory | 'all'
+  label: string
+}> = [
+  { value: 'all', label: '全部' },
+  { value: 'profile', label: '用户画像' },
+  { value: 'event', label: '共同经历' },
+  { value: 'note', label: '备忘记录' }
+]
 
 export interface MemoryReviewGateway {
   getSnapshot: typeof getMemorySnapshot
-  updateStatus: typeof updateMemoryStatus
-  updateRelationshipEvent: typeof updateRelationshipEventRequest
-  deleteRelationshipEvent: typeof deleteRelationshipEventRequest
-  updateUserProfileFact?: typeof updateUserProfileFactRequest
-  deleteUserProfileFact?: typeof deleteUserProfileFactRequest
-  updateExplicitNote?: typeof updateExplicitNoteRequest
-  deleteExplicitNote?: typeof deleteExplicitNoteRequest
+  createMemory: typeof createCharacterMemory
+  updateMemory: typeof updateCharacterMemory
+  deleteMemory: typeof deleteCharacterMemory
 }
 
 interface MemoryReviewOptions {
@@ -56,89 +53,53 @@ interface MemoryReviewOptions {
   gateway?: MemoryReviewGateway
 }
 
+type MutationAction = 'create' | 'edit' | 'pin' | 'delete'
+
 interface MemoryReview {
-  changeStatus: (record: MemoryReviewRecord, status: MemoryRecordStatus) => Promise<void>
-  deleteExplicitNote: (record: MemoryReviewRecord) => Promise<boolean>
-  deleteRelationshipEvent: (record: MemoryReviewRecord) => Promise<boolean>
-  deleteUserProfileFact: (record: MemoryReviewRecord) => Promise<boolean>
-  displayedRecords: ComputedRef<MemoryReviewRecord[]>
+  createMemory: (payload: CharacterMemoryCreateRequest) => Promise<boolean>
+  creating: ComputedRef<boolean>
+  deleteMemory: (memory: CharacterMemoryItem) => Promise<boolean>
+  displayedMemories: ComputedRef<CharacterMemoryItem[]>
   emptyText: ComputedRef<string>
   errorMessage: Ref<string>
-  getStatusCount: (status: MemoryRecordStatus) => number
-  isRunning: (record: MemoryReviewRecord, action: MutationAction) => boolean
+  getCategoryCount: (category: MemoryCategory | 'all') => number
+  isRunning: (memoryId: number, action: Exclude<MutationAction, 'create'>) => boolean
   loading: Ref<boolean>
   loadSnapshot: () => Promise<void>
   mutationPending: ComputedRef<boolean>
   searchQuery: Ref<string>
-  selectedStatus: Ref<MemoryRecordStatus>
-  selectedType: Ref<MemoryType | 'all'>
-  saveExplicitNote: (
-    record: MemoryReviewRecord,
-    updates: ExplicitNoteEditRequest
-  ) => Promise<boolean>
-  saveRelationshipEvent: (
-    record: MemoryReviewRecord,
-    updates: RelationshipEventEditRequest
-  ) => Promise<boolean>
-  saveUserProfileFact: (
-    record: MemoryReviewRecord,
-    updates: UserProfileFactEditRequest
-  ) => Promise<boolean>
+  selectedCategory: Ref<MemoryCategory | 'all'>
   snapshot: Ref<MemorySnapshot | null>
+  togglePin: (memory: CharacterMemoryItem) => Promise<boolean>
+  updateMemory: (
+    memory: CharacterMemoryItem,
+    updates: CharacterMemoryUpdateRequest
+  ) => Promise<boolean>
 }
-
-type MutationAction = 'status' | 'edit' | 'delete'
-
-const SINGLE_VALUE_PROFILE_FACT_TYPES = new Set([
-  'name',
-  'nickname',
-  'birthday',
-  'occupation',
-  'location',
-  'address'
-])
-
-const ALL_STATUSES: readonly MemoryRecordStatus[] = [
-  'candidate',
-  'active',
-  'archived',
-  'contradicted'
-]
 
 const defaultGateway: MemoryReviewGateway = {
   getSnapshot: getMemorySnapshot,
-  updateStatus: updateMemoryStatus,
-  updateRelationshipEvent: updateRelationshipEventRequest,
-  deleteRelationshipEvent: deleteRelationshipEventRequest,
-  updateUserProfileFact: updateUserProfileFactRequest,
-  deleteUserProfileFact: deleteUserProfileFactRequest,
-  updateExplicitNote: updateExplicitNoteRequest,
-  deleteExplicitNote: deleteExplicitNoteRequest
+  createMemory: createCharacterMemory,
+  updateMemory: updateCharacterMemory,
+  deleteMemory: deleteCharacterMemory
 }
 
-function upsertGroupRecord<T extends { id: number; status: MemoryRecordStatus }>(
-  groups: MemoryRecordGroups<T>,
-  updated: T
-): MemoryRecordGroups<T> {
-  const next = {
-    candidate: groups.candidate.filter((item) => item.id !== updated.id),
-    active: groups.active.filter((item) => item.id !== updated.id),
-    archived: groups.archived.filter((item) => item.id !== updated.id),
-    contradicted: groups.contradicted.filter((item) => item.id !== updated.id)
-  }
-  next[updated.status] = [updated, ...next[updated.status]]
-  return next
+function memoryTimestamp(item: CharacterMemoryItem): number {
+  const raw = item.updated_at || item.created_at
+  if (!raw) return 0
+  const parsed = new Date(raw).getTime()
+  return Number.isNaN(parsed) ? 0 : parsed
 }
 
-function removeGroupRecord<T extends { id: number }>(
-  groups: MemoryRecordGroups<T>,
-  recordId: number
-): MemoryRecordGroups<T> {
-  const next = { ...groups }
-  for (const status of ALL_STATUSES) {
-    next[status] = groups[status].filter((item) => item.id !== recordId)
-  }
-  return next
+function sortMemories(items: readonly CharacterMemoryItem[]): CharacterMemoryItem[] {
+  return [...items].sort((left, right) => {
+    if (left.pinned !== right.pinned) {
+      return left.pinned ? -1 : 1
+    }
+    const timeDiff = memoryTimestamp(right) - memoryTimestamp(left)
+    if (timeDiff !== 0) return timeDiff
+    return right.id - left.id
+  })
 }
 
 export function useMemoryReview(
@@ -146,43 +107,46 @@ export function useMemoryReview(
   options: MemoryReviewOptions
 ): MemoryReview {
   const gateway = options.gateway ?? defaultGateway
-  const selectedStatus = ref<MemoryRecordStatus>('candidate')
-  const selectedType = ref<MemoryType | 'all'>('all')
+  const selectedCategory = ref<MemoryCategory | 'all'>('all')
   const searchQuery = ref('')
   const snapshot = ref<MemorySnapshot | null>(null)
   const loading = ref(false)
   const errorMessage = ref('')
-  const mutation = ref<{ key: string; action: MutationAction } | null>(null)
+  const mutation = ref<{ id: number | null; action: MutationAction } | null>(null)
   const mutationPending = computed(() => mutation.value !== null)
+  const creating = computed(() => mutation.value?.action === 'create')
   let loadEpoch = 0
 
-  const displayedRecords = computed(() => {
-    const base = selectMemoryReviewRecords(snapshot.value, selectedStatus.value)
-    const typeFiltered =
-      selectedType.value === 'all'
-        ? base
-        : base.filter((record) => record.memory_type === selectedType.value)
+  const sortedMemories = computed(() => sortMemories(snapshot.value?.memories ?? []))
+
+  const displayedMemories = computed(() => {
+    const categoryFiltered =
+      selectedCategory.value === 'all'
+        ? sortedMemories.value
+        : sortedMemories.value.filter((item) => item.category === selectedCategory.value)
     const keyword = searchQuery.value.trim().toLowerCase()
-    if (!keyword) return typeFiltered
-    return typeFiltered.filter((record) => {
-      return (
-        record.content.toLowerCase().includes(keyword) ||
-        (record.title || '').toLowerCase().includes(keyword) ||
-        record.detail.toLowerCase().includes(keyword) ||
-        (record.topicTags || []).some((tag) => tag.toLowerCase().includes(keyword))
-      )
-    })
+    if (!keyword) return categoryFiltered
+    return categoryFiltered.filter(
+      (item) =>
+        item.content.toLowerCase().includes(keyword) ||
+        MEMORY_CATEGORY_LABELS[item.category].toLowerCase().includes(keyword)
+    )
   })
 
   const emptyText = computed(() => {
-    if (searchQuery.value.trim() || selectedType.value !== 'all') {
-      return '当前筛选条件下没有匹配的记忆'
+    if (searchQuery.value.trim()) {
+      return '没有匹配该关键词的记忆'
     }
-    return memoryStatusEmptyText(selectedStatus.value)
+    if (selectedCategory.value !== 'all') {
+      return `暂无${MEMORY_CATEGORY_LABELS[selectedCategory.value]}记忆`
+    }
+    return '还没有长期记忆，聊天会自动记录，也可以手动添加。'
   })
 
-  function getStatusCount(status: MemoryRecordStatus): number {
-    return countMemoryRecords(snapshot.value, status)
+  function getCategoryCount(category: MemoryCategory | 'all'): number {
+    const memories = snapshot.value?.memories ?? []
+    if (category === 'all') return memories.length
+    return memories.filter((item) => item.category === category).length
   }
 
   async function loadSnapshot(): Promise<void> {
@@ -198,7 +162,10 @@ export function useMemoryReview(
     try {
       const next = await gateway.getSnapshot(currentCharacterId)
       if (requestEpoch !== loadEpoch) return
-      snapshot.value = next
+      snapshot.value = {
+        ...next,
+        memories: sortMemories(next.memories ?? [])
+      }
     } catch (error) {
       if (requestEpoch !== loadEpoch) return
       errorMessage.value = getErrorMessage(error, '加载记忆失败')
@@ -209,214 +176,109 @@ export function useMemoryReview(
     }
   }
 
-  function hasConflictingActiveSingleValueFact(fact: UserProfileFactMemoryRecord): boolean {
-    if (fact.status !== 'active' || !snapshot.value) return false
-    const normalizedType = fact.fact_type.trim().toLowerCase()
-    if (!SINGLE_VALUE_PROFILE_FACT_TYPES.has(normalizedType)) return false
-    return snapshot.value.user_profile_facts.active.some(
-      (item) => item.id !== fact.id && item.fact_type.trim().toLowerCase() === normalizedType
-    )
-  }
+  async function createMemory(payload: CharacterMemoryCreateRequest): Promise<boolean> {
+    const currentCharacterId = toValue(characterId)
+    if (!currentCharacterId || Number.isNaN(currentCharacterId) || mutation.value) return false
+    const content = payload.content.trim()
+    if (!content) return false
 
-  async function changeStatus(
-    record: MemoryReviewRecord,
-    status: MemoryRecordStatus
-  ): Promise<void> {
-    if (record.status === status || mutation.value) return
-    mutation.value = { key: record.key, action: 'status' }
+    mutation.value = { id: null, action: 'create' }
     try {
-      const response = await gateway.updateStatus(record.memory_type, record.id, status)
-      let shouldReloadForContradictions = false
+      const response = await gateway.createMemory(currentCharacterId, {
+        category: payload.category ?? 'note',
+        content,
+        pinned: Boolean(payload.pinned)
+      })
       if (snapshot.value) {
-        if (response.memory_type === 'user_profile_fact') {
-          const updatedFact = response.record as UserProfileFactMemoryRecord
-          shouldReloadForContradictions = hasConflictingActiveSingleValueFact(updatedFact)
-          snapshot.value = {
-            ...snapshot.value,
-            user_profile_facts: upsertGroupRecord(snapshot.value.user_profile_facts, updatedFact)
-          }
-        } else if (response.memory_type === 'relationship_event') {
-          snapshot.value = {
-            ...snapshot.value,
-            relationship_events: upsertGroupRecord(
-              snapshot.value.relationship_events,
-              response.record as RelationshipEventMemoryRecord
-            )
-          }
-        } else {
-          snapshot.value = {
-            ...snapshot.value,
-            explicit_notes: upsertGroupRecord(
-              snapshot.value.explicit_notes,
-              response.record as ExplicitNoteMemoryRecord
-            )
-          }
+        snapshot.value = {
+          ...snapshot.value,
+          memories: sortMemories([
+            response.memory,
+            ...snapshot.value.memories.filter((item) => item.id !== response.memory.id)
+          ])
+        }
+      } else {
+        snapshot.value = {
+          user_id: response.memory.user_id,
+          character_id: response.memory.character_id,
+          conversation_id: response.memory.conversation_id ?? null,
+          memories: [response.memory],
+          conversation_summary: null
         }
       }
-      if (shouldReloadForContradictions) {
-        await loadSnapshot()
-      }
-      options.notifySuccess('记忆状态已更新')
+      options.notifySuccess('记忆已添加')
+      return true
     } catch (error) {
-      options.notifyError(getErrorMessage(error, '更新记忆状态失败'))
+      options.notifyError(getErrorMessage(error, '添加记忆失败'))
+      return false
     } finally {
       mutation.value = null
     }
   }
 
-  async function saveUserProfileFact(
-    record: MemoryReviewRecord,
-    updates: UserProfileFactEditRequest
+  async function updateMemory(
+    memory: CharacterMemoryItem,
+    updates: CharacterMemoryUpdateRequest,
+    action: 'edit' | 'pin' = 'edit'
   ): Promise<boolean> {
     if (mutation.value) return false
-    mutation.value = { key: record.key, action: 'edit' }
+    mutation.value = { id: memory.id, action }
     try {
-      const updater = gateway.updateUserProfileFact ?? updateUserProfileFactRequest
-      const response = await updater(record.id, updates)
-      let shouldReloadForContradictions = false
+      const response = await gateway.updateMemory(memory.id, updates)
       if (snapshot.value) {
-        shouldReloadForContradictions = hasConflictingActiveSingleValueFact(response.fact)
         snapshot.value = {
           ...snapshot.value,
-          user_profile_facts: upsertGroupRecord(snapshot.value.user_profile_facts, response.fact)
+          memories: sortMemories(
+            snapshot.value.memories.map((item) => (item.id === memory.id ? response.memory : item))
+          )
         }
       }
-      if (shouldReloadForContradictions) {
-        await loadSnapshot()
-      }
-      options.notifySuccess('用户事实已更新')
+      options.notifySuccess(
+        action === 'pin' ? (response.memory.pinned ? '记忆已置顶' : '已取消置顶') : '记忆已更新'
+      )
       return true
     } catch (error) {
-      options.notifyError(getErrorMessage(error, '更新用户事实失败'))
+      options.notifyError(getErrorMessage(error, '更新记忆失败'))
       return false
     } finally {
       mutation.value = null
     }
   }
 
-  async function deleteUserProfileFact(record: MemoryReviewRecord): Promise<boolean> {
+  async function togglePin(memory: CharacterMemoryItem): Promise<boolean> {
+    return updateMemory(memory, { pinned: !memory.pinned }, 'pin')
+  }
+
+  async function deleteMemory(memory: CharacterMemoryItem): Promise<boolean> {
     if (mutation.value) return false
-    mutation.value = { key: record.key, action: 'delete' }
+    mutation.value = { id: memory.id, action: 'delete' }
     try {
-      const deleter = gateway.deleteUserProfileFact ?? deleteUserProfileFactRequest
-      await deleter(record.id)
+      await gateway.deleteMemory(memory.id)
       if (snapshot.value) {
         snapshot.value = {
           ...snapshot.value,
-          user_profile_facts: removeGroupRecord(snapshot.value.user_profile_facts, record.id)
+          memories: snapshot.value.memories.filter((item) => item.id !== memory.id)
         }
       }
-      options.notifySuccess('用户事实已删除')
+      options.notifySuccess('记忆已删除')
       return true
     } catch (error) {
-      options.notifyError(getErrorMessage(error, '删除用户事实失败'))
+      options.notifyError(getErrorMessage(error, '删除记忆失败'))
       return false
     } finally {
       mutation.value = null
     }
   }
 
-  async function saveExplicitNote(
-    record: MemoryReviewRecord,
-    updates: ExplicitNoteEditRequest
-  ): Promise<boolean> {
-    if (mutation.value) return false
-    mutation.value = { key: record.key, action: 'edit' }
-    try {
-      const updater = gateway.updateExplicitNote ?? updateExplicitNoteRequest
-      const response = await updater(record.id, updates)
-      if (snapshot.value) {
-        snapshot.value = {
-          ...snapshot.value,
-          explicit_notes: upsertGroupRecord(snapshot.value.explicit_notes, response.note)
-        }
-      }
-      options.notifySuccess('显式备注已更新')
-      return true
-    } catch (error) {
-      options.notifyError(getErrorMessage(error, '更新显式备注失败'))
-      return false
-    } finally {
-      mutation.value = null
-    }
-  }
-
-  async function deleteExplicitNote(record: MemoryReviewRecord): Promise<boolean> {
-    if (mutation.value) return false
-    mutation.value = { key: record.key, action: 'delete' }
-    try {
-      const deleter = gateway.deleteExplicitNote ?? deleteExplicitNoteRequest
-      await deleter(record.id)
-      if (snapshot.value) {
-        snapshot.value = {
-          ...snapshot.value,
-          explicit_notes: removeGroupRecord(snapshot.value.explicit_notes, record.id)
-        }
-      }
-      options.notifySuccess('显式备注已删除')
-      return true
-    } catch (error) {
-      options.notifyError(getErrorMessage(error, '删除显式备注失败'))
-      return false
-    } finally {
-      mutation.value = null
-    }
-  }
-
-  async function saveRelationshipEvent(
-    record: MemoryReviewRecord,
-    updates: RelationshipEventEditRequest
-  ): Promise<boolean> {
-    if (mutation.value) return false
-    mutation.value = { key: record.key, action: 'edit' }
-    try {
-      const response = await gateway.updateRelationshipEvent(record.id, updates)
-      if (snapshot.value) {
-        snapshot.value = {
-          ...snapshot.value,
-          relationship_events: upsertGroupRecord(snapshot.value.relationship_events, response.event)
-        }
-      }
-      options.notifySuccess('经历已更新')
-      return true
-    } catch (error) {
-      options.notifyError(getErrorMessage(error, '更新经历失败'))
-      return false
-    } finally {
-      mutation.value = null
-    }
-  }
-
-  async function deleteRelationshipEvent(record: MemoryReviewRecord): Promise<boolean> {
-    if (mutation.value) return false
-    mutation.value = { key: record.key, action: 'delete' }
-    try {
-      await gateway.deleteRelationshipEvent(record.id)
-      if (snapshot.value) {
-        snapshot.value = {
-          ...snapshot.value,
-          relationship_events: removeGroupRecord(snapshot.value.relationship_events, record.id)
-        }
-      }
-      options.notifySuccess('经历已删除')
-      return true
-    } catch (error) {
-      options.notifyError(getErrorMessage(error, '删除经历失败'))
-      return false
-    } finally {
-      mutation.value = null
-    }
-  }
-
-  function isRunning(record: MemoryReviewRecord, action: MutationAction): boolean {
-    return mutation.value?.key === record.key && mutation.value.action === action
+  function isRunning(memoryId: number, action: Exclude<MutationAction, 'create'>): boolean {
+    return mutation.value?.id === memoryId && mutation.value.action === action
   }
 
   watch(
     () => toValue(characterId),
     () => {
       searchQuery.value = ''
-      selectedType.value = 'all'
+      selectedCategory.value = 'all'
       void loadSnapshot()
     }
   )
@@ -426,24 +288,21 @@ export function useMemoryReview(
   })
 
   return {
-    changeStatus,
-    deleteExplicitNote,
-    deleteRelationshipEvent,
-    deleteUserProfileFact,
-    displayedRecords,
+    createMemory,
+    creating,
+    deleteMemory,
+    displayedMemories,
     emptyText,
     errorMessage,
-    getStatusCount,
+    getCategoryCount,
     isRunning,
     loading,
     loadSnapshot,
     mutationPending,
     searchQuery,
-    selectedStatus,
-    selectedType,
-    saveExplicitNote,
-    saveRelationshipEvent,
-    saveUserProfileFact,
-    snapshot
+    selectedCategory,
+    snapshot,
+    togglePin,
+    updateMemory
   }
 }

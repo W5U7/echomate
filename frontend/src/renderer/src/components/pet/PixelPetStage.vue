@@ -20,7 +20,6 @@ import type {
   PetInteractionEvent,
   PetInteractiveBounds,
   PetRenderState,
-  PetRendererAdapter,
   PetStageBackdropMode
 } from '@renderer/pet/rendererContract'
 import type { Live2DModelId } from '@shared/live2dModelContract'
@@ -68,7 +67,7 @@ const emit = defineEmits<{
   'bubble-anchor-change': [anchor: PetBubbleAnchor]
 }>()
 const stageRef = useTemplateRef<HTMLElement>('stageRef')
-let adapter: PetRendererAdapter | null = null
+let adapter: PixelPetRendererAdapter | null = null
 
 const effectivePixelStyle = computed<PixelPetStyle>(() => {
   if (props.pixelStyle) return props.pixelStyle
@@ -95,10 +94,10 @@ onMounted(() => {
   const host = stageRef.value
   if (!host) return
   adapter = new PixelPetRendererAdapter()
-  adapter.setBubbleAnchorListener?.((anchor) => {
+  adapter.setBubbleAnchorListener((anchor) => {
     emit('bubble-anchor-change', anchor)
   })
-  void adapter.mount(host, buildRenderState())
+  adapter.mount(host, buildRenderState())
 })
 
 watch(
@@ -119,7 +118,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
-  adapter?.setBubbleAnchorListener?.(null)
+  adapter?.setBubbleAnchorListener(null)
   adapter?.unmount()
   adapter = null
 })
@@ -143,15 +142,15 @@ function getBubbleAnchor(): PetBubbleAnchor {
 }
 
 function handleInteraction(event: PetInteractionEvent): void {
-  adapter?.handleInteraction?.(event)
+  adapter?.handleInteraction(event)
 }
 
 function setPowerPaused(paused: boolean): void {
-  adapter?.setPowerPaused?.(paused)
+  adapter?.setPowerPaused(paused)
 }
 
 function resetSession(reason?: 'character-changed' | 'style-changed' | 'manual'): void {
-  adapter?.resetSession?.(reason)
+  adapter?.resetSession(reason)
 }
 
 defineExpose<PixelPetStageExposed>({

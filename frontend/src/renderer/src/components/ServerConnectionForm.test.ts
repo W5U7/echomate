@@ -71,7 +71,6 @@ describe('ServerConnectionForm, Login.vue, and DesktopSettingsPanel.vue', () => 
             scaleMultiplier: 1,
             context: { characterId: null, modelId: 'default', emotion: 'calm' },
             rendererPreferences: {
-              rendererMode: 'auto',
               defaultPixelStyle: 'cat',
               pixelStyleOverride: null
             },

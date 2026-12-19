@@ -1,4 +1,4 @@
-import { openGlobalChatEventsSSE } from '@renderer/services/chatEventSource'
+import { isDesktopApiProtocolActive, resolveApiUrl } from '@renderer/config/runtime'
 import type {
   ChatDisplayTarget,
   ChatEventSource,
@@ -27,6 +27,14 @@ export interface ChatStreamEventSourceLike {
   onerror: ((ev: Event) => unknown) | null
   addEventListener: (type: string, listener: (ev: Event) => void) => void
   close: () => void
+}
+
+export function openGlobalChatEventsSSE(lastEventId?: string | null): ChatStreamEventSourceLike {
+  const url = new URL(resolveApiUrl('/aichat/events/stream'))
+  if (lastEventId) url.searchParams.set('last_event_id', lastEventId)
+  return new EventSource(url.toString(), {
+    withCredentials: !isDesktopApiProtocolActive()
+  })
 }
 
 export interface ChatStreamManagerOptions {
@@ -464,8 +472,6 @@ function isChatEventSourceOrMissing(value: unknown): value is ChatEventSource | 
   return (
     value === undefined ||
     value === 'user_message' ||
-    value === 'proactive_idle' ||
-    value === 'screen_observation' ||
     value === 'proactive_screen_observation' ||
     value === 'system_nudge'
   )
@@ -476,13 +482,7 @@ function isChatDisplayTargetOrMissing(value: unknown): value is ChatDisplayTarge
 }
 
 function isChatTriggerTypeOrMissing(value: unknown): value is ChatTriggerType | undefined {
-  return (
-    value === undefined ||
-    value === 'manual' ||
-    value === 'idle' ||
-    value === 'screen' ||
-    value === 'schedule'
-  )
+  return value === undefined || value === 'manual' || value === 'screen' || value === 'schedule'
 }
 
 export const chatStreamManager = new ChatStreamManager()

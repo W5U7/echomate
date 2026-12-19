@@ -154,7 +154,6 @@ import { useChatComposer } from './chat/composables/useChatComposer'
 import { useChatStreamDelivery } from './chat/composables/useChatStreamDelivery'
 import { useChatViewport } from './chat/composables/useChatViewport'
 import { useConversationHistory } from './chat/composables/useConversationHistory'
-import { createTemporaryMessageIdAllocator } from './chat/temporaryMessageIdAllocator'
 import {
   AssistantStreamAssembler,
   type PendingAssistantDisplay
@@ -219,7 +218,8 @@ const {
   loadFailed,
   olderLoadFailed
 } = history
-const temporaryMessageIdAllocator = createTemporaryMessageIdAllocator()
+let nextTemporaryMessageId = -1
+const allocateTemporaryMessageId = (): number => nextTemporaryMessageId--
 
 const activeProactiveAnchor = computed(() => {
   const anchor = pendingProactiveAnchor.value
@@ -249,7 +249,7 @@ const composer = useChatComposer({
     newMessagesBelowCount.value = 0
     await scrollToBottom()
   },
-  allocateTemporaryMessageId: temporaryMessageIdAllocator.next,
+  allocateTemporaryMessageId,
   getProactiveAnchor: () => activeProactiveAnchor.value,
   clearProactiveAnchor: dismissProactiveAnchor,
   draftStorage: {
@@ -298,7 +298,7 @@ function appendStreamingAssistantChunk(item: PendingAssistantDisplay): number {
   pendingChunkAutoScroll = chatViewport.isNearBottom()
   assistantChunkOrderSequence += 1
   const tempAssistantMessage: ChatMessageItem = {
-    id: temporaryMessageIdAllocator.next(),
+    id: allocateTemporaryMessageId(),
     conversation_id: item.conversationId,
     sender_type: 2,
     content: item.content,

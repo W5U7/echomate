@@ -4,8 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.contracts.message import ReplyEmotion
 
-ReplyEmotion = Literal["calm", "sad", "angry", "happy", "disappointed"]
 ScreenProactiveAction = Literal["silent", "react_only", "bubble_comment"]
 ScreenProactiveMicroAction = Literal["none", "nod", "peek", "cheer", "sigh"]
 ScreenProactiveChangeLevel = Literal["initial", "unchanged", "minor", "major"]

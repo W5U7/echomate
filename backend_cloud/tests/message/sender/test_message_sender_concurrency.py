@@ -114,8 +114,6 @@ async def test_message_sender_retries_on_concurrent_turn_index_integrity_error(
             content=kwargs["content"],
             emotion=kwargs["emotion"],
             merge_history_id=kwargs["merge_history_id"],
-            turn_sequence=kwargs["turn_sequence"],
-            message_group_type=kwargs["message_group_type"],
             created_at=datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc),
         )
 

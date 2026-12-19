@@ -238,7 +238,6 @@ import { confirmDialog } from '@renderer/utils/uiFeedback'
 
 import { PIXEL_PET_STYLE_OPTIONS } from '@renderer/assets/pixel-pets/pixelPetManifest'
 import PixelPetThumbnail from '@renderer/components/pet/PixelPetThumbnail.vue'
-import { LIVE2D_PROACTIVE_FREQUENCY_OPTIONS } from '@renderer/services/live2dProactiveFrequency'
 import type { Live2DProactiveFrequencyMode } from '@renderer/types/characterServiceType'
 import { DEFAULT_LIVE2D_MODEL_ID, type Live2DModelId } from '@shared/live2dModelContract'
 import {
@@ -248,6 +247,18 @@ import {
   type PixelPetStyle
 } from '@shared/petRendererContract'
 import ScreenObservationWindowPicker from './ScreenObservationWindowPicker.vue'
+
+const LIVE2D_PROACTIVE_FREQUENCY_OPTIONS: ReadonlyArray<{
+  mode: Live2DProactiveFrequencyMode
+  label: string
+  description: string
+}> = [
+  { mode: 'low', label: '低频', description: '每 60 分钟检查一次，80% 概率' },
+  { mode: 'medium', label: '中频', description: '每 30 分钟检查一次，80% 概率' },
+  { mode: 'high', label: '高频', description: '每 10 分钟检查一次，80% 概率' },
+  { mode: 'custom', label: '自定义', description: '自定义间隔和概率，最低 1 分钟' },
+  { mode: 'silent', label: '静默', description: '不自动主动说话' }
+]
 
 interface Props {
   personalityTraits: string

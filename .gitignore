@@ -208,7 +208,6 @@ uploads/
 private_uploads/
 backend_cloud/uploads/
 backend_cloud/private_uploads/
-backend_cloud/.screen-observation-calibration/
 .uv-cache/
 
 # Secrets and certificates

@@ -413,7 +413,6 @@ export class Live2DPetWindowController {
         checked: preferences.pixelStyleOverride === null,
         click: () => {
           this.setRendererPreferences({
-            rendererMode: 'auto',
             pixelStyleOverride: null
           })
         }
@@ -503,7 +502,6 @@ export class Live2DPetWindowController {
 
   private selectPixelStyleFromMenu(style: PixelPetStyle): void {
     const patch: PetRendererPreferencesPatch = {
-      rendererMode: 'pixel',
       pixelStyleOverride: style
     }
     if (this.context.modelId === DEFAULT_LIVE2D_MODEL_ID || this.context.characterId === null) {
@@ -701,7 +699,6 @@ export class Live2DPetWindowController {
 
     if (shouldClearStyleOverride) {
       this.setRendererPreferences({
-        rendererMode: 'auto',
         pixelStyleOverride: null
       })
     }

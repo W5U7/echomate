@@ -155,9 +155,8 @@ class ChatFlowService:
         trace_id: str | None,
         trigger_type: Live2DProactiveTriggerType = "schedule",
         source: Live2DProactiveSource = "system_nudge",
-        observation_id: str | None = None,
     ) -> ProactiveMessageAttemptResult:
-        """通过主动消息模块完成生成入队、幂等校验和任务状态同步。"""
+        """通过轻量化主动消息触发器完成防抖冷却校验与异步生成。"""
         return await self._proactive_use_cases.enqueue_live2d_proactive_message(
             db=db,
             user_id=current_user.id,
@@ -167,7 +166,6 @@ class ChatFlowService:
             trace_id=trace_id,
             trigger_type=trigger_type,
             source=source,
-            observation_id=observation_id,
         )
 
     async def stream_events(self, user_id: int, *, last_event_id: str | None = None):

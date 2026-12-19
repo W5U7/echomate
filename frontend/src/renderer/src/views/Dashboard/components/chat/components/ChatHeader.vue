@@ -94,7 +94,7 @@
               role="menuitem"
               @click="handleCommand('openProfileMemory')"
             >
-              记忆审核
+              长期记忆
             </button>
             <button
               type="button"

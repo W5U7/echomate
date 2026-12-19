@@ -30,8 +30,8 @@ frontend/
     main/                 Electron main process, IPC, window management, screen capture
     preload/              Electron preload bridge
     renderer/
-      public/             Static brand icons
       src/
+        assets/           Bundled brand icons and modular pixel-pet sprite assets
         components/       Shared UI components
         config/           Renderer runtime configuration
         layouts/          Application shell layouts
