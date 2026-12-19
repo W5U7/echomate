@@ -1,0 +1,110 @@
+name: echomate
+
+x-backend-build: &backend-build
+  context: ./backend_cloud
+  dockerfile: Dockerfile
+
+x-backend-env: &backend-env
+  ENV: ${ENV:-production}
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env (at least 32 characters)}
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-echomate}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-echomate}
+  REDIS_URL: redis://redis:6379/0
+  COOKIE_SECURE: ${COOKIE_SECURE:-}
+  CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
+  CORS_ALLOW_ORIGIN_REGEX: ${CORS_ALLOW_ORIGIN_REGEX:-}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+  DEEPSEEK_CHAT_MODEL: ${DEEPSEEK_CHAT_MODEL:-deepseek-v4-flash}
+  QWEN_VL_API_KEY: ${QWEN_VL_API_KEY:-}
+  QWEN_VL_BASE_URL: ${QWEN_VL_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+  QWEN_VL_MODEL: ${QWEN_VL_MODEL:-qwen3-vl-flash}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-echomate}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-echomate}
+    volumes:
+      - echomate_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-echomate} -d ${POSTGRES_DB:-echomate}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - echomate_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    image: echomate-backend:local
+    build: *backend-build
+    restart: "no"
+    environment: *backend-env
+    command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: echomate-backend:local
+    build: *backend-build
+    restart: unless-stopped
+    environment: *backend-env
+    ports:
+      - "${ECHOMATE_API_PORT:-8000}:8000"
+    volumes:
+      - echomate_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "uv",
+          "run",
+          "--no-sync",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/system/ready', timeout=3)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  worker:
+    image: echomate-backend:local
+    build: *backend-build
+    restart: unless-stopped
+    environment: *backend-env
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.message.worker.runner"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  echomate_pgdata:
+  echomate_redisdata:
+  echomate_uploads:

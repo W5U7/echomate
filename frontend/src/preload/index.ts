@@ -12,6 +12,7 @@ import {
   isMainWindowState,
   isPositiveInteger,
   isProactiveContextAnchor,
+  isValidServerApiOrigin,
   type AuthRefreshFinishPayload,
   type CaptureAndDiffOptions,
   type EchoMatePreloadApi,
@@ -99,6 +100,28 @@ const api = {
     onSessionEnded: (listener: () => void) =>
       subscribeToMain(IPC_CHANNELS.auth.sessionEnded, () => {
         listener()
+      })
+  },
+  serverConfig: {
+    getOrigin: () => invokeMain(IPC_CHANNELS.serverConfig.getOrigin),
+    setOrigin: (origin: string) => {
+      if (!isValidServerApiOrigin(origin)) {
+        throw new Error('INVALID_SERVER_API_ORIGIN')
+      }
+      return invokeMain(IPC_CHANNELS.serverConfig.setOrigin, origin)
+    },
+    resetOrigin: () => invokeMain(IPC_CHANNELS.serverConfig.resetOrigin),
+    testConnection: (origin: string) => {
+      if (typeof origin !== 'string') {
+        throw new Error('INVALID_SERVER_API_ORIGIN')
+      }
+      return invokeMain(IPC_CHANNELS.serverConfig.testConnection, origin)
+    },
+    onOriginChanged: (listener: (origin: string) => void) =>
+      subscribeToMain(IPC_CHANNELS.serverConfig.originChanged, (origin) => {
+        if (typeof origin === 'string') {
+          listener(origin)
+        }
       })
   },
   chatStream: {

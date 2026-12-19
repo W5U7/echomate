@@ -334,6 +334,7 @@ async def issue_auth_session(
     response: Response,
     user: User,
     request: Request | None = None,
+    set_cookies: bool = True,
 ) -> AuthTokens:
     ensure_user_active(user)
 
@@ -358,7 +359,8 @@ async def issue_auth_session(
     await cleanup_auth_sessions_if_due(db)
     await db.refresh(user)
 
-    set_auth_cookies(response, access_token=access_token, refresh_token=refresh_token)
+    if set_cookies:
+        set_auth_cookies(response, access_token=access_token, refresh_token=refresh_token)
     return AuthTokens(access_token=access_token, refresh_token=refresh_token)
 
 
@@ -368,6 +370,7 @@ async def refresh_auth_session(
     response: Response,
     refresh_token: str | None,
     request: Request | None = None,
+    set_cookies: bool = True,
 ) -> tuple[User, AuthTokens]:
     if not refresh_token:
         raise UnauthorizedError("未找到刷新令牌")
@@ -412,7 +415,8 @@ async def refresh_auth_session(
     await cleanup_auth_sessions_if_due(db, now=now)
     await db.refresh(user)
 
-    set_auth_cookies(response, access_token=access_token, refresh_token=new_refresh_token)
+    if set_cookies:
+        set_auth_cookies(response, access_token=access_token, refresh_token=new_refresh_token)
     return user, AuthTokens(access_token=access_token, refresh_token=new_refresh_token)
 
 

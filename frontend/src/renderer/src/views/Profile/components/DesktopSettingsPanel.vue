@@ -181,6 +181,20 @@
 
     <section class="settings-section">
       <div class="section-head">
+        <h2>服务器连接</h2>
+        <p>
+          指定自部署的 EchoMate 后端服务地址（支持 HTTP 局域网地址或 HTTPS
+          域名）；切换服务器后需重新登录。
+        </p>
+      </div>
+
+      <div class="server-panel-card">
+        <ServerConnectionForm submit-label="保存服务器地址" @saved="handleServerOriginSaved" />
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <div class="section-head">
         <h2>开发者选项</h2>
         <p>控制高级调试工具的可见性（需要后端同样开启调试模式）。</p>
       </div>
@@ -210,6 +224,8 @@ import { computed, onMounted, ref } from 'vue'
 import { Check, RefreshRight } from '@element-plus/icons-vue'
 import { notify } from '@renderer/utils/uiFeedback'
 
+import ServerConnectionForm from '@renderer/components/ServerConnectionForm.vue'
+import { expireSession } from '@renderer/services/sessionCoordinator'
 import { chatWorkspaceStore, type AppThemeMode } from '@renderer/stores/chatWorkspaceStore'
 import { getErrorMessage } from '@renderer/utils'
 import ScreenObservationWindowPicker from '@renderer/views/Contacts/components/ScreenObservationWindowPicker.vue'
@@ -337,6 +353,18 @@ async function handleResetPetPosition(): Promise<void> {
   } finally {
     savingPetOption.value = false
   }
+}
+
+async function handleServerOriginSaved(payload: {
+  origin: string
+  changed: boolean
+}): Promise<void> {
+  if (!payload.changed) {
+    notify.success('当前已是该服务器地址')
+    return
+  }
+  notify.success(`已切换服务器至 ${payload.origin}，请重新登录`)
+  await expireSession({ reason: 'logout', notifyMain: false })
 }
 
 async function toggleObservationPaused(): Promise<void> {
@@ -740,6 +768,14 @@ onMounted(() => {
 
 .picker-wrap {
   margin-top: 12px;
+}
+
+.server-panel-card {
+  max-width: 560px;
+  padding: 16px;
+  border: 1px solid var(--em-border);
+  border-radius: 12px;
+  background: var(--em-panel);
 }
 
 @media (max-width: 720px) {

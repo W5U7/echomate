@@ -5,11 +5,17 @@ import { loadEnv } from 'vite'
 
 const DEFAULT_API_ORIGIN = 'http://localhost:8000'
 
-export default defineConfig(({ mode }) => {
-  const apiOrigin = resolveApiOrigin(loadEnv(mode, process.cwd()).VITE_API_ORIGIN)
+export default defineConfig(({ command, mode }) => {
+  const configuredOrigin =
+    command === 'build' ? process.env.VITE_API_ORIGIN : loadEnv(mode, process.cwd()).VITE_API_ORIGIN
+  const apiOrigin = resolveApiOrigin(configuredOrigin)
 
   return {
-    main: {},
+    main: {
+      define: {
+        'process.env.ECHOMATE_DEFAULT_API_ORIGIN': JSON.stringify(apiOrigin)
+      }
+    },
     preload: {},
     renderer: {
       define: {

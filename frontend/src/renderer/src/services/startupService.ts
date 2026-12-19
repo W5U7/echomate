@@ -12,6 +12,10 @@ export interface SystemReadyResponse {
 
 let backendReadyPromise: Promise<SystemReadyResponse> | null = null
 
+export function resetBackendReadyState(): void {
+  backendReadyPromise = null
+}
+
 export function ensureBackendReady(): Promise<SystemReadyResponse> {
   if (!backendReadyPromise) {
     backendReadyPromise = waitForBackendReady().catch((error) => {

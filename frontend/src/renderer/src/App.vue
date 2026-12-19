@@ -7,8 +7,11 @@
       </div>
       <span class="startup-brand">EchoMate</span>
       <template v-if="startupFailed">
-        <span class="startup-error">后端服务未启动</span>
+        <span class="startup-error">后端服务未连接</span>
         <div class="startup-actions">
+          <button type="button" class="startup-primary-btn" @click="openServerSetupFromStartup">
+            配置服务器
+          </button>
           <button type="button" @click="completeStartup">重试</button>
           <button type="button" @click="handleStartupExit">退出</button>
         </div>
@@ -23,6 +26,14 @@
           <span class="boot-error-kicker">连接异常</span>
           <h2>无法进入 EchoMate</h2>
           <p>{{ appBootError }}</p>
+          <div class="boot-server-box">
+            <span class="boot-server-label">当前后端地址：{{ currentApiOrigin }}</span>
+            <ServerConnectionForm
+              compact
+              submit-label="保存并重连"
+              @saved="handleServerOriginSaved"
+            />
+          </div>
           <div class="boot-error-actions">
             <button
               type="button"
@@ -50,11 +61,13 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import startupIconUrl from '@renderer/assets/startup-icon.webp'
+import ServerConnectionForm from '@renderer/components/ServerConnectionForm.vue'
+import { getApiOrigin } from '@renderer/config/runtime'
 import { appBootError, clearAppBootError } from '@renderer/services/bootErrorState'
-import { ensureBackendReady } from '@renderer/services/startupService'
+import { ensureBackendReady, resetBackendReadyState } from '@renderer/services/startupService'
 import { applyThemeToDocument, chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import type { MainWindowCloseDecision } from '@shared/electronIpcContract'
 
@@ -79,6 +92,7 @@ const startupFailed = ref(false)
 const startupLoading = ref(false)
 const bootRetrying = ref(false)
 const pendingCloseRequestId = ref<number | null>(null)
+const currentApiOrigin = computed(() => getApiOrigin())
 let cleanupMainWindowCloseRequest: (() => void) | null = null
 let cleanupMainWindowStateChanged: (() => void) | null = null
 let cleanupAuthSessionEnded: (() => void) | null = null
@@ -163,14 +177,24 @@ async function completeStartup(): Promise<void> {
   }
 }
 
+async function openServerSetupFromStartup(): Promise<void> {
+  await window.api.mainWindow.completeStartup()
+}
+
 function handleStartupExit(): void {
   window.close()
+}
+
+async function handleServerOriginSaved(): Promise<void> {
+  resetBackendReadyState()
+  await retryMainBoot()
 }
 
 async function retryMainBoot(): Promise<void> {
   if (bootRetrying.value) return
   bootRetrying.value = true
   try {
+    resetBackendReadyState()
     clearAppBootError()
     const { default: router } = await import('@renderer/router')
     await router.replace(router.currentRoute.value.fullPath || '/dashboard')
@@ -279,7 +303,7 @@ html[data-window='main'] #app {
 }
 
 .boot-error-card {
-  width: min(420px, 100%);
+  width: min(480px, 100%);
   padding: 24px;
   border-radius: 12px;
   border: 1px solid var(--em-danger-border);
@@ -287,6 +311,23 @@ html[data-window='main'] #app {
   box-shadow: var(--em-shadow);
   display: grid;
   gap: 10px;
+}
+
+.boot-server-box {
+  margin-top: 4px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--em-border);
+  background: var(--em-panel-soft);
+  display: grid;
+  gap: 8px;
+}
+
+.boot-server-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--em-text-soft);
+  word-break: break-all;
 }
 
 .boot-error-kicker {
@@ -412,7 +453,14 @@ html[data-window='live2d-pet'] #app {
   background: var(--em-panel);
   color: var(--em-text);
   padding: 5px 10px;
+  font-size: 12px;
   cursor: pointer;
+}
+
+.startup-actions .startup-primary-btn {
+  border-color: var(--em-accent);
+  background: var(--em-accent);
+  color: #ffffff;
 }
 
 @keyframes startup-mark-breathe {

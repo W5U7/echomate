@@ -11,12 +11,16 @@ export type WindowKind = 'main' | 'startup' | 'live2d-pet'
 export type IncomingIpcChannel = keyof IpcInvokeContract | keyof RendererToMainEventContract
 
 export const WINDOW_IPC_CAPABILITIES = {
-  startup: [IPC_CHANNELS.mainWindow.completeStartup],
+  startup: [IPC_CHANNELS.mainWindow.completeStartup, IPC_CHANNELS.serverConfig.getOrigin],
   main: [
     IPC_CHANNELS.auth.getGeneration,
     IPC_CHANNELS.auth.beginRefresh,
     IPC_CHANNELS.auth.finishRefresh,
     IPC_CHANNELS.auth.notifySessionEnded,
+    IPC_CHANNELS.serverConfig.getOrigin,
+    IPC_CHANNELS.serverConfig.setOrigin,
+    IPC_CHANNELS.serverConfig.resetOrigin,
+    IPC_CHANNELS.serverConfig.testConnection,
     IPC_CHANNELS.chatStream.event,
     IPC_CHANNELS.chatStream.status,
     IPC_CHANNELS.mainWindow.minimize,
@@ -48,6 +52,7 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.auth.beginRefresh,
     IPC_CHANNELS.auth.finishRefresh,
     IPC_CHANNELS.auth.notifySessionEnded,
+    IPC_CHANNELS.serverConfig.getOrigin,
     IPC_CHANNELS.chatStream.getStatus,
     IPC_CHANNELS.live2dPet.getSyncSnapshot,
     IPC_CHANNELS.live2dPet.setIgnoreMouseEvents,

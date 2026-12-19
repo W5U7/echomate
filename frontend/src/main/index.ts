@@ -6,8 +6,12 @@ import {
   globalShortcut,
   ipcMain,
   Menu,
+  net,
   powerMonitor,
+  protocol,
+  safeStorage,
   screen,
+  session,
   shell,
   systemPreferences,
   Tray,
@@ -19,18 +23,28 @@ import icon from '../../resources/icon.png?asset'
 import windowsIcon from '../../resources/icon.ico?asset'
 
 import { IPC_CHANNELS, type ChatStreamStatus } from '../shared/electronIpcContract'
+import {
+  DEFAULT_SERVER_API_ORIGIN,
+  DESKTOP_API_PROTOCOL_SCHEME,
+  normalizeServerApiOrigin
+} from '../shared/serverOriginContract'
 
+import { DesktopAuthTokenStore } from './auth/desktopAuthTokenStore'
 import { AuthSessionCoordinator } from './ipc/authSessionCoordinator'
 import { registerAuthIpc } from './ipc/registerAuthIpc'
 import { registerChatStreamIpc } from './ipc/registerChatStreamIpc'
 import { registerLive2DIpc } from './ipc/registerLive2DIpc'
 import { registerMainWindowIpc } from './ipc/registerMainWindowIpc'
 import { registerScreenObservationIpc } from './ipc/registerScreenObservationIpc'
+import { registerServerConfigIpc } from './ipc/registerServerConfigIpc'
 import { sendToRenderer } from './ipc/typedIpc'
 import { createIpcAuthorizer, type WindowKind } from './ipc/windowIpcCapabilities'
+import { DesktopApiProtocolHandler } from './network/desktopApiProtocol'
+import { ServerOriginSwitchCoordinator } from './network/serverOriginSwitchCoordinator'
 import { Live2DPetWindowStateStore } from './persistence/live2dPetWindowStateStore'
 import { MainWindowSettingsRepository } from './persistence/mainWindowSettingsRepository'
 import { ScreenObservationSettingsRepository } from './persistence/screenObservationSettingsRepository'
+import { ServerConfigRepository } from './persistence/serverConfigRepository'
 import type { MainWindowCloseBehavior } from './persistence/windowStateContract'
 import {
   createScreenObservationPort,
@@ -51,6 +65,18 @@ import {
 } from './windows/windowSecurityPolicy'
 
 app.enableSandbox()
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: DESKTOP_API_PROTOCOL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true
+    }
+  }
+])
 
 const APP_USER_MODEL_ID = 'com.echomate.app'
 const DEFAULT_MAIN_WINDOW_CLOSE_BEHAVIOR: MainWindowCloseBehavior = 'ask'
@@ -61,6 +87,7 @@ let isQuitting = false
 let live2DPetStateStore: Live2DPetWindowStateStore | null = null
 let activeScreenObservationPort: DisposableScreenObservationIpcPort | null = null
 let activeTrayController: AppTrayController | null = null
+let activeDesktopApiProtocol: DesktopApiProtocolHandler | null = null
 let showPrimaryWindow: (() => void) | null = null
 
 function quitApplication(): void {
@@ -81,6 +108,52 @@ function bootstrapMainProcess(): void {
   const authSessionCoordinator = new AuthSessionCoordinator()
   let chatStreamStatus: ChatStreamStatus = 'idle'
 
+  const preloadPath = join(__dirname, '../preload/index.js')
+  const userDataRoot = app.getPath('userData')
+  const serverConfigRepository = new ServerConfigRepository({
+    userDataRoot,
+    defaultOrigin: process.env['ECHOMATE_DEFAULT_API_ORIGIN'] || DEFAULT_SERVER_API_ORIGIN
+  })
+  let activeApiOrigin = serverConfigRepository.readOrigin()
+  const desktopAuthTokenStore = new DesktopAuthTokenStore({
+    userDataRoot,
+    safeStorage
+  })
+  const devRendererOrigin =
+    rendererOptions.isDevelopment && rendererOptions.rendererUrl
+      ? tryParseUrlOrigin(rendererOptions.rendererUrl)
+      : null
+  const desktopApiProtocol = new DesktopApiProtocolHandler({
+    getActiveOrigin: () => activeApiOrigin,
+    tokenStore: desktopAuthTokenStore,
+    fetchImpl: (input, init) => net.fetch(input, init),
+    allowedRendererOrigins: devRendererOrigin ? [devRendererOrigin] : ['null', 'file://']
+  })
+  activeDesktopApiProtocol = desktopApiProtocol
+  protocol.handle(DESKTOP_API_PROTOCOL_SCHEME, (request) =>
+    desktopApiProtocol.handleRequest(request)
+  )
+
+  session.defaultSession.webRequest.onBeforeRequest(
+    { urls: ['http://*/*', 'https://*/*'] },
+    (details, callback) => {
+      if (typeof details.webContentsId !== 'number') {
+        callback({})
+        return
+      }
+      const targetOrigin = tryParseUrlOrigin(details.url)
+      if (
+        targetOrigin &&
+        (targetOrigin === activeApiOrigin ||
+          (devRendererOrigin !== null && targetOrigin === devRendererOrigin))
+      ) {
+        callback({})
+        return
+      }
+      callback({ cancel: true })
+    }
+  )
+
   app.on('browser-window-created', (_event, window) => {
     const webContentsId = window.webContents.id
     window.webContents.once('destroyed', () => {
@@ -94,8 +167,6 @@ function bootstrapMainProcess(): void {
     })
   })
 
-  const preloadPath = join(__dirname, '../preload/index.js')
-  const userDataRoot = app.getPath('userData')
   const mainWindowSettingsRepository = new MainWindowSettingsRepository({ userDataRoot })
   const petStateStore = new Live2DPetWindowStateStore({
     userDataRoot,
@@ -308,6 +379,59 @@ function bootstrapMainProcess(): void {
 
   registerScreenObservationIpc(ipcMain, authorizeIpc, screenObservationPort)
 
+  const broadcastServerOriginChanged = (nextOrigin: string): void => {
+    for (const window of [
+      startupWindowController.getWindow(),
+      mainWindowController.getWindow(),
+      live2DPetWindowController.getWindow()
+    ]) {
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) {
+        sendToRenderer(window.webContents, IPC_CHANNELS.serverConfig.originChanged, nextOrigin)
+      }
+    }
+  }
+
+  const serverOriginSwitchCoordinator = new ServerOriginSwitchCoordinator({
+    getActiveOrigin: () => activeApiOrigin,
+    setActiveOrigin: (origin) => {
+      activeApiOrigin = origin
+    },
+    tokenStore: desktopAuthTokenStore,
+    revokeOriginSession: (origin, tokens) => desktopApiProtocol.revokeOriginSession(origin, tokens),
+    onBeforeOriginSwitch: () => {
+      desktopApiProtocol.beginOriginSwitch()
+      authSessionCoordinator.resetForSessionEnd()
+      chatStreamStatus = 'closed'
+      screenObservationPort.clearSessionGrants()
+      void screenObservationPort.setPaused(false)
+      live2DPetWindowController.resetForSessionEnd()
+    },
+    onAfterOriginSwitch: () => {
+      desktopApiProtocol.endOriginSwitch()
+    },
+    onOriginSwitched: (nextOrigin) => {
+      broadcastServerOriginChanged(nextOrigin)
+    }
+  })
+
+  registerServerConfigIpc(ipcMain, authorizeIpc, {
+    getOrigin: () => activeApiOrigin,
+    setOrigin: (origin) => {
+      const normalized = normalizeServerApiOrigin(origin)
+      if (!normalized) {
+        throw new Error('INVALID_SERVER_API_ORIGIN')
+      }
+      return serverOriginSwitchCoordinator.switchOrigin(normalized, () =>
+        serverConfigRepository.writeOrigin(normalized)
+      )
+    },
+    resetOrigin: () =>
+      serverOriginSwitchCoordinator.switchOrigin(serverConfigRepository.defaultOrigin, () =>
+        serverConfigRepository.resetOrigin()
+      ),
+    testConnection: (origin) => desktopApiProtocol.testConnection(origin)
+  })
+
   registerAuthIpc(ipcMain, authorizeIpc, {
     getGeneration: () => authSessionCoordinator.getGeneration(),
     beginRefresh: (seenGeneration, senderId) =>
@@ -315,6 +439,8 @@ function bootstrapMainProcess(): void {
     finishRefresh: ({ leaseId, succeeded, expired }) =>
       authSessionCoordinator.finishRefresh(leaseId, succeeded, Boolean(expired)),
     notifySessionEnded: (senderId) => {
+      desktopAuthTokenStore.clearOrigin(activeApiOrigin)
+      desktopApiProtocol.invalidateSessionRequests()
       authSessionCoordinator.resetForSessionEnd()
       chatStreamStatus = 'closed'
       screenObservationPort.clearSessionGrants()
@@ -438,6 +564,8 @@ app.on('will-quit', () => {
 
 app.on('before-quit', () => {
   isQuitting = true
+  activeDesktopApiProtocol?.invalidateSessionRequests()
+  activeDesktopApiProtocol = null
   activeTrayController?.destroy()
   activeTrayController = null
   flushLive2DPetState()
@@ -445,6 +573,14 @@ app.on('before-quit', () => {
   activeScreenObservationPort?.dispose()
   activeScreenObservationPort = null
 })
+
+function tryParseUrlOrigin(value: string): string | null {
+  try {
+    return new URL(value).origin
+  } catch {
+    return null
+  }
+}
 
 app.on('window-all-closed', () => {
   if (isQuitting) app.quit()

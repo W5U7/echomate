@@ -1,4 +1,4 @@
-import { resolveApiUrl } from '@renderer/config/runtime'
+import { isDesktopApiProtocolActive, resolveApiUrl } from '@renderer/config/runtime'
 import {
   cacheCurrentUser,
   getLocalAuthRefreshGeneration,
@@ -140,7 +140,7 @@ async function defaultFetchTransport(
       method: request.method,
       headers,
       body: fetchBody,
-      credentials: 'include',
+      credentials: isDesktopApiProtocolActive() ? 'omit' : 'include',
       signal: controller.signal
     })
   } catch (error) {
@@ -183,8 +183,10 @@ async function defaultFetchTransport(
 async function sendHttpRequest(
   request: ApiHttpTransportRequest
 ): Promise<ApiHttpTransportResponse> {
-  const transport = customTransport ?? defaultFetchTransport
-  return transport(request)
+  if (customTransport) {
+    return customTransport(request)
+  }
+  return defaultFetchTransport(request)
 }
 
 async function readLatestAuthRefreshGeneration(): Promise<number> {
@@ -635,7 +637,7 @@ function extractPathname(rawUrl: string): string {
   const trimmed = rawUrl.trim()
   if (!trimmed) return ''
 
-  if (/^https?:\/\//i.test(trimmed)) {
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
     try {
       return new URL(trimmed).pathname
     } catch {

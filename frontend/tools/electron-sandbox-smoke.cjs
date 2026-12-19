@@ -2,8 +2,20 @@
 
 const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
+const http = require('node:http')
 const { join } = require('node:path')
-const { app, BrowserWindow, desktopCapturer, ipcMain, screen } = require('electron')
+const zlib = require('node:zlib')
+const esbuild = require('esbuild')
+const {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  ipcMain,
+  net,
+  protocol,
+  screen,
+  session
+} = require('electron')
 
 const ROOT = join(__dirname, '..')
 const PRELOAD_PATH = join(ROOT, 'out', 'preload', 'index.js')
@@ -12,6 +24,7 @@ const RENDERER_PATH = join(RENDERER_DIR, 'index.html')
 const TIMEOUT_MS = 60000
 
 const CHANNELS = {
+  getServerOrigin: 'server-config:get-origin',
   chatStreamReportStatus: 'chat-stream:status',
   chatStreamGetStatus: 'chat-stream:get-status',
   completeStartup: 'main-window:complete-startup',
@@ -60,8 +73,21 @@ let rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
 let mainChatStreamStatus = 'closed'
 let screenObservationPaused = false
 let gravityEnabled = false
+let activeDesktopApiProtocolHandler = null
 
 app.enableSandbox()
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'echomate-api',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true
+    }
+  }
+])
 
 app
   .whenReady()
@@ -99,6 +125,7 @@ async function run() {
   await verifyScreenCapture()
   await verifyDrag()
   await verifyPixelPetRenderer()
+  await verifyDesktopApiProtocol()
 }
 
 function assertSandboxCompatiblePreloadBundle() {
@@ -112,6 +139,13 @@ function assertSandboxCompatiblePreloadBundle() {
 }
 
 function registerIpc() {
+  protocol.handle('echomate-api', (request) => {
+    if (!activeDesktopApiProtocolHandler) {
+      return Response.error()
+    }
+    return activeDesktopApiProtocolHandler(request)
+  })
+  ipcMain.handle(CHANNELS.getServerOrigin, () => 'http://localhost:8000')
   ipcMain.handle(CHANNELS.chatStreamGetStatus, () => mainChatStreamStatus)
   ipcMain.on(CHANNELS.chatStreamReportStatus, (_event, status) => {
     mainChatStreamStatus = typeof status === 'string' ? status : 'closed'
@@ -258,9 +292,10 @@ async function verifyWindowSecurity() {
     assert.equal(preferences.sandbox, true, mode + ' sandbox')
 
     const globals = await window.webContents.executeJavaScript(
-      '({ platform: window.api && window.api.platform, requireType: typeof require, processType: typeof process })'
+      '({ platform: window.api && window.api.platform, desktopNetType: typeof (window.api && window.api.desktopNet), requireType: typeof require, processType: typeof process })'
     )
     assert.equal(typeof globals.platform, 'string', mode + ' preload platform')
+    assert.equal(globals.desktopNetType, 'undefined', mode + ' desktopNet removed')
     assert.equal(globals.requireType, 'undefined', mode + ' renderer require')
     assert.equal(globals.processType, 'undefined', mode + ' renderer process')
   }
@@ -293,6 +328,10 @@ async function verifyPreloadAndWindowIpc() {
     'window.api.live2dPet.setGravityEnabled(false)'
   )
 
+  const serverOrigin = await mainWindow.webContents.executeJavaScript(
+    'window.api.serverConfig.getOrigin()'
+  )
+  assert.equal(serverOrigin, 'http://localhost:8000')
   assert.deepEqual(mainState, { maximized: false })
   assert.deepEqual(
     {
@@ -471,6 +510,367 @@ async function verifyPixelPetRenderer() {
     checks.push('default-pixel-pet-production-renderer')
   } finally {
     petWindow.webContents.removeListener('pageerror', onPageError)
+  }
+}
+
+function loadDesktopApiProtocolModules() {
+  const bundled = esbuild.buildSync({
+    stdin: {
+      contents: [
+        "export { DesktopApiProtocolHandler } from './src/main/network/desktopApiProtocol.ts'",
+        "export { ServerOriginSwitchCoordinator } from './src/main/network/serverOriginSwitchCoordinator.ts'",
+        "export { DesktopAuthTokenStore } from './src/main/auth/desktopAuthTokenStore.ts'"
+      ].join('\n'),
+      resolveDir: ROOT,
+      loader: 'ts'
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    write: false
+  })
+  const mod = { exports: {} }
+  const runner = new Function('require', 'module', 'exports', bundled.outputFiles[0].text)
+  runner(require, mod, mod.exports)
+  return mod.exports
+}
+
+async function verifyDesktopApiProtocol() {
+  const { DesktopApiProtocolHandler, ServerOriginSwitchCoordinator, DesktopAuthTokenStore } =
+    loadDesktopApiProtocolModules()
+  const petWindow = windows.get('live2d-pet')
+  const memoryFiles = new Map()
+  const tokenStore = new DesktopAuthTokenStore({
+    userDataRoot: '/sandbox-smoke-user-data',
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (plain) => Buffer.from('SMOKE_ENC:' + plain, 'utf8'),
+      decryptString: (buf) => buf.toString('utf8').slice('SMOKE_ENC:'.length)
+    },
+    fileSystem: {
+      exists: (filePath) => memoryFiles.has(filePath),
+      readText: (filePath) => memoryFiles.get(filePath),
+      writeText: (filePath, content) => memoryFiles.set(filePath, content),
+      remove: (filePath) => memoryFiles.delete(filePath)
+    }
+  })
+
+  let redirectedHostHit = false
+  let redirectedAuthHeader = null
+  const redirectTargetServer = http.createServer((req, res) => {
+    redirectedHostHit = true
+    redirectedAuthHeader = req.headers.authorization || null
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ leaked: true }))
+  })
+  await new Promise((resolve) => redirectTargetServer.listen(0, '127.0.0.1', resolve))
+  const redirectTargetOrigin = 'http://127.0.0.1:' + redirectTargetServer.address().port
+
+  let sseServerConnected = false
+  let sseServerClosed = false
+  let sawCookieHeaderOnBackend = false
+  let sawBearerOnMe = false
+  let sawMultipartUpload = false
+  let sawLogoutRevoke = false
+
+  const server = http.createServer((req, res) => {
+    if (req.headers.cookie) {
+      sawCookieHeaderOnBackend = true
+    }
+
+    if (req.method === 'POST' && req.url === '/api/auth/login') {
+      assert.equal(req.headers['x-echomate-auth-transport'], 'bearer')
+      req.resume()
+      req.on('end', () => {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'X-EchoMate-Access-Token': 'smoke-access-1',
+          'X-EchoMate-Refresh-Token': 'smoke-refresh-1',
+          'Set-Cookie': 'echomate_smoke_cookie=must_not_persist; Path=/'
+        })
+        res.end(
+          JSON.stringify({
+            success: true,
+            message: 'ok',
+            data: { result: 'success', user: { id: 1, account: 'smoke' } },
+            meta: { trace_id: 'smoke-login' }
+          })
+        )
+      })
+      return
+    }
+
+    if (req.method === 'POST' && req.url === '/api/auth/refresh') {
+      req.resume()
+      req.on('end', () => {
+        setTimeout(() => {
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'X-EchoMate-Access-Token': 'smoke-access-stale-resurrect',
+            'X-EchoMate-Refresh-Token': 'smoke-refresh-stale-resurrect'
+          })
+          res.end(
+            JSON.stringify({ success: true, message: 'ok', data: {}, meta: { trace_id: null } })
+          )
+        }, 80)
+      })
+      return
+    }
+
+    if (req.method === 'POST' && req.url === '/api/auth/logout') {
+      assert.equal(req.headers['x-echomate-auth-transport'], 'bearer')
+      assert.equal(req.headers.authorization, 'Bearer smoke-access-1')
+      assert.equal(req.headers['x-echomate-refresh-token'], 'smoke-refresh-1')
+      sawLogoutRevoke = true
+      req.resume()
+      req.on('end', () => {
+        setTimeout(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(
+            JSON.stringify({ success: true, message: 'ok', data: {}, meta: { trace_id: null } })
+          )
+        }, 200)
+      })
+      return
+    }
+
+    if (req.method === 'GET' && req.url === '/api/me') {
+      sawBearerOnMe = req.headers.authorization === 'Bearer smoke-access-1'
+      const gzipped = zlib.gzipSync(
+        JSON.stringify({
+          success: true,
+          message: 'ok',
+          data: { id: 1, account: 'smoke' },
+          meta: { trace_id: 'smoke-me' }
+        })
+      )
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Content-Encoding': 'gzip',
+        'X-Trace-Id': 'smoke-me'
+      })
+      res.end(gzipped)
+      return
+    }
+
+    if (req.method === 'POST' && req.url === '/api/me/avatar') {
+      const contentType = req.headers['content-type'] || ''
+      const chunks = []
+      req.on('data', (chunk) => chunks.push(chunk))
+      req.on('end', () => {
+        const bodyText = Buffer.concat(chunks).toString('utf8')
+        sawMultipartUpload =
+          contentType.includes('multipart/form-data; boundary=') &&
+          bodyText.includes('smoke-avatar.png') &&
+          bodyText.includes('PNG_SMOKE_BYTES')
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            success: true,
+            message: 'ok',
+            data: { avatar_url: '/uploads/smoke.png' },
+            meta: { trace_id: 'smoke-avatar' }
+          })
+        )
+      })
+      return
+    }
+
+    if (req.method === 'DELETE' && req.url === '/api/me/avatar') {
+      res.writeHead(204)
+      res.end()
+      return
+    }
+
+    if (req.method === 'GET' && req.url === '/api/redirect-probe') {
+      res.writeHead(302, { Location: redirectTargetOrigin + '/steal' })
+      res.end()
+      return
+    }
+
+    if (req.method === 'GET' && req.url && req.url.startsWith('/api/usage/export')) {
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="smoke-usage.csv"'
+      })
+      res.end('date,tokens\n2026-01-01,42\n')
+      return
+    }
+
+    if (req.method === 'GET' && req.url && req.url.startsWith('/api/aichat/events/stream')) {
+      assert.equal(req.headers.authorization, 'Bearer smoke-access-1')
+      sseServerConnected = true
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive'
+      })
+      res.write('id: 1-0\nevent: connected\ndata: {"ok":true}\n\n')
+      req.on('close', () => {
+        sseServerClosed = true
+      })
+      return
+    }
+
+    res.writeHead(404)
+    res.end('not found')
+  })
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  const backendOrigin = 'http://127.0.0.1:' + address.port
+  const secondBackendOrigin = 'http://127.0.0.1:19999'
+
+  let activeOrigin = backendOrigin
+  const protocolHandler = new DesktopApiProtocolHandler({
+    getActiveOrigin: () => activeOrigin,
+    tokenStore,
+    fetchImpl: (input, init) => net.fetch(input, init),
+    allowedRendererOrigins: ['null', 'file://']
+  })
+  activeDesktopApiProtocolHandler = (request) => protocolHandler.handleRequest(request)
+
+  try {
+    // Execute inside the real production file:// renderer (with its real CSP meta tag!)
+    const result = await petWindow.webContents.executeJavaScript(`(async () => {
+      const loginRes = await fetch('echomate-api://backend/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ account: 'smoke', password: 'Password123' }),
+        credentials: 'omit'
+      })
+      const leakedAccessHeader = loginRes.headers.get('x-echomate-access-token')
+      const leakedSetCookie = loginRes.headers.get('set-cookie')
+      const loginJson = await loginRes.json()
+
+      const meRes = await fetch('echomate-api://backend/api/me', { credentials: 'omit' })
+      const meTraceId = meRes.headers.get('x-trace-id')
+      const meJson = await meRes.json()
+
+      const formData = new FormData()
+      formData.append('file', new Blob(['PNG_SMOKE_BYTES'], { type: 'image/png' }), 'smoke-avatar.png')
+      const avatarRes = await fetch('echomate-api://backend/api/me/avatar', {
+        method: 'POST',
+        body: formData,
+        credentials: 'omit'
+      })
+      const avatarJson = await avatarRes.json()
+
+      const deleteRes = await fetch('echomate-api://backend/api/me/avatar', {
+        method: 'DELETE',
+        credentials: 'omit'
+      })
+
+      const redirectRes = await fetch('echomate-api://backend/api/redirect-probe', {
+        credentials: 'omit'
+      })
+      const redirectJson = await redirectRes.json()
+
+      const csvRes = await fetch('echomate-api://backend/api/usage/export?preset=7d', {
+        credentials: 'omit'
+      })
+      const csvDisposition = csvRes.headers.get('content-disposition')
+      const csvBlob = await csvRes.blob()
+      const csvText = await csvBlob.text()
+
+      const sseData = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('SSE_TIMEOUT')), 5000)
+        const es = new EventSource('echomate-api://backend/api/aichat/events/stream', {
+          withCredentials: false
+        })
+        es.addEventListener('connected', (event) => {
+          clearTimeout(timer)
+          const payload = event.data
+          es.close()
+          resolve(payload)
+        })
+        es.onerror = () => {
+          clearTimeout(timer)
+          es.close()
+          reject(new Error('SSE_ERROR'))
+        }
+      })
+
+      return {
+        loginOk: loginRes.ok && loginJson.success === true,
+        leakedAccessHeader,
+        leakedSetCookie,
+        meOk: meRes.ok && meJson.data && meJson.data.account === 'smoke',
+        meTraceId,
+        avatarOk: avatarRes.ok && avatarJson.success === true,
+        deleteStatus: deleteRes.status,
+        redirectStatus: redirectRes.status,
+        redirectErrorCode: redirectJson && redirectJson.error && redirectJson.error.code,
+        csvOk: csvRes.ok && csvText.includes('2026-01-01,42'),
+        csvDisposition,
+        sseData
+      }
+    })()`)
+
+    assert.equal(result.loginOk, true)
+    assert.equal(result.leakedAccessHeader, null)
+    assert.equal(result.leakedSetCookie, null)
+    assert.equal(result.meOk, true)
+    assert.equal(result.meTraceId, 'smoke-me')
+    assert.equal(result.avatarOk, true)
+    assert.equal(result.deleteStatus, 204)
+    assert.equal(result.redirectStatus, 502)
+    assert.equal(result.redirectErrorCode, 'UPSTREAM_REDIRECT_BLOCKED')
+    assert.equal(redirectedHostHit, false)
+    assert.equal(redirectedAuthHeader, null)
+    assert.equal(result.csvOk, true)
+    assert.equal(result.csvDisposition, 'attachment; filename="smoke-usage.csv"')
+    assert.equal(result.sseData, '{"ok":true}')
+    assert.equal(sawBearerOnMe, true)
+    assert.equal(sawMultipartUpload, true)
+    assert.equal(sawCookieHeaderOnBackend, false)
+    assert.equal(sseServerConnected, true)
+
+    await waitUntil(() => sseServerClosed === true && protocolHandler.getActiveStreamCount() === 0)
+
+    // Verify ServerOriginSwitchCoordinator against the real DesktopApiProtocolHandler:
+    // preserve NEW origin tokens, revoke OLD origin session, and prevent stale in-flight refresh resurrection.
+    tokenStore.setTokens(secondBackendOrigin, {
+      accessToken: 'server-b-acc',
+      refreshToken: 'server-b-ref'
+    })
+    const coordinator = new ServerOriginSwitchCoordinator({
+      getActiveOrigin: () => activeOrigin,
+      setActiveOrigin: (next) => {
+        activeOrigin = next
+      },
+      tokenStore,
+      revokeOriginSession: (origin, tokens) => protocolHandler.revokeOriginSession(origin, tokens),
+      onBeforeOriginSwitch: () => protocolHandler.beginOriginSwitch(),
+      onAfterOriginSwitch: () => protocolHandler.endOriginSwitch(),
+      onOriginSwitched: () => undefined
+    })
+
+    const inflightRefresh = protocolHandler.handleRequest(
+      new Request('echomate-api://backend/api/auth/refresh', { method: 'POST' })
+    )
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    const switchedOrigin = await coordinator.switchOrigin(
+      secondBackendOrigin,
+      () => secondBackendOrigin
+    )
+    await inflightRefresh
+
+    assert.equal(switchedOrigin, secondBackendOrigin)
+    assert.equal(sawLogoutRevoke, true)
+    assert.equal(tokenStore.getTokens(backendOrigin), null)
+    assert.deepEqual(tokenStore.getTokens(secondBackendOrigin), {
+      accessToken: 'server-b-acc',
+      refreshToken: 'server-b-ref'
+    })
+
+    const persistedCookies = await session.defaultSession.cookies.get({})
+    assert.equal(persistedCookies.length, 0)
+    checks.push('desktop-api-protocol-fetch-formdata-csv-sse-cancel-no-cookies')
+  } finally {
+    activeDesktopApiProtocolHandler = null
+    await new Promise((resolve) => server.close(resolve))
+    await new Promise((resolve) => redirectTargetServer.close(resolve))
   }
 }
 

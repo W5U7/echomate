@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import EXAMPLE_SECRET_KEY, Settings, resolve_cors_policy
+from app.core.config import BACKEND_ROOT, EXAMPLE_SECRET_KEY, Settings, resolve_cors_policy
 
 
 def _settings(**overrides: object) -> Settings:
@@ -27,6 +27,7 @@ def test_settings_only_expose_environment_specific_values() -> None:
         "REDIS_URL",
         "CORS_ALLOW_ORIGINS",
         "CORS_ALLOW_ORIGIN_REGEX",
+        "COOKIE_SECURE",
         "DEEPSEEK_API_KEY",
         "DEEPSEEK_BASE_URL",
         "DEEPSEEK_CHAT_MODEL",
@@ -37,6 +38,8 @@ def test_settings_only_expose_environment_specific_values() -> None:
     assert settings.REDIS_URL == "redis://127.0.0.1:6379/0"
     assert settings.CORS_ALLOW_ORIGINS == []
     assert settings.CORS_ALLOW_ORIGIN_REGEX is None
+    assert settings.COOKIE_SECURE is None
+    assert settings.cookie_secure_effective is False
     assert settings.DEEPSEEK_API_KEY == ""
     assert settings.DEEPSEEK_BASE_URL == "https://api.deepseek.com/v1"
     assert settings.DEEPSEEK_CHAT_MODEL == "deepseek-v4-flash"
@@ -183,3 +186,36 @@ def test_llm_override_settings_validate_urls_and_reject_empty_values() -> None:
             _settings(DEEPSEEK_CHAT_MODEL=empty_model)
         with pytest.raises(ValidationError):
             _settings(QWEN_VL_MODEL=empty_model)
+
+
+def test_cookie_secure_effective_defaults_and_override() -> None:
+    assert _settings(ENV="development").cookie_secure_effective is False
+    assert _settings(ENV="test").cookie_secure_effective is False
+    assert _settings(ENV="production", SECRET_KEY="p" * 32).cookie_secure_effective is True
+    assert (
+        _settings(ENV="production", SECRET_KEY="p" * 32, COOKIE_SECURE="   ").cookie_secure_effective
+        is True
+    )
+    assert (
+        _settings(ENV="production", SECRET_KEY="p" * 32, COOKIE_SECURE=False).cookie_secure_effective
+        is False
+    )
+    assert _settings(ENV="development", COOKIE_SECURE=True).cookie_secure_effective is True
+
+
+def test_env_example_files_secret_key_placeholders_are_rejected_in_production() -> None:
+    env_example_paths = [
+        BACKEND_ROOT / ".env.example",
+        BACKEND_ROOT.parent / ".env.example",
+    ]
+    for env_path in env_example_paths:
+        assert env_path.is_file(), f"Missing {env_path}"
+        secret_value: str | None = None
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if stripped.startswith("SECRET_KEY="):
+                secret_value = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                break
+        assert secret_value is not None, f"SECRET_KEY missing from {env_path}"
+        with pytest.raises(ValidationError):
+            _settings(ENV="production", SECRET_KEY=secret_value)

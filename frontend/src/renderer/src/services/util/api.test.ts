@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiNetworkError, ApiServerError } from '@renderer/types/common'
 import { isSafeAppPath } from '@renderer/utils/authRedirect'
+import { openGlobalChatEventsSSE } from '@renderer/services/chatEventSource'
+import { exportUsageCsv } from '@renderer/services/llmSettingsService'
 
 const expireSessionMock = vi.fn<() => Promise<void>>(async () => undefined)
 
@@ -230,6 +232,97 @@ describe('apiRequest error handling and auth 401 classification', () => {
       expect(apiError.message).toBe('账号格式不正确')
       expect(apiError.status).toBe(422)
     }
+  })
+
+  it('routes through echomate-api:// with credentials: omit in Electron desktop mode and falls back to active origin in browser mode', async () => {
+    const fetchMock = vi.fn(async (input: string) => {
+      if (input.includes('/api/usage/export')) {
+        return new Response('a,b\n1,2\n', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="usage-export.csv"'
+          }
+        })
+      }
+      return new Response(
+        JSON.stringify({
+          success: true,
+          message: 'ok',
+          data: { items: [1, 2] },
+          meta: { trace_id: 't-desktop' }
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    })
+    const eventSourceCtor = vi.fn(function (
+      this: Record<string, unknown>,
+      url: string,
+      init?: EventSourceInit
+    ) {
+      this.url = url
+      this.withCredentials = init?.withCredentials ?? false
+      this.readyState = 0
+      this.onopen = null
+      this.onerror = null
+      this.addEventListener = vi.fn()
+      this.close = vi.fn()
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    vi.stubGlobal('EventSource', eventSourceCtor)
+
+    // 1. Electron desktop runtime (window.api.serverConfig available)
+    vi.stubGlobal('window', {
+      api: {
+        serverConfig: {
+          getOrigin: vi.fn(async () => 'http://192.168.1.50:8000')
+        }
+      }
+    })
+
+    const result = await apiRequest<{ items: number[] }>('/usage/analytics?granularity=1d&days=7')
+    expect(result).toEqual({ items: [1, 2] })
+    expect(fetchMock).toHaveBeenCalledWith(
+      'echomate-api://backend/api/usage/analytics?granularity=1d&days=7',
+      expect.objectContaining({
+        method: 'GET',
+        credentials: 'omit'
+      })
+    )
+
+    const exported = await exportUsageCsv({ preset: '7d' })
+    expect(exported.filename).toBe('usage-export.csv')
+    expect(await exported.blob.text()).toBe('a,b\n1,2\n')
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'echomate-api://backend/api/usage/export?preset=7d',
+      expect.objectContaining({
+        method: 'GET',
+        credentials: 'omit'
+      })
+    )
+
+    openGlobalChatEventsSSE('12-0')
+    expect(eventSourceCtor).toHaveBeenLastCalledWith(
+      'echomate-api://backend/api/aichat/events/stream?last_event_id=12-0',
+      { withCredentials: false }
+    )
+
+    // 2. Browser / Vitest fallback (no window.api.serverConfig)
+    vi.stubGlobal('window', {})
+    await apiRequest<{ items: number[] }>('/usage/analytics?granularity=1d')
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://localhost:8000/api/usage/analytics?granularity=1d',
+      expect.objectContaining({
+        method: 'GET',
+        credentials: 'include'
+      })
+    )
+
+    openGlobalChatEventsSSE('15-0')
+    expect(eventSourceCtor).toHaveBeenLastCalledWith(
+      'http://localhost:8000/api/aichat/events/stream?last_event_id=15-0',
+      { withCredentials: true }
+    )
   })
 })
 

@@ -1,4 +1,4 @@
-import { resolveApiUrl } from '@renderer/config/runtime'
+import { isDesktopApiProtocolActive, resolveApiUrl } from '@renderer/config/runtime'
 import { expireSession } from '@renderer/services/sessionCoordinator'
 import { apiRequest, refreshAccessToken } from '@renderer/services/util/api'
 import { ApiAuthenticationExpiredError } from '@renderer/types/common'
@@ -94,7 +94,7 @@ export async function exportUsageCsv(
     try {
       return await fetch(url, {
         method: 'GET',
-        credentials: 'include',
+        credentials: isDesktopApiProtocolActive() ? 'omit' : 'include',
         signal: controller.signal
       })
     } catch (error) {

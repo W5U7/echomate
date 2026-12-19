@@ -54,6 +54,7 @@ class Settings(BaseSettings):
 
     CORS_ALLOW_ORIGINS: Annotated[list[str], NoDecode] = Field(default_factory=list)
     CORS_ALLOW_ORIGIN_REGEX: str | None = None
+    COOKIE_SECURE: bool | None = None
 
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = Field(default=DEFAULT_DEEPSEEK_BASE_URL, min_length=1)
@@ -128,6 +129,16 @@ class Settings(BaseSettings):
             return stripped or None
         return value
 
+    @field_validator("COOKIE_SECURE", mode="before")
+    @classmethod
+    def normalize_optional_cookie_secure(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
     @field_validator("DEEPSEEK_BASE_URL", "QWEN_VL_BASE_URL", mode="after")
     @classmethod
     def validate_llm_base_url(cls, value: str) -> str:
@@ -159,6 +170,12 @@ class Settings(BaseSettings):
             except re.error as exc:
                 raise ValueError("CORS_ALLOW_ORIGIN_REGEX must be a valid regular expression") from exc
         return self
+
+    @property
+    def cookie_secure_effective(self) -> bool:
+        if self.COOKIE_SECURE is not None:
+            return self.COOKIE_SECURE
+        return self.ENV == "production"
 
     def cors_middleware_kwargs(self) -> dict[str, Any]:
         return resolve_cors_policy(self)

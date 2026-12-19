@@ -1,17 +1,74 @@
-const DEFAULT_API_ORIGIN = 'http://localhost:8000'
+import { ref } from 'vue'
 
-export const API_ORIGIN = normalizeApiOrigin(import.meta.env.VITE_API_ORIGIN)
-export const API_BASE_URL = `${API_ORIGIN}/api`
+import {
+  DEFAULT_SERVER_API_ORIGIN,
+  DESKTOP_API_PROTOCOL_ORIGIN,
+  normalizeServerApiOrigin
+} from '@shared/serverOriginContract'
 
-export function resolveApiUrl(path: string): string {
-  const normalizedPath = path.trim().replace(/^\/+/, '')
-  return new URL(`${API_BASE_URL}/${normalizedPath}`).toString()
+const BUILD_DEFAULT_API_ORIGIN =
+  normalizeServerApiOrigin(import.meta.env.VITE_API_ORIGIN) ?? DEFAULT_SERVER_API_ORIGIN
+
+const activeApiOrigin = ref<string>(BUILD_DEFAULT_API_ORIGIN)
+let originListenerRegistered = false
+
+export function getDefaultApiOrigin(): string {
+  return BUILD_DEFAULT_API_ORIGIN
 }
 
 export function getApiOrigin(): string {
-  return API_ORIGIN
+  return activeApiOrigin.value
 }
 
-function normalizeApiOrigin(value?: string): string {
-  return value?.trim().replace(/\/+$/, '') || DEFAULT_API_ORIGIN
+export function setRuntimeApiOrigin(value: string): string {
+  const normalized = normalizeServerApiOrigin(value)
+  if (!normalized) {
+    throw new Error('INVALID_SERVER_API_ORIGIN')
+  }
+  activeApiOrigin.value = normalized
+  return normalized
+}
+
+export async function initRuntimeServerOrigin(): Promise<string> {
+  if (typeof window === 'undefined') {
+    return activeApiOrigin.value
+  }
+  const serverConfig = window.api?.serverConfig
+  if (!serverConfig) {
+    return activeApiOrigin.value
+  }
+
+  if (!originListenerRegistered && typeof serverConfig.onOriginChanged === 'function') {
+    originListenerRegistered = true
+    serverConfig.onOriginChanged((nextOrigin) => {
+      const normalized = normalizeServerApiOrigin(nextOrigin)
+      if (normalized) {
+        activeApiOrigin.value = normalized
+      }
+    })
+  }
+
+  try {
+    const persisted = await serverConfig.getOrigin()
+    const normalized = normalizeServerApiOrigin(persisted)
+    if (normalized) {
+      activeApiOrigin.value = normalized
+    }
+  } catch (error) {
+    console.warn('[Runtime] failed to load persisted server origin, using default', error)
+  }
+
+  return activeApiOrigin.value
+}
+
+export function isDesktopApiProtocolActive(): boolean {
+  return typeof window !== 'undefined' && typeof window.api?.serverConfig?.getOrigin === 'function'
+}
+
+export function resolveApiUrl(path: string): string {
+  const normalizedPath = path.trim().replace(/^\/+/, '')
+  const baseOrigin = isDesktopApiProtocolActive()
+    ? DESKTOP_API_PROTOCOL_ORIGIN
+    : activeApiOrigin.value
+  return new URL(`${baseOrigin}/api/${normalizedPath}`).toString()
 }

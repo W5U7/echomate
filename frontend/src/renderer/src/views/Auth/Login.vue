@@ -79,20 +79,45 @@
         </button>
       </div>
     </form>
+
+    <div class="server-switch-box">
+      <div class="server-switch-summary">
+        <span class="server-switch-label" :title="currentApiOrigin">
+          服务器：{{ currentApiOrigin }}
+        </span>
+        <button
+          type="button"
+          class="link-btn"
+          :disabled="loading"
+          @click="showServerConfig = !showServerConfig"
+        >
+          {{ showServerConfig ? '收起' : '切换服务器' }}
+        </button>
+      </div>
+      <ServerConnectionForm
+        v-if="showServerConfig"
+        compact
+        submit-label="应用服务器"
+        @saved="handleServerOriginSaved"
+      />
+    </div>
   </AuthLayout>
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Hide, Lock, User, View } from '@element-plus/icons-vue'
 
+import ServerConnectionForm from '@renderer/components/ServerConnectionForm.vue'
+import { getApiOrigin } from '@renderer/config/runtime'
 import AuthLayout from '@renderer/views/Auth/components/AuthLayout.vue'
 import { login } from '@renderer/services/authService'
 import { activateSession } from '@renderer/services/sessionCoordinator'
 import { getErrorMessage } from '@renderer/utils'
 import { resolvePostAuthRedirect } from '@renderer/utils/authRedirect'
 import { notifyWelcomeBack } from '@renderer/utils/companionFeedback'
+import { notify } from '@renderer/utils/uiFeedback'
 import { formatClockTime, resolveLoginHello } from '@renderer/views/Auth/loginGreeting'
 
 const router = useRouter()
@@ -114,6 +139,8 @@ const loading = ref(false)
 const showPassword = ref(false)
 const capsLockOn = ref(false)
 const errorMessage = ref('')
+const showServerConfig = ref(false)
+const currentApiOrigin = computed(() => getApiOrigin())
 
 watch(
   () => [form.account, form.password],
@@ -178,8 +205,42 @@ function goToRegister(): void {
   void router.push({ name: 'register', query: buildNavQuery() })
 }
 
+function handleServerOriginSaved(payload: { origin: string; changed: boolean }): void {
+  errorMessage.value = ''
+  showServerConfig.value = false
+  if (payload.changed) {
+    notify.success(`已切换后端服务器至 ${payload.origin}`)
+  }
+}
+
 function goToForgotPassword(): void {
   if (loading.value) return
   void router.push({ name: 'forgot-password', query: buildNavQuery() })
 }
 </script>
+
+<style scoped>
+.server-switch-box {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--em-border);
+  display: grid;
+  gap: 10px;
+}
+
+.server-switch-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--em-muted);
+}
+
+.server-switch-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

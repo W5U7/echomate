@@ -199,6 +199,7 @@ class _UserHookRoutedLLMClient:
                     type(exc).__name__,
                 )
 
+        self._ensure_platform_default_available(decision)
         self._enforce_platform_quota(decision)
         started = time.perf_counter()
         response = await self._platform_client.complete(
@@ -286,6 +287,7 @@ class _UserHookRoutedLLMClient:
                     type(exc).__name__,
                 )
 
+        self._ensure_platform_default_available(decision)
         self._enforce_platform_quota(decision)
         started = time.perf_counter()
         response = await self._platform_client.complete_structured(
@@ -356,6 +358,17 @@ class _UserHookRoutedLLMClient:
             default_policy=effective_policy,
             purpose_policies={purpose: effective_policy},
         )
+
+    @staticmethod
+    def _ensure_platform_default_available(decision: LLMUserRouteDecision) -> None:
+        if not decision.platform_default_available:
+            raise LLMConfigurationError(
+                "当前服务端未配置平台默认模型密钥，请在设置「模型与密钥」中配置自定义 API Key。",
+                details={
+                    "slot": decision.slot,
+                    "reason": "platform_llm_unavailable",
+                },
+            )
 
     @staticmethod
     def _enforce_platform_quota(decision: LLMUserRouteDecision) -> None:
@@ -594,8 +607,6 @@ def build_llm_runtime(
     runtime_holder: list[LLMRuntime] = []
 
     async def create_client() -> tuple[LLMClient, Callable[[], Awaitable[None]]]:
-        if not effective_api_key.strip():
-            raise LLMConfigurationError("DEEPSEEK_API_KEY is required")
         return await _build_native_client(
             api_key=effective_api_key,
             base_url=effective_base_url,
@@ -642,6 +653,7 @@ async def _build_native_client(
             base_url=base_url,
             thinking_mode=thinking_mode,
             http_client=async_client,
+            allow_missing_api_key=True,
         )
         default_client = _build_resilient_client(
             provider=deepseek_provider,

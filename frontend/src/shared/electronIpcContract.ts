@@ -12,6 +12,7 @@ import {
   type PetRendererPreferences,
   type PetRendererPreferencesPatch
 } from './petRendererContract'
+import { normalizeServerApiOrigin } from './serverOriginContract'
 
 export const IPC_CHANNELS = {
   auth: {
@@ -20,6 +21,13 @@ export const IPC_CHANNELS = {
     finishRefresh: 'auth:finish-refresh',
     notifySessionEnded: 'auth:notify-session-ended',
     sessionEnded: 'auth:session-ended'
+  },
+  serverConfig: {
+    getOrigin: 'server-config:get-origin',
+    setOrigin: 'server-config:set-origin',
+    resetOrigin: 'server-config:reset-origin',
+    testConnection: 'server-config:test-connection',
+    originChanged: 'server-config:origin-changed'
   },
   chatStream: {
     event: 'chat-stream:event',
@@ -121,6 +129,14 @@ export type AuthRefreshFinishPayload = {
   leaseId: number
   succeeded: boolean
   expired?: boolean
+}
+
+export type ServerConnectionTestResult = {
+  ok: boolean
+  origin: string
+  status: number | null
+  message: string
+  debugEnabled?: boolean
 }
 
 export type MainWindowState = {
@@ -316,6 +332,13 @@ export type IpcInvokeContract = {
     result: { generation: number }
   }
   [IPC_CHANNELS.auth.notifySessionEnded]: { args: []; result: void }
+  [IPC_CHANNELS.serverConfig.getOrigin]: { args: []; result: string }
+  [IPC_CHANNELS.serverConfig.setOrigin]: { args: [origin: string]; result: string }
+  [IPC_CHANNELS.serverConfig.resetOrigin]: { args: []; result: string }
+  [IPC_CHANNELS.serverConfig.testConnection]: {
+    args: [origin: string]
+    result: ServerConnectionTestResult
+  }
   [IPC_CHANNELS.chatStream.getStatus]: { args: []; result: ChatStreamStatus }
   [IPC_CHANNELS.mainWindow.completeStartup]: { args: []; result: void }
   [IPC_CHANNELS.mainWindow.minimize]: { args: []; result: MainWindowState }
@@ -410,6 +433,7 @@ export type RendererToMainEventContract = {
 
 export type MainToRendererEventContract = {
   [IPC_CHANNELS.auth.sessionEnded]: { args: [] }
+  [IPC_CHANNELS.serverConfig.originChanged]: { args: [origin: string] }
   [IPC_CHANNELS.chatStream.event]: { args: [event: ChatStreamEventName, rawData: string] }
   [IPC_CHANNELS.mainWindow.closeRequested]: { args: [payload: MainWindowCloseRequest] }
   [IPC_CHANNELS.mainWindow.stateChanged]: { args: [state: MainWindowState] }
@@ -427,6 +451,13 @@ export type EchoMatePreloadApi = {
     finishRefresh: (payload: AuthRefreshFinishPayload) => Promise<{ generation: number }>
     notifySessionEnded: () => Promise<void>
     onSessionEnded: (listener: () => void) => () => void
+  }
+  serverConfig: {
+    getOrigin: () => Promise<string>
+    setOrigin: (origin: string) => Promise<string>
+    resetOrigin: () => Promise<string>
+    testConnection: (origin: string) => Promise<ServerConnectionTestResult>
+    onOriginChanged: (listener: (origin: string) => void) => () => void
   }
   chatStream: {
     forward: (event: ChatStreamEventName, rawData: string) => void
@@ -588,4 +619,8 @@ export function isProactiveContextAnchor(value: unknown): value is ProactiveCont
     typeof value.bubbleText === 'string' &&
     value.bubbleText.trim().length > 0
   )
+}
+
+export function isValidServerApiOrigin(value: unknown): value is string {
+  return normalizeServerApiOrigin(value) !== null
 }
