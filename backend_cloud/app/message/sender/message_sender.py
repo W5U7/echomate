@@ -19,7 +19,6 @@ from app.crud.merge_history import (
     get_completed_merge_history_by_idempotency_key,
     get_next_turn_index,
 )
-from app.message.application.event_stream import MessageEventPublishPort
 from app.contracts.message import ChunkTimingConfig, ReplyChunkPlan
 from app.message.sender.payloads import (
     build_pet_reaction_payload,
@@ -27,19 +26,20 @@ from app.message.sender.payloads import (
     build_reply_chunk_payload,
     build_reply_done_payload,
 )
+from app.message.sender.publisher import SSEEventPublisher
 from app.models.chat import Conversation, Message
-from app.models.enums import MergeHistoryStatus, MessageSenderType
+from app.models.enums import MessageSenderType
 
 
 class MessageSender:
     """负责把回复计划落库，并按分片节奏发布 SSE 事件。"""
 
-    def __init__(self, publisher: MessageEventPublishPort) -> None:
+    def __init__(self, publisher: SSEEventPublisher) -> None:
         """保存 SSE publisher，发送层只负责通过它发布事件。"""
         self._publisher = publisher
 
     @property
-    def publisher(self) -> MessageEventPublishPort:
+    def publisher(self) -> SSEEventPublisher:
         """返回发送回复事件时使用的 publisher，供组合根校验资源 identity。"""
         return self._publisher
 
@@ -90,11 +90,7 @@ class MessageSender:
                     source_user_message_ids=source_user_message_ids,
                     merged_user_content=plan.merged_user_content,
                     assistant_content=plan.sanitized_reply_text,
-                    request_ids=plan.request_ids,
-                    source=plan.source,
                     turn_kind=plan.turn_kind,
-                    trace_id=plan.trace_id,
-                    status=MergeHistoryStatus.PROCESSING,
                 )
 
                 assistant_messages = []
@@ -112,7 +108,6 @@ class MessageSender:
                     assistant_messages.append(message)
 
                 merge_history.assistant_content = plan.sanitized_reply_text
-                merge_history.status = MergeHistoryStatus.COMPLETED
                 update_conversation_last_message(
                     target_conversation,
                     plan.chunk_list[-1] if plan.chunk_list else "",

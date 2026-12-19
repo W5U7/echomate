@@ -18,10 +18,7 @@ from app.llm_settings.crypto import decrypt_api_key
 from app.llm_settings.presets import slot_for_purpose
 from app.llm_settings.probe import map_llm_error_to_user_feedback, redact_secret_preview
 from app.llm_settings.repository import LLMSettingsRepository
-from app.llm_settings.security import (
-    build_ssrf_safe_async_transport,
-    validate_custom_base_url_ssrf_async,
-)
+from app.llm_settings.security import validate_custom_base_url
 from app.llm_settings.usage_ledger import UsageLedgerRecorder
 
 
@@ -50,7 +47,11 @@ class DatabaseUserRouteHooks:
     def get_byok_http_client(self) -> httpx.AsyncClient:
         if self._byok_http_client is None or self._byok_http_client.is_closed:
             self._byok_http_client = httpx.AsyncClient(
-                transport=build_ssrf_safe_async_transport(),
+                limits=httpx.Limits(
+                    max_connections=32,
+                    max_keepalive_connections=10,
+                    keepalive_expiry=60.0,
+                ),
                 timeout=httpx.Timeout(None, connect=10.0),
                 follow_redirects=False,
                 trust_env=False,
@@ -100,7 +101,7 @@ class DatabaseUserRouteHooks:
         )
 
     async def validate_override_url(self, base_url: str) -> str:
-        return await validate_custom_base_url_ssrf_async(base_url)
+        return validate_custom_base_url(base_url)
 
     async def record_usage(
         self,

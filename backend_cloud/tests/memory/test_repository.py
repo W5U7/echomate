@@ -145,7 +145,6 @@ async def test_upsert_conversation_summary_uses_atomic_on_conflict_upsert() -> N
         character_id=10,
         summary_text="用户正在重构项目",
         summary_json={"items": [{"date": "2026-05-06", "event": "refactor"}]},
-        covered_message_ids=[501, 701, 501],
         token_estimate=-1,
     )
 
@@ -153,11 +152,9 @@ async def test_upsert_conversation_summary_uses_atomic_on_conflict_upsert() -> N
     sql = str(db.statements[0])
     assert "ON CONFLICT" in sql
     assert "uk_conversation_summaries_conversation_id" in sql
-    assert "jsonb_array_elements" in sql
     assert db.flush_count == 1
     assert summary.summary_json == {"items": [{"date": "2026-05-06", "event": "refactor"}]}
     assert summary.token_estimate == 0
-    assert summary.covered_message_ids == [501, 701]
 
 
 async def test_upsert_conversation_summary_returns_persisted_row() -> None:

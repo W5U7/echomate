@@ -4,26 +4,18 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from typing import Protocol
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.contracts.message import PendingMessageBatch
 from app.contracts.runtime import RuntimeReplyResult
 from app.db.database import AsyncSessionLocal
 from app.memory.capture_service import MemoryCaptureService
-from app.contracts.message import PendingMessageBatch
 
 
 logger = logging.getLogger(__name__)
 
-
-class MemoryCaptureSession(Protocol):
-    async def commit(self) -> None:
-        """提交记忆捕获事务。"""
-
-    async def rollback(self) -> None:
-        """回滚记忆捕获事务。"""
-
-
-SessionFactory = Callable[[], AbstractAsyncContextManager[MemoryCaptureSession]]
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
 class MemoryCaptureDispatcher:
@@ -82,7 +74,7 @@ class MemoryCaptureDispatcher:
         """通过三段式短事务执行记忆捕获（LLM 提取期间不持有数据库连接）。"""
         try:
             await self._capture_service.capture_turn_with_short_transactions(
-                session_factory=self._session_factory,  # type: ignore[arg-type]
+                session_factory=self._session_factory,
                 batch=batch,
                 runtime_result=runtime_result,
             )

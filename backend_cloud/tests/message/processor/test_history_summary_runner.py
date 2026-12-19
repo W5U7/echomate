@@ -13,7 +13,7 @@ from app.message.processor.history_summary import (
 )
 from app.message.processor.history_summary.documents import conversation_summary_doc_from_blob
 from app.core.errors import ValidationError
-from app.llm_gateway.public import LLMCallContext, LLMMessage, StructuredLLMResponse
+from app.llm_gateway.contracts import LLMCallContext, LLMMessage, StructuredLLMResponse
 
 
 class FakeSummaryLLM:

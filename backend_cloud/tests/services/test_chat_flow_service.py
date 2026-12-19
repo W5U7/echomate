@@ -115,10 +115,10 @@ async def test_enqueue_user_message_generates_trace_id_when_missing() -> None:
     )
     captured_trace_id: list[str] = []
 
+    from app.core.trace_ids import normalize_trace_id
+
     async def fake_enqueue_user_message(**kwargs: object) -> object:
-        normalizer = kwargs["trace_id_normalizer"]
-        assert callable(normalizer)
-        effective_trace_id = normalizer(kwargs["trace_id"])  # type: ignore[arg-type]
+        effective_trace_id = normalize_trace_id(kwargs["trace_id"])  # type: ignore[arg-type]
         captured_trace_id.append(effective_trace_id)
         return chat_flow_service_module.QueueMessageResult(
             conversation=ConversationDTO.from_source(conversation),

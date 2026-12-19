@@ -170,21 +170,8 @@ def _wire_state_machine_harness(
         return []
 
     async def fake_chat_active(**kwargs: object) -> bool:
-        if kwargs.get("client_last_chat_at") is not None:
-            cutoff = kwargs["now"] - timedelta(seconds=180)  # type: ignore[operator]
-            if kwargs["client_last_chat_at"] > cutoff:  # type: ignore[operator]
-                return True
+        _ = kwargs
         return is_chat_active_box[0]
-
-    async def fake_create_obs(_db: object, **kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(**kwargs)
-
-    async def fake_complete_obs(_db: object, **kwargs: object) -> SimpleNamespace:
-        state["completed"].append(kwargs)  # type: ignore[attr-defined]
-        return SimpleNamespace(**kwargs)
-
-    async def fake_fail_obs(_db: object, **kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(**kwargs)
 
     async def fake_persist_reply_plan(**_kwargs: object) -> tuple[int, list[object]]:
         return 77, []
@@ -225,11 +212,6 @@ def _wire_state_machine_harness(
     monkeypatch.setattr(observe_module, "list_completed_merge_histories_by_conversation", fake_recent_histories)
     monkeypatch.setattr(observe_module, "_is_main_chat_recently_active", fake_chat_active)
     monkeypatch.setattr(observe_module, "_load_cross_channel_readonly_context", fake_cross_channel)
-    monkeypatch.setattr(observe_module, "create_direct_screen_observation_analysis", fake_create_obs)
-    monkeypatch.setattr(observe_module, "complete_direct_screen_observation_analysis", fake_complete_obs)
-    monkeypatch.setattr(observe_module, "fail_direct_screen_observation_analysis", fake_fail_obs)
-    monkeypatch.setattr(observe_module, "create_prompt_assembly_report", fake_create_obs)
-    monkeypatch.setattr(observe_module, "create_llm_raw_output", fake_create_obs)
     monkeypatch.setattr(sender, "persist_reply_plan", fake_persist_reply_plan)
     monkeypatch.setattr(sender, "publish_reply_events", fake_publish_reply_events)
     monkeypatch.setattr(
@@ -282,7 +264,8 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
         chat_active_flag=chat_active_box,
     )
 
-    # 步骤 2：180s 内客户端主聊天活跃 -> 立即跳过，不触发 VLM
+    # 步骤 2：180s 内主聊天活跃 -> 立即跳过，不触发 VLM
+    chat_active_box[0] = True
     res_suppressed = await executor.accept_proactive_observe(
         db=_FakeDb(),  # type: ignore[arg-type]
         user_id=2,
@@ -296,9 +279,7 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
         height=180,
         current_image=_BytesUpload(_webp_bytes()),
         anchor_image=None,
-        anchor_observation_id=None,
         local_diff_json=None,
-        last_chat_activity_at=datetime.now(timezone.utc) - timedelta(seconds=100),
         trace_id="trace_a_suppress",
     )
     assert res_suppressed.status == "skipped_cooldown"
@@ -306,6 +287,7 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
     assert llm.calls == 0
 
     # 步骤 3：VLM 在途并发主聊天竞态复核
+    chat_active_box[0] = False
     res_inflight = await executor.accept_proactive_observe(
         db=_FakeDb(),  # type: ignore[arg-type]
         user_id=2,
@@ -319,9 +301,7 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
         height=180,
         current_image=_BytesUpload(_webp_bytes()),
         anchor_image=None,
-        anchor_observation_id=None,
         local_diff_json=None,
-        last_chat_activity_at=None,
         trace_id="trace_a_inflight",
     )
     assert res_inflight.status == "accepted"
@@ -334,7 +314,8 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
 
     assert state["sent_plans"] == []
     assert publisher.events == []
-    assert state["completed"][-1]["action"] == "silent"  # type: ignore[index]
+    inflight_nodes = await state["working_memory"].list_nodes(user_id=2, character_id=3)  # type: ignore[attr-defined]
+    assert inflight_nodes[-1].action == "silent"
 
     # 步骤 1：屏幕触发写入 last_screen_triggered_at 后，第 5 分钟再次请求命中 frequency_cooldown
     chat_active_box[0] = False
@@ -356,9 +337,7 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
         height=180,
         current_image=_BytesUpload(_webp_bytes()),
         anchor_image=None,
-        anchor_observation_id=None,
         local_diff_json=None,
-        last_chat_activity_at=None,
         trace_id="trace_a_cooldown",
     )
     assert res_cooldown.status == "skipped_cooldown"
@@ -405,9 +384,7 @@ async def test_use_case_b_react_only_zero_bubble_zero_budget_and_emits_pet_react
         height=180,
         current_image=_BytesUpload(_webp_bytes()),
         anchor_image=None,
-        anchor_observation_id=None,
         local_diff_json=None,
-        last_chat_activity_at=None,
         trace_id="trace_b_react",
     )
     assert accepted.status == "accepted"
@@ -506,16 +483,15 @@ async def test_use_case_d_feedback_aimd_backoff_affinity_downgrade_and_recovery(
         height=180,
         current_image=_BytesUpload(_webp_bytes()),
         anchor_image=None,
-        anchor_observation_id=None,
         local_diff_json=None,
-        last_chat_activity_at=None,
         trace_id="trace_d_low_affinity",
     )
     assert accepted.status == "accepted"
     await executor2.wait_for_idle()
 
     assert state2["sent_plans"] == []
-    assert state2["completed"][-1]["action"] == "react_only"  # type: ignore[index]
+    low_aff_nodes = await state2["working_memory"].list_nodes(user_id=2, character_id=3)  # type: ignore[attr-defined]
+    assert low_aff_nodes[-1].action == "react_only"
     assert publisher2.events[0][1] == "pet_reaction"
 
     # 正向 bubble_reply -> 清零连续忽略、恢复基准冷却 600s、触发 L2 记忆晋升
@@ -592,14 +568,13 @@ async def test_semantic_topic_duplicate_downgrades_bubble_comment_to_react_only(
         height=180,
         current_image=_BytesUpload(_webp_bytes()),
         anchor_image=None,
-        anchor_observation_id=None,
         local_diff_json=None,
-        last_chat_activity_at=None,
         trace_id="trace_sem_dup",
     )
     assert accepted.status == "accepted"
     await executor.wait_for_idle()
 
     assert state["sent_plans"] == []
-    assert state["completed"][-1]["action"] == "react_only"  # type: ignore[index]
+    dup_nodes = await state["working_memory"].list_nodes(user_id=2, character_id=3)  # type: ignore[attr-defined]
+    assert dup_nodes[-1].action == "react_only"
     assert publisher.events[0][1] == "pet_reaction"

@@ -42,15 +42,6 @@
         >
           世界观
         </button>
-        <button
-          v-if="debugEnabled"
-          class="tab"
-          :class="{ active: activeTab === 'debug' }"
-          type="button"
-          @click="activeTab = 'debug'"
-        >
-          Debug
-        </button>
       </div>
 
       <div class="config-scroll">
@@ -93,15 +84,10 @@
           <MemoryReviewCard v-else-if="activeTab === 'memory'" :character-id="characterId" />
 
           <LorebookCard v-else-if="activeTab === 'lorebook'" :character-id="characterId" />
-
-          <DebugWorkspace
-            v-else-if="activeTab === 'debug' && debugEnabled"
-            :character-id="characterId"
-          />
         </div>
       </div>
 
-      <footer v-if="activeTab !== 'debug'" class="actions">
+      <footer class="actions">
         <StateBlock
           v-if="errorMessage"
           class="footer-state"
@@ -135,12 +121,11 @@
 
 <script setup lang="ts">
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { defineAsyncComponent, watch } from 'vue'
 import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
 import DetailedConfigCard from '@renderer/views/Contacts/components/DetailedConfigCard.vue'
 import StateBlock from '@renderer/components/StateBlock.vue'
-import { ensureBackendReady } from '@renderer/services/startupService'
 import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import {
   parseCharacterIdParam,
@@ -151,9 +136,6 @@ import { useCharacterProfileEditor } from '@renderer/views/Contacts/features/cha
 const BasicConfigCard = defineAsyncComponent(
   () => import('@renderer/views/Contacts/components/BasicConfigCard.vue')
 )
-const DebugWorkspace = defineAsyncComponent(
-  () => import('@renderer/views/Contacts/components/DebugWorkspace.vue')
-)
 const LorebookCard = defineAsyncComponent(
   () => import('@renderer/views/Contacts/components/LorebookCard.vue')
 )
@@ -161,35 +143,11 @@ const MemoryReviewCard = defineAsyncComponent(
   () => import('@renderer/views/Contacts/components/MemoryReviewCard.vue')
 )
 
-const ALLOWED_TABS: readonly CharacterConfigTab[] = [
-  'detail',
-  'basic',
-  'memory',
-  'lorebook',
-  'debug'
-]
+const ALLOWED_TABS: readonly CharacterConfigTab[] = ['detail', 'basic', 'memory', 'lorebook']
 
 const route = useRoute()
 const router = useRouter()
 const characterId = parseCharacterIdParam(route.params.characterId)
-const backendDebugEnabled = ref(false)
-const debugEnabled = computed(
-  () => backendDebugEnabled.value && chatWorkspaceStore.state.developerModeEnabled
-)
-
-void ensureBackendReady()
-  .then((ready) => {
-    backendDebugEnabled.value = ready.debug_enabled
-    if (!debugEnabled.value && activeTab.value === 'debug') {
-      activeTab.value = 'detail'
-    }
-  })
-  .catch(() => {
-    backendDebugEnabled.value = false
-    if (activeTab.value === 'debug') {
-      activeTab.value = 'detail'
-    }
-  })
 
 function resolveInitialTab(value: unknown): CharacterConfigTab {
   if (typeof value === 'string' && ALLOWED_TABS.includes(value as CharacterConfigTab)) {
@@ -268,19 +226,10 @@ watch(
   () => route.query.tab,
   (tab) => {
     if (typeof tab === 'string') {
-      const resolved = resolveInitialTab(tab)
-      if (resolved !== 'debug' || debugEnabled.value) {
-        activeTab.value = resolved
-      }
+      activeTab.value = resolveInitialTab(tab)
     }
   }
 )
-
-watch(debugEnabled, (enabled) => {
-  if (!enabled && activeTab.value === 'debug') {
-    activeTab.value = 'detail'
-  }
-})
 
 onBeforeRouteLeave(async () => {
   if (!isDirty.value || deleting.value) return true

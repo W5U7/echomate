@@ -1,9 +1,8 @@
 from app.message.processor.history_summary.runner import SummaryRunner
 from app.message.processor.history_summary.types import (
     SummaryHistoryTurn,
-    SummaryLLMInvoker,
     SummaryInput,
-    SummaryRunnerPort,
+    SummaryLLMInvoker,
 )
 
 __all__ = [
@@ -11,5 +10,4 @@ __all__ = [
     "SummaryInput",
     "SummaryLLMInvoker",
     "SummaryRunner",
-    "SummaryRunnerPort",
 ]

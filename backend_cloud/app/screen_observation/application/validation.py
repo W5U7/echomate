@@ -7,7 +7,7 @@ from uuid import UUID
 
 from app.core.errors import ValidationError
 from app.screen_observation.contracts import ScreenObservationUploadSource
-from app.screen_observation.domain.image_similarity import (
+from app.screen_observation.domain.image_validation import (
     SCREEN_OBSERVATION_MAX_HEIGHT,
     SCREEN_OBSERVATION_MAX_PIXELS,
     SCREEN_OBSERVATION_MAX_WIDTH,

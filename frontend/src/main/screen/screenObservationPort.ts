@@ -83,7 +83,15 @@ export function createScreenObservationPort(
         desktopCapturer: dependencies.desktopCapturer,
         selfSourceIds: dependencies.getSelfSourceIds()
       }),
-    getCaptureSettings: () => dependencies.settingsRepository.read(),
+    getCaptureSettings: () => {
+      const full = dependencies.settingsRepository.read()
+      return {
+        mode: full.mode,
+        foregroundScope: full.foregroundScope,
+        pinnedSourceId: full.pinnedSourceId,
+        allowlist: [...full.allowlist]
+      }
+    },
     setCaptureSettings: (settings) => {
       dependencies.settingsRepository.write(settings)
       anchorCache.clear()

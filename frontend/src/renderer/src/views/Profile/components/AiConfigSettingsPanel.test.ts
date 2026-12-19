@@ -20,7 +20,6 @@ const mockOverview: LlmSettingsOverview = {
       base_url: 'https://api.deepseek.com/v1',
       model: 'deepseek-v4-flash',
       masked_key: 'sk-••••••a8f2',
-      key_fingerprint: 'fp:12345678',
       compat_send_thinking: true,
       compat_json_object: true,
       verification_status: 'verified',
@@ -38,7 +37,6 @@ const mockOverview: LlmSettingsOverview = {
       base_url: null,
       model: null,
       masked_key: null,
-      key_fingerprint: null,
       compat_send_thinking: false,
       compat_json_object: true,
       verification_status: 'unverified',
@@ -83,14 +81,13 @@ describe('AiConfigSettingsPanel', () => {
     expect(wrapper.text()).not.toContain('自动回退')
   })
 
-  it('tracks dirty state, clears plaintext via exposed discardDraftAndClearSecrets, and submits verification token after test', async () => {
+  it('tracks dirty state, clears plaintext via exposed discardDraftAndClearSecrets, and saves without verification token ceremony', async () => {
     const sampleSecret = ['sk', 'demo', 'vision', '7788'].join('-')
     testLlmSlotMock.mockResolvedValue({
       ok: true,
       latency_ms: 95,
       error_code: null,
       message: '连接正常 · 延迟 95ms',
-      verification_token: 'signed-token-xyz',
       slot_config: null
     })
     upsertLlmSlotMock.mockResolvedValue({
@@ -101,9 +98,8 @@ describe('AiConfigSettingsPanel', () => {
       base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
       model: 'qwen3-vl-flash',
       masked_key: 'sk-••••••7788',
-      key_fingerprint: 'fp:aabbccdd',
-      verification_status: 'verified',
-      last_latency_ms: 95
+      verification_status: 'unverified',
+      last_latency_ms: null
     })
 
     const wrapper = mount(AiConfigSettingsPanel)
@@ -127,16 +123,16 @@ describe('AiConfigSettingsPanel', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('连接正常 · 延迟 95ms')
 
-    // Save config sends verification_token
+    // Save config without verification_token
     await wrapper.find('form.slot-form').trigger('submit')
     await flushPromises()
     expect(upsertLlmSlotMock).toHaveBeenCalledWith(
       'vision_observation',
       expect.objectContaining({
-        api_key: sampleSecret,
-        verification_token: 'signed-token-xyz'
+        api_key: sampleSecret
       })
     )
+    expect(upsertLlmSlotMock.mock.calls[0][1]).not.toHaveProperty('verification_token')
     expect(wrapper.text()).toContain('sk-••••••7788')
     expect(wrapper.text()).not.toContain(sampleSecret)
 
@@ -157,7 +153,6 @@ describe('AiConfigSettingsPanel', () => {
       latency_ms: 88,
       error_code: 'UNSUPPORTED_PARAMS',
       message: '上游网关拒绝了请求参数（400/422）',
-      verification_token: null,
       slot_config: null
     })
 
@@ -176,53 +171,44 @@ describe('AiConfigSettingsPanel', () => {
     expect(upsertLlmSlotMock).not.toHaveBeenCalled()
   })
 
-  it('exposes json_object compatibility toggle on vision slot, guards switching edit across slots, and auto-hides revealed key after 30s', async () => {
-    vi.useFakeTimers()
-    try {
-      const wrapper = mount(AiConfigSettingsPanel)
-      await flushPromises()
+  it('exposes json_object compatibility toggle on vision slot, guards switching edit across slots, and toggles secret visibility cleanly', async () => {
+    const wrapper = mount(AiConfigSettingsPanel)
+    await flushPromises()
 
-      // Open vision slot create form
-      const openVisionBtn = wrapper
-        .findAll('button')
-        .find((b) => b.text().includes('配置视觉模型 Key'))
-      await openVisionBtn!.trigger('click')
-      await flushPromises()
+    // Open vision slot create form
+    const openVisionBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('配置视觉模型 Key'))
+    await openVisionBtn!.trigger('click')
+    await flushPromises()
 
-      // Form uses novalidate so custom localized validation runs instead of native URL popup
-      expect(wrapper.find('form.slot-form').attributes('novalidate')).toBeDefined()
+    // Form uses novalidate so custom localized validation runs instead of native URL popup
+    expect(wrapper.find('form.slot-form').attributes('novalidate')).toBeDefined()
 
-      // Vision slot exposes compat box with json_object (without thinking)
-      await wrapper.find('.compat-toggle-head').trigger('click')
-      expect(wrapper.text()).toContain('response_format: json_object')
-      expect(wrapper.text()).not.toContain('发送思考模式参数')
+    // Vision slot exposes compat box with json_object (without thinking)
+    await wrapper.find('.compat-toggle-head').trigger('click')
+    expect(wrapper.text()).toContain('response_format: json_object')
+    expect(wrapper.text()).not.toContain('发送思考模式参数')
 
-      // Type secret and click eye visibility toggle -> must auto-hide after 30s
-      const draftSecret = ['sk', 'vision', 'peek', '4321'].join('-')
-      await wrapper.find('input[type="password"]').setValue(draftSecret)
-      await wrapper.find('.visibility-btn').trigger('click')
-      expect(wrapper.find('input[type="text"][placeholder*="API Key"]').exists()).toBe(true)
+    // Type secret and toggle eye visibility cleanly
+    const draftSecret = ['sk', 'vision', 'peek', '4321'].join('-')
+    await wrapper.find('input[type="password"]').setValue(draftSecret)
+    await wrapper.find('.visibility-btn').trigger('click')
+    expect(wrapper.find('input[type="text"][placeholder*="API Key"]').exists()).toBe(true)
+    await wrapper.find('.visibility-btn').trigger('click')
+    expect(wrapper.find('input[type="password"]').exists()).toBe(true)
 
-      vi.advanceTimersByTime(30_000)
-      await flushPromises()
-      expect(wrapper.find('input[type="password"]').exists()).toBe(true)
+    // Clicking edit on text slot while vision draft is dirty prompts confirmDialog
+    const editTextBtn = wrapper.findAll('button').find((b) => b.text().includes('替换密钥 / 编辑'))
+    await editTextBtn!.trigger('click')
+    await flushPromises()
+    expect(activeConfirmDialog.value?.title).toBe('放弃未保存的密钥配置')
 
-      // Clicking edit on text slot while vision draft is dirty prompts confirmDialog
-      const editTextBtn = wrapper
-        .findAll('button')
-        .find((b) => b.text().includes('替换密钥 / 编辑'))
-      await editTextBtn!.trigger('click')
-      await flushPromises()
-      expect(activeConfirmDialog.value?.title).toBe('放弃未保存的密钥配置')
-
-      // Cancelling preserves the dirty vision draft
-      resolveActiveConfirmDialog('cancel')
-      await flushPromises()
-      expect((wrapper.find('input[type="password"]').element as HTMLInputElement).value).toBe(
-        draftSecret
-      )
-    } finally {
-      vi.useRealTimers()
-    }
+    // Cancelling preserves the dirty vision draft
+    resolveActiveConfirmDialog('cancel')
+    await flushPromises()
+    expect((wrapper.find('input[type="password"]').element as HTMLInputElement).value).toBe(
+      draftSecret
+    )
   })
 })

@@ -104,7 +104,6 @@ async def test_message_sender_retries_on_concurrent_turn_index_integrity_error(
             turn_index=kwargs["turn_index"],
             source_assistant_message_ids=[],
             assistant_content=kwargs["assistant_content"],
-            status=kwargs["status"],
         )
 
     async def fake_create_message(**kwargs: object) -> SimpleNamespace:

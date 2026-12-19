@@ -27,8 +27,9 @@ def test_settings_and_usage_routes_registered_with_auth_dependencies() -> None:
     assert "/settings/llm/routing" not in paths
     assert "/settings/llm/slots/{slot}" in paths
     assert "/settings/llm/slots/{slot}/test" in paths
-    assert "/usage/analytics" in paths
-    assert "/usage/export" in paths
+    assert "/usage/summary" in paths
+    assert "/usage/analytics" not in paths
+    assert "/usage/export" not in paths
 
     for router in (llm_settings_api.router, usage_api.router):
         for route in router.routes:
@@ -62,20 +63,22 @@ async def test_llm_settings_and_usage_routes_delegate_with_current_user(
         calls.append(("delete", kwargs))
         return _FakeModel({"slot": "text_primary", "cleared": True})
 
-    async def fake_analytics(**kwargs: object) -> _FakeModel:
-        calls.append(("analytics", kwargs))
-        return _FakeModel({"timezone": "Asia/Shanghai", "series": []})
-
-    async def fake_export(**kwargs: object) -> tuple[str, bytes]:
-        calls.append(("export", kwargs))
-        return "echomate-usage.csv", b"\xef\xbb\xbftime_bucket\r\n"
+    async def fake_summary(**kwargs: object) -> _FakeModel:
+        calls.append(("summary", kwargs))
+        return _FakeModel(
+            {
+                "timezone": "Asia/Shanghai",
+                "today": {"total_tokens": 120, "request_count": 2},
+                "month": {"total_tokens": 500, "request_count": 6},
+                "all_time": {"total_tokens": 1000, "request_count": 10},
+            }
+        )
 
     monkeypatch.setattr(llm_settings_api.llm_settings_service, "get_overview", fake_overview)
     monkeypatch.setattr(llm_settings_api.llm_settings_service, "upsert_slot", fake_upsert)
     monkeypatch.setattr(llm_settings_api.llm_settings_service, "test_slot", fake_test)
     monkeypatch.setattr(llm_settings_api.llm_settings_service, "delete_slot", fake_delete)
-    monkeypatch.setattr(usage_api.usage_analytics_service, "get_analytics", fake_analytics)
-    monkeypatch.setattr(usage_api.usage_analytics_service, "export_csv", fake_export)
+    monkeypatch.setattr(usage_api.usage_summary_service, "get_summary", fake_summary)
 
     db = object()
     user = SimpleNamespace(id=99)
@@ -103,14 +106,7 @@ async def test_llm_settings_and_usage_routes_delegate_with_current_user(
         db=db,  # type: ignore[arg-type]
         current_user=user,  # type: ignore[arg-type]
     )
-    r5 = await usage_api.get_usage_analytics(
-        preset="7d",
-        tz="Asia/Shanghai",
-        db=db,  # type: ignore[arg-type]
-        current_user=user,  # type: ignore[arg-type]
-    )
-    r6 = await usage_api.export_usage_csv(
-        preset="7d",
+    r5 = await usage_api.get_usage_summary(
         tz="Asia/Shanghai",
         db=db,  # type: ignore[arg-type]
         current_user=user,  # type: ignore[arg-type]
@@ -122,7 +118,5 @@ async def test_llm_settings_and_usage_routes_delegate_with_current_user(
     assert r3["data"]["ok"] is True  # type: ignore[index]
     assert r4["data"]["cleared"] is True  # type: ignore[index]
     assert r5["data"]["timezone"] == "Asia/Shanghai"  # type: ignore[index]
-    assert r6.media_type == "text/csv; charset=utf-8"
-    assert 'attachment; filename="echomate-usage.csv"' in r6.headers["content-disposition"]
-    assert r6.headers["access-control-expose-headers"] == "Content-Disposition"
+    assert r5["data"]["today"]["total_tokens"] == 120  # type: ignore[index]
     assert all(call_kwargs["user_id"] == 99 for _, call_kwargs in calls)

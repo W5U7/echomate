@@ -193,9 +193,9 @@ const allItems = computed<PaletteItem[]>(() => {
     {
       id: 'nav:usage',
       group: '导航',
-      label: '查看模型用量与消耗趋势',
-      description: '按小时/天/周查看 Token、调用次数与平台额度消耗折线图',
-      keywords: 'usage token analytics chart cost quota 用量 统计 折线图 消耗 额度',
+      label: '查看模型用量汇总',
+      description: '查看今日、本月与累计 Token 及调用次数统计',
+      keywords: 'usage token summary 用量 统计 消耗',
       run: async () => {
         await router.push({ name: 'profile-settings', query: { tab: 'usage' } })
       }

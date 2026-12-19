@@ -10,7 +10,7 @@ from app.contracts.message import ChunkTimingConfig, ReplyChunkPlan
 from app.crud.merge_history import build_merge_history_idempotency_key
 from app.message.sender import message_sender as message_sender_module
 from app.message.sender.message_sender import MessageSender
-from app.models.enums import MergeHistoryStatus, MessageSenderType
+from app.models.enums import MessageSenderType
 
 
 class FakeDb:
@@ -63,7 +63,6 @@ async def test_send_reply_plan_writes_assistant_messages_and_publishes_events(
         id=900,
         source_assistant_message_ids=[],
         assistant_content="",
-        status=MergeHistoryStatus.PROCESSING,
     )
     created_messages: list[object] = []
     created_merge_history_kwargs: dict[str, object] = {}
@@ -163,12 +162,8 @@ async def test_send_reply_plan_writes_assistant_messages_and_publishes_events(
     assert created_merge_history_kwargs["turn_index"] == 3
     assert created_merge_history_kwargs["source_user_message_ids"] == [501, 502]
     assert created_merge_history_kwargs["merged_user_content"] == "hello"
-    assert created_merge_history_kwargs["request_ids"] == ["req-1", "req-2"]
-    assert created_merge_history_kwargs["source"] == "user_message"
     assert created_merge_history_kwargs["turn_kind"] == "user"
-    assert created_merge_history_kwargs["status"] == MergeHistoryStatus.PROCESSING
     assert merge_history.assistant_content == "first\nsecond"
-    assert merge_history.status == MergeHistoryStatus.COMPLETED
     assert conversation.last_message_content == "second"
 
     events = [event for _, event, _ in publisher.published]
@@ -298,7 +293,6 @@ async def test_send_reply_plan_does_not_requery_conversation_after_commit(
         id=900,
         source_assistant_message_ids=[],
         assistant_content="",
-        status=MergeHistoryStatus.PROCESSING,
     )
 
     async def fake_get_next_turn_index(*, db: object, conversation_id: int) -> int:
@@ -488,7 +482,6 @@ async def test_send_reply_plan_retries_on_turn_index_integrity_race(
             turn_index=kwargs["turn_index"],
             source_assistant_message_ids=[],
             assistant_content="",
-            status=MergeHistoryStatus.PROCESSING,
         )
 
     async def fake_create_message(**kwargs: object) -> object:

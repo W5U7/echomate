@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.message.processor.history_summary import (
     SummaryHistoryTurn,
     SummaryInput,
-    SummaryRunnerPort,
+    SummaryRunner,
 )
 from app.message.processor.history_summary.documents import (
     conversation_summary_doc_from_payload,
@@ -42,7 +42,7 @@ class ConversationHistoryCompressor:
     def __init__(
         self,
         *,
-        summary_runner: SummaryRunnerPort,
+        summary_runner: SummaryRunner,
         memory_repository: MemoryRepository | None = None,
         threshold_turns: int = 20,
         compress_turns: int = 10,
@@ -89,7 +89,6 @@ class ConversationHistoryCompressor:
                     character_id=character_id,
                     effective_user_id=prepared.effective_user_id,
                     history_ids=prepared.history_ids,
-                    covered_message_ids=prepared.covered_message_ids,
                     summary=summary,
                     summary_doc=summary_doc,
                 )
@@ -142,7 +141,6 @@ class ConversationHistoryCompressor:
         return _PreparedCompression(
             effective_user_id=effective_user_id,
             history_ids=[item.id for item in histories],
-            covered_message_ids=_covered_message_ids(histories),
             summary_input=SummaryInput(
                 conversation_summary=_summary_payload(existing_conversation_summary),
                 histories=[_build_summary_turn(item) for item in histories],
@@ -158,7 +156,6 @@ class ConversationHistoryCompressor:
         character_id: int,
         effective_user_id: int,
         history_ids: list[int],
-        covered_message_ids: list[int],
         summary: SummaryJSONObject,
         summary_doc: object,
     ) -> ConversationCompressionResult:
@@ -181,7 +178,6 @@ class ConversationHistoryCompressor:
                 character_id=character_id,
                 summary_text=summary_text,
                 summary_json=summary_json,
-                covered_message_ids=covered_message_ids,
                 token_estimate=max(1, len(summary_text) // 4),
             )
         await db.flush()
@@ -195,7 +191,6 @@ class ConversationHistoryCompressor:
 class _PreparedCompression:
     effective_user_id: int
     history_ids: list[int]
-    covered_message_ids: list[int]
     summary_input: SummaryInput
 
 
@@ -223,15 +218,3 @@ def _summary_text(value: SummaryJSONObject) -> str:
     """从摘要图输出中读取可持久化的摘要文本。"""
     text = value.get("text")
     return text.strip() if isinstance(text, str) else ""
-
-
-def _covered_message_ids(histories: list[MergeHistory]) -> list[int]:
-    """汇总本次压缩覆盖的用户消息 ID。"""
-    covered: list[int] = []
-    for item in histories:
-        for message_id in getattr(item, "source_user_message_ids", None) or []:
-            try:
-                covered.append(int(message_id))
-            except (TypeError, ValueError):
-                continue
-    return covered

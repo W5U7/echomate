@@ -192,30 +192,6 @@
         <ServerConnectionForm submit-label="保存服务器地址" @saved="handleServerOriginSaved" />
       </div>
     </section>
-
-    <section class="settings-section">
-      <div class="section-head">
-        <h2>开发者选项</h2>
-        <p>控制高级调试工具的可见性（需要后端同样开启调试模式）。</p>
-      </div>
-
-      <div class="grouped-card">
-        <button
-          type="button"
-          class="grouped-row"
-          :aria-pressed="developerModeEnabled"
-          @click="toggleDeveloperMode"
-        >
-          <span class="toggle-copy">
-            <strong>显示伙伴 Debug 调试面板</strong>
-            <small>关闭后伙伴配置页仅展示面向日常使用的配置项</small>
-          </span>
-          <span class="pill-switch" :class="{ active: developerModeEnabled }" aria-hidden="true">
-            <span class="pill-thumb"></span>
-          </span>
-        </button>
-      </div>
-    </section>
   </div>
 </template>
 
@@ -270,7 +246,6 @@ const savingPause = ref(false)
 
 const themeMode = computed(() => chatWorkspaceStore.state.themeMode)
 const followChatWithPet = computed(() => chatWorkspaceStore.state.followChatWithPet)
-const developerModeEnabled = computed(() => chatWorkspaceStore.state.developerModeEnabled)
 const petAlwaysOnTop = computed(() => chatWorkspaceStore.state.petState.alwaysOnTop)
 const petGravityEnabled = computed(() => chatWorkspaceStore.state.petState.gravityEnabled)
 const screenObservationPaused = computed(
@@ -310,10 +285,6 @@ function updateThemeMode(mode: AppThemeMode): void {
 
 function toggleFollowChatWithPet(): void {
   chatWorkspaceStore.setFollowChatWithPet(!followChatWithPet.value)
-}
-
-function toggleDeveloperMode(): void {
-  chatWorkspaceStore.setDeveloperModeEnabled(!developerModeEnabled.value)
 }
 
 async function togglePetAlwaysOnTop(): Promise<void> {

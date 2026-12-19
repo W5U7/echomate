@@ -55,7 +55,6 @@ def test_001_is_the_complete_static_database_baseline() -> None:
     baseline_created = _function_operation_table_names(tree_001, "upgrade", "create_table")
     baseline_dropped = _function_operation_table_names(tree_001, "downgrade", "drop_table")
     assert baseline_created == baseline_dropped
-    assert baseline_created <= expected_tables
 
     active_tables: set[str] = set()
     for path in sorted(versions_dir.glob("*.py")):

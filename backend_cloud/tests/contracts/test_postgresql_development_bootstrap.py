@@ -7,7 +7,6 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,15 +15,9 @@ import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy.engine import URL, make_url
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
 from app.db.database import import_models
-from app.screen_observation.public import (
-    complete_direct_screen_observation_analysis,
-    create_direct_screen_observation_analysis,
-    fail_direct_screen_observation_analysis,
-)
 
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -114,8 +107,6 @@ async def _verify_disposable_database(
         await target_connection.close()
         target_connection = None
 
-        await _verify_direct_screen_observation_lifecycle(target_url)
-
         _run_child(
             [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), "check"],
             environment=child_environment,
@@ -162,127 +153,6 @@ async def _connect(url: URL) -> asyncpg.Connection:
         port=url.port or 5432,
         database=url.database,
     )
-
-
-async def _verify_direct_screen_observation_lifecycle(target_url: URL) -> None:
-    """用真实 PostgreSQL 验证 VLM-First 直写观察记录的创建、成功与失败终态。"""
-    connection = await _connect(target_url)
-    capture_session_id = "33333333-3333-4333-8333-333333333333"
-    try:
-        user_id = int(
-            await connection.fetchval(
-                "INSERT INTO users (account, password_hash) VALUES ($1, $2) RETURNING id",
-                f"direct-obs-{uuid4().hex}",
-                "test-password-hash",
-            )
-        )
-        character_id = int(
-            await connection.fetchval(
-                "INSERT INTO characters (user_id, name) VALUES ($1, $2) RETURNING id",
-                user_id,
-                "Direct Obs Character",
-            )
-        )
-        conversation_id = int(
-            await connection.fetchval(
-                "INSERT INTO conversations (user_id, character_id, channel) "
-                "VALUES ($1, $2, 'live2d') RETURNING id",
-                user_id,
-                character_id,
-            )
-        )
-    finally:
-        await connection.close()
-
-    sqlalchemy_url = target_url.set(drivername="postgresql+asyncpg")
-    engine = create_async_engine(sqlalchemy_url.render_as_string(hide_password=False))
-    session_factory = async_sessionmaker(engine, expire_on_commit=False)
-
-    try:
-        direct_observation_id = f"direct-{uuid4().hex}"
-        async with session_factory() as db:
-            created = await create_direct_screen_observation_analysis(
-                db,
-                observation_id=direct_observation_id,
-                trace_id=f"trace-{uuid4().hex}",
-                user_id=user_id,
-                character_id=character_id,
-                conversation_id=conversation_id,
-                capture_session_id=capture_session_id,
-                content_type="image/jpeg",
-                size=256,
-                width=1280,
-                height=720,
-                source_name="VS Code",
-                app_name="Code.exe",
-                captured_at=datetime.now(timezone.utc),
-                model_name="vision-model",
-                base_url="https://example.test/v1",
-                analysis_mode="vlm_direct",
-            )
-            assert created.status == "processing"
-            completed = await complete_direct_screen_observation_analysis(
-                db,
-                observation_id=direct_observation_id,
-                user_id=user_id,
-                character_id=character_id,
-                model_name="vision-model",
-                base_url="https://example.test/v1",
-                request_json={"request": True},
-                response_json={"response": True},
-                raw_text='{"summary":"coding"}',
-                parsed_json={"summary": "coding"},
-                summary="coding",
-                activity="work",
-                confidence=90,
-                change_level="major",
-                action="bubble_comment",
-                visual_evidence="code editor",
-                compact_text="code editor",
-                topic_tag="coding",
-                app_category="coding",
-                analysis_mode="vlm_direct",
-                latency_ms=10,
-            )
-            assert completed is not None
-            assert completed.status == "success"
-            await db.commit()
-
-        failed_observation_id = f"direct-fail-{uuid4().hex}"
-        async with session_factory() as db:
-            await create_direct_screen_observation_analysis(
-                db,
-                observation_id=failed_observation_id,
-                trace_id=f"trace-{uuid4().hex}",
-                user_id=user_id,
-                character_id=character_id,
-                conversation_id=conversation_id,
-                capture_session_id=capture_session_id,
-                content_type="image/jpeg",
-                size=128,
-                width=1280,
-                height=720,
-                source_name="VS Code",
-                app_name="Code.exe",
-                captured_at=datetime.now(timezone.utc),
-                model_name="vision-model",
-                base_url="https://example.test/v1",
-                analysis_mode="vlm_direct",
-            )
-            failed = await fail_direct_screen_observation_analysis(
-                db,
-                observation_id=failed_observation_id,
-                user_id=user_id,
-                character_id=character_id,
-                error_code="VISION_FAILED",
-                error_message="provider unavailable",
-                latency_ms=25,
-            )
-            assert failed is not None
-            assert failed.status == "failed"
-            await db.commit()
-    finally:
-        await engine.dispose()
 
 
 async def _public_tables(connection: asyncpg.Connection) -> set[str]:

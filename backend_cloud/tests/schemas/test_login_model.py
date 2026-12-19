@@ -181,12 +181,8 @@ def test_user_me_response_excludes_internal_account_state() -> None:
         "gender": UserGender.FEMALE,
         "birthday": date(1998, 7, 12),
         "astro": {
-            "system": "tropical_western",
             "sun_sign": WesternSunSign.CANCER,
             "sun_sign_label": "巨蟹座",
-            "element": ZodiacElement.WATER,
-            "element_label": "水象",
-            "source": "computed_from_birthday",
         },
         "avatar_url": None,
         "last_login_at": None,

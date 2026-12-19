@@ -78,10 +78,6 @@ from app.message.public import (
 )
 from app.models.chat import Message
 from app.models.enums import MessageSenderType
-from app.runtime_observability.public import (
-    create_llm_raw_output,
-    create_prompt_assembly_report,
-)
 from app.schemas.chat_model import (
     Live2DProactiveFeedbackRequest,
     Live2DProactiveFeedbackResponse,
@@ -94,10 +90,7 @@ from app.screen_observation.contracts import (
     ValidatedScreenImageBytes,
 )
 from app.screen_observation.public import (
-    complete_direct_screen_observation_analysis,
-    create_direct_screen_observation_analysis,
     create_screen_working_memory_store,
-    fail_direct_screen_observation_analysis,
     format_working_memory_lines,
     is_semantic_topic_duplicate,
     recent_bubble_topic_tags,
@@ -110,6 +103,7 @@ from app.screen_observation.public import (
 
 
 logger = logging.getLogger(__name__)
+trace_logger = logging.getLogger("echomate.llm_trace")
 
 SCREEN_OBSERVE_CURRENT_MAX_BYTES = 4 * 1024 * 1024
 SCREEN_OBSERVE_ANCHOR_MAX_BYTES = 2 * 1024 * 1024
@@ -303,15 +297,13 @@ class ProactiveObserveExecutor:
         captured_at: datetime | None = None,
         width: int | None = None,
         height: int | None = None,
-        anchor_observation_id: str | None = None,
         local_diff_json: str | None = None,
-        last_chat_activity_at: datetime | None = None,
     ) -> Live2DProactiveObserveAcceptedResponse:
         """<150ms 快速受理：前置鉴权/幂等/冷却/抑制/拿锁 → 通过后再纯内存解码图像 → 派生后台任务 → 返回 202。"""
         effective_trace_id = normalize_trace_id(trace_id)
         effective_candidate_id = _normalize_candidate_id(candidate_id)
-        normalized_session_id = validate_capture_session_id(capture_session_id)
-        safe_captured_at = validate_captured_at(captured_at)
+        validate_capture_session_id(capture_session_id)
+        validate_captured_at(captured_at)
         safe_source_name = validate_source_name(source_name)
         safe_app_name = _normalize_optional_label(app_name, 120)
         parsed_diff = _parse_local_diff_json(local_diff_json)
@@ -388,13 +380,12 @@ class ProactiveObserveExecutor:
                     next_check_after_seconds=retry_after,
                 )
 
-        # 180s 主聊天活跃抑制（客户端上报时间 + 服务端 channel='chat' 真实用户发言时间）
+        # 180s 主聊天活跃抑制（服务端 channel='chat' 真实用户发言时间）
         if await _is_main_chat_recently_active(
             db=db,
             user_id=user_id,
             character_id=character_id,
             now=now,
-            client_last_chat_at=last_chat_activity_at,
         ):
             return Live2DProactiveObserveAcceptedResponse(
                 status="skipped_cooldown",
@@ -438,31 +429,6 @@ class ProactiveObserveExecutor:
                 user_id=user_id,
                 character_id=character_id,
                 channel=LIVE2D_CONVERSATION_CHANNEL,
-            )
-            analysis_mode = "dual" if validated_anchor is not None else "single"
-            await create_direct_screen_observation_analysis(
-                db,
-                observation_id=observation_id,
-                trace_id=effective_trace_id,
-                user_id=user_id,
-                character_id=character_id,
-                conversation_id=conversation.id,
-                capture_session_id=normalized_session_id,
-                content_type=validated_current.content_type,
-                size=validated_current.size,
-                width=validated_current.width,
-                height=validated_current.height,
-                source_name=None if settings.ENV == "production" else safe_source_name,
-                app_name=None if settings.ENV == "production" else safe_app_name,
-                captured_at=safe_captured_at,
-                model_name="pending",
-                base_url="",
-                analysis_mode=analysis_mode,
-                hash_similarity=parsed_diff.hash_similarity,
-                changed_pixel_ratio=parsed_diff.changed_pixel_ratio,
-                max_block_changed_ratio=parsed_diff.max_block_changed_ratio,
-                local_suppressed_count=parsed_diff.local_suppressed_count,
-                reference_observation_id=_normalize_optional_label(anchor_observation_id, 64),
             )
             await db.commit()
         except Exception:
@@ -774,46 +740,12 @@ class ProactiveObserveExecutor:
                 user_id=job.user_id,
                 character_id=job.character_id,
                 now=now,
-                client_last_chat_at=None,
             ):
                 action = "silent"
                 effective_skip_reason = "chat_active_suppressed"
                 sanitized_bubble = None
                 sanitized_compact = None
 
-            retain_diagnostics = settings.ENV != "production"
-            debug_response_json = (
-                dict(runtime_result.response_metadata) if retain_diagnostics else {}
-            )
-            if retain_diagnostics and effective_skip_reason:
-                debug_response_json["skip_reason"] = effective_skip_reason
-            await complete_direct_screen_observation_analysis(
-                write_db,
-                observation_id=job.observation_id,
-                user_id=job.user_id,
-                character_id=job.character_id,
-                model_name=runtime_result.prompt_report.model_name or "user_configured",
-                base_url="",
-                request_json=(
-                    {"messages": runtime_result.prompt_report.prompt_messages}
-                    if retain_diagnostics
-                    else {}
-                ),
-                response_json=debug_response_json,
-                raw_text=runtime_result.raw_output_text if retain_diagnostics else "",
-                parsed_json=runtime_result.parsed_json if retain_diagnostics else None,
-                summary=sanitized_summary or None,
-                activity=reply.activity,
-                confidence=reply.confidence,
-                change_level=reply.change_level,
-                action=action,
-                visual_evidence=sanitized_evidence,
-                compact_text=sanitized_compact,
-                topic_tag=reply.topic_tag,
-                app_category=reply.app_category,
-                analysis_mode=runtime_result.analysis_mode,
-                latency_ms=_elapsed_ms(started_at),
-            )
             if profile is not None:
                 profile.proactive_policy_state = record_screen_dispatch(
                     getattr(profile, "proactive_policy_state", None),
@@ -821,34 +753,32 @@ class ProactiveObserveExecutor:
                     base_interval_seconds=job.base_interval_seconds,
                     now=now,
                 )
-            if retain_diagnostics:
-                usage_meta = runtime_result.response_metadata.get("usage_metadata")
-                output_tokens = (
-                    usage_meta.get("output_tokens")
-                    if isinstance(usage_meta, dict)
-                    and isinstance(usage_meta.get("output_tokens"), int)
-                    and not isinstance(usage_meta.get("output_tokens"), bool)
-                    else None
-                )
-                await create_prompt_assembly_report(
-                    write_db,
-                    report=runtime_result.prompt_report,
-                    total_output_tokens=output_tokens,
-                )
-                await create_llm_raw_output(
-                    write_db,
-                    trace_id=job.trace_id,
-                    user_id=job.user_id,
-                    character_id=job.character_id,
-                    conversation_id=job.conversation_id,
-                    raw_text=runtime_result.raw_output_text,
-                    parsed_json=runtime_result.parsed_json,
-                    visible_text=sanitized_bubble or "",
-                    response_type=runtime_result.response_type,
-                    response_metadata=runtime_result.response_metadata,
-                    additional_kwargs=runtime_result.additional_kwargs,
-                )
             await write_db.commit()
+
+            if settings.DEBUG_LLM_TRACE:
+                trace_payload = {
+                    "event": "screen_observation_trace",
+                    "observation_id": job.observation_id,
+                    "trace_id": job.trace_id,
+                    "user_id": job.user_id,
+                    "character_id": job.character_id,
+                    "conversation_id": job.conversation_id,
+                    "model_name": runtime_result.prompt_report.model_name or "user_configured",
+                    "analysis_mode": runtime_result.analysis_mode,
+                    "action": action,
+                    "skip_reason": effective_skip_reason,
+                    "change_level": reply.change_level,
+                    "activity": reply.activity,
+                    "topic_tag": reply.topic_tag,
+                    "app_category": reply.app_category,
+                    "confidence": reply.confidence,
+                    "latency_ms": _elapsed_ms(started_at),
+                    "prompt_messages": runtime_result.prompt_report.prompt_messages,
+                    "raw_output_text": runtime_result.raw_output_text,
+                    "parsed_json": runtime_result.parsed_json,
+                    "response_metadata": runtime_result.response_metadata,
+                }
+                trace_logger.info("%s", json.dumps(trace_payload, ensure_ascii=False, default=str))
 
             if action == "bubble_comment" and sanitized_bubble:
                 conversation = await get_conversation_by_id(
@@ -884,7 +814,6 @@ class ProactiveObserveExecutor:
                         "topic_tag": reply.topic_tag,
                         "app_category": reply.app_category,
                         "micro_action": reply.micro_action,
-                        "visual_evidence": sanitized_evidence,
                     }
                     idempotency_key = build_live2d_proactive_idempotency_key(
                         task_id=f"obs_{job.observation_id}"
@@ -1036,20 +965,16 @@ class ProactiveObserveExecutor:
         error_message: str,
         latency_ms: int,
     ) -> None:
-        try:
-            async with self._session_factory() as db:
-                await fail_direct_screen_observation_analysis(
-                    db,
-                    observation_id=job.observation_id,
-                    user_id=job.user_id,
-                    character_id=job.character_id,
-                    error_code=error_code,
-                    error_message=error_message,
-                    latency_ms=latency_ms,
-                )
-                await db.commit()
-        except Exception:
-            logger.exception("screen_proactive_observe_failure_persist_failed")
+        logger.warning(
+            "screen_proactive_observe_failed observation_id=%s trace_id=%s user_id=%s character_id=%s error_code=%s latency_ms=%s error=%s",
+            job.observation_id,
+            job.trace_id,
+            job.user_id,
+            job.character_id,
+            error_code,
+            latency_ms,
+            error_message,
+        )
 
     async def _lookup_seen_candidate(self, key: tuple[int, int, str]) -> str | None:
         local = self._seen_candidates.get(key)
@@ -1238,12 +1163,8 @@ async def _is_main_chat_recently_active(
     user_id: int,
     character_id: int,
     now: datetime,
-    client_last_chat_at: datetime | None,
 ) -> bool:
     cutoff = now - timedelta(seconds=CHAT_ACTIVE_SUPPRESS_SECONDS)
-    normalized_client = as_aware_utc(client_last_chat_at)
-    if normalized_client is not None and cutoff < normalized_client <= now + timedelta(seconds=5):
-        return True
 
     chat_conv = await get_conversation_by_user_character(
         db=db,

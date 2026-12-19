@@ -84,12 +84,7 @@ describe('ServerConnectionForm, Login.vue, and DesktopSettingsPanel.vue', () => 
             mode: 'follow_foreground',
             foregroundScope: 'all',
             pinnedSourceId: null,
-            allowlist: [],
-            allowlistRules: [],
-            denylistPatterns: [],
-            pinnedAppHint: null,
-            idlePauseSeconds: 60,
-            dwellThresholdMs: 5000
+            allowlist: []
           }))
         }
       }

@@ -43,7 +43,7 @@ app/contracts/
 
 app/message/
   public.py          Stable public entrypoint for other modules (lazy-loads heavy implementations)
-  application/       Runtime policies and MessageEventStream lifecycle boundary
+  application/       Runtime policies (merge window & chunk timing)
   factory/           Inbound user input normalization into commands
   window/            Redis message merge window cache
   worker/            Independent MessageWindowWorker polling & runner
@@ -57,9 +57,7 @@ app/message/
   chunks, writes assistant messages, or publishes SSE events.
 - `MessageSender` handles persistence and SSE event delivery; it never generates
   reply content.
-- `SSEEventPublisher` bridges events to Redis Streams without business logic;
-  `MessageEventStream` wraps it with subscription and shutdown lifecycle
-  management.
+- `SSEEventPublisher` bridges events to Redis Streams without business logic.
 
 ## Public Boundary
 
@@ -68,7 +66,7 @@ public entrypoints:
 
 ```python
 from app.contracts.message import PendingMessageBatch
-from app.message.public import MessageEventStream, resolve_chunk_timing
+from app.message.public import SSEEventPublisher, resolve_chunk_timing
 ```
 
 - `app/contracts/message.py` is the single source of truth for DTOs, type
@@ -77,9 +75,9 @@ from app.message.public import MessageEventStream, resolve_chunk_timing
   implementations to avoid import-time circular dependencies with services.
 - Modules inside `app.message` must not import `app.services`.
 - `ChatFlowService` and `MessageWindowWorker` accept dependency injection;
-  default `MessageSender`, proactive publishing, and `MessageEventStream` share
-  the same underlying publisher, while explicitly injected senders own their
-  own publisher lifecycle.
+  default `MessageSender` and proactive publishing share the same underlying
+  `SSEEventPublisher`, while explicitly injected senders own their own
+  publisher lifecycle.
 
 ## Core Data Objects
 
@@ -122,7 +120,6 @@ error
 ## Common Extension Points
 
 - Merge window & chunk timing policies: `backend_cloud/app/message/application/runtime_policies.py`
-- SSE / Publisher lifecycle: `backend_cloud/app/message/application/event_stream.py`
 - Worker polling loop: `backend_cloud/app/message/worker/window_worker.py`
 - Reply sanitization: `backend_cloud/app/message/processor/reply_sanitizer.py`
 - Reply chunking: `backend_cloud/app/message/chunking/reply_chunker.py`

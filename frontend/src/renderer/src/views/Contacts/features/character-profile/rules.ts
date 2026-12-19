@@ -8,7 +8,7 @@ import type {
   ReplyStrategyConfig
 } from '@renderer/types/characterServiceType'
 
-export type CharacterConfigTab = 'basic' | 'detail' | 'memory' | 'lorebook' | 'debug'
+export type CharacterConfigTab = 'basic' | 'detail' | 'memory' | 'lorebook'
 
 export interface CharacterEditorForm {
   name: string

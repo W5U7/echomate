@@ -244,12 +244,6 @@ class ConversationSummary(Base):
         nullable=False,
         comment="Structured conversation summary JSON",
     )
-    covered_message_ids: Mapped[list[int]] = mapped_column(
-        MutableList.as_mutable(JSONB),
-        nullable=False,
-        default=list,
-        comment="摘要覆盖的消息 ID 列表",
-    )
     token_estimate: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="摘要估算 token 数")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

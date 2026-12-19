@@ -5,14 +5,11 @@ from __future__ import annotations
 from importlib import import_module
 from typing import TYPE_CHECKING
 
-from app.message.application.event_stream import (
-    MessageEventPublisherPort,
-    MessageEventStream,
-)
 from app.message.application.runtime_policies import (
     resolve_chunk_timing,
     resolve_merge_window_seconds,
 )
+
 if TYPE_CHECKING:
     from app.message.chunking.reply_chunker import ReplyChunker
     from app.message.factory.inbound_factory import InboundMessageFactory
@@ -62,8 +59,6 @@ def __dir__() -> list[str]:
 
 __all__ = [
     "InboundMessageFactory",
-    "MessageEventPublisherPort",
-    "MessageEventStream",
     "MessageProcessor",
     "MessageSender",
     "RedisMessageWindowCache",

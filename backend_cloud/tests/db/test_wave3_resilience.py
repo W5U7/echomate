@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -29,26 +30,24 @@ def test_async_engine_configures_explicit_pool_guardrails() -> None:
 
 
 @pytest.mark.asyncio
-async def test_prompt_reporter_skips_writes_in_production_by_default(
+async def test_prompt_reporter_skips_logging_by_default_and_logs_when_debug_trace_enabled(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    calls: list[str] = []
-
-    async def fake_report(*_args: object, **_kwargs: object) -> None:
-        calls.append("report")
-
-    async def fake_raw(*_args: object, **_kwargs: object) -> None:
-        calls.append("raw")
-
-    class FakeSession:
-        @asynccontextmanager
-        async def begin_nested(self):
-            yield
-
-    monkeypatch.setattr(reporter_module, "create_prompt_assembly_report", fake_report)
-    monkeypatch.setattr(reporter_module, "create_llm_raw_output", fake_raw)
     result = SimpleNamespace(
-        prompt_report=SimpleNamespace(trace_id="t1", user_id=1, character_id=2, conversation_id=3),
+        prompt_report=SimpleNamespace(
+            trace_id="t1",
+            user_id=1,
+            character_id=2,
+            conversation_id=3,
+            model_name="m",
+            total_input_tokens=10,
+            recent_history_count=0,
+            included_blocks=[],
+            included_memory_refs=[],
+            included_lorebook_refs=[],
+            prompt_messages=[],
+        ),
         raw_output_text="{}",
         parsed_json={},
         visible_text="hi",
@@ -57,16 +56,19 @@ async def test_prompt_reporter_skips_writes_in_production_by_default(
         additional_kwargs={},
     )
 
-    monkeypatch.setattr(reporter_module.settings, "ENV", "production")
-    await PromptReporter().save(db=FakeSession(), result=result)  # type: ignore[arg-type]
-    assert calls == []
+    monkeypatch.setattr(reporter_module.settings, "DEBUG_LLM_TRACE", False)
+    with caplog.at_level(logging.INFO, logger="echomate.llm_trace"):
+        await PromptReporter().save(result=result)  # type: ignore[arg-type]
+    assert caplog.records == []
 
-    await PromptReporter(persist_in_production=True).save(db=FakeSession(), result=result)  # type: ignore[arg-type]
-    assert calls == ["report", "raw"]
+    monkeypatch.setattr(reporter_module.settings, "DEBUG_LLM_TRACE", True)
+    with caplog.at_level(logging.INFO, logger="echomate.llm_trace"):
+        await PromptReporter().save(result=result)  # type: ignore[arg-type]
+    assert len(caplog.records) == 1
 
 
 @pytest.mark.asyncio
-async def test_purge_expired_diagnostic_rows_deletes_all_four_tables() -> None:
+async def test_purge_expired_diagnostic_rows_deletes_live2d_proactive_tasks() -> None:
     executed: list[object] = []
 
     class FakeDB:
@@ -78,10 +80,7 @@ async def test_purge_expired_diagnostic_rows_deletes_all_four_tables() -> None:
     deleted = await purge_expired_diagnostic_rows(FakeDB(), now=now, retention_days=14)  # type: ignore[arg-type]
 
     assert deleted == {
-        "prompt_assembly_reports": 1,
-        "llm_raw_outputs": 2,
-        "screen_observation_debug_records": 3,
-        "live2d_proactive_tasks": 4,
+        "live2d_proactive_tasks": 1,
     }
     assert all("DELETE FROM" in str(stmt) for stmt in executed)
 

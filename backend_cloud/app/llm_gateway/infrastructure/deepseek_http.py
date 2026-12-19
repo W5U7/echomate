@@ -46,10 +46,9 @@ class DeepSeekHTTPProvider:
         strict_usage: bool = True,
         provider_name: str = "deepseek_http",
         follow_redirects: bool | None = None,
-        allow_missing_api_key: bool = False,
     ) -> None:
         effective_api_key = api_key.strip()
-        if not effective_api_key and not allow_missing_api_key:
+        if not effective_api_key:
             raise LLMConfigurationError("API key is required")
         if thinking_mode not in {None, "enabled", "disabled"}:
             raise LLMConfigurationError("DeepSeek thinking mode is invalid")
@@ -65,14 +64,6 @@ class DeepSeekHTTPProvider:
         self._follow_redirects = follow_redirects
 
     async def complete(self, request: LLMProviderRequest) -> LLMResponse:
-        if not self._api_key:
-            raise LLMConfigurationError(
-                "尚未配置对话模型 API Key，请前往「设置 → 模型与密钥」完成配置。",
-                details={
-                    "provider": self._provider_name,
-                    "reason": "llm_slot_not_configured",
-                },
-            )
         payload = await post_chat_completions(
             http_client=self._http_client,
             endpoint=self._endpoint,

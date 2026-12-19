@@ -10,6 +10,8 @@ from app.llm_gateway.contracts import (
     LLMImagePart,
     LLMMessage,
     LLMTextPart,
+    LLMUserRouteDecision,
+    LLMUserRouteOverride,
 )
 from app.llm_gateway.errors import (
     LLMAuthenticationError,
@@ -18,6 +20,67 @@ from app.llm_gateway.errors import (
 )
 from app.llm_gateway.infrastructure.deepseek_http import DeepSeekHTTPProvider
 from app.llm_gateway.runtime import SCREEN_PROACTIVE_PURPOSE, build_llm_runtime
+
+
+class _StaticUserHooks:
+    def __init__(
+        self,
+        *,
+        text_override: LLMUserRouteOverride | None = None,
+        vision_override: LLMUserRouteOverride | None = None,
+    ) -> None:
+        self._text_override = text_override
+        self._vision_override = vision_override
+
+    async def resolve_route(self, *, user_id: int, purpose: str) -> LLMUserRouteDecision:
+        _ = user_id
+        if purpose == SCREEN_PROACTIVE_PURPOSE:
+            return LLMUserRouteDecision(slot="vision_observation", override=self._vision_override)
+        return LLMUserRouteDecision(slot="text_primary", override=self._text_override)
+
+    async def validate_override_url(self, base_url: str) -> str:
+        return base_url.rstrip("/")
+
+    async def record_usage(self, **kwargs: object) -> None:
+        return None
+
+    async def record_slot_error(self, **kwargs: object) -> None:
+        return None
+
+
+def _text_override(
+    *,
+    api_key: str = "sk-deepseek-secret",
+    base_url: str = "https://api.deepseek.com/v1",
+    model: str = "deepseek-chat",
+    compat_send_thinking: bool = True,
+) -> LLMUserRouteOverride:
+    return LLMUserRouteOverride(
+        slot="text_primary",
+        provider_preset="deepseek",
+        base_url=base_url,
+        model=model,
+        api_key=api_key,
+        compat_send_thinking=compat_send_thinking,
+        compat_json_object=True,
+    )
+
+
+def _vision_override(
+    *,
+    api_key: str = "sk-qwen-vl-secret",
+    base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    model: str = "qwen3-vl-flash",
+) -> LLMUserRouteOverride:
+    return LLMUserRouteOverride(
+        slot="vision_observation",
+        provider_preset="dashscope",
+        base_url=base_url,
+        model=model,
+        api_key=api_key,
+        compat_send_thinking=False,
+        compat_json_object=True,
+    )
 
 
 def _completion_response(content: str, *, model: str) -> httpx.Response:
@@ -56,19 +119,17 @@ async def test_purpose_routed_runtime_routes_text_to_deepseek_and_vision_to_dash
 
     async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     runtime = build_llm_runtime(
-        api_key="sk-deepseek-secret",
-        base_url="https://api.deepseek.com/v1",
-        model="deepseek-chat",
-        vision_api_key="sk-qwen-vl-secret",
-        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-        vision_model="qwen3-vl-flash",
         http_async_client=async_client,
+        user_hooks=_StaticUserHooks(
+            text_override=_text_override(),
+            vision_override=_vision_override(),
+        ),
     )
     await runtime.startup()
     try:
         text_resp = await runtime.client.complete(
             [LLMMessage(role="user", content="你好")],
-            context=LLMCallContext(purpose="character_runtime"),
+            context=LLMCallContext(purpose="character_runtime", user_id=1),
         )
         vision_resp = await runtime.client.complete(
             [
@@ -83,7 +144,7 @@ async def test_purpose_routed_runtime_routes_text_to_deepseek_and_vision_to_dash
                     ),
                 )
             ],
-            context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+            context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE, user_id=1),
         )
     finally:
         await runtime.shutdown()
@@ -122,29 +183,28 @@ async def test_missing_qwen_vl_key_is_validated_lazily_without_breaking_text_sta
 
     async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     runtime = build_llm_runtime(
-        api_key="sk-deepseek-only",
-        base_url="https://api.deepseek.com/v1",
-        model="deepseek-chat",
-        vision_api_key="",
-        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-        vision_model="qwen3-vl-flash",
         http_async_client=async_client,
+        user_hooks=_StaticUserHooks(
+            text_override=_text_override(api_key="sk-deepseek-only"),
+            vision_override=None,
+        ),
     )
     await runtime.startup()
     try:
-        # 文本链路正常可用，不因缺少 QWEN_VL_API_KEY 而中断启动
+        # 文本链路正常可用，不因缺少视觉槽位而中断启动
         text_resp = await runtime.client.complete(
             [LLMMessage(role="user", content="ping")],
-            context=LLMCallContext(purpose="character_runtime"),
+            context=LLMCallContext(purpose="character_runtime", user_id=1),
         )
         assert text_resp.content == "text ok"
 
-        # 只有真正调用视觉 purpose 时才懒校验独立 Key
-        with pytest.raises(LLMConfigurationError, match="VISION_API_KEY"):
+        # 只有真正调用视觉 purpose 时才懒校验视觉槽位配置
+        with pytest.raises(LLMConfigurationError) as exc_info:
             await runtime.client.complete(
                 [LLMMessage(role="user", content=(LLMTextPart(text="看图"),))],
-                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE, user_id=1),
             )
+        assert exc_info.value.details.get("slot") == "vision_observation"
     finally:
         await runtime.shutdown()
         await async_client.aclose()
@@ -162,18 +222,18 @@ async def test_multimodal_provider_redacts_api_key_on_http_error() -> None:
 
     async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     runtime = build_llm_runtime(
-        api_key="sk-deepseek",
-        vision_api_key=secret,
-        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-        vision_model="qwen3-vl-flash",
         http_async_client=async_client,
+        user_hooks=_StaticUserHooks(
+            text_override=_text_override(api_key="sk-deepseek"),
+            vision_override=_vision_override(api_key=secret),
+        ),
     )
     await runtime.startup()
     try:
         with pytest.raises(LLMAuthenticationError) as exc_info:
             await runtime.client.complete(
                 [LLMMessage(role="user", content=(LLMTextPart(text="看图"),))],
-                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE, user_id=1),
             )
     finally:
         await runtime.shutdown()
@@ -253,18 +313,18 @@ async def test_multimodal_provider_does_not_retry_content_filter_empty_and_prese
 
     async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     runtime = build_llm_runtime(
-        api_key="sk-deepseek",
-        vision_api_key="sk-qwen",
-        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-        vision_model="qwen3-vl-flash",
         http_async_client=async_client,
+        user_hooks=_StaticUserHooks(
+            text_override=_text_override(api_key="sk-deepseek"),
+            vision_override=_vision_override(api_key="sk-qwen"),
+        ),
     )
     await runtime.startup()
     try:
         with pytest.raises(LLMIncompleteResponseError) as exc_info:
             await runtime.client.complete(
                 [LLMMessage(role="user", content=(LLMTextPart(text="看图"),))],
-                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE, user_id=1),
             )
         assert exc_info.value.retryable is False
         assert call_count == 1
@@ -300,18 +360,18 @@ async def test_multimodal_provider_treats_null_content_with_content_filter_as_in
 
     async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     runtime = build_llm_runtime(
-        api_key="sk-deepseek",
-        vision_api_key="sk-qwen",
-        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-        vision_model="qwen3-vl-flash",
         http_async_client=async_client,
+        user_hooks=_StaticUserHooks(
+            text_override=_text_override(api_key="sk-deepseek"),
+            vision_override=_vision_override(api_key="sk-qwen"),
+        ),
     )
     await runtime.startup()
     try:
         with pytest.raises(LLMIncompleteResponseError) as exc_info:
             await runtime.client.complete(
                 [LLMMessage(role="user", content=(LLMTextPart(text="看图"),))],
-                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+                context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE, user_id=1),
             )
         assert exc_info.value.retryable is False
         assert call_count == 1
@@ -343,20 +403,18 @@ async def test_deepseek_thinking_mode_is_disabled_for_background_purposes_and_vi
 
     async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     runtime = build_llm_runtime(
-        api_key="sk-deepseek",
-        base_url="https://api.deepseek.com/v1",
-        model="deepseek-chat",
-        vision_api_key="sk-qwen",
-        vision_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-        vision_model="qwen3-vl-flash",
         http_async_client=async_client,
+        user_hooks=_StaticUserHooks(
+            text_override=_text_override(api_key="sk-deepseek"),
+            vision_override=_vision_override(api_key="sk-qwen"),
+        ),
     )
     await runtime.startup()
     try:
         for purpose in ("character_runtime", "memory_extraction", "history_conversation_summary"):
             await runtime.client.complete(
                 [LLMMessage(role="user", content="ping")],
-                context=LLMCallContext(purpose=purpose),
+                context=LLMCallContext(purpose=purpose, user_id=1),
             )
         repaired = await runtime.client.complete_structured(
             [
@@ -369,7 +427,7 @@ async def test_deepseek_thinking_mode_is_disabled_for_background_purposes_and_vi
                 )
             ],
             schema=_MiniVisionSchema,
-            context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),
+            context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE, user_id=1),
         )
     finally:
         await runtime.shutdown()

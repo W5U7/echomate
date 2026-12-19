@@ -1,12 +1,22 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
 
-from sqlalchemy import Select, delete, distinct, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.llm_settings import LLMUsageLedger, UserLLMSlotConfig
+
+
+@dataclass(frozen=True, slots=True)
+class UsageSummaryAggregates:
+    today_tokens: int
+    today_requests: int
+    month_tokens: int
+    month_requests: int
+    total_tokens: int
+    total_requests: int
 
 
 class LLMSettingsRepository:
@@ -71,37 +81,25 @@ class LLMSettingsRepository:
         *,
         user_id: int,
         purpose: str,
-        slot: str,
-        provider_name: str,
         model: str,
-        trace_id: str | None,
         input_tokens: int,
         output_tokens: int,
         reasoning_tokens: int,
         cache_hit_tokens: int,
-        cache_miss_tokens: int,
         total_tokens: int,
         usage_reported: bool,
-        estimated_cost_usd: Decimal,
-        latency_ms: int | None,
         created_at: datetime | None = None,
     ) -> LLMUsageLedger:
         row = LLMUsageLedger(
             user_id=user_id,
             purpose=purpose,
-            slot=slot,
-            provider_name=provider_name,
             model=model,
-            trace_id=trace_id,
             input_tokens=max(0, int(input_tokens)),
             output_tokens=max(0, int(output_tokens)),
             reasoning_tokens=max(0, int(reasoning_tokens)),
             cache_hit_tokens=max(0, int(cache_hit_tokens)),
-            cache_miss_tokens=max(0, int(cache_miss_tokens)),
             total_tokens=max(0, int(total_tokens)),
             usage_reported=bool(usage_reported),
-            estimated_cost_usd=estimated_cost_usd,
-            latency_ms=latency_ms,
         )
         if created_at is not None:
             row.created_at = created_at
@@ -109,54 +107,54 @@ class LLMSettingsRepository:
         await db.flush()
         return row
 
-    async def list_usage_rows(
+    async def get_usage_summary_aggregates(
         self,
         db: AsyncSession,
         *,
         user_id: int,
-        start_utc: datetime,
-        end_utc: datetime,
-        purpose: str | None = None,
-        model: str | None = None,
-    ) -> list[LLMUsageLedger]:
-        stmt: Select[tuple[LLMUsageLedger]] = (
-            select(LLMUsageLedger)
-            .where(
-                LLMUsageLedger.user_id == user_id,
-                LLMUsageLedger.created_at >= start_utc,
-                LLMUsageLedger.created_at < end_utc,
-            )
-            .order_by(LLMUsageLedger.created_at.asc(), LLMUsageLedger.id.asc())
+        today_start_utc: datetime,
+        month_start_utc: datetime,
+    ) -> UsageSummaryAggregates:
+        stmt = select(
+            func.coalesce(
+                func.sum(
+                    case(
+                        (LLMUsageLedger.created_at >= today_start_utc, LLMUsageLedger.total_tokens),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case((LLMUsageLedger.created_at >= today_start_utc, 1), else_=0)
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (LLMUsageLedger.created_at >= month_start_utc, LLMUsageLedger.total_tokens),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(
+                func.sum(
+                    case((LLMUsageLedger.created_at >= month_start_utc, 1), else_=0)
+                ),
+                0,
+            ),
+            func.coalesce(func.sum(LLMUsageLedger.total_tokens), 0),
+            func.count(LLMUsageLedger.id),
+        ).where(LLMUsageLedger.user_id == user_id)
+        row = (await db.execute(stmt)).one()
+        return UsageSummaryAggregates(
+            today_tokens=int(row[0] or 0),
+            today_requests=int(row[1] or 0),
+            month_tokens=int(row[2] or 0),
+            month_requests=int(row[3] or 0),
+            total_tokens=int(row[4] or 0),
+            total_requests=int(row[5] or 0),
         )
-        if purpose:
-            stmt = stmt.where(LLMUsageLedger.purpose == purpose)
-        if model:
-            stmt = stmt.where(LLMUsageLedger.model == model)
-        return list((await db.execute(stmt)).scalars().all())
-
-    async def list_distinct_user_models(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-    ) -> list[str]:
-        stmt = (
-            select(distinct(LLMUsageLedger.model))
-            .where(LLMUsageLedger.user_id == user_id)
-            .order_by(LLMUsageLedger.model.asc())
-        )
-        rows = (await db.execute(stmt)).scalars().all()
-        return [str(item) for item in rows if isinstance(item, str) and item.strip()]
-
-    async def has_any_usage_history(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-    ) -> bool:
-        stmt = (
-            select(LLMUsageLedger.id)
-            .where(LLMUsageLedger.user_id == user_id)
-            .limit(1)
-        )
-        return (await db.execute(stmt)).scalars().first() is not None

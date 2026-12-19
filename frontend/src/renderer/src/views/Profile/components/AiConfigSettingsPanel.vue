@@ -144,7 +144,6 @@
                 "
                 @paste="handleKeyPaste"
                 @input="onKeyInput"
-                @focus="cancelAutoHideTimer"
                 @blur="handleKeyBlur(slotView)"
               />
               <button
@@ -283,23 +282,12 @@
               <dd class="mono">{{ slotView.base_url }}</dd>
             </div>
             <div class="wide">
-              <dt>已保存密钥（永久脱敏）</dt>
+              <dt>已保存密钥（脱敏）</dt>
               <dd class="key-mask-row">
                 <code class="masked-key">{{ slotView.masked_key }}</code>
-                <span v-if="slotView.key_fingerprint" class="fp-tag">
-                  {{ slotView.key_fingerprint }}
-                </span>
                 <span v-if="slotView.updated_at" class="updated-time">
                   更新于 {{ formatDateTime(slotView.updated_at) }}
                 </span>
-                <button
-                  type="button"
-                  class="inline-copy-btn"
-                  @click="copyMaskedKey(slotView.masked_key)"
-                >
-                  <CopyDocument class="mini-icon" />
-                  复制脱敏标识
-                </button>
               </dd>
             </div>
           </dl>
@@ -400,7 +388,6 @@ import {
   ArrowDown,
   Check,
   CircleCheck,
-  CopyDocument,
   Delete,
   Edit,
   Hide,
@@ -450,13 +437,10 @@ const showSecret = ref(false)
 const compatExpanded = ref(false)
 const cleanedKeyNotice = ref('')
 const probeFeedback = ref<LlmSlotTestResponse | null>(null)
-const lastVerifiedToken = ref<string | null>(null)
 
 const baseUrlInputRef = ref<HTMLInputElement[] | HTMLInputElement | null>(null)
 const modelInputRef = ref<HTMLInputElement[] | HTMLInputElement | null>(null)
 const apiKeyInputRef = ref<HTMLInputElement[] | HTMLInputElement | null>(null)
-
-let autoHideTimer: ReturnType<typeof setTimeout> | null = null
 
 const draft = reactive({
   provider_preset: 'deepseek' as LlmProviderPreset,
@@ -501,19 +485,10 @@ watch(
   { immediate: true }
 )
 
-function cancelAutoHideTimer(): void {
-  if (autoHideTimer !== null) {
-    clearTimeout(autoHideTimer)
-    autoHideTimer = null
-  }
-}
-
 function clearDraftSecrets(): void {
-  cancelAutoHideTimer()
   draft.api_key = ''
   showSecret.value = false
   cleanedKeyNotice.value = ''
-  lastVerifiedToken.value = null
   probeFeedback.value = null
   formErrors.value = {}
   formWarnings.value = {}
@@ -674,7 +649,6 @@ function applySuggestedModel(modelName: string): void {
 }
 
 function onDraftFieldMutated(): void {
-  lastVerifiedToken.value = null
   probeFeedback.value = null
 }
 
@@ -695,14 +669,6 @@ function handleKeyPaste(event: ClipboardEvent): void {
   }
 }
 
-function scheduleAutoHideSecret(): void {
-  cancelAutoHideTimer()
-  autoHideTimer = setTimeout(() => {
-    showSecret.value = false
-    autoHideTimer = null
-  }, 30_000)
-}
-
 function handleKeyBlur(slotView: LlmSlotConfigView): void {
   if (draft.api_key) {
     const result = sanitizeApiKeyInput(draft.api_key)
@@ -712,18 +678,10 @@ function handleKeyBlur(slotView: LlmSlotConfigView): void {
     }
   }
   runClientValidation(slotView)
-  if (showSecret.value) {
-    scheduleAutoHideSecret()
-  }
 }
 
 function toggleSecretVisibility(): void {
   showSecret.value = !showSecret.value
-  if (showSecret.value) {
-    scheduleAutoHideSecret()
-  } else {
-    cancelAutoHideTimer()
-  }
 }
 
 function runClientValidation(slotView: LlmSlotConfigView): boolean {
@@ -762,7 +720,6 @@ async function handleTestDraft(slotView: LlmSlotConfigView): Promise<void> {
 
   testingSlot.value = slotView.slot
   probeFeedback.value = null
-  lastVerifiedToken.value = null
   try {
     const result = await testLlmSlot(slotView.slot, {
       provider_preset: draft.provider_preset,
@@ -773,8 +730,10 @@ async function handleTestDraft(slotView: LlmSlotConfigView): Promise<void> {
       compat_json_object: draft.compat_json_object
     })
     probeFeedback.value = result
+    if (result.slot_config) {
+      replaceSlotInOverview(result.slot_config)
+    }
     if (result.ok) {
-      lastVerifiedToken.value = result.verification_token
       notify.success(result.message)
     } else {
       notify.error(result.message)
@@ -786,7 +745,6 @@ async function handleTestDraft(slotView: LlmSlotConfigView): Promise<void> {
       latency_ms: null,
       error_code: 'REQUEST_FAILED',
       message,
-      verification_token: null,
       slot_config: null
     }
     notify.error(message)
@@ -818,15 +776,14 @@ async function submitSlotForm(slotView: LlmSlotConfigView): Promise<void> {
       model: draft.model.trim(),
       api_key: draft.api_key || null,
       compat_send_thinking: slotView.slot === 'text_primary' ? draft.compat_send_thinking : false,
-      compat_json_object: draft.compat_json_object,
-      verification_token: lastVerifiedToken.value
+      compat_json_object: draft.compat_json_object
     })
     replaceSlotInOverview(updated)
     discardDraftAndClearSecrets()
     if (updated.verification_status === 'verified') {
       notify.success('模型配置已保存并启用')
     } else {
-      notify.warning('配置已保存，但尚未通过连通性测试，建议点击「立即重测」确认可用')
+      notify.success('模型配置已保存，可点击「立即重测」验证连通性')
     }
   } catch (error) {
     notify.error(getErrorMessage(error, '保存模型配置失败'))
@@ -903,16 +860,6 @@ async function handleDeleteSlot(slotView: LlmSlotConfigView): Promise<void> {
     notify.error(getErrorMessage(error, '清除配置失败'))
   } finally {
     savingSlot.value = null
-  }
-}
-
-async function copyMaskedKey(maskedKey: string | null): Promise<void> {
-  if (!maskedKey) return
-  try {
-    await navigator.clipboard.writeText(maskedKey)
-    notify.success('已复制脱敏标识')
-  } catch {
-    notify.error('复制失败，请手动选中复制')
   }
 }
 
@@ -1148,46 +1095,10 @@ onBeforeUnmount(() => {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-.fp-tag {
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--em-panel);
-  border: 1px solid var(--em-border);
-  color: var(--em-muted);
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
 .updated-time {
   color: var(--em-muted);
   font-size: 12px;
   font-weight: 400;
-}
-
-.inline-copy-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--em-border);
-  border-radius: 6px;
-  background: var(--em-panel);
-  color: var(--em-text-soft);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.inline-copy-btn:hover {
-  border-color: rgba(82, 119, 255, 0.36);
-  color: var(--em-accent-strong);
-  background: var(--em-accent-soft);
-}
-
-.mini-icon {
-  width: 13px;
-  height: 13px;
 }
 
 .verification-line {
@@ -1546,7 +1457,6 @@ onBeforeUnmount(() => {
 .primary-button:focus-visible,
 .secondary-button:focus-visible,
 .danger-ghost-button:focus-visible,
-.inline-copy-btn:focus-visible,
 .model-chip:focus-visible,
 .compat-toggle-head:focus-visible {
   outline: 2px solid var(--em-accent);

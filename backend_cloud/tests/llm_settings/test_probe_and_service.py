@@ -175,7 +175,7 @@ async def test_service_create_atomic_replace_test_then_save_disable_and_delete()
             ),
         )
 
-    # 3. Draft test -> issues verification token -> save marks slot verified
+    # 3. Save writes unverified -> test verifies slot directly without verification_token
     secret1 = _sample_key("11aa")
 
     def ok_handler(request: httpx.Request) -> httpx.Response:
@@ -183,24 +183,6 @@ async def test_service_create_atomic_replace_test_then_save_disable_and_delete()
             200,
             json={"choices": [{"message": {"role": "assistant", "content": '{"ok":true}'}}]},
         )
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as client:
-        test_res = await service.test_slot(
-            db=db,  # type: ignore[arg-type]
-            user_id=10,
-            slot="text_primary",
-            payload=LlmSlotTestRequest(
-                provider_preset="deepseek",
-                base_url="https://api.deepseek.com/v1",
-                model="deepseek-v4-flash",
-                api_key=secret1,
-                compat_send_thinking=True,
-                compat_json_object=True,
-            ),
-            http_client=client,
-        )
-    assert test_res.ok is True
-    assert test_res.verification_token is not None
 
     saved = await service.upsert_slot(
         db=db,  # type: ignore[arg-type]
@@ -213,14 +195,25 @@ async def test_service_create_atomic_replace_test_then_save_disable_and_delete()
             api_key=secret1,
             compat_send_thinking=True,
             compat_json_object=True,
-            verification_token=test_res.verification_token,
         ),
     )
     serialized = json.dumps(saved.model_dump(mode="json"))
     assert secret1 not in serialized
     assert saved.masked_key == "sk-••••••11aa"
-    assert saved.verification_status == "verified"
+    assert saved.verification_status == "unverified"
     assert saved.enabled is True
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as client:
+        test_res = await service.test_slot(
+            db=db,  # type: ignore[arg-type]
+            user_id=10,
+            slot="text_primary",
+            payload=None,
+            http_client=client,
+        )
+    assert test_res.ok is True
+    assert test_res.slot_config is not None
+    assert test_res.slot_config.verification_status == "verified"
 
     # 4. Disable without changing params preserves verification_status="verified"
     disabled = await service.upsert_slot(
@@ -258,7 +251,6 @@ async def test_service_create_atomic_replace_test_then_save_disable_and_delete()
     )
     assert edited.model == "deepseek-chat"
     assert edited.masked_key == "sk-••••••11aa"
-    assert edited.key_fingerprint == saved.key_fingerprint
     assert edited.verification_status == "unverified"
 
     # 6. Retest saved slot without sending api_key updates DB verification_status to verified
@@ -340,21 +332,6 @@ async def test_draft_test_failure_does_not_overwrite_existing_verified_slot() ->
     def fail_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503, text="upstream down")
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as ok_client:
-        test_ok = await service.test_slot(
-            db=db,  # type: ignore[arg-type]
-            user_id=20,
-            slot="text_primary",
-            payload=LlmSlotTestRequest(
-                provider_preset="deepseek",
-                base_url="https://api.deepseek.com/v1",
-                model="deepseek-v4-flash",
-                api_key=secret,
-                compat_send_thinking=True,
-                compat_json_object=True,
-            ),
-            http_client=ok_client,
-        )
     saved = await service.upsert_slot(
         db=db,  # type: ignore[arg-type]
         user_id=20,
@@ -366,10 +343,20 @@ async def test_draft_test_failure_does_not_overwrite_existing_verified_slot() ->
             api_key=secret,
             compat_send_thinking=True,
             compat_json_object=True,
-            verification_token=test_ok.verification_token,
         ),
     )
-    assert saved.verification_status == "verified"
+    assert saved.verification_status == "unverified"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as ok_client:
+        test_ok = await service.test_slot(
+            db=db,  # type: ignore[arg-type]
+            user_id=20,
+            slot="text_primary",
+            payload=None,
+            http_client=ok_client,
+        )
+    assert test_ok.ok is True
+    assert test_ok.slot_config is not None
+    assert test_ok.slot_config.verification_status == "verified"
 
     # Explicit draft test (with form fields submitted, even matching saved params) must NOT mutate DB!
     async with httpx.AsyncClient(transport=httpx.MockTransport(fail_handler)) as fail_client:

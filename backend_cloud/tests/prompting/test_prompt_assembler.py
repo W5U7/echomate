@@ -145,13 +145,6 @@ def test_prompt_assembler_builds_messages_and_report() -> None:
         "system",
         "user",
     ]
-    assert [item["type"] for item in result.report.prompt_messages] == [
-        "SystemMessage",
-        "HumanMessage",
-        "AIMessage",
-        "SystemMessage",
-        "HumanMessage",
-    ]
     assert result.report.prompt_messages[0]["content"] == result.messages[0].content
     assert result.report.prompt_messages[-1]["content"] == result.messages[-1].content
     assert [block.name for block in result.report.included_blocks] == [

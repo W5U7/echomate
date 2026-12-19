@@ -2,9 +2,9 @@ import type {
   CaptureAndDiffOptions,
   CaptureAndDiffResult,
   CapturedRawFrame,
-  ScreenCaptureSkipReason,
-  ScreenObservationCaptureSettings
+  ScreenCaptureSkipReason
 } from '../../shared/electronIpcContract'
+import type { MainScreenObservationCaptureSettings } from '../persistence/screenObservationSettingsRepository'
 import type { CaptureAvailabilityMonitor } from './captureAvailability'
 import {
   desktopCaptureSourceMatchesWindowHandle,
@@ -30,7 +30,7 @@ import type {
 } from './screenCapturePorts'
 
 export type CaptureAndDiffSettingsContext = {
-  settings: ScreenObservationCaptureSettings
+  settings: MainScreenObservationCaptureSettings
   observationSessionId: string
 }
 

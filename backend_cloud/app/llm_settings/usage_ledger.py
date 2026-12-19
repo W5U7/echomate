@@ -8,8 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import AsyncSessionLocal
 from app.llm_gateway.contracts import LLMUsage
-from app.llm_settings.presets import slot_for_purpose
-from app.llm_settings.pricing import estimate_usage_cost_usd
 from app.llm_settings.repository import LLMSettingsRepository
 
 
@@ -34,12 +32,13 @@ class UsageLedgerRecorder:
         *,
         user_id: int | None,
         purpose: str,
-        provider_name: str,
-        model: str,
-        usage: LLMUsage | None,
+        provider_name: str = "",
+        model: str = "unknown",
+        usage: LLMUsage | None = None,
         trace_id: str | None = None,
         latency_ms: int | None = None,
     ) -> None:
+        del provider_name, trace_id, latency_ms
         if user_id is None or user_id <= 0:
             return
         usage_reported = usage is not None
@@ -49,21 +48,10 @@ class UsageLedgerRecorder:
         cache_hit_tokens = (
             max(0, int(usage.prompt_cache_hit_tokens or 0)) if usage is not None else 0
         )
-        cache_miss_tokens = (
-            max(0, int(usage.prompt_cache_miss_tokens or 0)) if usage is not None else 0
-        )
         if usage is not None and usage.total_tokens is not None:
             total_tokens = max(0, int(usage.total_tokens))
         else:
             total_tokens = input_tokens + output_tokens
-
-        estimated_cost_usd = estimate_usage_cost_usd(
-            model=model,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cache_hit_tokens=cache_hit_tokens,
-        )
-        slot = slot_for_purpose(purpose)
 
         try:
             async with self._session_factory() as db:
@@ -71,19 +59,13 @@ class UsageLedgerRecorder:
                     db,
                     user_id=user_id,
                     purpose=purpose,
-                    slot=slot,
-                    provider_name=provider_name[:64] or "unknown",
                     model=(model or "unknown")[:128],
-                    trace_id=trace_id[:64] if trace_id else None,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
                     reasoning_tokens=reasoning_tokens,
                     cache_hit_tokens=cache_hit_tokens,
-                    cache_miss_tokens=cache_miss_tokens,
                     total_tokens=total_tokens,
                     usage_reported=usage_reported,
-                    estimated_cost_usd=estimated_cost_usd,
-                    latency_ms=latency_ms,
                 )
                 await db.commit()
         except Exception:

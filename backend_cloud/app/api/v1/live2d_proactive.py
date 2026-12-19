@@ -78,9 +78,7 @@ async def observe_live2d_proactive_screen(
     captured_at: datetime | None = Form(default=None),
     width: int | None = Form(default=None),
     height: int | None = Form(default=None),
-    anchor_observation_id: str | None = Form(default=None),
     local_diff_json: str | None = Form(default=None),
-    last_chat_activity_at: datetime | None = Form(default=None),
     db: AsyncSession = Depends(get_async_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -99,9 +97,7 @@ async def observe_live2d_proactive_screen(
         captured_at=captured_at,
         width=width,
         height=height,
-        anchor_observation_id=anchor_observation_id,
         local_diff_json=local_diff_json,
-        last_chat_activity_at=last_chat_activity_at,
     )
     response_message = "accepted" if result.status == "accepted" else "skipped"
     return success_response(

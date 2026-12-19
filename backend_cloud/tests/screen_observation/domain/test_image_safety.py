@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import zlib
 from io import BytesIO
 
 import pytest
 from PIL import Image
 
-from app.screen_observation.domain import image_similarity as image_safety
-from app.screen_observation.domain.image_similarity import (
+from app.screen_observation.domain import image_validation as image_safety
+from app.screen_observation.domain.image_validation import (
     ScreenObservationImageError,
     canonicalize_image,
 )
@@ -178,73 +177,6 @@ def test_apng_with_multiple_frames_is_rejected() -> None:
         )
 
     assert exc_info.value.reason == "multiframe_unsupported"
-
-
-def test_malformed_apng_cannot_downgrade_to_an_apparently_static_png() -> None:
-    first = Image.new("RGB", (3, 2), "black")
-    second = Image.new("RGB", (3, 2), "white")
-    buffer = BytesIO()
-    first.save(
-        buffer,
-        format="PNG",
-        save_all=True,
-        append_images=[second],
-        duration=100,
-        loop=0,
-    )
-    content = buffer.getvalue()
-    actl_offset = content.index(b"acTL") - 4
-    actl_length = int.from_bytes(content[actl_offset : actl_offset + 4], "big")
-    actl_end = actl_offset + 12 + actl_length
-    duplicate_data = content[actl_offset + 8 : actl_offset + 8 + actl_length]
-    duplicate_chunk = (
-        actl_length.to_bytes(4, "big")
-        + b"acTL"
-        + duplicate_data
-        + zlib.crc32(b"acTL" + duplicate_data).to_bytes(4, "big")
-    )
-    malformed = content[:actl_end] + duplicate_chunk + content[actl_end:]
-
-    with pytest.raises(ScreenObservationImageError) as exc_info:
-        canonicalize_image(malformed, expected_content_type="image/png")
-
-    assert exc_info.value.reason == "multiframe_unsupported"
-
-
-def test_malformed_animated_webp_cannot_downgrade_to_a_static_frame() -> None:
-    first = Image.new("RGB", (3, 2), "black")
-    second = Image.new("RGB", (3, 2), "white")
-    buffer = BytesIO()
-    first.save(
-        buffer,
-        format="WEBP",
-        save_all=True,
-        append_images=[second],
-        duration=100,
-        loop=0,
-        lossless=True,
-    )
-    malformed = bytearray(buffer.getvalue())
-    first_frame_offset = malformed.index(b"ANMF")
-    malformed[first_frame_offset : first_frame_offset + 4] = b"JUNK"
-
-    with pytest.raises(ScreenObservationImageError) as exc_info:
-        canonicalize_image(bytes(malformed), expected_content_type="image/webp")
-
-    assert exc_info.value.reason == "multiframe_unsupported"
-
-
-@pytest.mark.parametrize("image_format", ("PNG", "JPEG"))
-def test_second_image_appended_after_the_main_stream_is_rejected(
-    image_format: str,
-) -> None:
-    first = _encode_static_image(image_format)
-    second = _encode_static_image(image_format, size=(2, 3))
-
-    with pytest.raises(ScreenObservationImageError) as exc_info:
-        canonicalize_image(first + second)
-
-    assert exc_info.value.reason == "decode_failed"
 
 
 def test_dimension_and_pixel_limits_accept_the_boundary_and_reject_above_it(

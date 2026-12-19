@@ -128,12 +128,9 @@ def _wire_executor_harness(
             "probability": 100,
         },
     }
+    chat_active_box = [chat_active]
     state: dict[str, object] = {
-        "created_records": [],
-        "completed_records": [],
-        "failed_records": [],
-        "prompt_reports": [],
-        "llm_outputs": [],
+        "chat_active": chat_active_box,
         "sent_plans": [],
         "profile": SimpleNamespace(
             personality_traits="温柔又毒舌",
@@ -179,29 +176,8 @@ def _wire_executor_harness(
         return []
 
     async def fake_chat_active(**kwargs: object) -> bool:
-        if kwargs.get("client_last_chat_at") is not None:
-            cutoff = kwargs["now"] - timedelta(seconds=180)  # type: ignore[operator]
-            if kwargs["client_last_chat_at"] > cutoff:  # type: ignore[operator]
-                return True
-        return chat_active
-
-    async def fake_create_obs(_db: object, **kwargs: object) -> SimpleNamespace:
-        state["created_records"].append(kwargs)  # type: ignore[attr-defined]
-        return SimpleNamespace(**kwargs)
-
-    async def fake_complete_obs(_db: object, **kwargs: object) -> SimpleNamespace:
-        state["completed_records"].append(kwargs)  # type: ignore[attr-defined]
-        return SimpleNamespace(**kwargs)
-
-    async def fake_fail_obs(_db: object, **kwargs: object) -> SimpleNamespace:
-        state["failed_records"].append(kwargs)  # type: ignore[attr-defined]
-        return SimpleNamespace(**kwargs)
-
-    async def fake_create_prompt_report(_db: object, **kwargs: object) -> None:
-        state["prompt_reports"].append(kwargs)  # type: ignore[attr-defined]
-
-    async def fake_create_llm_output(_db: object, **kwargs: object) -> None:
-        state["llm_outputs"].append(kwargs)  # type: ignore[attr-defined]
+        _ = kwargs
+        return chat_active_box[0]
 
     async def fake_persist_reply_plan(**_kwargs: object) -> tuple[int, list[object]]:
         return 77, []
@@ -234,23 +210,6 @@ def _wire_executor_harness(
         fake_recent_histories,
     )
     monkeypatch.setattr(observe_module, "_is_main_chat_recently_active", fake_chat_active)
-    monkeypatch.setattr(
-        observe_module,
-        "create_direct_screen_observation_analysis",
-        fake_create_obs,
-    )
-    monkeypatch.setattr(
-        observe_module,
-        "complete_direct_screen_observation_analysis",
-        fake_complete_obs,
-    )
-    monkeypatch.setattr(
-        observe_module,
-        "fail_direct_screen_observation_analysis",
-        fake_fail_obs,
-    )
-    monkeypatch.setattr(observe_module, "create_prompt_assembly_report", fake_create_prompt_report)
-    monkeypatch.setattr(observe_module, "create_llm_raw_output", fake_create_llm_output)
     monkeypatch.setattr(sender, "persist_reply_plan", fake_persist_reply_plan)
     monkeypatch.setattr(sender, "publish_reply_events", fake_publish_reply_events)
 
@@ -327,7 +286,7 @@ async def test_proactive_observe_http_returns_202_within_150ms_and_completes_det
     # 客户端立即关闭 HTTP 连接且 VLM 尚未返回时，202 快返已落袋
     assert response.status_code == 202
     assert ack_ms <= 150.0, f"expected <=150ms 202 ACK, got {ack_ms:.1f}ms"
-    assert state["completed_records"] == []
+    assert publisher.events == []
     body = response.json()
     assert body["data"]["status"] == "accepted"
     assert body["data"]["observation_id"]
@@ -335,9 +294,9 @@ async def test_proactive_observe_http_returns_202_within_150ms_and_completes_det
     # 放行慢速 VLM，验证服务端脱离 HTTP 生命周期继续完成提交与 SSE 投递
     allow_vlm_finish.set()
     await executor.wait_for_idle(timeout_seconds=5.0)
-    assert len(state["completed_records"]) == 1  # type: ignore[arg-type]
     assert [name for _, name, _ in publisher.events] == ["reply_chunk", "reply_done"]
     assert publisher.events[0][2]["compact_text"] == "测试全绿了，辛苦啦！"
+    assert "visual_evidence" not in publisher.events[0][2]
     assert state["profile"].proactive_policy_state["daily_bubble_used"] == 1  # type: ignore[attr-defined]
 
 
@@ -389,17 +348,9 @@ async def test_production_env_zero_disk_writes_and_multiturn_dual_anchor_in_memo
     assert first.status == "accepted"
     await executor.wait_for_idle(timeout_seconds=5.0)
 
-    # react_only 不扣减每日气泡预算，且发 pet_reaction
+    # react_only 不扣减每日气泡预算，且发 pet_reaction，不写任何调试表/磁盘文件
     assert state["profile"].proactive_policy_state["daily_bubble_used"] == 0  # type: ignore[attr-defined]
     assert [name for _, name, _ in publisher.events] == ["pet_reaction"]
-    # 生产环境不落库敏感明文与诊断报文
-    assert state["created_records"][0]["source_name"] is None  # type: ignore[index]
-    assert state["created_records"][0]["app_name"] is None  # type: ignore[index]
-    assert "file_url" not in state["created_records"][0]  # type: ignore[index]
-    assert state["completed_records"][0]["request_json"] == {}  # type: ignore[index]
-    assert state["completed_records"][0]["raw_text"] == ""  # type: ignore[index]
-    assert state["prompt_reports"] == []
-    assert state["llm_outputs"] == []
 
     # 立刻发起 Turn 2 触发统一冷却保护
     throttled = await executor.accept_proactive_observe(
@@ -428,7 +379,6 @@ async def test_production_env_zero_disk_writes_and_multiturn_dual_anchor_in_memo
         trace_id="trace-prod-2",
         current_image=_BytesUpload(_webp_bytes((120, 140, 160))),
         anchor_image=_BytesUpload(_webp_bytes((10, 20, 30))),
-        anchor_observation_id=first.observation_id,
         candidate_id="cand-prod-2",
         source_name="VS Code",
         app_name="Code.exe",
@@ -439,7 +389,6 @@ async def test_production_env_zero_disk_writes_and_multiturn_dual_anchor_in_memo
     assert second.status == "accepted"
     await executor.wait_for_idle(timeout_seconds=5.0)
 
-    assert state["completed_records"][1]["analysis_mode"] == "dual"  # type: ignore[index]
     # 确认 VLM 实际收到了 2 张图（low anchor + high current）
     second_user_msg = llm_client.calls[1]["messages"][1]  # type: ignore[index]
     image_parts = [part for part in second_user_msg.content if isinstance(part, LLMImagePart)]
@@ -460,7 +409,7 @@ async def test_proactive_observe_suppresses_when_main_chat_active_within_180s(
             scene_summary="无变化",
         )
     )
-    executor, _, _ = _wire_executor_harness(monkeypatch, llm_client=llm_client)
+    executor, _, _ = _wire_executor_harness(monkeypatch, llm_client=llm_client, chat_active=True)
 
     result = await executor.accept_proactive_observe(
         db=_FakeDb(),  # type: ignore[arg-type]
@@ -473,7 +422,6 @@ async def test_proactive_observe_suppresses_when_main_chat_active_within_180s(
         captured_at=datetime.now(timezone.utc),
         width=320,
         height=180,
-        last_chat_activity_at=datetime.now(timezone.utc) - timedelta(seconds=30),
     )
 
     assert result.status == "skipped_cooldown"
@@ -677,16 +625,17 @@ async def test_accept_proactive_observe_skips_image_decode_and_keeps_kv_cache_st
     )
 
     # 1) 被门禁拦截时 0 字节读图 / 0 解码
+    state["chat_active"][0] = True  # type: ignore[index]
     cur_spy, anc_spy = _SpyUpload(_webp_bytes()), _SpyUpload(_webp_bytes())
     gated = await executor.accept_proactive_observe(
         db=_FakeDb(), user_id=2, character_id=3, trace_id="trace-gated",  # type: ignore[arg-type]
         current_image=cur_spy, anchor_image=anc_spy, candidate_id="cand-gated",
         source_name="VS Code", captured_at=datetime.now(timezone.utc), width=320, height=180,
-        last_chat_activity_at=datetime.now(timezone.utc) - timedelta(seconds=15),
     )
     assert (gated.status, gated.skip_reason, cur_spy.read_calls, anc_spy.read_calls) == (
         "skipped_cooldown", "chat_active_suppressed", 0, 0
     )
+    state["chat_active"][0] = False  # type: ignore[index]
 
     # 2) silent + unchanged（默认 confidence=70）不派发后台 DeepSeek 记忆抽取
     r1 = await executor.accept_proactive_observe(

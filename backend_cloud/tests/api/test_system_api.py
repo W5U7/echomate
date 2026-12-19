@@ -27,28 +27,11 @@ async def test_system_ready_response(monkeypatch: pytest.MonkeyPatch) -> None:
     assert response["data"] == {
         "status": "ready",
         "service": "backend_cloud",
-        "debug_enabled": True,
         "checks": {
             "postgres": "ok",
             "redis": "ok",
         },
     }
-
-
-@pytest.mark.asyncio
-async def test_system_ready_hides_debug_capability_in_production(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def ok_probe() -> None:
-        return None
-
-    monkeypatch.setattr(system, "_check_postgres_ready", ok_probe)
-    monkeypatch.setattr(system, "_check_redis_ready", ok_probe)
-    monkeypatch.setattr(system.settings, "ENV", "production")
-
-    response = await system.read_system_ready()
-
-    assert response["data"]["debug_enabled"] is False
 
 
 @pytest.mark.asyncio

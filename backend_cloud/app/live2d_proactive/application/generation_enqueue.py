@@ -10,11 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.live2d import Live2DProactiveSource, Live2DProactiveTriggerType
 from app.contracts.message import InboundUserMessageCommand, PendingMessageBatch
 from app.conversation.public import commit_or_rollback
+from app.core.trace_ids import normalize_trace_id
 from app.crud.character import get_profile_by_character_id
 from app.live2d_proactive.application.decision_support import normalize_candidate_id
 from app.live2d_proactive.application.execution_payload import serialize_proactive_batch
 from app.live2d_proactive.application.preparation import prepare_live2d_proactive_conversation
 from app.live2d_proactive.application.results import ProactiveMessageAttemptResult
+from app.live2d_proactive.application.runtime_config import resolve_live2d_proactive_frequency
 from app.live2d_proactive.application.runtime_context import (
     build_live2d_proactive_instruction,
     build_proactive_runtime_context,
@@ -22,7 +24,7 @@ from app.live2d_proactive.application.runtime_context import (
 )
 from app.live2d_proactive.application.wakeup import notify_proactive_task_enqueued
 from app.live2d_proactive.contracts import DecisionResolver, FrequencyResolver, TraceIdNormalizer
-from app.live2d_proactive.domain.policies import resolve_next_check_after_seconds
+from app.live2d_proactive.domain.policies import Live2DProactiveDecider, resolve_next_check_after_seconds
 from app.live2d_proactive.infrastructure.task_repository import (
     create_live2d_proactive_task,
     get_latest_live2d_frequency_task,
@@ -42,10 +44,13 @@ async def enqueue_live2d_proactive_message(
     trigger_type: Live2DProactiveTriggerType = "schedule",
     source: Live2DProactiveSource = "system_nudge",
     observation_id: str | None = None,
-    frequency_resolver: FrequencyResolver,
-    decision_resolver: DecisionResolver,
-    trace_id_normalizer: TraceIdNormalizer,
+    frequency_resolver: FrequencyResolver = resolve_live2d_proactive_frequency,
+    decision_resolver: DecisionResolver | None = None,
+    trace_id_normalizer: TraceIdNormalizer = normalize_trace_id,
 ) -> ProactiveMessageAttemptResult:
+    effective_decision_resolver = (
+        decision_resolver if decision_resolver is not None else Live2DProactiveDecider().decide
+    )
     conversation = await prepare_live2d_proactive_conversation(
         db=db,
         user_id=user_id,
@@ -75,7 +80,7 @@ async def enqueue_live2d_proactive_message(
     now = datetime.now(timezone.utc)
     effective_trace_id = trace_id_normalizer(trace_id)
     request_id = uuid4().hex
-    decision = decision_resolver(
+    decision = effective_decision_resolver(
         trigger_type=trigger_type,
         source=source,
         frequency_config=frequency_config,

@@ -8,7 +8,7 @@ from sqlalchemy.ext.mutable import MutableList
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
-from app.models.enums import ConversationChannel, MergeHistoryStatus, MessageDeadLetterStatus, MessageSenderType
+from app.models.enums import ConversationChannel, MessageSenderType
 
 
 class Conversation(Base):
@@ -169,7 +169,7 @@ class MergeHistory(Base):
             "idx_merge_history_uncompressed_turn",
             "conversation_id",
             desc("turn_index"),
-            postgresql_where=text("status = 'completed' AND compressed_at IS NULL"),
+            postgresql_where=text("compressed_at IS NULL"),
         ),
         {"comment": "合并窗口处理后的对话轮次表"},
     )
@@ -207,38 +207,12 @@ class MergeHistory(Base):
     )
     merged_user_content: Mapped[str] = mapped_column(Text, nullable=False, comment="合并后的用户输入内容")
     assistant_content: Mapped[str] = mapped_column(Text, nullable=False, comment="助手完整可见回复内容")
-    request_ids: Mapped[list[str]] = mapped_column(
-        MutableList.as_mutable(JSONB),
-        nullable=False,
-        default=list,
-        comment="关联请求 ID 列表",
-    )
-    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None, comment="链路追踪 ID")
-    source: Mapped[str] = mapped_column(
-        String(64),
-        nullable=False,
-        default="user_message",
-        server_default="user_message",
-        comment="消息来源",
-    )
     turn_kind: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
         default="user",
         server_default="user",
         comment="轮次语义：真实用户消息或桌宠主动互动",
-    )
-    status: Mapped[MergeHistoryStatus] = mapped_column(
-        SQLEnum(
-            MergeHistoryStatus,
-            name="merge_history_status_enum",
-            values_callable=lambda enum_cls: [item.value for item in enum_cls],
-            validate_strings=True,
-        ),
-        nullable=False,
-        default=MergeHistoryStatus.COMPLETED,
-        server_default=text("'completed'"),
-        comment="合并轮次处理状态",
     )
     compressed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
@@ -265,95 +239,3 @@ class MergeHistory(Base):
     conversation: Mapped["Conversation"] = relationship(back_populates="merge_histories")
     character: Mapped["Character"] = relationship(back_populates="merge_histories")
     messages: Mapped[list["Message"]] = relationship(back_populates="merge_history")
-
-
-class MessageDeadLetter(Base):
-    __tablename__ = "message_dead_letters"
-    __table_args__ = (
-        Index("idx_message_dead_letters_conversation_id", "conversation_id"),
-        Index("idx_message_dead_letters_character_id", "character_id"),
-        Index("idx_message_dead_letters_user_id", "user_id"),
-        Index("idx_message_dead_letters_status", "status"),
-        Index("idx_message_dead_letters_failed_at", "failed_at"),
-        {"comment": "消息处理失败死信表"},
-    )
-
-    id: Mapped[int] = mapped_column(
-        BigInteger,
-        primary_key=True,
-        autoincrement=True,
-        comment="死信主键 ID",
-    )
-    user_id: Mapped[int] = mapped_column(
-        BigInteger,
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
-        comment="用户 ID",
-    )
-    character_id: Mapped[int] = mapped_column(
-        BigInteger,
-        ForeignKey("characters.id", ondelete="CASCADE"),
-        nullable=False,
-        comment="角色 ID",
-    )
-    conversation_id: Mapped[int] = mapped_column(
-        BigInteger,
-        ForeignKey("conversations.id", ondelete="CASCADE"),
-        nullable=False,
-        comment="会话 ID",
-    )
-    request_ids: Mapped[list[str]] = mapped_column(
-        MutableList.as_mutable(JSONB),
-        nullable=False,
-        default=list,
-        comment="关联请求 ID 列表",
-    )
-    source_user_message_ids: Mapped[list[int]] = mapped_column(
-        MutableList.as_mutable(JSONB),
-        nullable=False,
-        default=list,
-        comment="来源用户消息 ID 列表",
-    )
-    merged_text: Mapped[str] = mapped_column(Text, nullable=False, comment="失败时的合并用户输入")
-    trace_id: Mapped[str | None] = mapped_column(Text, nullable=True, default=None, comment="链路追踪 ID")
-    retry_count: Mapped[int] = mapped_column(
-        nullable=False,
-        default=0,
-        server_default=text("0"),
-        comment="已重试次数",
-    )
-    error_message: Mapped[str] = mapped_column(Text, nullable=False, comment="失败错误信息")
-    status: Mapped[MessageDeadLetterStatus] = mapped_column(
-        SQLEnum(
-            MessageDeadLetterStatus,
-            name="message_dead_letter_status_enum",
-            values_callable=lambda enum_cls: [item.value for item in enum_cls],
-            validate_strings=True,
-        ),
-        nullable=False,
-        default=MessageDeadLetterStatus.PENDING,
-        server_default=text("'pending'"),
-        comment="死信处理状态",
-    )
-    failed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        default=func.now(),
-        comment="失败时间",
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        default=func.now(),
-        comment="创建时间",
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        default=func.now(),
-        onupdate=func.now(),
-        comment="更新时间",
-    )

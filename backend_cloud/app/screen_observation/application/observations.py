@@ -19,7 +19,7 @@ from app.screen_observation.domain.image import (
     SCREEN_OBSERVATION_CONTENT_TYPES,
     detect_screen_observation_image_type,
 )
-from app.screen_observation.domain.image_similarity import (
+from app.screen_observation.domain.image_validation import (
     ScreenObservationImageError,
     canonicalize_image,
 )

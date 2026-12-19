@@ -88,7 +88,7 @@
                 @dirty-change="isAiConfigDirty = $event"
               />
 
-              <UsageAnalyticsPanel
+              <UsageSummaryPanel
                 v-if="activeTab === 'usage'"
                 @navigate-ai-config="handleTabChange('ai-config')"
               />
@@ -141,7 +141,7 @@ import SecuritySettingsPanel from '@renderer/views/Profile/components/SecuritySe
 import SettingsSidebar, {
   type SettingsTab
 } from '@renderer/views/Profile/components/SettingsSidebar.vue'
-import UsageAnalyticsPanel from '@renderer/views/Profile/components/UsageAnalyticsPanel.vue'
+import UsageSummaryPanel from '@renderer/views/Profile/components/UsageSummaryPanel.vue'
 
 const ALLOWED_TABS: readonly SettingsTab[] = [
   'profile',

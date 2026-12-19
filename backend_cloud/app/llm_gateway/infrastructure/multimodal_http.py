@@ -39,6 +39,8 @@ class OpenAICompatibleMultimodalProvider:
         follow_redirects: bool | None = None,
     ) -> None:
         self._api_key = api_key.strip()
+        if not self._api_key:
+            raise LLMConfigurationError(f"{api_key_env_name} is required")
         self._http_client = http_client
         self._endpoint = chat_completions_endpoint(base_url, label=provider_name)
         self._provider_name = provider_name
@@ -47,8 +49,6 @@ class OpenAICompatibleMultimodalProvider:
         self._follow_redirects = follow_redirects
 
     async def complete(self, request: LLMProviderRequest) -> LLMResponse:
-        if not self._api_key:
-            raise LLMConfigurationError(f"{self._api_key_env_name} is required")
         payload = await post_chat_completions(
             http_client=self._http_client,
             endpoint=self._endpoint,

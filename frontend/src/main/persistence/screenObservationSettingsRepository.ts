@@ -2,26 +2,43 @@ import { randomUUID } from 'node:crypto'
 
 import type {
   ScreenObservationCaptureMode,
-  ScreenObservationCaptureRule,
   ScreenObservationCaptureSettings,
-  ScreenObservationCaptureSettingsInput,
   ScreenObservationForegroundScope
 } from '../../shared/electronIpcContract'
 import { isRecord } from '../../shared/guards'
 import {
   DEFAULT_PRIVACY_DENYLIST_PATTERNS,
   normalizeAppKey,
-  normalizeDenylistPatterns
+  normalizeDenylistPatterns,
+  type ScreenObservationCaptureRule
 } from '../screen/privacyPolicy'
 import { JsonFileRepository, type SyncFileSystem } from './jsonFileRepository'
 import type { PersistenceWarningLogger } from './mainWindowSettingsRepository'
+
+export type { ScreenObservationCaptureRule }
+
+export type MainScreenObservationCaptureSettings = ScreenObservationCaptureSettings & {
+  allowlistRules: ScreenObservationCaptureRule[]
+  denylistPatterns: string[]
+  pinnedAppHint: ScreenObservationCaptureRule | null
+  idlePauseSeconds: number
+  dwellThresholdMs: number
+}
+
+export type MainScreenObservationCaptureSettingsInput = ScreenObservationCaptureSettings & {
+  allowlistRules?: ScreenObservationCaptureRule[]
+  denylistPatterns?: string[]
+  pinnedAppHint?: ScreenObservationCaptureRule | null
+  idlePauseSeconds?: number
+  dwellThresholdMs?: number
+}
 
 export const SCREEN_OBSERVATION_SETTINGS_FILE_NAME = 'screen-observation-settings.json'
 export const SCREEN_OBSERVATION_SETTINGS_SCHEMA_VERSION = 3
 export const DEFAULT_IDLE_PAUSE_SECONDS = 180
 export const DEFAULT_DWELL_THRESHOLD_MS = 8_000
 
-export const DEFAULT_SCREEN_OBSERVATION_CAPTURE_SETTINGS: ScreenObservationCaptureSettings = {
+export const DEFAULT_SCREEN_OBSERVATION_CAPTURE_SETTINGS: MainScreenObservationCaptureSettings = {
   mode: 'follow_foreground',
   foregroundScope: 'all',
   pinnedSourceId: null,
@@ -44,7 +61,7 @@ type PersistedScreenObservationSettings = {
 }
 
 export type ScreenObservationSettingsContext = {
-  settings: ScreenObservationCaptureSettings
+  settings: MainScreenObservationCaptureSettings
   observationSessionId: string
 }
 
@@ -85,7 +102,7 @@ export class ScreenObservationSettingsRepository {
     this.observationSessionId = this.createObservationSessionId()
   }
 
-  read(): ScreenObservationCaptureSettings {
+  read(): MainScreenObservationCaptureSettings {
     return this.readContext().settings
   }
 
@@ -119,7 +136,7 @@ export class ScreenObservationSettingsRepository {
     }
   }
 
-  write(settings: ScreenObservationCaptureSettingsInput): void {
+  write(settings: MainScreenObservationCaptureSettingsInput): void {
     const previous = this.read()
     const normalized = decodeScreenObservationCaptureSettings(settings, previous)
     const rotated = !settingsAreEquivalent(previous, normalized)
@@ -153,8 +170,8 @@ export class ScreenObservationSettingsRepository {
 
 export function decodeScreenObservationCaptureSettings(
   value: unknown,
-  fallback?: ScreenObservationCaptureSettings
-): ScreenObservationCaptureSettings {
+  fallback?: MainScreenObservationCaptureSettings
+): MainScreenObservationCaptureSettings {
   const base = fallback ? cloneSettings(fallback) : cloneDefaults()
   if (!isRecord(value)) {
     return base
@@ -269,13 +286,13 @@ function persistedDefaults(): PersistedScreenObservationSettings {
   }
 }
 
-function cloneDefaults(): ScreenObservationCaptureSettings {
+function cloneDefaults(): MainScreenObservationCaptureSettings {
   return cloneSettings(DEFAULT_SCREEN_OBSERVATION_CAPTURE_SETTINGS)
 }
 
 function cloneSettings(
-  settings: ScreenObservationCaptureSettings
-): ScreenObservationCaptureSettings {
+  settings: MainScreenObservationCaptureSettings
+): MainScreenObservationCaptureSettings {
   return {
     mode: settings.mode,
     foregroundScope: settings.foregroundScope,
@@ -352,8 +369,8 @@ function readPositiveInteger(value: unknown, fallback: number, min: number, max:
 }
 
 function settingsAreEquivalent(
-  left: ScreenObservationCaptureSettings,
-  right: ScreenObservationCaptureSettings
+  left: MainScreenObservationCaptureSettings,
+  right: MainScreenObservationCaptureSettings
 ): boolean {
   return (
     left.mode === right.mode &&

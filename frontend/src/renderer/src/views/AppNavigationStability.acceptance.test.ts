@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { CharacterResponse } from '@renderer/types/characterServiceType'
-import type { LlmSettingsOverview, UsageAnalyticsResponse } from '@renderer/types/llmSettingsType'
+import type { LlmSettingsOverview, UsageSummaryResponse } from '@renderer/types/llmSettingsType'
 
 const mockUser = {
   id: 1,
@@ -13,12 +13,8 @@ const mockUser = {
   gender: null,
   birthday: '2000-02-17',
   astro: {
-    system: 'tropical_western' as const,
     sun_sign: 'aquarius' as const,
-    sun_sign_label: '水瓶座',
-    element: 'air' as const,
-    element_label: '风象',
-    source: 'computed_from_birthday' as const
+    sun_sign_label: '水瓶座'
   },
   avatar_url: null,
   created_at: '2026-12-16T15:33:35Z',
@@ -79,7 +75,6 @@ const mockOverview: LlmSettingsOverview = {
       base_url: null,
       model: null,
       masked_key: null,
-      key_fingerprint: null,
       compat_send_thinking: true,
       compat_json_object: true,
       verification_status: 'unverified',
@@ -97,7 +92,6 @@ const mockOverview: LlmSettingsOverview = {
       base_url: null,
       model: null,
       masked_key: null,
-      key_fingerprint: null,
       compat_send_thinking: false,
       compat_json_object: true,
       verification_status: 'unverified',
@@ -110,33 +104,17 @@ const mockOverview: LlmSettingsOverview = {
   ]
 }
 
-const mockUsage: UsageAnalyticsResponse = {
+const mockUsage: UsageSummaryResponse = {
   timezone: 'Asia/Shanghai',
-  granularity: '1d',
-  range_start: '2026-12-12',
-  range_end: '2026-12-18',
-  kpis: {
-    total_tokens: 1200,
-    input_tokens: 800,
-    output_tokens: 400,
-    reasoning_tokens: 0,
-    cache_hit_tokens: 100,
-    total_requests: 6,
-    estimated_cost_usd: 0.01,
-    cache_hit_ratio: 0.08,
-    unreported_usage_requests: 0,
-    has_any_history: true
-  },
-  series: [],
-  breakdown_by_purpose: [],
-  available_models: []
+  today: { total_tokens: 1200, request_count: 6 },
+  month: { total_tokens: 1200, request_count: 6 },
+  all_time: { total_tokens: 1200, request_count: 6 }
 }
 
 vi.mock('@renderer/services/startupService', () => ({
   ensureBackendReady: vi.fn(async () => ({
     status: 'ready',
-    service: 'backend_cloud',
-    debug_enabled: false
+    service: 'backend_cloud'
   }))
 }))
 
@@ -208,8 +186,7 @@ vi.mock('@renderer/services/llmSettingsService', () => ({
   upsertLlmSlot: vi.fn(),
   testLlmSlot: vi.fn(),
   deleteLlmSlot: vi.fn(),
-  getUsageAnalytics: vi.fn(async () => structuredClone(mockUsage)),
-  exportUsageCsv: vi.fn()
+  getUsageSummary: vi.fn(async () => structuredClone(mockUsage))
 }))
 
 vi.mock('@renderer/services/memoryService', () => ({
@@ -234,15 +211,6 @@ vi.mock('@renderer/services/lorebookService', () => ({
   deleteLorebookEntry: vi.fn()
 }))
 
-vi.mock('@renderer/services/debugService', () => ({
-  getCharacterPromptReports: vi.fn(async () => []),
-  getPromptReport: vi.fn(),
-  getLLMRawOutput: vi.fn(),
-  getCharacterScreenObservationDebugReports: vi.fn(async () => []),
-  getCharacterLive2DProactiveTasks: vi.fn(async () => []),
-  getCharacterLive2DProactiveTask: vi.fn()
-}))
-
 vi.mock('@renderer/services/chatStreamManager', () => ({
   chatStreamManager: {
     setAuthRecoveryHandler: vi.fn(),
@@ -263,7 +231,6 @@ import ForgotPassword from '@renderer/views/Auth/ForgotPassword.vue'
 import Login from '@renderer/views/Auth/Login.vue'
 import Register from '@renderer/views/Auth/Register.vue'
 import ContactsView from '@renderer/views/Contacts/index.vue'
-import DebugWorkspace from '@renderer/views/Contacts/components/DebugWorkspace.vue'
 import ProfileCreateView from '@renderer/views/Contacts/ProfileCreate.vue'
 import DashboardView from '@renderer/views/Dashboard/index.vue'
 import Live2DPreview from '@renderer/views/Live2DPreview/index.vue'
@@ -696,74 +663,6 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
     await flushPromises()
     expect(wrapper.find('.auth-card').attributes('aria-label')).toBe('找回密码')
     expect(wrapper.find('.route-page-leave-active').exists()).toBe(false)
-
-    wrapper.unmount()
-  })
-
-  it('keeps DebugWorkspace KeepAlive state intact across tab switches without dual-DOM stacking in .workspace-content', async () => {
-    const wrapper = mount(DebugWorkspace, {
-      props: { characterId: 101 },
-      global: {
-        stubs: {
-          transition: false
-        }
-      }
-    })
-    await flushPromises()
-
-    const contentEl = wrapper.find('.workspace-content').element
-    expect(wrapper.findAll('.workspace-content > section').length).toBe(1)
-    const promptSectionEl = contentEl.querySelector(':scope > section')
-    expect(promptSectionEl).not.toBeNull()
-
-    const promptInput = wrapper.find('.workspace-content input[type="text"]')
-    expect(promptInput.exists()).toBe(true)
-    await promptInput.setValue('trace-keepalive-123')
-
-    // Switch to 主动任务 (async component) -> mode="out-in" never stacks 2 sibling <section> nodes
-    const navButtons = wrapper.findAll('.workspace-nav-item')
-    expect(navButtons.length).toBe(3)
-    await navButtons[1].trigger('click')
-    expect(wrapper.findAll('.workspace-content > section').length).toBeLessThanOrEqual(1)
-    await vi.dynamicImportSettled()
-    await vi.waitFor(
-      () => {
-        expect(wrapper.findAll('.workspace-content > section').length).toBe(1)
-        expect(contentEl.querySelector(':scope > section')?.className).toContain(
-          'live2d-event-debug'
-        )
-      },
-      { timeout: 1000 }
-    )
-    await flushPromises()
-    expect(contentEl.querySelector(':scope > section')).not.toBe(promptSectionEl)
-
-    // Switch to 屏幕观察 (async component)
-    await navButtons[2].trigger('click')
-    expect(wrapper.findAll('.workspace-content > section').length).toBeLessThanOrEqual(1)
-    await vi.dynamicImportSettled()
-    await vi.waitFor(
-      () => {
-        expect(wrapper.findAll('.workspace-content > section').length).toBe(1)
-        expect(contentEl.querySelector(':scope > section')?.className).toContain('screen-debug')
-      },
-      { timeout: 1000 }
-    )
-    await flushPromises()
-
-    // Return to Prompt 与模型 -> KeepAlive restores exact cached section node & input state
-    await navButtons[0].trigger('click')
-    await vi.waitFor(
-      () => {
-        expect(wrapper.findAll('.workspace-content > section').length).toBe(1)
-        expect(contentEl.querySelector(':scope > section')).toBe(promptSectionEl)
-      },
-      { timeout: 1000 }
-    )
-    await flushPromises()
-    expect(
-      (wrapper.find('.workspace-content input[type="text"]').element as HTMLInputElement).value
-    ).toBe('trace-keepalive-123')
 
     wrapper.unmount()
   })

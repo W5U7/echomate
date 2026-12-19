@@ -48,7 +48,6 @@ export interface ConversationSummaryMemoryRecord {
   user_id: number
   character_id: number
   summary_text: string
-  covered_message_ids?: number[] | null
   token_estimate?: number | null
   created_at?: string | null
   updated_at?: string | null

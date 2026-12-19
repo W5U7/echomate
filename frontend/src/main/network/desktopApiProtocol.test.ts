@@ -133,7 +133,7 @@ describe('DesktopApiProtocolHandler', () => {
           JSON.stringify({
             success: true,
             message: 'ok',
-            data: { status: 'ready', service: 'backend_cloud', debug_enabled: false },
+            data: { status: 'ready', service: 'backend_cloud' },
             meta: { trace_id: 't-ready' }
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
@@ -255,7 +255,6 @@ describe('DesktopApiProtocolHandler', () => {
     const probe = await handler.testConnection('http://192.168.1.50:8000/')
     expect(probe.ok).toBe(true)
     expect(probe.origin).toBe('http://192.168.1.50:8000')
-    expect(probe.debugEnabled).toBe(false)
 
     // 2. Login stores tokens and strips token & Set-Cookie & content-encoding headers from response
     const loginRes = await handler.handleRequest(

@@ -231,7 +231,7 @@ import { ref } from 'vue'
 import StateBlock from '@renderer/components/StateBlock.vue'
 
 import type { MemoryType } from '@renderer/types/memoryServiceType'
-import { formatDebugDateTime as formatDate } from '@renderer/utils/debugDateTime'
+import { formatDateTime as formatDate } from '@renderer/utils/dateTime'
 import {
   MEMORY_STATUS_TABS as statusTabs,
   MEMORY_TYPE_LABELS as memoryTypeLabels,

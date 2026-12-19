@@ -281,34 +281,24 @@ class MemoryRepository:
         character_id: int,
         summary_text: str,
         summary_json: dict[str, object],
-        covered_message_ids: list[int] | None = None,
         token_estimate: int = 0,
     ) -> ConversationSummary:
-        """原子 upsert 会话摘要（ON CONFLICT DO UPDATE），并集保留历史 covered_message_ids。"""
+        """原子 upsert 会话摘要（ON CONFLICT DO UPDATE）。"""
         character_id = self._require_character_id(character_id)
         safe_token_estimate = max(0, int(token_estimate))
-        deduped_covered = list(dict.fromkeys(int(mid) for mid in (covered_message_ids or [])))
         insert_stmt = pg_insert(ConversationSummary).values(
             conversation_id=conversation_id,
             user_id=user_id,
             character_id=character_id,
             summary_text=summary_text,
             summary_json=summary_json,
-            covered_message_ids=deduped_covered,
             token_estimate=safe_token_estimate,
-        )
-        merged_covered_expr = text(
-            "(SELECT COALESCE(jsonb_agg(DISTINCT val), '[]'::jsonb) "
-            "FROM jsonb_array_elements("
-            "COALESCE(conversation_summaries.covered_message_ids, '[]'::jsonb) || "
-            "COALESCE(excluded.covered_message_ids, '[]'::jsonb)) AS val)"
         )
         stmt = insert_stmt.on_conflict_do_update(
             constraint="uk_conversation_summaries_conversation_id",
             set_={
                 "summary_text": insert_stmt.excluded.summary_text,
                 "summary_json": insert_stmt.excluded.summary_json,
-                "covered_message_ids": merged_covered_expr,
                 "token_estimate": insert_stmt.excluded.token_estimate,
                 "updated_at": func.now(),
             },
@@ -324,7 +314,6 @@ class MemoryRepository:
             character_id=character_id,
             summary_text=summary_text,
             summary_json=summary_json,
-            covered_message_ids=deduped_covered,
             token_estimate=safe_token_estimate,
         )
 

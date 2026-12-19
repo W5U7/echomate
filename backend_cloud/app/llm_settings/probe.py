@@ -20,8 +20,7 @@ from app.llm_gateway.public import (
 from app.llm_settings.presets import LlmSlotKey
 from app.llm_settings.security import (
     SSRFBlockedError,
-    build_ssrf_safe_async_transport,
-    validate_custom_base_url_ssrf_async,
+    validate_custom_base_url,
 )
 
 
@@ -68,7 +67,7 @@ async def probe_llm_endpoint(
     """Execute a minimal server-side non-streaming connectivity probe with SSRF protection."""
     started = time.perf_counter()
     try:
-        normalized_base_url = await validate_custom_base_url_ssrf_async(
+        normalized_base_url = validate_custom_base_url(
             base_url,
             allow_private_network=allow_private_network,
         )
@@ -111,9 +110,6 @@ async def probe_llm_endpoint(
 
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(
-        transport=build_ssrf_safe_async_transport(
-            allow_private_network=allow_private_network,
-        ),
         timeout=httpx.Timeout(_PROBE_TIMEOUT_SECONDS, connect=10.0),
         follow_redirects=False,
         trust_env=False,

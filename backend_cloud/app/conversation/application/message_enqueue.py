@@ -15,6 +15,7 @@ from app.conversation.application._transaction import reload_conversation_or_rai
 from app.conversation.application.results import QueueMessageResult
 from app.conversation.contracts import ConversationDTO, MessageDTO
 from app.core.errors import NotFoundError
+from app.core.trace_ids import normalize_trace_id
 from app.crud.character import assert_character_owned, get_profile_by_character_id
 from app.crud.conversation import (
     DEFAULT_CONVERSATION_CHANNEL,
@@ -24,10 +25,9 @@ from app.crud.conversation import (
     update_conversation_last_message,
 )
 from app.contracts.message import MessageWindowCache
-from app.message.public import InboundMessageFactory
+from app.message.public import InboundMessageFactory, resolve_merge_window_seconds
 from app.models.chat import Conversation, MergeHistory, Message
 from app.models.enums import MessageSenderType
-from app.screen_observation.public import get_screen_observation_analysis
 
 
 async def enqueue_user_message(
@@ -39,8 +39,8 @@ async def enqueue_user_message(
     trace_id: str | None,
     message_factory: InboundMessageFactory,
     window_cache: MessageWindowCache,
-    trace_id_normalizer: Callable[[str | None], str],
-    merge_window_resolver: Callable[[object | None], int],
+    trace_id_normalizer: Callable[[str | None], str] = normalize_trace_id,
+    merge_window_resolver: Callable[[object | None], int] = resolve_merge_window_seconds,
     reply_to_proactive_message_id: int | None = None,
     observation_id: str | None = None,
 ) -> QueueMessageResult:
@@ -150,21 +150,8 @@ async def _resolve_proactive_handoff_header(
     bubble_text = " ".join((proactive_message.content or "").split()).strip()[:160]
 
     scene_parts: list[str] = []
-    if observation_id:
-        obs = await get_screen_observation_analysis(
-            db,
-            user_id=user_id,
-            observation_id=observation_id,
-        )
-        if obs is not None and int(obs.character_id) == int(character_id):
-            if getattr(obs, "app_name", None):
-                scene_parts.append(str(obs.app_name).strip()[:60])
-            if obs.summary:
-                scene_parts.append(" ".join(obs.summary.split()).strip()[:120])
-            if getattr(obs, "visual_evidence", None):
-                scene_parts.append(" ".join(str(obs.visual_evidence).split()).strip()[:120])
-
-    if not scene_parts and proactive_message.merge_history_id is not None:
+    del observation_id
+    if proactive_message.merge_history_id is not None:
         mh_stmt = (
             select(MergeHistory.merged_user_content)
             .where(MergeHistory.id == proactive_message.merge_history_id)

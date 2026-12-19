@@ -18,7 +18,7 @@ from app.screen_observation.application.validation import (
     validate_captured_at,
     validate_source_name,
 )
-from app.screen_observation.domain.image_similarity import SCREEN_OBSERVATION_MAX_WIDTH
+from app.screen_observation.domain.image_validation import SCREEN_OBSERVATION_MAX_WIDTH
 
 
 class FakeUploadFile:

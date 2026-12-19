@@ -1,13 +1,9 @@
 from __future__ import annotations
 
-import asyncio
 import ipaddress
 import re
-import socket
-import typing
 from urllib.parse import urlsplit
 
-import httpcore
 import httpx
 
 from app.core.config import settings
@@ -15,7 +11,10 @@ from app.core.errors import AppError, ValidationError
 
 
 _BEARER_PREFIX_RE = re.compile(r"^bearer(?:\s+|$)", re.IGNORECASE)
-_NON_CANONICAL_NUMERIC_HOST_RE = re.compile(r"^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$", re.IGNORECASE)
+_NON_CANONICAL_NUMERIC_HOST_RE = re.compile(
+    r"^(?:0x[0-9a-f]+|0[0-7]+|\d+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){0,3}$",
+    re.IGNORECASE,
+)
 _CLOUD_METADATA_HOSTS = frozenset(
     {
         "169.254.169.254",
@@ -35,8 +34,8 @@ class SSRFBlockedError(AppError):
 
 
 def allow_private_llm_endpoints() -> bool:
-    """In production cloud mode, block private/loopback networks; allow in local dev/test."""
-    return settings.ENV != "production"
+    """Controlled by explicit LLM_ALLOW_PRIVATE_ENDPOINTS setting (defaults to True for self-hosted)."""
+    return bool(settings.LLM_ALLOW_PRIVATE_ENDPOINTS)
 
 
 def sanitize_and_validate_api_key(raw: str) -> str:
@@ -64,13 +63,12 @@ def sanitize_and_validate_api_key(raw: str) -> str:
 def _ip_is_metadata(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    if isinstance(ip, ipaddress.IPv4Address):
-        if str(ip) in {"169.254.169.254", "100.100.100.200"}:
-            return True
+    if isinstance(ip, ipaddress.IPv4Address) and str(ip) in {"169.254.169.254", "100.100.100.200"}:
+        return True
     return ip.is_link_local
 
 
-def _ip_is_blocked_in_production(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+def _ip_is_private_or_reserved(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
     return (
@@ -106,27 +104,26 @@ def _check_host_static(hostname: str, *, allow_private_network: bool) -> None:
                 "出于安全策略限制，禁止访问链路本地或云元数据地址",
                 code="SSRF_BLOCKED",
             )
-        if not allow_private_network and _ip_is_blocked_in_production(ip):
+        if not allow_private_network and _ip_is_private_or_reserved(ip):
             raise SSRFBlockedError(
-                "出于安全策略限制，当前云端模式不允许访问内网或本地回环地址",
+                "出于安全策略限制，当前部署已关闭内网与本地回环地址访问（可设置 LLM_ALLOW_PRIVATE_ENDPOINTS=true 开启）",
                 code="SSRF_BLOCKED",
             )
         return
 
-    # Reject non-canonical numeric IPv4 encodings (e.g., decimal 2130706433, hex 0x7f000001,
-    # octal 0177.0.0.1, or shorthand 127.1) that could bypass dotted-quad IP checks across OS resolvers.
     if _NON_CANONICAL_NUMERIC_HOST_RE.match(lowered):
         raise SSRFBlockedError(
             "出于安全策略限制，不支持非标准数字/十六进制/八进制 IP 地址格式，请使用标准域名或点分十进制 IP",
             code="SSRF_BLOCKED",
         )
 
-    if not allow_private_network:
-        if lowered == "localhost" or lowered.endswith(_BLOCKED_LOCAL_SUFFIXES):
-            raise SSRFBlockedError(
-                "出于安全策略限制，当前云端模式不允许访问内网或本地回环地址",
-                code="SSRF_BLOCKED",
-            )
+    if not allow_private_network and (
+        lowered == "localhost" or lowered.endswith(_BLOCKED_LOCAL_SUFFIXES)
+    ):
+        raise SSRFBlockedError(
+            "出于安全策略限制，当前部署已关闭内网与本地回环地址访问（可设置 LLM_ALLOW_PRIVATE_ENDPOINTS=true 开启）",
+            code="SSRF_BLOCKED",
+        )
 
 
 def validate_custom_base_url(
@@ -172,166 +169,3 @@ def validate_custom_base_url(
     if not httpx_url.host:
         raise ValidationError("接口地址缺少有效主机名", code="INVALID_BASE_URL")
     return normalized
-
-
-async def _resolve_and_validate_ips(
-    hostname: str,
-    port: int,
-    *,
-    allow_private_network: bool,
-) -> list[str]:
-    cleaned_host = hostname.strip().lower().rstrip(".")
-    _check_host_static(cleaned_host, allow_private_network=allow_private_network)
-    try:
-        ip = ipaddress.ip_address(cleaned_host.split("%", 1)[0])
-        return [str(ip)]
-    except ValueError:
-        pass
-
-    loop = asyncio.get_running_loop()
-    infos = await loop.getaddrinfo(cleaned_host, port, type=socket.SOCK_STREAM)
-    validated_ips: list[str] = []
-    seen: set[str] = set()
-    for info in infos:
-        sockaddr = info[4]
-        if not sockaddr:
-            continue
-        raw_ip = str(sockaddr[0]).split("%", 1)[0]
-        try:
-            resolved_ip = ipaddress.ip_address(raw_ip)
-        except ValueError:
-            continue
-        if _ip_is_metadata(resolved_ip):
-            raise SSRFBlockedError(
-                "出于安全策略限制，目标域名解析到了受禁用的链路本地或云元数据地址",
-                code="SSRF_BLOCKED",
-            )
-        if not allow_private_network and _ip_is_blocked_in_production(resolved_ip):
-            raise SSRFBlockedError(
-                "出于安全策略限制，当前云端模式不允许访问解析到内网或本地回环的地址",
-                code="SSRF_BLOCKED",
-            )
-        ip_str = str(resolved_ip)
-        if ip_str not in seen:
-            seen.add(ip_str)
-            validated_ips.append(ip_str)
-    return validated_ips
-
-
-async def validate_custom_base_url_ssrf_async(
-    raw_url: str,
-    *,
-    allow_private_network: bool | None = None,
-) -> str:
-    """Validate URL syntax + resolve DNS and verify all resolved IPs against SSRF policy."""
-    effective_allow_private = (
-        allow_private_llm_endpoints() if allow_private_network is None else allow_private_network
-    )
-    normalized = validate_custom_base_url(
-        raw_url,
-        allow_private_network=effective_allow_private,
-    )
-    parsed = urlsplit(normalized)
-    hostname = parsed.hostname
-    assert hostname is not None
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
-
-    try:
-        await _resolve_and_validate_ips(
-            hostname,
-            port,
-            allow_private_network=effective_allow_private,
-        )
-    except socket.gaierror:
-        # Let outbound HTTP client surface a clear transport/DNS error if resolution fails.
-        return normalized
-    return normalized
-
-
-class SSRFSafeNetworkBackend(httpcore.AsyncNetworkBackend):
-    """DNS-pinned AsyncNetworkBackend that validates every resolved IP before opening TCP."""
-
-    def __init__(
-        self,
-        *,
-        allow_private_network: bool | None = None,
-        inner: httpcore.AsyncNetworkBackend | None = None,
-    ) -> None:
-        self._allow_private_network = allow_private_network
-        self._inner = inner or httpcore.AnyIOBackend()
-
-    async def connect_tcp(
-        self,
-        host: str,
-        port: int,
-        timeout: float | None = None,
-        local_address: str | None = None,
-        socket_options: typing.Iterable[typing.Any] | None = None,
-    ) -> httpcore.AsyncNetworkStream:
-        effective_allow_private = (
-            allow_private_llm_endpoints()
-            if self._allow_private_network is None
-            else self._allow_private_network
-        )
-        try:
-            validated_ips = await _resolve_and_validate_ips(
-                host,
-                port,
-                allow_private_network=effective_allow_private,
-            )
-        except socket.gaierror as exc:
-            raise httpcore.ConnectError(f"DNS resolution failed for {host}") from exc
-
-        if not validated_ips:
-            raise httpcore.ConnectError(f"No IP addresses resolved for {host}")
-
-        last_exc: Exception | None = None
-        for ip_addr in validated_ips:
-            try:
-                return await self._inner.connect_tcp(
-                    host=ip_addr,
-                    port=port,
-                    timeout=timeout,
-                    local_address=local_address,
-                    socket_options=socket_options,
-                )
-            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
-                last_exc = exc
-        assert last_exc is not None
-        raise last_exc
-
-    async def connect_unix_socket(
-        self,
-        path: str,
-        timeout: float | None = None,
-        socket_options: typing.Iterable[typing.Any] | None = None,
-    ) -> httpcore.AsyncNetworkStream:
-        raise SSRFBlockedError("出于安全策略限制，禁止通过 Unix Socket 发起模型请求", code="SSRF_BLOCKED")
-
-    async def sleep(self, seconds: float) -> None:
-        await self._inner.sleep(seconds)
-
-
-def build_ssrf_safe_async_transport(
-    *,
-    allow_private_network: bool | None = None,
-    limits: httpx.Limits | None = None,
-    inner_backend: httpcore.AsyncNetworkBackend | None = None,
-) -> httpx.AsyncHTTPTransport:
-    """Create an httpx AsyncHTTPTransport pinned to validated IPs to prevent DNS rebinding."""
-    transport = httpx.AsyncHTTPTransport(
-        limits=limits
-        or httpx.Limits(
-            max_connections=32,
-            max_keepalive_connections=10,
-            keepalive_expiry=60.0,
-        ),
-        trust_env=False,
-    )
-    pool = getattr(transport, "_pool", None)
-    if isinstance(pool, httpcore.AsyncConnectionPool):
-        pool._network_backend = SSRFSafeNetworkBackend(
-            allow_private_network=allow_private_network,
-            inner=inner_backend,
-        )
-    return transport

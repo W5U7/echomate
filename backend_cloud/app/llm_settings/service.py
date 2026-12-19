@@ -12,9 +12,7 @@ from app.llm_settings.crypto import (
     compute_key_fingerprint,
     decrypt_api_key,
     encrypt_api_key,
-    issue_verification_token,
     mask_api_key,
-    verify_verification_token,
 )
 from app.llm_settings.presets import (
     LlmProviderPreset,
@@ -41,7 +39,6 @@ class LlmSlotConfigView(BaseModel):
     base_url: str | None
     model: str | None
     masked_key: str | None
-    key_fingerprint: str | None
     compat_send_thinking: bool
     compat_json_object: bool
     verification_status: LlmVerificationStatus
@@ -67,7 +64,6 @@ class LlmSlotUpsertRequest(BaseModel):
     api_key: str | None = Field(default=None, max_length=512)
     compat_send_thinking: bool = True
     compat_json_object: bool = True
-    verification_token: str | None = Field(default=None, max_length=1024)
 
     @field_validator("base_url", "model", mode="before")
     @classmethod
@@ -109,7 +105,6 @@ class LlmSlotTestResponse(BaseModel):
     latency_ms: int | None
     error_code: str | None
     message: str
-    verification_token: str | None = None
     slot_config: LlmSlotConfigView | None = None
 
 
@@ -141,7 +136,6 @@ def _build_slot_view(
             base_url=None,
             model=None,
             masked_key=None,
-            key_fingerprint=None,
             compat_send_thinking=(slot == "text_primary"),
             compat_json_object=True,
             verification_status="unverified",
@@ -171,7 +165,6 @@ def _build_slot_view(
         base_url=record.base_url,
         model=record.model,
         masked_key=record.masked_key,
-        key_fingerprint=record.key_fingerprint,
         compat_send_thinking=bool(record.compat_send_thinking),
         compat_json_object=bool(record.compat_json_object),
         verification_status=verification_status,
@@ -248,34 +241,16 @@ class LLMSettingsService:
             or bool(existing.compat_json_object) != compat_json_object
         )
 
-        verified_latency = verify_verification_token(
-            payload.verification_token,
-            user_id=user_id,
-            slot=slot_key,
-            base_url=normalized_base_url,
-            model=normalized_model,
-            key_fingerprint=key_fingerprint,
-            compat_send_thinking=compat_send_thinking,
-            compat_json_object=compat_json_object,
-        )
-
-        if verified_latency is not None:
-            next_verification_status: LlmVerificationStatus = "verified"
-            next_verified_at: datetime | None = now
-            next_latency_ms: int | None = verified_latency
-            next_error_code: str | None = None
-            next_error_message: str | None = None
-        elif not config_params_changed and existing is not None:
-            # Toggling enabled/provider label without changing endpoint/model/key/compat preserves verification.
-            next_verification_status = (
+        if not config_params_changed and existing is not None:
+            next_verification_status: LlmVerificationStatus = (
                 cast(LlmVerificationStatus, existing.verification_status)
                 if existing.verification_status in {"unverified", "verified", "failed"}
                 else "unverified"
             )
-            next_verified_at = existing.last_verified_at
-            next_latency_ms = existing.last_latency_ms
-            next_error_code = existing.last_error_code
-            next_error_message = existing.last_error_message
+            next_verified_at: datetime | None = existing.last_verified_at
+            next_latency_ms: int | None = existing.last_latency_ms
+            next_error_code: str | None = existing.last_error_code
+            next_error_message: str | None = existing.last_error_message
         else:
             next_verification_status = "unverified"
             next_verified_at = None
@@ -342,9 +317,7 @@ class LLMSettingsService:
         existing = await self._repository.get_slot_config(db, user_id=user_id, slot=slot_key)
         req = payload or LlmSlotTestRequest()
 
-        # Only an explicit empty-body retest of the saved slot mutates persisted verification state;
-        # draft tests (with any form fields submitted) must never overwrite existing saved status.
-        is_retesting_saved = (
+        is_empty_retest = (
             existing is not None
             and req.provider_preset is None
             and req.api_key is None
@@ -410,22 +383,20 @@ class LLMSettingsService:
             http_client=http_client,
         )
 
-        verification_token: str | None = None
-        if result.ok:
-            normalized_base_url = validate_custom_base_url(raw_base_url)
-            verification_token = issue_verification_token(
-                user_id=user_id,
-                slot=slot_key,
-                base_url=normalized_base_url,
-                model=raw_model.strip(),
-                key_fingerprint=key_fingerprint,
-                compat_send_thinking=compat_send_thinking,
-                compat_json_object=compat_json_object,
-                latency_ms=result.latency_ms or 0,
+        matches_saved = is_empty_retest
+        if not matches_saved and existing is not None:
+            normalized_input_url = raw_base_url.strip().rstrip("/")
+            matches_saved = (
+                existing.base_url == normalized_input_url
+                and existing.model == raw_model.strip()
+                and existing.key_fingerprint == key_fingerprint
+                and bool(existing.compat_send_thinking) == compat_send_thinking
+                and bool(existing.compat_json_object) == compat_json_object
             )
 
+        should_update_db = is_empty_retest or (matches_saved and result.ok)
         updated_view: LlmSlotConfigView | None = None
-        if is_retesting_saved and existing is not None:
+        if should_update_db and existing is not None:
             now = datetime.now(timezone.utc)
             try:
                 existing.verification_status = "verified" if result.ok else "failed"
@@ -445,7 +416,6 @@ class LLMSettingsService:
             latency_ms=result.latency_ms,
             error_code=result.error_code,
             message=result.message,
-            verification_token=verification_token,
             slot_config=updated_view,
         )
 

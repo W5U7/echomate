@@ -13,7 +13,6 @@ describe('chatWorkspaceStore', () => {
 
   it('preserves per-character drafts across switches and clears them on reset', () => {
     const store = createChatWorkspaceStore({
-      defaultDeveloperMode: false,
       defaultFollowChatWithPet: false
     })
 
@@ -32,7 +31,6 @@ describe('chatWorkspaceStore', () => {
 
   it('tracks unread counts per channel and clears when character becomes visible on dashboard', () => {
     const store = createChatWorkspaceStore({
-      defaultDeveloperMode: false,
       defaultFollowChatWithPet: false
     })
 
@@ -138,7 +136,6 @@ describe('chatWorkspaceStore', () => {
 
   it('auto-expires stuck thinking indicator via watchdog timer', () => {
     const store = createChatWorkspaceStore({
-      defaultDeveloperMode: false,
       defaultFollowChatWithPet: false
     })
 

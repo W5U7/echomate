@@ -23,9 +23,10 @@ Tech stack:
 - Redis message merge window and atomic CAS claiming
 - Separate `MessageWindowWorker` consuming due merge windows
 - Durable `ProactiveWorker` (running inside API lifespan) consuming PostgreSQL `live2d_proactive_tasks`
-- Screen observation upload, visual similarity filtering, and vision model analysis
+- Screen observation in-memory validation, vision model analysis, and proactive observe orchestration
+- Per-user BYOK LLM slot configuration (`/api/settings/llm*`) and lightweight token usage summary (`/api/usage/summary`)
 - Redis Streams SSE event bridge (`/api/aichat/events/stream`)
-- Runtime observability and debug endpoints (blocked when `ENV=production`)
+- Structured JSON LLM trace logging gated by local `DEBUG_LLM_TRACE=true` switch
 
 ## Runtime Architecture
 
@@ -77,20 +78,18 @@ backend_cloud/
     crud/                   Database persistence helpers
     db/                     SQLAlchemy async engine/session and migration check helpers
     live2d_proactive/       Proactive task queue, policy state, worker, and delivery policies
-    llm_gateway/            LLM contracts, resilient retrying client, runtime, DeepSeek & VL providers
+    llm_gateway/            LLM contracts, resilient retrying client, BYOK runtime, DeepSeek & VL providers
     llm_output/             Structured LLM output schemas
+    llm_settings/           Encrypted per-user LLM slot configs, endpoint probing, and usage summary
     lorebook/               Lorebook matching and preview engine
     memory/                 Memory extraction, capture dispatcher, and snapshot service
     message/                Message merge window, processor, chunker, sender, and worker (see app/message/README.md)
     models/                 SQLAlchemy ORM models and enums (see app/models/README.md)
     prompting/              Prompt assembly and prompt report generation
-    runtime_observability/  Prompt/LLM debug record persistence
     schemas/                Pydantic request/response schemas
-    screen_observation/     In-memory image safety validation, L1 working memory, and debug records
+    screen_observation/     In-memory image safety validation and L1 working memory
     services/               Application services (auth, chat flow, VLM-First screen observe executor, etc.)
     user_persona/           Account-level derived persona helpers (western zodiac / four elements)
-  docs/
-    2_COMMUNITY_CHARACTER_ARCHITECTURE.md
   tests/                    Pytest unit, integration, architecture, and contract suites (see tests/README.md)
   .env.example
   alembic.ini
@@ -124,6 +123,8 @@ Optional HTTP/CORS overrides (unknown environment keys are rejected because
   (e.g. `https://app.example.com,https://admin.example.com`).
 - `CORS_ALLOW_ORIGIN_REGEX`: Optional regex pattern for allowed origins.
 - `COOKIE_SECURE`: Optional boolean override for cookie `Secure` attribute.
+- `DEBUG_LLM_TRACE`: Optional boolean (default `false`); when `true`, emits structured JSON prompt & LLM trace logs to logger `echomate.llm_trace`.
+- `LLM_ALLOW_PRIVATE_ENDPOINTS`: Optional boolean (default `true`); controls whether custom LLM base URLs may target localhost / private LAN endpoints (e.g. Ollama, LM Studio, LAN vLLM). Cloud metadata endpoints are always blocked.
 
 Security notes:
 
@@ -132,8 +133,8 @@ Security notes:
 - `postgres:123456` is for **local development** only.
 - In `ENV=production`, `Settings` rejects the `.env.example` placeholder
   `SECRET_KEY`, disables wildcard CORS by default (`allow_origins=[]`,
-  `allow_origin_regex=None`), rejects `*` or catch-all regex patterns
-  (`.*`, `.+`, `^.*$`, `^.+$`), and blocks all `/api/debug/*` routes.
+  `allow_origin_regex=None`), and rejects `*` or catch-all regex patterns
+  (`.*`, `.+`, `^.*$`, `^.+$`).
 - In `ENV=development` and `ENV=test`, if neither `CORS_ALLOW_ORIGINS` nor
   `CORS_ALLOW_ORIGIN_REGEX` is set, CORS defaults to `allow_origin_regex=r".*"`
   with credentials for local Electron and browser clients.
@@ -300,16 +301,14 @@ PATCH  /api/memory/explicit_notes/{note_id}
 DELETE /api/memory/explicit_notes/{note_id}
 ```
 
-Debug & Observability (`ENV != production` only):
+LLM Settings & Usage Summary:
 
 ```text
-GET    /api/debug/characters/{character_id}/prompt-reports
-GET    /api/debug/prompts/{trace_id}
-GET    /api/debug/llm-outputs/{trace_id}
-GET    /api/debug/characters/{character_id}/live2d-proactive-tasks
-GET    /api/debug/characters/{character_id}/live2d-proactive-tasks/{task_id}
-GET    /api/debug/characters/{character_id}/screen-observations
-GET    /api/debug/screen-observations/{observation_id}
+GET    /api/settings/llm
+PUT    /api/settings/llm/slots/{slot}
+POST   /api/settings/llm/slots/{slot}/test
+DELETE /api/settings/llm/slots/{slot}
+GET    /api/usage/summary
 ```
 
 ## Chat Data Flow
@@ -356,4 +355,4 @@ uv run pytest tests/contracts -q
 - Message merge-window runtime state lives in Redis; durable conversation and proactive state lives in PostgreSQL.
 - `MessageSender` only handles persistence and event publication; it never generates reply content.
 - `SSEEventPublisher` only bridges events to Redis Streams without business validation.
-- See [app/message/README.md](app/message/README.md), [app/models/README.md](app/models/README.md), [tests/README.md](tests/README.md), and [docs/2_COMMUNITY_CHARACTER_ARCHITECTURE.md](docs/2_COMMUNITY_CHARACTER_ARCHITECTURE.md) for module-level details.
+- See [app/message/README.md](app/message/README.md), [app/models/README.md](app/models/README.md), and [tests/README.md](tests/README.md) for module-level details.

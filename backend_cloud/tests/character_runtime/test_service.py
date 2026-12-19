@@ -17,7 +17,7 @@ from app.llm_gateway.contracts import (
     LLMUsage,
     StructuredLLMResponse,
 )
-from app.llm_gateway.public import LLMEmptyResponseError
+from app.llm_gateway.errors import LLMEmptyResponseError
 from app.llm_output.schemas import ReplyEmotion, StructuredReply
 
 

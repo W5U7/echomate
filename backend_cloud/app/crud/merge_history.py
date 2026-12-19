@@ -7,7 +7,6 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import MergeHistory
-from app.models.enums import MergeHistoryStatus
 
 
 def build_merge_history_idempotency_key(
@@ -54,13 +53,9 @@ async def create_merge_history(
     source_user_message_ids: list[int],
     merged_user_content: str,
     assistant_content: str,
-    request_ids: list[str],
-    source: str = "user_message",
     turn_kind: str = "user",
-    trace_id: str | None = None,
-    status: MergeHistoryStatus = MergeHistoryStatus.COMPLETED,
 ) -> MergeHistory:
-    """创建一轮合并历史，记录输入、完整回复、分片和链路 ID。"""
+    """创建一轮合并历史，记录输入与完整回复。"""
     row = MergeHistory(
         conversation_id=conversation_id,
         character_id=character_id,
@@ -69,11 +64,7 @@ async def create_merge_history(
         source_user_message_ids=source_user_message_ids,
         merged_user_content=merged_user_content,
         assistant_content=assistant_content,
-        request_ids=request_ids,
-        source=source,
         turn_kind=turn_kind,
-        trace_id=trace_id,
-        status=status,
     )
     db.add(row)
     await db.flush()
@@ -86,13 +77,12 @@ async def list_completed_merge_histories_by_conversation(
     conversation_id: int,
     limit: int = 50,
 ) -> list[MergeHistory]:
-    """读取未压缩的已完成合并历史，作为 prompt 最近历史来源。"""
+    """读取未压缩的合并历史，作为 prompt 最近历史来源。"""
     safe_limit = min(max(limit, 1), 500)
     stmt = (
         select(MergeHistory)
         .where(
             MergeHistory.conversation_id == conversation_id,
-            MergeHistory.status == MergeHistoryStatus.COMPLETED,
             MergeHistory.compressed_at.is_(None),
         )
         .order_by(MergeHistory.turn_index.desc())
@@ -109,10 +99,9 @@ async def count_uncompressed_completed_merge_histories_by_conversation(
     *,
     conversation_id: int,
 ) -> int:
-    """统计指定会话中尚未压缩的已完成合并历史数量。"""
+    """统计指定会话中尚未压缩的合并历史数量。"""
     stmt = select(func.count(MergeHistory.id)).where(
         MergeHistory.conversation_id == conversation_id,
-        MergeHistory.status == MergeHistoryStatus.COMPLETED,
         MergeHistory.compressed_at.is_(None),
     )
     return int((await db.execute(stmt)).scalar_one() or 0)
@@ -124,13 +113,12 @@ async def list_oldest_uncompressed_completed_merge_histories_by_conversation(
     conversation_id: int,
     limit: int,
 ) -> list[MergeHistory]:
-    """读取最早的未压缩已完成合并历史，供摘要压缩任务处理。"""
+    """读取最早的未压缩合并历史，供摘要压缩任务处理。"""
     safe_limit = min(max(limit, 1), 500)
     stmt = (
         select(MergeHistory)
         .where(
             MergeHistory.conversation_id == conversation_id,
-            MergeHistory.status == MergeHistoryStatus.COMPLETED,
             MergeHistory.compressed_at.is_(None),
         )
         .order_by(MergeHistory.turn_index.asc())
@@ -168,7 +156,7 @@ async def get_completed_merge_history_by_source_user_message_ids(
     conversation_id: int,
     source_user_message_ids: list[int],
 ) -> MergeHistory | None:
-    """通过唯一 B-tree 索引 idempotency_key 查询已完成合并历史，避免无索引 JSONB 全表扫描。"""
+    """通过唯一 B-tree 索引 idempotency_key 查询合并历史，避免无索引 JSONB 全表扫描。"""
     idempotency_key = build_merge_history_idempotency_key(
         conversation_id=conversation_id,
         source_user_message_ids=source_user_message_ids,
@@ -186,7 +174,7 @@ async def get_completed_merge_history_by_idempotency_key(
     conversation_id: int,
     idempotency_key: str | None,
 ) -> MergeHistory | None:
-    """按幂等键查询已完成合并历史。"""
+    """按幂等键查询合并历史。"""
     if not idempotency_key:
         return None
 
@@ -194,7 +182,6 @@ async def get_completed_merge_history_by_idempotency_key(
         select(MergeHistory)
         .where(
             MergeHistory.conversation_id == conversation_id,
-            MergeHistory.status == MergeHistoryStatus.COMPLETED,
             MergeHistory.idempotency_key == idempotency_key,
         )
         .order_by(MergeHistory.id.desc())

@@ -13,7 +13,6 @@ import {
 } from '@shared/petRendererContract'
 
 const STORAGE_KEY_FOLLOW_CHAT = 'echomate.pref.followChatWithPet'
-const STORAGE_KEY_DEV_MODE = 'echomate.pref.developerModeEnabled'
 const STORAGE_KEY_THEME_MODE = 'echomate.pref.themeMode'
 export const DEFAULT_THINKING_WATCHDOG_MS = 45_000
 
@@ -28,7 +27,6 @@ export interface ChatWorkspaceState {
   live2dUnreadByCharacter: Record<number, number>
   thinkingByCharacter: Record<number, boolean>
   followChatWithPet: boolean
-  developerModeEnabled: boolean
   themeMode: AppThemeMode
   petState: Live2DPetSyncSnapshot
 }
@@ -119,7 +117,6 @@ export interface ChatWorkspaceStore {
   isCharacterThinking: (characterId: number | null) => boolean
   handleStreamEvent: (event: ChatStreamEvent) => void
   setFollowChatWithPet: (enabled: boolean) => void
-  setDeveloperModeEnabled: (enabled: boolean) => void
   setThemeMode: (mode: AppThemeMode) => void
   toggleLightDarkTheme: () => 'light' | 'dark'
   syncPetState: (snapshot: Live2DPetSyncSnapshot) => void
@@ -129,10 +126,8 @@ export interface ChatWorkspaceStore {
 }
 
 export function createChatWorkspaceStore(options?: {
-  defaultDeveloperMode?: boolean
   defaultFollowChatWithPet?: boolean
 }): ChatWorkspaceStore {
-  const defaultDevMode = options?.defaultDeveloperMode ?? Boolean(import.meta.env?.DEV)
   const defaultFollowChat = options?.defaultFollowChatWithPet ?? false
 
   const mutableState = reactive<ChatWorkspaceState>({
@@ -144,7 +139,6 @@ export function createChatWorkspaceStore(options?: {
     live2dUnreadByCharacter: {},
     thinkingByCharacter: {},
     followChatWithPet: readStoredBoolean(STORAGE_KEY_FOLLOW_CHAT, defaultFollowChat),
-    developerModeEnabled: readStoredBoolean(STORAGE_KEY_DEV_MODE, defaultDevMode),
     themeMode: readStoredThemeMode('light'),
     petState: createDefaultPetSnapshot()
   })
@@ -308,11 +302,6 @@ export function createChatWorkspaceStore(options?: {
     writeStoredBoolean(STORAGE_KEY_FOLLOW_CHAT, enabled)
   }
 
-  function setDeveloperModeEnabled(enabled: boolean): void {
-    mutableState.developerModeEnabled = enabled
-    writeStoredBoolean(STORAGE_KEY_DEV_MODE, enabled)
-  }
-
   function setThemeMode(mode: AppThemeMode): void {
     mutableState.themeMode = mode
     writeStoredThemeMode(mode)
@@ -381,7 +370,6 @@ export function createChatWorkspaceStore(options?: {
     isCharacterThinking,
     handleStreamEvent,
     setFollowChatWithPet,
-    setDeveloperModeEnabled,
     setThemeMode,
     toggleLightDarkTheme,
     syncPetState,

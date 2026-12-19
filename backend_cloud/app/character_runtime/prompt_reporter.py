@@ -1,11 +1,14 @@
-"""角色运行时调试数据落库器。
+"""角色运行时结构化调试日志器。
 
-PromptReporter 不参与回复生成，也不会改变模型输出。它只把本轮实际送进 LLM 的 prompt
-组装报告和模型原始输出保存下来，方便后续通过 trace_id 排查“为什么模型这样回答”。
+PromptReporter 不参与回复生成，也不写入数据库调试表。仅在显式开启本地
+`DEBUG_LLM_TRACE=true`（或测试中开启 `enabled=True`）时，以结构化 JSON 日志
+输出本轮 Prompt 组装摘要与 LLM 原始响应，供开发期按 trace_id 排查。
 """
 
 from __future__ import annotations
 
+from dataclasses import asdict, is_dataclass
+import json
 import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,62 +16,68 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.contracts.runtime import RuntimeReplyResult
 from app.core.config import settings
 from app.prompting.token_counter import estimate_text_tokens
-from app.runtime_observability.public import create_llm_raw_output, create_prompt_assembly_report
 
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("echomate.llm_trace")
 
 
 class PromptReporter:
-    """保存 prompt 组装报告和 LLM 原始输出。
+    """按需将 Prompt 组装报告与 LLM 原始响应输出为结构化 JSON 日志。"""
 
-    MessageProcessor 在拿到 RuntimeReplyResult 后调用这里。保存的数据主要进入
-    prompt_assembly_reports 和 llm_raw_outputs 两张表，用于调试输入快照、上下文命中、
-    结构化结果以及模型返回元数据。
-    """
+    def __init__(self, *, enabled: bool | None = None) -> None:
+        self._enabled = enabled
 
-    def __init__(self, *, persist_in_production: bool = False) -> None:
-        self._persist_in_production = persist_in_production
+    def is_enabled(self) -> bool:
+        if self._enabled is not None:
+            return self._enabled
+        return bool(settings.DEBUG_LLM_TRACE)
 
     async def save(
         self,
         *,
-        db: AsyncSession,
+        db: AsyncSession | None = None,
         result: RuntimeReplyResult,
         input_message_id: int | None = None,
     ) -> None:
-        """把本轮 prompt report 与 raw output 写入调试表（生产环境默认关闭，避免磁盘无限膨胀）。"""
-        if settings.ENV == "production" and not self._persist_in_production:
+        """在启用本地 trace 开关时输出结构化 JSON 日志（0 DB 写入）。"""
+        del db
+        if not self.is_enabled():
             return
         report = result.prompt_report
         if report is None:
             return
 
+        payload = {
+            "event": "llm_prompt_trace",
+            "trace_id": report.trace_id,
+            "user_id": report.user_id,
+            "character_id": report.character_id,
+            "conversation_id": report.conversation_id,
+            "input_message_id": input_message_id,
+            "model_name": report.model_name,
+            "total_input_tokens": report.total_input_tokens,
+            "total_output_tokens": _resolve_output_tokens(result),
+            "recent_history_count": report.recent_history_count,
+            "included_blocks": _serialize_items(report.included_blocks),
+            "included_memory_refs": _serialize_items(report.included_memory_refs),
+            "included_lorebook_refs": _serialize_items(report.included_lorebook_refs),
+            "prompt_messages": report.prompt_messages,
+            "raw_output_text": result.raw_output_text,
+            "parsed_json": result.parsed_json,
+            "visible_text": result.visible_text,
+            "response_type": result.response_type,
+            "response_metadata": result.response_metadata,
+        }
         try:
-            async with db.begin_nested():
-                # 记录“发给模型的输入”：prompt messages、上下文 blocks、记忆和世界书命中等。
-                await create_prompt_assembly_report(
-                    db,
-                    report=report,
-                    input_message_id=input_message_id,
-                    total_output_tokens=_resolve_output_tokens(result),
-                )
-                # 记录“模型返回的输出”：原始文本、解析出的 JSON、最终可见文本和响应元数据。
-                await create_llm_raw_output(
-                    db,
-                    trace_id=report.trace_id,
-                    user_id=report.user_id,
-                    character_id=report.character_id,
-                    conversation_id=report.conversation_id,
-                    raw_text=result.raw_output_text,
-                    parsed_json=result.parsed_json,
-                    visible_text=result.visible_text,
-                    response_type=result.response_type,
-                    response_metadata=result.response_metadata,
-                    additional_kwargs=result.additional_kwargs,
-                )
+            logger.info("%s", json.dumps(payload, ensure_ascii=False, default=str))
         except Exception:
-            logger.exception("prompt observability write failed trace_id=%s", report.trace_id)
+            logger.exception("prompt trace logging failed trace_id=%s", report.trace_id)
+
+
+def _serialize_items(items: object) -> list[object]:
+    if not isinstance(items, (list, tuple)):
+        return []
+    return [asdict(item) if is_dataclass(item) and not isinstance(item, type) else item for item in items]
 
 
 def _resolve_output_tokens(result: RuntimeReplyResult) -> int:

@@ -8,7 +8,7 @@ import {
   resetConfirmDialogs,
   resolveActiveConfirmDialog
 } from '@renderer/utils/uiFeedback'
-import type { LlmSettingsOverview, UsageAnalyticsResponse } from '@renderer/types/llmSettingsType'
+import type { LlmSettingsOverview, UsageSummaryResponse } from '@renderer/types/llmSettingsType'
 
 const mockUser = {
   id: 1,
@@ -34,7 +34,6 @@ const mockOverview: LlmSettingsOverview = {
       base_url: null,
       model: null,
       masked_key: null,
-      key_fingerprint: null,
       compat_send_thinking: true,
       compat_json_object: true,
       verification_status: 'unverified',
@@ -52,7 +51,6 @@ const mockOverview: LlmSettingsOverview = {
       base_url: null,
       model: null,
       masked_key: null,
-      key_fingerprint: null,
       compat_send_thinking: false,
       compat_json_object: true,
       verification_status: 'unverified',
@@ -65,26 +63,11 @@ const mockOverview: LlmSettingsOverview = {
   ]
 }
 
-const mockUsage: UsageAnalyticsResponse = {
+const mockUsage: UsageSummaryResponse = {
   timezone: 'Asia/Shanghai',
-  granularity: '1d',
-  range_start: '2026-12-12',
-  range_end: '2026-12-18',
-  kpis: {
-    total_tokens: 0,
-    input_tokens: 0,
-    output_tokens: 0,
-    reasoning_tokens: 0,
-    cache_hit_tokens: 0,
-    total_requests: 0,
-    estimated_cost_usd: 0,
-    cache_hit_ratio: 0,
-    unreported_usage_requests: 0,
-    has_any_history: false
-  },
-  series: [],
-  breakdown_by_purpose: [],
-  available_models: []
+  today: { total_tokens: 0, request_count: 0 },
+  month: { total_tokens: 0, request_count: 0 },
+  all_time: { total_tokens: 0, request_count: 0 }
 }
 
 vi.mock('@renderer/services/authSessionState', () => ({
@@ -101,8 +84,7 @@ vi.mock('@renderer/services/llmSettingsService', () => ({
   upsertLlmSlot: vi.fn(),
   testLlmSlot: vi.fn(),
   deleteLlmSlot: vi.fn(),
-  getUsageAnalytics: vi.fn(async () => structuredClone(mockUsage)),
-  exportUsageCsv: vi.fn()
+  getUsageSummary: vi.fn(async () => structuredClone(mockUsage))
 }))
 
 import Settings from './Settings.vue'
@@ -183,10 +165,10 @@ describe('Settings 5-tab shell & intra-page dirty guard', () => {
     resolveActiveConfirmDialog('confirm')
     await flushPromises()
     expect(router.currentRoute.value.query.tab).toBe('usage')
-    expect(wrapper.text()).toContain('暂无模型消耗记录')
+    expect(wrapper.text()).toContain('0 次调用')
 
-    // 5. Usage empty state CTA jumps back to ai-config with clean form
-    const ctaBtn = wrapper.findAll('button').find((b) => b.text().includes('配置模型 API Key'))
+    // 5. Usage summary CTA jumps back to ai-config with clean form
+    const ctaBtn = wrapper.findAll('button').find((b) => b.text().includes('前往配置模型与密钥'))
     expect(ctaBtn).toBeTruthy()
     await ctaBtn!.trigger('click')
     await flushPromises()

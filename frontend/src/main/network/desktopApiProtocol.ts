@@ -343,9 +343,7 @@ export class DesktopApiProtocolHandler {
           ok: true,
           origin: normalized,
           status: response.status,
-          message: '连接成功，后端服务已就绪',
-          debugEnabled:
-            typeof parsed.data.debug_enabled === 'boolean' ? parsed.data.debug_enabled : undefined
+          message: '连接成功，后端服务已就绪'
         }
       }
 

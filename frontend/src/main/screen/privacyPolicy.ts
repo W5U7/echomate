@@ -1,4 +1,9 @@
-import type { ScreenObservationCaptureRule } from '../../shared/electronIpcContract'
+export type ScreenObservationCaptureRule = {
+  id: string
+  appKey: string
+  titlePattern?: string | null
+  displayLabel: string
+}
 
 export const DEFAULT_PRIVACY_DENYLIST_PATTERNS: readonly string[] = [
   '1password',

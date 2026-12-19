@@ -10,9 +10,6 @@ from app.api.v1 import (
     chat_messages,
     conversations,
     live2d_proactive,
-    live2d_proactive_debug,
-    runtime_debug,
-    screen_observation_debug,
 )
 from app.api.v1.router import api_router
 from app.db.database import get_async_db
@@ -31,20 +28,13 @@ def test_canonical_routers_are_registered_under_expected_tags() -> None:
         *_route_keys(chat_messages.router),
         *_route_keys(live2d_proactive.router),
     ]
-    debug_keys = [
-        *_route_keys(runtime_debug.router, prefix="/debug"),
-        *_route_keys(screen_observation_debug.router, prefix="/debug"),
-        *_route_keys(live2d_proactive_debug.router, prefix="/debug"),
-    ]
     avatar_keys = _route_keys(avatars.router)
 
     top_level_keys = set(_route_keys(api_router))
     assert set(aichat_keys) <= top_level_keys
-    assert set(debug_keys) <= top_level_keys
     assert set(avatar_keys) <= top_level_keys
 
     _assert_top_level_tags(aichat_keys, expected_tag="AIChat")
-    _assert_top_level_tags(debug_keys, expected_tag="Debug")
     _assert_top_level_tags(avatar_keys, expected_tag="Avatars")
 
 
@@ -54,9 +44,6 @@ def test_sse_stream_does_not_hold_db_session_and_authenticated_routes_require_au
         chat_messages.router,
         live2d_proactive.router,
         avatars.router,
-        runtime_debug.router,
-        screen_observation_debug.router,
-        live2d_proactive_debug.router,
     )
     for router in routers:
         for route in router.routes:

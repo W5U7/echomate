@@ -99,8 +99,6 @@ async def test_issue_auth_session_persists_refresh_hash_and_sets_cookies(monkeyp
     assert db.refresh_count == 1
     assert session.user_id == user.id
     assert user.last_login_at is not None
-    assert session.user_agent == "pytest"
-    assert session.ip_address == "203.0.113.8"
     assert session.refresh_token_hash == hash_token(tokens.refresh_token)
     assert session.refresh_token_hash != tokens.refresh_token
 
@@ -156,8 +154,6 @@ async def test_refresh_auth_session_rotates_refresh_token_and_revokes_reuse(
     assert session.refresh_jti != old_jti
     assert session.refresh_token_hash != old_hash
     assert session.refresh_token_hash == hash_token(rotated.refresh_token)
-    assert session.last_used_at is not None
-    assert session.ip_address == "198.51.100.10"
     assert db.refresh_count == 2
 
     with pytest.raises(UnauthorizedError) as exc_info:

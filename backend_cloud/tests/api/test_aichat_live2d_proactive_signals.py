@@ -77,9 +77,7 @@ async def test_proactive_observe_delegates_to_executor_and_returns_202_envelope(
         captured_at=None,
         width=1280,
         height=720,
-        anchor_observation_id=None,
         local_diff_json=None,
-        last_chat_activity_at=None,
         db=object(),  # type: ignore[arg-type]
         current_user=SimpleNamespace(id=2),  # type: ignore[arg-type]
     )

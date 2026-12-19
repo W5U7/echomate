@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import datetime
-from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
@@ -10,7 +9,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -173,26 +171,10 @@ class LLMUsageLedger(Base):
         nullable=False,
         comment="调用业务用途",
     )
-    slot: Mapped[str] = mapped_column(
-        String(32),
-        nullable=False,
-        comment="路由槽位标识（text_primary / vision_observation）",
-    )
-    provider_name: Mapped[str] = mapped_column(
-        String(64),
-        nullable=False,
-        comment="实际执行的服务商标识",
-    )
     model: Mapped[str] = mapped_column(
         String(128),
         nullable=False,
         comment="实际响应或请求的模型名称",
-    )
-    trace_id: Mapped[str | None] = mapped_column(
-        String(64),
-        nullable=True,
-        default=None,
-        comment="关联链路追踪 ID",
     )
     input_tokens: Mapped[int] = mapped_column(
         Integer,
@@ -222,13 +204,6 @@ class LLMUsageLedger(Base):
         server_default=text("0"),
         comment="提示词缓存命中 Token 数",
     )
-    cache_miss_tokens: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=0,
-        server_default=text("0"),
-        comment="提示词缓存未命中 Token 数",
-    )
     total_tokens: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -242,19 +217,6 @@ class LLMUsageLedger(Base):
         default=True,
         server_default=text("true"),
         comment="上游响应是否返回了精确 usage 字段",
-    )
-    estimated_cost_usd: Mapped[Decimal] = mapped_column(
-        Numeric(14, 8),
-        nullable=False,
-        default=Decimal("0"),
-        server_default=text("0"),
-        comment="按公开参考费率估算的美元成本",
-    )
-    latency_ms: Mapped[int | None] = mapped_column(
-        Integer,
-        nullable=True,
-        default=None,
-        comment="本次模型调用耗时（毫秒）",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

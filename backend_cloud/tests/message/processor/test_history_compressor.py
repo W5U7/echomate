@@ -237,7 +237,6 @@ async def test_history_compressor_updates_conversation_summary_and_marks_old_tur
     assert upsert_call["summary_text"] == "[2026-05-06]：用户告诉我最近在准备考试，我答应陪他复习。"
     assert summary_runner.output is not None
     assert upsert_call["summary_json"] == summary_runner.output["json"]
-    assert upsert_call["covered_message_ids"] == [501, 502]
     assert marked["merge_history_ids"] == [900, 901]
     assert marked["compressed_at"] is not None
     assert db.flush_count == 1

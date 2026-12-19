@@ -53,41 +53,40 @@ frontend/
 
 ## Backend Integration
 
-By default, the frontend connects to:
+In Electron desktop mode, the frontend proxies HTTP and SSE requests through
+Electron main process's custom `echomate-api://` protocol handler
+(`src/main/network/desktopApiProtocol.ts`), targeting the runtime-configurable
+backend origin saved in desktop settings (default `http://localhost:8000`).
 
-```text
-http://localhost:8000/api
-```
-
-HTTP requests, SSE connections, and the Content Security Policy (CSP) share the
-same backend origin read at build time from:
+HTTP requests and SSE streams share the same API base URL helper:
 
 ```text
 src/renderer/src/services/util/api.ts
-src/renderer/src/services/chatEventSource.ts
+src/renderer/src/services/chatStreamManager.ts
 ```
 
-Override it with `VITE_API_ORIGIN` (scheme + host + optional port, without `/api`):
-
-```powershell
-$env:VITE_API_ORIGIN='https://api.example.com'
-pnpm run build:win
-```
+For browser/dev preview outside Electron, you can still configure the backend
+origin via `VITE_API_ORIGIN` (scheme + host + optional port, without `/api`).
 
 The desktop client relies on `backend_cloud` for:
 
 - Authentication (register, login, password reset, refresh token, logout, profile)
-- Character management, avatars, lorebook, and long-term memory review
+- Per-user LLM slot configuration (`/api/settings/llm*`) and lightweight usage summary (`/api/usage/summary`)
+- Character management, avatars, lorebook, and long-term memory management
 - Conversation history and message queuing (`202 queued`)
 - SSE chat & proactive event stream (`/api/aichat/events/stream`)
 - Live2D proactive triggers and screen observation upload/analysis
 
 ## Authentication & SSE Flow
 
-HTTP requests use native `fetch` (`src/renderer/src/services/util/api.ts`) with
-`credentials: 'include'` so `HttpOnly` session cookies are included. On HTTP 401,
-the client attempts `POST /api/auth/refresh`; if refresh fails, it closes the
-SSE stream and redirects to login.
+In the Electron desktop app, HTTP requests use native `fetch`
+(`src/renderer/src/services/util/api.ts`) with `credentials: 'omit'` against
+`echomate-api://api/...`. The Electron main process (`DesktopAuthTokenStore`)
+encrypts and stores access/refresh tokens via OS keychain (`safeStorage`) and
+attaches `Authorization: Bearer ...` headers transparently so renderer code
+never touches raw session tokens. On HTTP 401, the client attempts
+`POST /api/auth/refresh`; if refresh fails, it closes the SSE stream and
+redirects to login.
 
 SSE events are managed by `src/renderer/src/services/chatStreamManager.ts` and
 currently handle:
@@ -98,6 +97,7 @@ heartbeat
 processing
 reply_chunk
 reply_done
+pet_reaction
 error
 ```
 
@@ -188,11 +188,11 @@ pnpm build:linux
 
 ## Development Notes
 
-- The frontend talks only to `backend_cloud` over HTTP/SSE and never connects
-  directly to PostgreSQL or Redis.
+- The frontend talks only to `backend_cloud` over HTTP/SSE (proxied via
+  `echomate-api://` in Electron desktop mode) and never connects directly to
+  PostgreSQL or Redis.
 - Both the `backend_cloud` API process and the `MessageWindowWorker` process
   must be running to receive assistant replies.
-- Set `VITE_API_ORIGIN` before `pnpm build*` when targeting a non-local backend.
 - Never commit `.env` files or secrets.
 - See [docs/screen-observation-window-selection-design.md](docs/screen-observation-window-selection-design.md)
   for the screen observation window-selection architecture.

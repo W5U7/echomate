@@ -17,7 +17,7 @@ from app.message.factory.inbound_factory import InboundMessageFactory
 from app.message.processor import history_resolver as resolver_module
 from app.message.processor.history_resolver import ConversationHistoryResolver
 from app.models.chat import Conversation, MergeHistory, Message
-from app.models.enums import MergeHistoryStatus, MessageSenderType
+from app.models.enums import MessageSenderType
 
 
 import_models()
@@ -90,10 +90,7 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
                 source_user_message_ids=[],
                 merged_user_content="正在 VS Code 中排查 TS2345",
                 assistant_content="那个 TS2345 看起来是漏了空值判断，要不要顺手加上？",
-                request_ids=["cand_1"],
-                source="proactive_screen_observation",
                 turn_kind="proactive",
-                status=MergeHistoryStatus.COMPLETED,
                 created_at=datetime(2026, 5, 24, 15, 0, tzinfo=timezone.utc),
             ),
             MergeHistory(
@@ -104,10 +101,7 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
                 source_user_message_ids=[],
                 merged_user_content="浏览技术博客",
                 assistant_content="这篇文档写得还挺清晰的呀",
-                request_ids=["cand_2"],
-                source="proactive_screen_observation",
                 turn_kind="proactive",
-                status=MergeHistoryStatus.COMPLETED,
                 created_at=datetime(2026, 5, 24, 15, 5, tzinfo=timezone.utc),
             ),
         ],
@@ -149,16 +143,6 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
         chat_messages.append(msg)
         return msg
 
-    async def fake_get_obs(_db: object, *, user_id: int, observation_id: str) -> object | None:
-        if user_id == 1 and observation_id == "obs_handoff_ts2345":
-            return SimpleNamespace(
-                character_id=10,
-                app_name="VS Code",
-                summary="正在 VS Code 中排查 TypeScript 类型报错 TS2345",
-                visual_evidence="Problems 面板显示 Argument of type string | null",
-            )
-        return None
-
     async def fake_reload_conv(*, db: object, conversation_id: int) -> Conversation | None:
         return chat_conv if conversation_id == chat_conv.id else live2d_conv
 
@@ -190,7 +174,6 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
     monkeypatch.setattr(message_enqueue, "get_or_create_conversation", fake_get_or_create_conversation)
     monkeypatch.setattr(message_enqueue, "get_profile_by_character_id", fake_get_profile)
     monkeypatch.setattr(message_enqueue, "create_message", fake_create_message)
-    monkeypatch.setattr(message_enqueue, "get_screen_observation_analysis", fake_get_obs)
     monkeypatch.setattr(transaction, "get_conversation_by_id", fake_reload_conv)
     monkeypatch.setattr(resolver_module, "list_completed_merge_histories_by_conversation", fake_list_completed)
     monkeypatch.setattr(history_module, "assert_character_owned", fake_get_owned_character)
@@ -239,8 +222,8 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
         )
     assert empty_exc.value.code == "EMPTY_MESSAGE"
 
-    # 3. 合法点击气泡续聊 -> 单写注入 chat 轮次（带桌宠气泡 + 视觉证据）
-    db_ok = _FakeDb(rows=[(proactive_msg, live2d_conv)])
+    # 3. 合法点击气泡续聊 -> 单写注入 chat 轮次（带桌宠气泡 + MergeHistory 场景摘要）
+    db_ok = _FakeDb(rows=[(proactive_msg, live2d_conv), "正在 VS Code 中排查 TS2345"])
     queued = await message_enqueue.enqueue_user_message(
         db=db_ok,  # type: ignore[arg-type]
         user_id=1,
@@ -270,10 +253,7 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
             source_user_message_ids=[queued.user_message.id],
             merged_user_content=queued.user_message.content,
             assistant_content="可以先做 if (value !== null) 守卫再传入哦。",
-            request_ids=[queued.request_id],
-            source="user_message",
             turn_kind="user",
-            status=MergeHistoryStatus.COMPLETED,
             created_at=datetime(2026, 5, 24, 15, 1, tzinfo=timezone.utc),
         )
     )

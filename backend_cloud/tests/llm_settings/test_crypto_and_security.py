@@ -2,21 +2,19 @@ from __future__ import annotations
 
 import pytest
 
+from app.core.config import settings
 from app.core.errors import ValidationError
 from app.llm_settings.crypto import (
     compute_key_fingerprint,
     decrypt_api_key,
     encrypt_api_key,
-    issue_verification_token,
     mask_api_key,
-    verify_verification_token,
 )
 from app.llm_settings.security import (
     SSRFBlockedError,
-    SSRFSafeNetworkBackend,
+    allow_private_llm_endpoints,
     sanitize_and_validate_api_key,
     validate_custom_base_url,
-    validate_custom_base_url_ssrf_async,
 )
 
 
@@ -73,94 +71,21 @@ def test_key_fingerprint_is_short_and_deterministic() -> None:
     assert fp != compute_key_fingerprint(_sample_key("5678"))
 
 
-def test_verification_token_binds_all_slot_parameters_and_expiry() -> None:
-    fp = compute_key_fingerprint(_sample_key("abcd"))
-    token = issue_verification_token(
-        user_id=7,
-        slot="text_primary",
-        base_url="https://api.deepseek.com/v1",
-        model="deepseek-v4-flash",
-        key_fingerprint=fp,
-        compat_send_thinking=True,
-        compat_json_object=True,
-        latency_ms=142,
-        now_ts=1_700_000_000,
+def test_allow_private_llm_endpoints_respects_explicit_toggle_even_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "ENV", "production")
+    monkeypatch.setattr(settings, "LLM_ALLOW_PRIVATE_ENDPOINTS", True)
+    assert allow_private_llm_endpoints() is True
+    assert (
+        validate_custom_base_url("http://127.0.0.1:11434/v1/")
+        == "http://127.0.0.1:11434/v1"
     )
 
-    assert (
-        verify_verification_token(
-            token,
-            user_id=7,
-            slot="text_primary",
-            base_url="https://api.deepseek.com/v1",
-            model="deepseek-v4-flash",
-            key_fingerprint=fp,
-            compat_send_thinking=True,
-            compat_json_object=True,
-            now_ts=1_700_000_120,
-        )
-        == 142
-    )
-    # Expired (> 600s)
-    assert (
-        verify_verification_token(
-            token,
-            user_id=7,
-            slot="text_primary",
-            base_url="https://api.deepseek.com/v1",
-            model="deepseek-v4-flash",
-            key_fingerprint=fp,
-            compat_send_thinking=True,
-            compat_json_object=True,
-            now_ts=1_700_000_700,
-        )
-        is None
-    )
-    # Changed model invalidates token
-    assert (
-        verify_verification_token(
-            token,
-            user_id=7,
-            slot="text_primary",
-            base_url="https://api.deepseek.com/v1",
-            model="deepseek-chat",
-            key_fingerprint=fp,
-            compat_send_thinking=True,
-            compat_json_object=True,
-            now_ts=1_700_000_120,
-        )
-        is None
-    )
-    # Changed compat flag invalidates token
-    assert (
-        verify_verification_token(
-            token,
-            user_id=7,
-            slot="text_primary",
-            base_url="https://api.deepseek.com/v1",
-            model="deepseek-v4-flash",
-            key_fingerprint=fp,
-            compat_send_thinking=False,
-            compat_json_object=True,
-            now_ts=1_700_000_120,
-        )
-        is None
-    )
-    # Different user invalidates token
-    assert (
-        verify_verification_token(
-            token,
-            user_id=8,
-            slot="text_primary",
-            base_url="https://api.deepseek.com/v1",
-            model="deepseek-v4-flash",
-            key_fingerprint=fp,
-            compat_send_thinking=True,
-            compat_json_object=True,
-            now_ts=1_700_000_120,
-        )
-        is None
-    )
+    monkeypatch.setattr(settings, "LLM_ALLOW_PRIVATE_ENDPOINTS", False)
+    assert allow_private_llm_endpoints() is False
+    with pytest.raises(SSRFBlockedError):
+        validate_custom_base_url("http://127.0.0.1:11434/v1/")
 
 
 def test_sanitize_and_validate_api_key_cleans_clipboard_artifacts_and_rejects_bad_chars() -> None:
@@ -221,28 +146,8 @@ def test_validate_custom_base_url_syntax_and_ssrf_boundaries() -> None:
         validate_custom_base_url("http://metadata.google.internal/v1", allow_private_network=True)
 
 
-@pytest.mark.asyncio
-async def test_ssrf_async_blocks_dns_rebinding_to_private_ip(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import asyncio
-
-    loop = asyncio.get_running_loop()
-
-    async def fake_getaddrinfo(host: str, port: int, **kwargs: object):
-        return [(2, 1, 6, "", ("10.0.0.99", port))]
-
-    monkeypatch.setattr(loop, "getaddrinfo", fake_getaddrinfo)
-
-    with pytest.raises(SSRFBlockedError):
-        await validate_custom_base_url_ssrf_async(
-            "https://rebind.example.com/v1",
-            allow_private_network=False,
-        )
-
-
 def test_ssrf_blocks_cgnat_and_non_canonical_numeric_ipv4_hosts() -> None:
-    # CGNAT (100.64.0.0/10) and IPv4-mapped CGNAT must be blocked in production
+    # CGNAT (100.64.0.0/10) and IPv4-mapped CGNAT must be blocked when private endpoints are disabled
     for cgnat_url in (
         "http://100.64.0.1/v1",
         "http://[::ffff:100.64.0.1]/v1",
@@ -262,40 +167,3 @@ def test_ssrf_blocks_cgnat_and_non_canonical_numeric_ipv4_hosts() -> None:
             validate_custom_base_url(encoded_ip_url, allow_private_network=False)
         with pytest.raises(SSRFBlockedError):
             validate_custom_base_url(encoded_ip_url, allow_private_network=True)
-
-
-@pytest.mark.asyncio
-async def test_ssrf_safe_network_backend_pins_validated_ip_and_blocks_rebinding(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import asyncio
-
-    loop = asyncio.get_running_loop()
-    connected_targets: list[tuple[str, int]] = []
-
-    class _FakeInnerBackend:
-        async def connect_tcp(self, host: str, port: int, **kwargs: object):
-            connected_targets.append((host, port))
-            return object()
-
-        async def sleep(self, seconds: float) -> None:
-            return None
-
-    async def public_getaddrinfo(host: str, port: int, **kwargs: object):
-        return [(2, 1, 6, "", ("93.184.216.34", port))]
-
-    monkeypatch.setattr(loop, "getaddrinfo", public_getaddrinfo)
-    backend = SSRFSafeNetworkBackend(
-        allow_private_network=False,
-        inner=_FakeInnerBackend(),  # type: ignore[arg-type]
-    )
-    await backend.connect_tcp("api.example.com", 443)
-    # Must connect directly to the validated IP string rather than re-resolving hostname
-    assert connected_targets == [("93.184.216.34", 443)]
-
-    async def rebind_getaddrinfo(host: str, port: int, **kwargs: object):
-        return [(2, 1, 6, "", ("169.254.169.254", port))]
-
-    monkeypatch.setattr(loop, "getaddrinfo", rebind_getaddrinfo)
-    with pytest.raises(SSRFBlockedError):
-        await backend.connect_tcp("rebind.example.com", 443)

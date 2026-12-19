@@ -79,7 +79,6 @@ async def read_system_ready():
         SystemReadyResponse(
             status="ready",
             service="backend_cloud",
-            debug_enabled=settings.ENV != "production",
             checks=checks,
         ).model_dump()
     )

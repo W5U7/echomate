@@ -45,7 +45,7 @@ class AuthTokens(NamedTuple):
 
 
 def build_auth_payload(user: User) -> dict[str, str | int]:
-    return {"sub": user.account, "role": user.role_type, "uid": user.id}
+    return {"sub": user.account, "uid": user.id}
 
 
 def ensure_user_active(user: User) -> None:
@@ -344,13 +344,12 @@ async def issue_auth_session(
     access_token = await create_access_token({**token_payload, "sid": session_id})
     refresh_token, refresh_jti, expires_at = await create_refresh_token(token_payload, session_id=session_id)
 
+    del request
     session = UserSession(
         user_id=user.id,
         session_id=session_id,
         refresh_jti=refresh_jti,
         refresh_token_hash=hash_token(refresh_token),
-        user_agent=_request_user_agent(request),
-        ip_address=_request_ip(request),
         expires_at=expires_at,
     )
     user.last_login_at = now
@@ -405,12 +404,11 @@ async def refresh_auth_session(
         session_id=session_id,
     )
 
+    del request
     now = utc_now()
     session.refresh_jti = new_refresh_jti
     session.refresh_token_hash = hash_token(new_refresh_token)
     session.expires_at = expires_at
-    session.last_used_at = now
-    session.ip_address = _request_ip(request) or session.ip_address
     await db.commit()
     await cleanup_auth_sessions_if_due(db, now=now)
     await db.refresh(user)
@@ -594,26 +592,6 @@ def _require_string_claim(payload: TokenPayload, key: str, message: str) -> str:
     if not isinstance(value, str) or not value:
         raise UnauthorizedError(message)
     return value
-
-
-def _request_user_agent(request: Request | None) -> str | None:
-    if request is None:
-        return None
-    user_agent = request.headers.get("user-agent")
-    return user_agent[:512] if user_agent else None
-
-
-def _request_ip(request: Request | None) -> str | None:
-    if request is None:
-        return None
-
-    forwarded_for = request.headers.get("x-forwarded-for")
-    if forwarded_for:
-        return forwarded_for.split(",", 1)[0].strip()[:64] or None
-
-    if request.client is None:
-        return None
-    return request.client.host[:64]
 
 
 def _as_aware_utc(value: datetime) -> datetime:

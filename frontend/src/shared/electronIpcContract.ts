@@ -136,7 +136,6 @@ export type ServerConnectionTestResult = {
   origin: string
   status: number | null
   message: string
-  debugEnabled?: boolean
 }
 
 export type MainWindowState = {
@@ -176,13 +175,6 @@ export type ScreenCaptureSkipReason =
   | 'capture_settings_changed'
   | 'observation_paused'
 
-export type ScreenObservationCaptureRule = {
-  id: string
-  appKey: string
-  titlePattern?: string | null
-  displayLabel: string
-}
-
 export type CaptureWindowInfo = {
   id: string
   title: string
@@ -195,26 +187,9 @@ export type ScreenObservationCaptureSettings = {
   foregroundScope: ScreenObservationForegroundScope
   pinnedSourceId: string | null
   allowlist: string[]
-  allowlistRules: ScreenObservationCaptureRule[]
-  denylistPatterns: string[]
-  pinnedAppHint: ScreenObservationCaptureRule | null
-  idlePauseSeconds: number
-  dwellThresholdMs: number
 }
 
-export type PartialScreenObservationCaptureSettingsInput = {
-  mode: ScreenObservationCaptureMode
-  foregroundScope: ScreenObservationForegroundScope
-  pinnedSourceId: string | null
-  allowlist: string[]
-  allowlistRules?: ScreenObservationCaptureRule[]
-  denylistPatterns?: string[]
-  pinnedAppHint?: ScreenObservationCaptureRule | null
-  idlePauseSeconds?: number
-  dwellThresholdMs?: number
-}
-
-export type ScreenObservationCaptureSettingsInput = PartialScreenObservationCaptureSettingsInput
+export type ScreenObservationCaptureSettingsInput = ScreenObservationCaptureSettings
 
 export type CapturedRawFrame = {
   pixelFormat: 'png' | 'jpeg'

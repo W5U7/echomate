@@ -1,14 +1,14 @@
 import type {
   ScreenCaptureSkipReason,
   ScreenObservationCaptureMode,
-  ScreenObservationCaptureRule,
   ScreenObservationForegroundScope
 } from '../../shared/electronIpcContract'
 import { windowHandleMatchesAnySourceId, type ForegroundWindowMetadata } from './foregroundWindow'
 import {
   DEFAULT_PRIVACY_DENYLIST_PATTERNS,
   matchesAnyAllowlistRule,
-  matchesPrivacyDenylist
+  matchesPrivacyDenylist,
+  type ScreenObservationCaptureRule
 } from './privacyPolicy'
 
 export type CaptureDecision =

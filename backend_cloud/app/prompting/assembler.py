@@ -401,7 +401,7 @@ class PromptAssembler:
 
     @staticmethod
     def _serialize_messages(messages: list[LLMMessage]) -> list[dict[str, PromptMessageJSON]]:
-        """把项目消息转换成保持现有字段语义的调试报告结构，并脱敏多模态图像。"""
+        """把项目消息转换成结构化日志报告格式，并脱敏多模态图像。"""
         serialized: list[dict[str, PromptMessageJSON]] = []
         for index, message in enumerate(messages):
             content = PromptAssembler._serialize_message_content(message.content)
@@ -409,21 +409,11 @@ class PromptAssembler:
                 {
                     "index": index,
                     "role": message.role,
-                    "type": PromptAssembler._legacy_message_type(message),
                     "content": content,
                     "tokens": estimate_message_tokens([message]),
                 }
             )
         return serialized
-
-    @staticmethod
-    def _legacy_message_type(message: LLMMessage) -> str:
-        """迁移期保持已有 Prompt Debug type 字段不变。"""
-        return {
-            "system": "SystemMessage",
-            "user": "HumanMessage",
-            "assistant": "AIMessage",
-        }[message.role]
 
     @staticmethod
     def _serialize_message_content(content: object) -> PromptMessageJSON:

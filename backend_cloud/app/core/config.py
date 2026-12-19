@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     CORS_ALLOW_ORIGINS: Annotated[list[str], NoDecode] = Field(default_factory=list)
     CORS_ALLOW_ORIGIN_REGEX: str | None = None
     COOKIE_SECURE: bool | None = None
+    DEBUG_LLM_TRACE: bool = False
+    LLM_ALLOW_PRIVATE_ENDPOINTS: bool = True
 
     model_config = SettingsConfigDict(env_file=BACKEND_ROOT / ".env", extra="forbid")
 

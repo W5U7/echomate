@@ -66,15 +66,9 @@ export type WesternSunSign =
   | 'aquarius'
   | 'pisces'
 
-export type ZodiacElement = 'fire' | 'earth' | 'air' | 'water'
-
 export interface UserAstroProfile {
-  system: 'tropical_western'
   sun_sign: WesternSunSign
   sun_sign_label: string
-  element: ZodiacElement
-  element_label: string
-  source: 'computed_from_birthday'
 }
 
 export interface UserMeResponse {

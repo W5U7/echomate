@@ -190,7 +190,6 @@ class ConversationSummaryMemoryResponse(BaseModel):
     user_id: int
     character_id: int
     summary_text: str
-    covered_message_ids: list[int]
     token_estimate: int
     created_at: datetime | None = None
     updated_at: datetime | None = None

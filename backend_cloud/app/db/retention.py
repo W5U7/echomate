@@ -12,9 +12,7 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import AsyncSessionLocal
-from app.models.debug import LLMRawOutput, PromptAssemblyReportRecord
 from app.models.live2d_proactive_task import Live2DProactiveTask
-from app.models.screen_observation_debug import ScreenObservationDebugRecord
 
 
 logger = logging.getLogger(__name__)
@@ -36,20 +34,6 @@ async def purge_expired_diagnostic_rows(
     cutoff = checked_at - timedelta(days=max(1, int(retention_days)))
 
     statements = (
-        (
-            "prompt_assembly_reports",
-            delete(PromptAssemblyReportRecord).where(PromptAssemblyReportRecord.created_at < cutoff),
-        ),
-        (
-            "llm_raw_outputs",
-            delete(LLMRawOutput).where(LLMRawOutput.created_at < cutoff),
-        ),
-        (
-            "screen_observation_debug_records",
-            delete(ScreenObservationDebugRecord).where(
-                ScreenObservationDebugRecord.created_at < cutoff
-            ),
-        ),
         (
             "live2d_proactive_tasks",
             delete(Live2DProactiveTask).where(

@@ -63,7 +63,6 @@ export interface ChatReplyDoneEventData extends ChatDeliveryMetadata {
   topic_tag?: string | null
   app_category?: string | null
   micro_action?: string | null
-  visual_evidence?: string | null
 }
 
 export interface ChatPetReactionEventData extends ChatDeliveryMetadata {

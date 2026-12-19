@@ -179,35 +179,22 @@ async def test_llm_settings_and_usage_endpoints_end_to_end_on_postgresql(
                     latency_ms=190,
                 )
 
-                # 5. GET analytics (real PostgreSQL SELECT + Numeric coercion)
+                # 5. GET lightweight usage summary (real PostgreSQL conditional aggregation)
                 r_usage = await client.get(
-                    "/api/usage/analytics",
-                    params={"preset": "7d", "granularity": "1d", "tz": "Asia/Shanghai"},
+                    "/api/usage/summary",
+                    params={"tz": "Asia/Shanghai"},
                 )
                 assert r_usage.status_code == 200
                 usage_data = r_usage.json()["data"]
-                assert usage_data["kpis"]["total_tokens"] == 2500
-                assert usage_data["kpis"]["total_requests"] == 2
-                assert usage_data["kpis"]["unreported_usage_requests"] == 1
-                assert usage_data["kpis"]["has_any_history"] is True
-                assert usage_data["available_models"] == ["deepseek-v4-flash", "qwen3-vl-flash"]
-                assert "quota" not in usage_data
-                assert len(usage_data["series"]) == 7
+                assert usage_data["timezone"] == "Asia/Shanghai"
+                assert usage_data["today"]["total_tokens"] == 2500
+                assert usage_data["today"]["request_count"] == 2
+                assert usage_data["month"]["total_tokens"] == 2500
+                assert usage_data["month"]["request_count"] == 2
+                assert usage_data["all_time"]["total_tokens"] == 2500
+                assert usage_data["all_time"]["request_count"] == 2
 
-                # 7. GET CSV export with cross-origin header verifying Content-Disposition is exposed
-                r_csv = await client.get(
-                    "/api/usage/export",
-                    params={"preset": "7d", "granularity": "1d", "tz": "Asia/Shanghai"},
-                    headers={"Origin": "http://localhost:5173"},
-                )
-                assert r_csv.status_code == 200
-                assert r_csv.content.startswith(b"\xef\xbb\xbf")
-                assert "Content-Disposition" in r_csv.headers.get(
-                    "access-control-expose-headers", ""
-                )
-                assert "echomate-usage-" in r_csv.headers.get("content-disposition", "")
-
-                # 8. DELETE slot
+                # 6. DELETE slot
                 r_del = await client.delete("/api/settings/llm/slots/text_primary")
                 assert r_del.status_code == 200
                 assert r_del.json()["data"]["cleared"] is True

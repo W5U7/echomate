@@ -223,7 +223,6 @@ def serialize_conversation_summary(summary: ConversationSummary) -> dict[str, ob
         "user_id": summary.user_id,
         "character_id": summary.character_id,
         "summary_text": summary.summary_text,
-        "covered_message_ids": summary.covered_message_ids,
         "token_estimate": summary.token_estimate,
         "created_at": _isoformat(summary.created_at),
         "updated_at": _isoformat(summary.updated_at),
