@@ -12,14 +12,14 @@ from pydantic import BaseModel
 from app.llm_gateway.contracts import LLMCallContext, LLMMessage
 from app.llm_gateway.public import (
     LLMAuthenticationError,
-    LLMQuotaError,
+    LLMConfigurationError,
     build_llm_runtime,
 )
 from app.llm_settings.crypto import compute_key_fingerprint, encrypt_api_key, mask_api_key
 from app.llm_settings.routing import DatabaseUserRouteHooks
 from app.llm_settings.usage_ledger import UsageLedgerRecorder
 from app.llm_settings.usage_service import UsageAnalyticsService
-from app.models.llm_settings import LLMUsageLedger, UserLLMPreference, UserLLMSlotConfig
+from app.models.llm_settings import LLMUsageLedger, UserLLMSlotConfig
 
 
 class _DummyStructured(BaseModel):
@@ -28,12 +28,8 @@ class _DummyStructured(BaseModel):
 
 class _InMemoryFullRepo:
     def __init__(self) -> None:
-        self.prefs: dict[int, UserLLMPreference] = {}
         self.slots: dict[tuple[int, str], UserLLMSlotConfig] = {}
         self.ledger: list[LLMUsageLedger] = []
-
-    async def get_preference(self, db, *, user_id: int):  # type: ignore[no-untyped-def]
-        return self.prefs.get(user_id)
 
     async def get_slot_config(self, db, *, user_id: int, slot: str):  # type: ignore[no-untyped-def]
         return self.slots.get((user_id, slot))
@@ -55,7 +51,6 @@ class _InMemoryFullRepo:
         user_id: int,
         start_utc: datetime,
         end_utc: datetime,
-        source: str | None = None,
         purpose: str | None = None,
         model: str | None = None,
     ):  # type: ignore[no-untyped-def]
@@ -65,8 +60,6 @@ class _InMemoryFullRepo:
                 continue
             ts = row.created_at.astimezone(timezone.utc)
             if not (start_utc <= ts < end_utc):
-                continue
-            if source and row.credential_source != source:
                 continue
             if purpose and row.purpose != purpose:
                 continue
@@ -80,22 +73,6 @@ class _InMemoryFullRepo:
 
     async def has_any_usage_history(self, db, *, user_id: int) -> bool:  # type: ignore[no-untyped-def]
         return any(row.user_id == user_id for row in self.ledger)
-
-    async def sum_platform_tokens_in_range(
-        self,
-        db,
-        *,
-        user_id: int,
-        start_utc: datetime,
-        end_utc: datetime,
-    ) -> int:  # type: ignore[no-untyped-def]
-        return sum(
-            int(row.total_tokens)
-            for row in self.ledger
-            if row.user_id == user_id
-            and row.credential_source == "platform"
-            and start_utc <= row.created_at.astimezone(timezone.utc) < end_utc
-        )
 
 
 class _DummySession:
@@ -112,21 +89,22 @@ async def _dummy_session_factory():
 
 
 @pytest.mark.asyncio
-async def test_partial_slot_byok_routing_compat_flags_and_ledger_attribution(
+async def test_user_configured_slots_route_text_and_vision_and_reject_unconfigured_slot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo = _InMemoryFullRepo()
-    byok_secret = "sk-" + "custom-chat-key-9911"
+    text_secret = "sk-" + "custom-chat-key-9911"
+    vision_secret = "sk-" + "custom-vision-key-2233"
     repo.slots[(1, "text_primary")] = UserLLMSlotConfig(
         user_id=1,
         slot="text_primary",
         enabled=True,
         provider_preset="openai_compat",
-        base_url="https://byok.example.com/v1",
+        base_url="https://user-text.example.com/v1",
         model="gpt-4o-mini",
-        encrypted_api_key=encrypt_api_key(byok_secret, user_id=1, slot="text_primary"),
-        masked_key=mask_api_key(byok_secret),
-        key_fingerprint=compute_key_fingerprint(byok_secret),
+        encrypted_api_key=encrypt_api_key(text_secret, user_id=1, slot="text_primary"),
+        masked_key=mask_api_key(text_secret),
+        key_fingerprint=compute_key_fingerprint(text_secret),
         compat_send_thinking=False,
         compat_json_object=False,
         verification_status="verified",
@@ -137,18 +115,18 @@ async def test_partial_slot_byok_routing_compat_flags_and_ledger_attribution(
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         seen.append((str(request.url), request.headers["authorization"], body))
-        if "byok.example.com" in str(request.url):
+        if "user-text.example.com" in str(request.url):
             # Simulate a third-party OpenAI-compatible gateway that omits `usage`
             return httpx.Response(
                 200,
                 json={
-                    "id": "byok-1",
+                    "id": "text-1",
                     "model": "gpt-4o-mini",
                     "choices": [
                         {
                             "index": 0,
                             "finish_reason": "stop",
-                            "message": {"role": "assistant", "content": '{"answer":"from-byok"}'},
+                            "message": {"role": "assistant", "content": '{"answer":"from-user-text"}'},
                         }
                     ],
                 },
@@ -156,13 +134,13 @@ async def test_partial_slot_byok_routing_compat_flags_and_ledger_attribution(
         return httpx.Response(
             200,
             json={
-                "id": "platform-v-1",
+                "id": "vision-1",
                 "model": "qwen3-vl-flash",
                 "choices": [
                     {
                         "index": 0,
                         "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": '{"answer":"from-platform-vl"}'},
+                        "message": {"role": "assistant", "content": '{"answer":"from-user-vl"}'},
                     }
                 ],
                 "usage": {"prompt_tokens": 200, "completion_tokens": 50, "total_tokens": 250},
@@ -185,12 +163,6 @@ async def test_partial_slot_byok_routing_compat_flags_and_ledger_attribution(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         runtime = build_llm_runtime(
-            api_key="platform-text-key",
-            base_url="https://platform-text.example.com/v1",
-            model="deepseek-v4-flash",
-            vision_api_key="platform-vision-key",
-            vision_base_url="https://platform-vision.example.com/v1",
-            vision_model="qwen3-vl-flash",
             http_async_client=client,
             user_hooks=hooks,
         )
@@ -201,44 +173,71 @@ async def test_partial_slot_byok_routing_compat_flags_and_ledger_attribution(
                 schema=_DummyStructured,
                 context=LLMCallContext(purpose="character_runtime", user_id=1, trace_id="tr-1"),
             )
+
+            # Unconfigured vision slot fails cleanly with LLMConfigurationError (no platform fallback)
+            with pytest.raises(LLMConfigurationError) as exc_info:
+                await runtime.client.complete_structured(
+                    [LLMMessage(role="user", content="observe")],
+                    schema=_DummyStructured,
+                    context=LLMCallContext(
+                        purpose="screen_proactive_runtime",
+                        user_id=1,
+                        trace_id="tr-2",
+                    ),
+                )
+            assert exc_info.value.details.get("reason") == "llm_slot_not_configured"
+            assert exc_info.value.details.get("slot") == "vision_observation"
+
+            # Once vision slot is configured, multimodal calls succeed via user's vision endpoint
+            repo.slots[(1, "vision_observation")] = UserLLMSlotConfig(
+                user_id=1,
+                slot="vision_observation",
+                enabled=True,
+                provider_preset="dashscope",
+                base_url="https://user-vision.example.com/v1",
+                model="qwen3-vl-flash",
+                encrypted_api_key=encrypt_api_key(vision_secret, user_id=1, slot="vision_observation"),
+                masked_key=mask_api_key(vision_secret),
+                key_fingerprint=compute_key_fingerprint(vision_secret),
+                compat_send_thinking=False,
+                compat_json_object=True,
+                verification_status="verified",
+            )
             vision_res = await runtime.client.complete_structured(
                 [LLMMessage(role="user", content="observe")],
                 schema=_DummyStructured,
                 context=LLMCallContext(
                     purpose="screen_proactive_runtime",
                     user_id=1,
-                    trace_id="tr-2",
+                    trace_id="tr-3",
                 ),
             )
         finally:
             await runtime.shutdown()
 
-    assert chat_res.parsed.answer == "from-byok"
-    assert vision_res.parsed.answer == "from-platform-vl"
-    # Verify compat_send_thinking=False and compat_json_object=False omitted both fields on BYOK
-    assert seen[0][0] == "https://byok.example.com/v1/chat/completions"
-    assert seen[0][1] == f"Bearer {byok_secret}"
+    assert chat_res.parsed.answer == "from-user-text"
+    assert vision_res.parsed.answer == "from-user-vl"
+    # Verify compat_send_thinking=False and compat_json_object=False omitted both fields
+    assert seen[0][0] == "https://user-text.example.com/v1/chat/completions"
+    assert seen[0][1] == f"Bearer {text_secret}"
     assert "thinking" not in seen[0][2]
     assert "response_format" not in seen[0][2]
-    # Vision slot stayed on platform default (partial-slot BYOK)
-    assert seen[1][0] == "https://platform-vision.example.com/v1/chat/completions"
-    assert seen[1][1] == "Bearer platform-vision-key"
+    assert seen[1][0] == "https://user-vision.example.com/v1/chat/completions"
+    assert seen[1][1] == f"Bearer {vision_secret}"
 
-    # Verify persistent ledger recorded BOTH calls with exact source & usage_reported flag
+    # Verify persistent ledger recorded both successful calls
     assert len(repo.ledger) == 2
-    assert repo.ledger[0].credential_source == "byok"
     assert repo.ledger[0].purpose == "character_runtime"
     assert repo.ledger[0].usage_reported is False
     assert repo.ledger[0].total_tokens == 0
 
-    assert repo.ledger[1].credential_source == "platform"
     assert repo.ledger[1].purpose == "screen_proactive_runtime"
     assert repo.ledger[1].usage_reported is True
     assert repo.ledger[1].total_tokens == 250
 
 
 @pytest.mark.asyncio
-async def test_byok_fallback_switch_and_platform_quota_blocking(
+async def test_user_slot_auth_error_records_slot_failure_and_raises_without_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     repo = _InMemoryFullRepo()
@@ -248,7 +247,7 @@ async def test_byok_fallback_switch_and_platform_quota_blocking(
         slot="text_primary",
         enabled=True,
         provider_preset="deepseek",
-        base_url="https://bad-byok.example.com/v1",
+        base_url="https://bad-user.example.com/v1",
         model="deepseek-v4-flash",
         encrypted_api_key=encrypt_api_key(bad_secret, user_id=2, slot="text_primary"),
         masked_key=mask_api_key(bad_secret),
@@ -257,34 +256,9 @@ async def test_byok_fallback_switch_and_platform_quota_blocking(
         compat_json_object=True,
         verification_status="verified",
     )
-    repo.prefs[2] = UserLLMPreference(
-        user_id=2,
-        fallback_to_platform_enabled=True,
-        platform_monthly_token_limit=1000,
-    )
-
-    from app.llm_settings import presets as presets_module
-
-    monkeypatch.setattr(presets_module.settings, "DEEPSEEK_API_KEY", "platform-fallback-key")
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if "bad-byok.example.com" in str(request.url):
-            return httpx.Response(401, json={"error": {"message": "invalid key"}})
-        return httpx.Response(
-            200,
-            json={
-                "id": "fallback-1",
-                "model": "deepseek-v4-flash",
-                "choices": [
-                    {
-                        "index": 0,
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "platform reply"},
-                    }
-                ],
-                "usage": {"prompt_tokens": 600, "completion_tokens": 500, "total_tokens": 1100},
-            },
-        )
+        return httpx.Response(401, json={"error": {"message": "invalid key"}})
 
     hooks = DatabaseUserRouteHooks(
         session_factory=_dummy_session_factory,  # type: ignore[arg-type]
@@ -302,49 +276,35 @@ async def test_byok_fallback_switch_and_platform_quota_blocking(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         runtime = build_llm_runtime(
-            api_key="platform-fallback-key",
-            base_url="https://platform.example.com/v1",
-            model="deepseek-v4-flash",
             http_async_client=client,
             user_hooks=hooks,
         )
         await runtime.startup()
         try:
-            # 1. BYOK 401 -> falls back to platform because fallback_to_platform_enabled=True
-            res = await runtime.client.complete(
-                [LLMMessage(role="user", content="hello")],
-                context=LLMCallContext(purpose="character_runtime", user_id=2),
-            )
-            assert res.content == "platform reply"
-            assert repo.slots[(2, "text_primary")].last_error_code == "AUTH_FAILED"
-            assert repo.ledger[-1].credential_source == "platform"
-
-            # 2. Now platform used 1100 >= 1000 monthly quota -> next fallback hits LLMQuotaError
-            with pytest.raises(LLMQuotaError):
-                await runtime.client.complete(
-                    [LLMMessage(role="user", content="second")],
-                    context=LLMCallContext(purpose="character_runtime", user_id=2),
-                )
-
-            # 3. With fallback disabled -> raises original LLMAuthenticationError directly
-            repo.prefs[2].fallback_to_platform_enabled = False
             with pytest.raises(LLMAuthenticationError):
                 await runtime.client.complete(
-                    [LLMMessage(role="user", content="strict byok")],
+                    [LLMMessage(role="user", content="hello")],
                     context=LLMCallContext(purpose="character_runtime", user_id=2),
                 )
+            assert repo.slots[(2, "text_primary")].last_error_code == "AUTH_FAILED"
+            assert repo.slots[(2, "text_primary")].verification_status == "failed"
+            assert len(repo.ledger) == 0
+
+            # Disabled slot raises LLMConfigurationError without making any HTTP call
+            repo.slots[(2, "text_primary")].enabled = False
+            with pytest.raises(LLMConfigurationError) as exc_info:
+                await runtime.client.complete(
+                    [LLMMessage(role="user", content="disabled")],
+                    context=LLMCallContext(purpose="character_runtime", user_id=2),
+                )
+            assert exc_info.value.details.get("reason") == "llm_slot_not_configured"
         finally:
             await runtime.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_usage_analytics_timezone_zero_fill_in_progress_quota_and_csv() -> None:
+async def test_usage_analytics_timezone_zero_fill_in_progress_and_csv() -> None:
     repo = _InMemoryFullRepo()
-    repo.prefs[5] = UserLLMPreference(
-        user_id=5,
-        fallback_to_platform_enabled=True,
-        platform_monthly_token_limit=1000,
-    )
     # 2026-12-17 16:30 UTC == 2026-12-18 00:30 Asia/Shanghai (UTC+8)!
     repo.ledger.append(
         LLMUsageLedger(
@@ -352,8 +312,7 @@ async def test_usage_analytics_timezone_zero_fill_in_progress_quota_and_csv() ->
             user_id=5,
             purpose="character_runtime",
             slot="text_primary",
-            credential_source="platform",
-            provider_name="deepseek_http",
+            provider_name="user_deepseek",
             model="deepseek-v4-flash",
             input_tokens=600,
             output_tokens=250,
@@ -366,15 +325,14 @@ async def test_usage_analytics_timezone_zero_fill_in_progress_quota_and_csv() ->
             created_at=datetime(2026, 12, 17, 16, 30, tzinfo=timezone.utc),
         )
     )
-    # Unreported third-party BYOK request on 2026-12-15 (Asia/Shanghai)
+    # Unreported third-party request on 2026-12-15 (Asia/Shanghai)
     repo.ledger.append(
         LLMUsageLedger(
             id=2,
             user_id=5,
             purpose="screen_proactive_runtime",
             slot="vision_observation",
-            credential_source="byok",
-            provider_name="byok_custom",
+            provider_name="user_custom",
             model="=CMD|custom-vlm",  # Also exercises CSV formula neutralization!
             input_tokens=0,
             output_tokens=0,
@@ -406,19 +364,14 @@ async def test_usage_analytics_timezone_zero_fill_in_progress_quota_and_csv() ->
     assert analytics.series[-1].bucket_label == "2026-12-18"
     assert analytics.series[-1].is_in_progress is True
     assert analytics.series[-1].total_tokens == 850
-    assert analytics.series[-1].platform_tokens == 850
     # 12-17 bucket must be 0 (not polluted by 16:30Z which is 12-18 in Shanghai)
     assert analytics.series[-2].bucket_label == "2026-12-17"
     assert analytics.series[-2].total_tokens == 0
     assert analytics.series[-2].is_in_progress is False
-    # 12-15 bucket holds the unreported BYOK call
+    # 12-15 bucket holds the unreported vision call
     dec15 = next(p for p in analytics.series if p.bucket_label == "2026-12-15")
     assert dec15.request_count == 1
     assert dec15.unreported_usage_requests == 1
-    # Quota summary: 850 / 1000 = 0.85 (warning band!)
-    assert analytics.quota.has_platform_quota is True
-    assert analytics.quota.used_tokens == 850
-    assert analytics.quota.usage_ratio == pytest.approx(0.85)
     assert analytics.kpis.cache_hit_ratio == pytest.approx(0.5)
     assert analytics.kpis.unreported_usage_requests == 1
 
@@ -476,7 +429,7 @@ async def test_usage_analytics_timezone_zero_fill_in_progress_quota_and_csv() ->
     assert filtered_empty.kpis.total_requests == 0
     assert filtered_empty.kpis.has_any_history is True
 
-    # 6. CSV export produces UTF-8 BOM and valid rows
+    # 6. CSV export produces UTF-8 BOM and valid rows without platform/byok columns
     filename, csv_bytes = await service.export_csv(
         db=_DummySession(),  # type: ignore[arg-type]
         user_id=5,
@@ -489,6 +442,7 @@ async def test_usage_analytics_timezone_zero_fill_in_progress_quota_and_csv() ->
     assert csv_bytes.startswith(b"\xef\xbb\xbf")
     csv_text = csv_bytes.decode("utf-8-sig")
     assert "time_bucket,bucket_start,in_progress" in csv_text
+    assert "platform_tokens" not in csv_text
     assert "2026-12-18" in csv_text
 
     # 7. Weekly granularity clamps bucket labels to queried [start, end] range
@@ -503,7 +457,6 @@ async def test_usage_analytics_timezone_zero_fill_in_progress_quota_and_csv() ->
     assert weekly.granularity == "1w"
     assert weekly.series[0].bucket_label == "12-12~12-13"
     assert weekly.series[1].bucket_label == "12-14~12-18"
-    assert weekly.quota.period_label == "本月 (UTC)"
 
     # 8. Invalid date strings with trailing garbage are rejected strictly
     from app.core.errors import ValidationError

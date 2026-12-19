@@ -22,46 +22,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
 
-class UserLLMPreference(Base):
-    __tablename__ = "user_llm_preferences"
-    __table_args__ = {"comment": "用户自定义模型路由与平台配额偏好表"}
-
-    user_id: Mapped[int] = mapped_column(
-        BigInteger,
-        ForeignKey("users.id", ondelete="CASCADE"),
-        primary_key=True,
-        comment="所属用户 ID",
-    )
-    fallback_to_platform_enabled: Mapped[bool] = mapped_column(
-        Boolean,
-        nullable=False,
-        default=True,
-        server_default=text("true"),
-        comment="自定义密钥不可用时是否自动回退至平台默认配置",
-    )
-    platform_monthly_token_limit: Mapped[int | None] = mapped_column(
-        BigInteger,
-        nullable=True,
-        default=None,
-        comment="用户平台默认额度月度 Token 上限（为空表示不设限）",
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        default=func.now(),
-        comment="创建时间",
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-        default=func.now(),
-        onupdate=func.now(),
-        comment="更新时间",
-    )
-
-
 class UserLLMSlotConfig(Base):
     __tablename__ = "user_llm_slot_configs"
     __table_args__ = (
@@ -192,7 +152,6 @@ class LLMUsageLedger(Base):
     __tablename__ = "llm_usage_ledger"
     __table_args__ = (
         Index("idx_llm_usage_ledger_user_created", "user_id", "created_at"),
-        Index("idx_llm_usage_ledger_user_source_created", "user_id", "credential_source", "created_at"),
         Index("idx_llm_usage_ledger_user_purpose_created", "user_id", "purpose", "created_at"),
         {"comment": "用户 LLM 调用持久化用量账本表"},
     )
@@ -218,11 +177,6 @@ class LLMUsageLedger(Base):
         String(32),
         nullable=False,
         comment="路由槽位标识（text_primary / vision_observation）",
-    )
-    credential_source: Mapped[str] = mapped_column(
-        String(16),
-        nullable=False,
-        comment="凭证来源（platform / byok）",
     )
     provider_name: Mapped[str] = mapped_column(
         String(64),

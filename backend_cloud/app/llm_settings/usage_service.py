@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ValidationError
 from app.llm_settings.presets import (
     VALID_PURPOSES,
-    UsageCredentialSource,
     UsagePurpose,
 )
 from app.llm_settings.repository import LLMSettingsRepository
@@ -38,17 +37,7 @@ class UsageBucketPoint(BaseModel):
     total_tokens: int
     request_count: int
     estimated_cost_usd: float
-    platform_tokens: int
-    byok_tokens: int
     unreported_usage_requests: int
-
-
-class UsageQuotaSummary(BaseModel):
-    has_platform_quota: bool
-    period_label: str | None
-    used_tokens: int
-    limit_tokens: int | None
-    usage_ratio: float | None
 
 
 class UsageKpis(BaseModel):
@@ -59,7 +48,6 @@ class UsageKpis(BaseModel):
     cache_hit_tokens: int
     total_requests: int
     estimated_cost_usd: float
-    byok_token_ratio: float
     cache_hit_ratio: float
     unreported_usage_requests: int
     has_any_history: bool
@@ -71,22 +59,14 @@ class PurposeBreakdownItem(BaseModel):
     requests: int
 
 
-class SourceBreakdownItem(BaseModel):
-    source: UsageCredentialSource
-    tokens: int
-    requests: int
-
-
 class UsageAnalyticsResponse(BaseModel):
     timezone: str
     granularity: UsageGranularity
     range_start: str
     range_end: str
     kpis: UsageKpis
-    quota: UsageQuotaSummary
     series: list[UsageBucketPoint]
     breakdown_by_purpose: list[PurposeBreakdownItem]
-    breakdown_by_source: list[SourceBreakdownItem]
     available_models: list[str]
 
 
@@ -103,8 +83,6 @@ class _MutableBucket:
     total_tokens: int = 0
     request_count: int = 0
     estimated_cost_usd: Decimal = Decimal("0")
-    platform_tokens: int = 0
-    byok_tokens: int = 0
     unreported_usage_requests: int = 0
 
 
@@ -300,19 +278,6 @@ def _find_bucket_index(
     return None
 
 
-def current_quota_month_utc_bounds(now_utc: datetime) -> tuple[datetime, datetime]:
-    """Return canonical UTC calendar-month bounds shared by quota enforcement and usage UI."""
-    utc_now = now_utc.astimezone(timezone.utc)
-    month_start_date = utc_now.date().replace(day=1)
-    if month_start_date.month == 12:
-        next_month_date = date(month_start_date.year + 1, 1, 1)
-    else:
-        next_month_date = date(month_start_date.year, month_start_date.month + 1, 1)
-    start_utc = datetime.combine(month_start_date, time.min, tzinfo=timezone.utc)
-    end_utc = datetime.combine(next_month_date, time.min, tzinfo=timezone.utc)
-    return start_utc, end_utc
-
-
 def _sanitize_csv_cell(value: object) -> str:
     text = str(value)
     if text and text[0] in _FORMULA_TRIGGER_PREFIXES:
@@ -334,12 +299,10 @@ class UsageAnalyticsService:
         end: str | None = None,
         granularity: UsageGranularity | None = None,
         tz_name: str | None = None,
-        source: str | None = None,
         purpose: str | None = None,
         model: str | None = None,
         now_utc: datetime | None = None,
     ) -> UsageAnalyticsResponse:
-        normalized_source = self._normalize_source(source)
         normalized_purpose = self._normalize_purpose(purpose)
         normalized_model = (model or "").strip() or None
         if normalized_model == "all":
@@ -369,7 +332,6 @@ class UsageAnalyticsService:
             user_id=user_id,
             start_utc=query_start_utc,
             end_utc=query_end_utc,
-            source=normalized_source,
             purpose=normalized_purpose,
             model=normalized_model,
         )
@@ -386,15 +348,10 @@ class UsageAnalyticsService:
         total_tokens = 0
         total_requests = 0
         total_cost = Decimal("0")
-        total_byok_tokens = 0
         total_unreported = 0
 
         purpose_totals: dict[UsagePurpose, tuple[int, int]] = {
             item: (0, 0) for item in VALID_PURPOSES
-        }
-        source_totals: dict[UsageCredentialSource, tuple[int, int]] = {
-            "platform": (0, 0),
-            "byok": (0, 0),
         }
 
         for row in rows:
@@ -410,7 +367,6 @@ class UsageAnalyticsService:
             row_cache_hit = max(0, int(row.cache_hit_tokens or 0))
             row_total = max(0, int(row.total_tokens or 0))
             row_cost = Decimal(str(row.estimated_cost_usd or 0))
-            is_byok = row.credential_source == "byok"
             is_unreported = not bool(row.usage_reported)
 
             total_input += row_input
@@ -420,8 +376,6 @@ class UsageAnalyticsService:
             total_tokens += row_total
             total_requests += 1
             total_cost += row_cost
-            if is_byok:
-                total_byok_tokens += row_total
             if is_unreported:
                 total_unreported += 1
 
@@ -429,10 +383,6 @@ class UsageAnalyticsService:
                 p_key: UsagePurpose = row.purpose  # type: ignore[assignment]
                 prev_tok, prev_req = purpose_totals[p_key]
                 purpose_totals[p_key] = (prev_tok + row_total, prev_req + 1)
-
-            s_key: UsageCredentialSource = "byok" if is_byok else "platform"
-            prev_s_tok, prev_s_req = source_totals[s_key]
-            source_totals[s_key] = (prev_s_tok + row_total, prev_s_req + 1)
 
             idx = _find_bucket_index(buckets, ts_utc=created_utc)
             if idx is not None:
@@ -444,30 +394,8 @@ class UsageAnalyticsService:
                 bucket.total_tokens += row_total
                 bucket.request_count += 1
                 bucket.estimated_cost_usd += row_cost
-                if is_byok:
-                    bucket.byok_tokens += row_total
-                else:
-                    bucket.platform_tokens += row_total
                 if is_unreported:
                     bucket.unreported_usage_requests += 1
-
-        # Platform monthly quota summary (canonical UTC month aligned with runtime enforcement)
-        pref = await self._repository.get_preference(db, user_id=user_id)
-        month_start_utc, month_end_utc = current_quota_month_utc_bounds(effective_now_utc)
-        monthly_platform_used = await self._repository.sum_platform_tokens_in_range(
-            db,
-            user_id=user_id,
-            start_utc=month_start_utc,
-            end_utc=month_end_utc,
-        )
-        limit_tokens = (
-            int(pref.platform_monthly_token_limit)
-            if pref is not None and pref.platform_monthly_token_limit is not None and pref.platform_monthly_token_limit > 0
-            else None
-        )
-        usage_ratio = (
-            round(monthly_platform_used / limit_tokens, 4) if limit_tokens is not None else None
-        )
 
         series = [
             UsageBucketPoint(
@@ -481,14 +409,11 @@ class UsageAnalyticsService:
                 total_tokens=b.total_tokens,
                 request_count=b.request_count,
                 estimated_cost_usd=float(round(b.estimated_cost_usd, 6)),
-                platform_tokens=b.platform_tokens,
-                byok_tokens=b.byok_tokens,
                 unreported_usage_requests=b.unreported_usage_requests,
             )
             for b in buckets
         ]
 
-        byok_ratio = round(total_byok_tokens / total_tokens, 4) if total_tokens > 0 else 0.0
         cache_hit_ratio = (
             round(min(total_cache_hit, total_input) / total_input, 4) if total_input > 0 else 0.0
         )
@@ -506,30 +431,14 @@ class UsageAnalyticsService:
                 cache_hit_tokens=total_cache_hit,
                 total_requests=total_requests,
                 estimated_cost_usd=float(round(total_cost, 6)),
-                byok_token_ratio=byok_ratio,
                 cache_hit_ratio=cache_hit_ratio,
                 unreported_usage_requests=total_unreported,
                 has_any_history=has_any_history,
-            ),
-            quota=UsageQuotaSummary(
-                has_platform_quota=limit_tokens is not None,
-                period_label="本月 (UTC)",
-                used_tokens=monthly_platform_used,
-                limit_tokens=limit_tokens,
-                usage_ratio=usage_ratio,
             ),
             series=series,
             breakdown_by_purpose=[
                 PurposeBreakdownItem(purpose=p, tokens=tok, requests=req)
                 for p, (tok, req) in purpose_totals.items()
-            ],
-            breakdown_by_source=[
-                SourceBreakdownItem(source="byok", tokens=source_totals["byok"][0], requests=source_totals["byok"][1]),
-                SourceBreakdownItem(
-                    source="platform",
-                    tokens=source_totals["platform"][0],
-                    requests=source_totals["platform"][1],
-                ),
             ],
             available_models=available_models,
         )
@@ -544,7 +453,6 @@ class UsageAnalyticsService:
         end: str | None = None,
         granularity: UsageGranularity | None = None,
         tz_name: str | None = None,
-        source: str | None = None,
         purpose: str | None = None,
         model: str | None = None,
         now_utc: datetime | None = None,
@@ -557,7 +465,6 @@ class UsageAnalyticsService:
             end=end,
             granularity=granularity,
             tz_name=tz_name,
-            source=source,
             purpose=purpose,
             model=model,
             now_utc=now_utc,
@@ -575,8 +482,6 @@ class UsageAnalyticsService:
                 "cache_hit_tokens",
                 "total_tokens",
                 "request_count",
-                "platform_tokens",
-                "byok_tokens",
                 "unreported_usage_requests",
                 "estimated_cost_usd",
             ]
@@ -593,8 +498,6 @@ class UsageAnalyticsService:
                     point.cache_hit_tokens,
                     point.total_tokens,
                     point.request_count,
-                    point.platform_tokens,
-                    point.byok_tokens,
                     point.unreported_usage_requests,
                     f"{point.estimated_cost_usd:.6f}",
                 ]
@@ -602,15 +505,6 @@ class UsageAnalyticsService:
         filename = f"echomate-usage-{analytics.range_start}-to-{analytics.range_end}.csv"
         csv_bytes = ("\ufeff" + buffer.getvalue()).encode("utf-8")
         return filename, csv_bytes
-
-    @staticmethod
-    def _normalize_source(source: str | None) -> str | None:
-        if not source or source.strip().lower() in {"", "all"}:
-            return None
-        cleaned = source.strip().lower()
-        if cleaned not in {"platform", "byok"}:
-            raise ValidationError("凭证来源筛选参数无效", code="INVALID_SOURCE_FILTER")
-        return cleaned
 
     @staticmethod
     def _normalize_purpose(purpose: str | None) -> str | None:

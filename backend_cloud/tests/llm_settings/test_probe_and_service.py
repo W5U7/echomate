@@ -13,7 +13,7 @@ from app.llm_settings.service import (
     LlmSlotTestRequest,
     LlmSlotUpsertRequest,
 )
-from app.models.llm_settings import UserLLMPreference, UserLLMSlotConfig
+from app.models.llm_settings import UserLLMSlotConfig
 
 
 def _sample_key(tag: str = "a8f2") -> str:
@@ -22,35 +22,7 @@ def _sample_key(tag: str = "a8f2") -> str:
 
 class _InMemorySettingsRepo:
     def __init__(self) -> None:
-        self.prefs: dict[int, UserLLMPreference] = {}
         self.slots: dict[tuple[int, str], UserLLMSlotConfig] = {}
-
-    async def get_preference(self, db, *, user_id: int):  # type: ignore[no-untyped-def]
-        return self.prefs.get(user_id)
-
-    async def upsert_preference(
-        self,
-        db,
-        *,
-        user_id: int,
-        fallback_to_platform_enabled: bool,
-        platform_monthly_token_limit: int | None | object = ...,
-    ):  # type: ignore[no-untyped-def]
-        pref = self.prefs.get(user_id)
-        if pref is None:
-            pref = UserLLMPreference(
-                user_id=user_id,
-                fallback_to_platform_enabled=fallback_to_platform_enabled,
-                platform_monthly_token_limit=(
-                    None
-                    if platform_monthly_token_limit is ...
-                    else platform_monthly_token_limit  # type: ignore[arg-type]
-                ),
-            )
-            self.prefs[user_id] = pref
-        else:
-            pref.fallback_to_platform_enabled = fallback_to_platform_enabled
-        return pref
 
     async def list_slot_configs(self, db, *, user_id: int):  # type: ignore[no-untyped-def]
         return [v for (uid, _), v in sorted(self.slots.items()) if uid == user_id]
@@ -186,7 +158,6 @@ async def test_service_create_atomic_replace_test_then_save_disable_and_delete()
 
     # 1. Empty overview shows both slots with reveal-never defaults
     overview = await service.get_overview(db=db, user_id=10)  # type: ignore[arg-type]
-    assert overview.fallback_to_platform_enabled is True
     assert [s.slot for s in overview.slots] == ["text_primary", "vision_observation"]
     assert all(not s.has_custom_key for s in overview.slots)
 
@@ -249,7 +220,7 @@ async def test_service_create_atomic_replace_test_then_save_disable_and_delete()
     assert secret1 not in serialized
     assert saved.masked_key == "sk-••••••11aa"
     assert saved.verification_status == "verified"
-    assert saved.active_source == "byok"
+    assert saved.enabled is True
 
     # 4. Disable without changing params preserves verification_status="verified"
     disabled = await service.upsert_slot(
@@ -303,15 +274,7 @@ async def test_service_create_atomic_replace_test_then_save_disable_and_delete()
     assert retest.slot_config is not None
     assert retest.slot_config.verification_status == "verified"
 
-    # 7. Routing toggle updates fallback_to_platform_enabled
-    routed = await service.update_routing(
-        db=db,  # type: ignore[arg-type]
-        user_id=10,
-        fallback_to_platform_enabled=False,
-    )
-    assert routed.fallback_to_platform_enabled is False
-
-    # 8. Delete slot clears config completely
+    # 7. Delete slot clears config completely
     deleted = await service.delete_slot(db=db, user_id=10, slot="text_primary")  # type: ignore[arg-type]
     assert deleted.cleared is True
     assert deleted.slot_config.has_custom_key is False

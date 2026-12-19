@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import AsyncSessionLocal
 from app.llm_gateway.contracts import LLMUsage
-from app.llm_settings.presets import UsageCredentialSource, slot_for_purpose
+from app.llm_settings.presets import slot_for_purpose
 from app.llm_settings.pricing import estimate_usage_cost_usd
 from app.llm_settings.repository import LLMSettingsRepository
 
@@ -34,7 +34,6 @@ class UsageLedgerRecorder:
         *,
         user_id: int | None,
         purpose: str,
-        credential_source: UsageCredentialSource,
         provider_name: str,
         model: str,
         usage: LLMUsage | None,
@@ -73,7 +72,6 @@ class UsageLedgerRecorder:
                     user_id=user_id,
                     purpose=purpose,
                     slot=slot,
-                    credential_source=credential_source,
                     provider_name=provider_name[:64] or "unknown",
                     model=(model or "unknown")[:128],
                     trace_id=trace_id[:64] if trace_id else None,
@@ -90,8 +88,7 @@ class UsageLedgerRecorder:
                 await db.commit()
         except Exception:
             logger.exception(
-                "Failed to persist LLM usage ledger user_id=%s purpose=%s source=%s",
+                "Failed to persist LLM usage ledger user_id=%s purpose=%s",
                 user_id,
                 purpose,
-                credential_source,
             )

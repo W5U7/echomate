@@ -183,9 +183,9 @@ const allItems = computed<PaletteItem[]>(() => {
     {
       id: 'nav:ai-config',
       group: '导航',
-      label: '配置自定义模型与 API Key',
-      description: '设定对话与视觉模型自定义密钥、接口地址与回退策略',
-      keywords: 'api key byok llm model deepseek openai 模型 密钥 接口 路由',
+      label: '配置模型与 API Key',
+      description: '设定对话与视觉模型的 API 密钥、接口地址与模型名称',
+      keywords: 'api key llm model deepseek openai 模型 密钥 接口',
       run: async () => {
         await router.push({ name: 'profile-settings', query: { tab: 'ai-config' } })
       }

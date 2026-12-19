@@ -17,8 +17,6 @@ function makePoint(overrides: Partial<UsageBucketPoint> = {}): UsageBucketPoint 
     total_tokens: 1400,
     request_count: 5,
     estimated_cost_usd: 0.002,
-    platform_tokens: 600,
-    byok_tokens: 800,
     unreported_usage_requests: 0,
     ...overrides
   }
@@ -30,8 +28,7 @@ describe('UsageLineChart', () => {
       props: {
         points: [makePoint()],
         metric: 'tokens',
-        granularity: '1d',
-        tokenSeriesMode: 'breakdown'
+        granularity: '1d'
       }
     })
 
@@ -56,8 +53,7 @@ describe('UsageLineChart', () => {
           })
         ],
         metric: 'tokens',
-        granularity: '1d',
-        tokenSeriesMode: 'breakdown'
+        granularity: '1d'
       }
     })
 
@@ -85,8 +81,7 @@ describe('UsageLineChart', () => {
           })
         ],
         metric: 'tokens',
-        granularity: '1d',
-        tokenSeriesMode: 'breakdown'
+        granularity: '1d'
       }
     })
 
@@ -106,18 +101,21 @@ describe('UsageLineChart', () => {
       props: {
         points: [makePoint()],
         metric: 'tokens',
-        granularity: '1d',
-        tokenSeriesMode: 'source'
+        granularity: '1d'
       }
     })
 
     const pills = wrapper.findAll('.legend-pill')
-    expect(pills.length).toBe(2)
+    expect(pills.length).toBe(4)
     await pills[0].trigger('click')
-    expect(pills[0].classes()).toContain('inactive')
-    // Attempting to hide the second (last remaining) pill should be ignored
     await pills[1].trigger('click')
-    expect(pills[1].classes()).not.toContain('inactive')
+    await pills[2].trigger('click')
+    expect(pills[0].classes()).toContain('inactive')
+    expect(pills[1].classes()).toContain('inactive')
+    expect(pills[2].classes()).toContain('inactive')
+    // Attempting to hide the last remaining pill should be ignored
+    await pills[3].trigger('click')
+    expect(pills[3].classes()).not.toContain('inactive')
   })
 
   it('renders explicit dot for a single isolated non-zero bucket in a 30-day series and omits preserveAspectRatio=none', () => {
@@ -137,13 +135,7 @@ describe('UsageLineChart', () => {
       props: {
         points,
         metric: 'tokens',
-        granularity: '1d',
-        tokenSeriesMode: 'breakdown',
-        quotaWarningTokens: 12000,
-        quotaLimitTokens: 15000,
-        quotaWarningLabel: '日均配额 80% 预警 (12K)',
-        quotaLimitLabel: '日均配额参考线 (15K)',
-        alwaysShowWarningThreshold: true
+        granularity: '1d'
       }
     })
 
@@ -151,7 +143,5 @@ describe('UsageLineChart', () => {
     // Isolated non-zero point at index 12 must render explicit visible circles (r=4.5)
     const isolatedDots = wrapper.findAll('svg circle[r="4.5"]')
     expect(isolatedDots.length).toBeGreaterThanOrEqual(2)
-    expect(wrapper.findAll('.threshold-line')).toHaveLength(2)
-    expect(wrapper.text()).toContain('日均配额 80% 预警 (12K)')
   })
 })

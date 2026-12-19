@@ -64,7 +64,6 @@ EXPECTED_OPERATIONS = {
     ("POST", "/api/me/avatar"),
     ("POST", "/api/memory/{memory_type}/{memory_id}/status"),
     ("POST", "/api/settings/llm/slots/{slot}/test"),
-    ("PUT", "/api/settings/llm/routing"),
     ("PUT", "/api/settings/llm/slots/{slot}"),
 }
 EXPECTED_AFFECTED_OPERATION_CONTRACTS = {

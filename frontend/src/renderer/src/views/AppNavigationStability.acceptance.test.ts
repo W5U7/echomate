@@ -69,15 +69,11 @@ const mockCharacter: CharacterResponse = {
 }
 
 const mockOverview: LlmSettingsOverview = {
-  fallback_to_platform_enabled: true,
-  platform_default_available: true,
   allow_private_endpoints: true,
-  platform_monthly_token_limit: 500_000,
   slots: [
     {
       slot: 'text_primary',
       enabled: false,
-      active_source: 'platform_default',
       has_custom_key: false,
       provider_preset: null,
       base_url: null,
@@ -91,15 +87,11 @@ const mockOverview: LlmSettingsOverview = {
       last_latency_ms: null,
       last_error_code: null,
       last_error_message: null,
-      updated_at: null,
-      platform_default_model: 'deepseek-v4-flash',
-      platform_default_base_url: 'https://api.deepseek.com/v1',
-      platform_default_available: true
+      updated_at: null
     },
     {
       slot: 'vision_observation',
       enabled: false,
-      active_source: 'platform_default',
       has_custom_key: false,
       provider_preset: null,
       base_url: null,
@@ -113,10 +105,7 @@ const mockOverview: LlmSettingsOverview = {
       last_latency_ms: null,
       last_error_code: null,
       last_error_message: null,
-      updated_at: null,
-      platform_default_model: 'qwen3-vl-flash',
-      platform_default_base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      platform_default_available: true
+      updated_at: null
     }
   ]
 }
@@ -134,21 +123,12 @@ const mockUsage: UsageAnalyticsResponse = {
     cache_hit_tokens: 100,
     total_requests: 6,
     estimated_cost_usd: 0.01,
-    byok_token_ratio: 0,
     cache_hit_ratio: 0.08,
     unreported_usage_requests: 0,
     has_any_history: true
   },
-  quota: {
-    has_platform_quota: true,
-    period_label: '本月',
-    used_tokens: 1200,
-    limit_tokens: 500_000,
-    usage_ratio: 0.0024
-  },
   series: [],
   breakdown_by_purpose: [],
-  breakdown_by_source: [],
   available_models: []
 }
 
@@ -225,7 +205,6 @@ vi.mock('@renderer/services/conversationService', () => ({
 
 vi.mock('@renderer/services/llmSettingsService', () => ({
   getLlmSettingsOverview: vi.fn(async () => structuredClone(mockOverview)),
-  updateLlmRouting: vi.fn(async () => structuredClone(mockOverview)),
   upsertLlmSlot: vi.fn(),
   testLlmSlot: vi.fn(),
   deleteLlmSlot: vi.fn(),
@@ -539,7 +518,7 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
     const tabs: Array<{ tab: string; markerText: string }> = [
       { tab: 'security', markerText: '修改密码' },
       { tab: 'desktop', markerText: '外观主题' },
-      { tab: 'ai-config', markerText: '自定义密钥路由策略' },
+      { tab: 'ai-config', markerText: '对话与记忆主模型' },
       { tab: 'usage', markerText: '用量统计' },
       { tab: 'profile', markerText: '修改昵称' }
     ]

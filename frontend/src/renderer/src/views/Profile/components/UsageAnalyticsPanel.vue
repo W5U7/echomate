@@ -1,24 +1,5 @@
 <template>
   <div class="usage-stack">
-    <!-- Quota Warning (>=80%) / Exceeded (>=100%) Banner -->
-    <div v-if="quotaBanner" class="quota-banner" :class="quotaBanner.tone" role="alert">
-      <div class="quota-banner-copy">
-        <Warning class="banner-icon" />
-        <div>
-          <strong>{{ quotaBanner.title }}</strong>
-          <p>{{ quotaBanner.description }}</p>
-        </div>
-      </div>
-      <button
-        type="button"
-        :class="quotaBanner.tone === 'danger' ? 'primary-button' : 'secondary-button'"
-        @click="emit('navigate-ai-config')"
-      >
-        <Key class="button-icon" />
-        {{ quotaBanner.cta }}
-      </button>
-    </div>
-
     <section class="settings-section">
       <div class="usage-header">
         <div class="section-head compact-head">
@@ -88,54 +69,25 @@
           </article>
 
           <article class="kpi-card">
-            <template v-if="analytics.quota.has_platform_quota && analytics.quota.limit_tokens">
-              <span class="kpi-label"
-                >{{ analytics.quota.period_label || '本月' }}平台配额进度</span
-              >
-              <strong class="kpi-value tabular">
-                {{ formatPercent(analytics.quota.usage_ratio || 0) }}
-              </strong>
-              <div class="mini-progress">
-                <span
-                  class="mini-progress-bar"
-                  :class="{
-                    warning:
-                      (analytics.quota.usage_ratio || 0) >= 0.8 &&
-                      (analytics.quota.usage_ratio || 0) < 1,
-                    danger: (analytics.quota.usage_ratio || 0) >= 1
-                  }"
-                  :style="{ width: `${Math.min(100, (analytics.quota.usage_ratio || 0) * 100)}%` }"
-                ></span>
-              </div>
-              <small class="kpi-sub tabular">
-                {{ formatCompactNumber(analytics.quota.used_tokens) }} /
-                {{ formatCompactNumber(analytics.quota.limit_tokens) }}
-              </small>
-            </template>
-            <template v-else>
-              <span class="kpi-label">估算参考费用</span>
-              <strong class="kpi-value tabular">
-                {{
-                  formatUsdCurrency(
-                    analytics.kpis.estimated_cost_usd,
-                    analytics.kpis.estimated_cost_usd
-                  )
-                }}
-              </strong>
-              <small class="kpi-sub">
-                BYOK 占比 {{ formatPercent(analytics.kpis.byok_token_ratio) }} · 费用仅供参考
-              </small>
-            </template>
+            <span class="kpi-label">估算参考费用</span>
+            <strong class="kpi-value tabular">
+              {{
+                formatUsdCurrency(
+                  analytics.kpis.estimated_cost_usd,
+                  analytics.kpis.estimated_cost_usd
+                )
+              }}
+            </strong>
+            <small class="kpi-sub">按公开参考费率估算 · 仅供参考</small>
           </article>
 
           <article class="kpi-card">
-            <span class="kpi-label">缓存命中与来源</span>
+            <span class="kpi-label">提示词缓存命中</span>
             <strong class="kpi-value tabular">
               {{ formatPercent(analytics.kpis.cache_hit_ratio) }}
             </strong>
             <small class="kpi-sub tabular">
-              缓存 {{ formatCompactNumber(analytics.kpis.cache_hit_tokens) }} · 自定义 Key
-              {{ formatPercent(analytics.kpis.byok_token_ratio) }}
+              缓存命中 {{ formatCompactNumber(analytics.kpis.cache_hit_tokens) }} Tokens
             </small>
           </article>
         </div>
@@ -206,14 +158,6 @@
 
           <div class="toolbar-row filters-row">
             <div class="filter-selects">
-              <div class="filter-select-shell">
-                <select v-model="sourceFilter" aria-label="按凭证来源筛选" @change="fetchAnalytics">
-                  <option value="all">来源：全部</option>
-                  <option value="platform">来源：平台默认额度</option>
-                  <option value="byok">来源：自定义 Key</option>
-                </select>
-              </div>
-
               <div class="filter-select-shell">
                 <select
                   v-model="purposeFilter"
@@ -295,12 +239,12 @@
           <StateBlock
             v-else-if="!analytics.kpis.has_any_history"
             title="暂无模型消耗记录"
-            description="与伙伴发送第一条对话或开启屏幕观察后，将在此自动生成消耗趋势折线图。"
+            description="在「模型与密钥」完成配置并与伙伴对话或开启屏幕观察后，将在此自动生成消耗趋势折线图。"
           >
             <div class="state-actions">
               <button type="button" class="primary-button" @click="goDashboard">前往对话</button>
               <button type="button" class="secondary-button" @click="emit('navigate-ai-config')">
-                配置自定义 API Key
+                配置模型 API Key
               </button>
             </div>
           </StateBlock>
@@ -309,7 +253,7 @@
           <StateBlock
             v-else-if="analytics.kpis.total_requests === 0 && hasActiveFilters"
             title="当前筛选条件下无记录"
-            description="所选时间范围、来源、场景或模型下暂无调用数据。"
+            description="所选时间范围、场景或模型下暂无调用数据。"
           >
             <div class="state-actions">
               <button type="button" class="secondary-button" @click="resetFilters">
@@ -336,80 +280,45 @@
             :points="analytics.series"
             :metric="metric"
             :granularity="analytics.granularity"
-            :token-series-mode="tokenSeriesMode"
-            :quota-warning-tokens="chartThresholds.warningTokens"
-            :quota-limit-tokens="chartThresholds.limitTokens"
-            :quota-warning-label="chartThresholds.warningLabel"
-            :quota-limit-label="chartThresholds.limitLabel"
-            :always-show-warning-threshold="chartThresholds.alwaysShowWarning"
-            @update:token-series-mode="tokenSeriesMode = $event"
             @drill-down-day="handleDrillDownDay"
           />
         </div>
       </template>
     </section>
 
-    <!-- Section 2: Purpose & Source Breakdown -->
+    <!-- Section 2: Purpose Breakdown -->
     <section v-if="analytics && analytics.kpis.has_any_history" class="settings-section">
       <div class="section-head">
         <p class="eyebrow">Breakdown</p>
-        <h2>按用途与密钥来源拆解</h2>
-        <p>与上方筛选区间同步，清晰查看各项能力与凭证来源的 Token 占比。</p>
+        <h2>按业务场景拆解</h2>
+        <p>与上方筛选区间同步，清晰查看各项能力的 Token 与调用占比。</p>
       </div>
 
-      <div class="breakdown-grid">
-        <article class="breakdown-card">
-          <h3>业务场景分布</h3>
-          <div class="bar-list">
-            <div v-for="item in analytics.breakdown_by_purpose" :key="item.purpose" class="bar-row">
-              <div class="bar-label-row">
-                <strong>{{ purposeLabel(item.purpose) }}</strong>
-                <span class="tabular">
-                  {{ formatCompactNumber(item.tokens) }}
-                  <small>
-                    ({{ sharePercent(item.tokens, analytics.kpis.total_tokens) }} ·
-                    {{ formatExactNumber(item.requests) }} 次)
-                  </small>
-                </span>
-              </div>
-              <div class="bar-track">
-                <span
-                  class="bar-fill"
-                  :style="{ width: shareWidth(item.tokens, analytics.kpis.total_tokens) }"
-                ></span>
-              </div>
+      <article class="breakdown-card">
+        <div class="bar-list">
+          <div v-for="item in analytics.breakdown_by_purpose" :key="item.purpose" class="bar-row">
+            <div class="bar-label-row">
+              <strong>{{ purposeLabel(item.purpose) }}</strong>
+              <span class="tabular">
+                {{ formatCompactNumber(item.tokens) }}
+                <small>
+                  ({{ sharePercent(item.tokens, analytics.kpis.total_tokens) }} ·
+                  {{ formatExactNumber(item.requests) }} 次)
+                </small>
+              </span>
+            </div>
+            <div class="bar-track">
+              <span
+                class="bar-fill"
+                :style="{ width: shareWidth(item.tokens, analytics.kpis.total_tokens) }"
+              ></span>
             </div>
           </div>
-        </article>
-
-        <article class="breakdown-card">
-          <h3>凭证来源占比</h3>
-          <div class="bar-list">
-            <div v-for="item in analytics.breakdown_by_source" :key="item.source" class="bar-row">
-              <div class="bar-label-row">
-                <strong>{{ sourceLabel(item.source) }}</strong>
-                <span class="tabular">
-                  {{ formatCompactNumber(item.tokens) }}
-                  <small>
-                    ({{ sharePercent(item.tokens, analytics.kpis.total_tokens) }} ·
-                    {{ formatExactNumber(item.requests) }} 次)
-                  </small>
-                </span>
-              </div>
-              <div class="bar-track">
-                <span
-                  class="bar-fill"
-                  :class="{ byok: item.source === 'byok' }"
-                  :style="{ width: shareWidth(item.tokens, analytics.kpis.total_tokens) }"
-                ></span>
-              </div>
-            </div>
-          </div>
-          <p class="breakdown-note">
-            估算费用按模型公开参考费率计算，自定义 Key 的实际扣费请以对应服务商控制台账单为准。
-          </p>
-        </article>
-      </div>
+        </div>
+        <p class="breakdown-note">
+          估算费用按模型公开参考费率计算，实际扣费请以对应服务商控制台账单为准。
+        </p>
+      </article>
     </section>
   </div>
 </template>
@@ -417,7 +326,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, Download, Key, Warning } from '@element-plus/icons-vue'
+import { ArrowLeft, Download } from '@element-plus/icons-vue'
 
 import StateBlock from '@renderer/components/StateBlock.vue'
 import UsageLineChart from '@renderer/views/Profile/components/UsageLineChart.vue'
@@ -425,12 +334,10 @@ import { exportUsageCsv, getUsageAnalytics } from '@renderer/services/llmSetting
 import type {
   UsageAnalyticsQuery,
   UsageAnalyticsResponse,
-  UsageCredentialSource,
   UsageGranularity,
   UsageMetric,
   UsagePurpose,
-  UsageTimePreset,
-  UsageTokenSeriesMode
+  UsageTimePreset
 } from '@renderer/types/llmSettingsType'
 import { getErrorMessage } from '@renderer/utils'
 import { notify } from '@renderer/utils/uiFeedback'
@@ -445,7 +352,6 @@ import {
   getGranularityOptions,
   purposeLabel,
   resolveLocalTimeZone,
-  sourceLabel,
   toLocalIsoDate
 } from '@renderer/views/Profile/features/usage/formatters'
 
@@ -475,12 +381,10 @@ const preset = ref<UsageTimePreset>('7d')
 const customPickerOpen = ref(false)
 const granularity = ref<UsageGranularity>('1d')
 const metric = ref<UsageMetric>('tokens')
-const tokenSeriesMode = ref<UsageTokenSeriesMode>('breakdown')
 const customStart = ref(toLocalIsoDate(new Date(Date.now() - 6 * 86_400_000)))
 const customEnd = ref(todayIso.value)
 const appliedCustomStart = ref(customStart.value)
 const appliedCustomEnd = ref(customEnd.value)
-const sourceFilter = ref<'all' | UsageCredentialSource>('all')
 const purposeFilter = ref<'all' | UsagePurpose>('all')
 const modelFilter = ref<string>('all')
 
@@ -511,84 +415,14 @@ const timezoneDisplay = computed(() =>
 )
 
 const hasActiveFilters = computed(
-  () =>
-    sourceFilter.value !== 'all' ||
-    purposeFilter.value !== 'all' ||
-    modelFilter.value !== 'all' ||
-    preset.value !== '7d'
+  () => purposeFilter.value !== 'all' || modelFilter.value !== 'all' || preset.value !== '7d'
 )
-
-const quotaBanner = computed(() => {
-  const quota = analytics.value?.quota
-  if (!quota || !quota.has_platform_quota || quota.usage_ratio === null || !quota.limit_tokens) {
-    return null
-  }
-  if (quota.usage_ratio >= 1) {
-    return {
-      tone: 'danger',
-      title: '平台默认额度已用尽，对话与屏幕观察已暂停',
-      description: `${quota.period_label || '本月'}已消耗 ${formatCompactNumber(quota.used_tokens)} / ${formatCompactNumber(quota.limit_tokens)} Tokens（${formatPercent(quota.usage_ratio)}）。配置自定义 API Key 即可立即继续使用。`,
-      cta: '立即配置自定义 API Key 继续使用'
-    }
-  }
-  if (quota.usage_ratio >= 0.8) {
-    return {
-      tone: 'warning',
-      title: `${quota.period_label || '本月'}平台默认额度已使用 ${formatPercent(quota.usage_ratio)}`,
-      description: `当前已使用 ${formatCompactNumber(quota.used_tokens)} / ${formatCompactNumber(quota.limit_tokens)} Tokens。建议提前配置自定义 API Key 备选，避免触发上限中断对话。`,
-      cta: '配置自定义 Key 备选'
-    }
-  }
-  return null
-})
-
-const chartThresholds = computed(() => {
-  const quota = analytics.value?.quota
-  if (
-    sourceFilter.value === 'byok' ||
-    !quota ||
-    !quota.has_platform_quota ||
-    !quota.limit_tokens ||
-    quota.limit_tokens <= 0
-  ) {
-    return {
-      warningTokens: null as number | null,
-      limitTokens: null as number | null,
-      warningLabel: null as string | null,
-      limitLabel: null as string | null,
-      alwaysShowWarning: false
-    }
-  }
-  const now = new Date()
-  const daysInMonth = new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)
-  ).getUTCDate()
-  const activeGranularity = analytics.value?.granularity || granularity.value
-  let perBucketLimit = Math.max(1, Math.round(quota.limit_tokens / daysInMonth))
-  let scopePrefix = '日均配额'
-  if (activeGranularity === '1w') {
-    perBucketLimit = Math.max(1, Math.round((quota.limit_tokens / daysInMonth) * 7))
-    scopePrefix = '周均配额'
-  } else if (activeGranularity === '1h') {
-    perBucketLimit = Math.max(1, Math.round(quota.limit_tokens / (daysInMonth * 24)))
-    scopePrefix = '时均配额'
-  }
-  const warningTokens = Math.max(1, Math.round(perBucketLimit * 0.8))
-  return {
-    warningTokens,
-    limitTokens: perBucketLimit,
-    warningLabel: `${scopePrefix} 80% 预警 (${formatCompactNumber(warningTokens)})`,
-    limitLabel: `${scopePrefix}参考线 (${formatCompactNumber(perBucketLimit)})`,
-    alwaysShowWarning: (quota.usage_ratio || 0) >= 0.8
-  }
-})
 
 function buildQuery(): UsageAnalyticsQuery {
   const query: UsageAnalyticsQuery = {
     preset: preset.value,
     granularity: granularity.value,
     tz: localTimeZone,
-    source: sourceFilter.value,
     purpose: purposeFilter.value,
     model: modelFilter.value
   }
@@ -721,7 +555,6 @@ function resetFilters(): void {
   customPickerOpen.value = false
   preset.value = '7d'
   granularity.value = '1d'
-  sourceFilter.value = 'all'
   purposeFilter.value = 'all'
   modelFilter.value = 'all'
   void fetchAnalytics()
@@ -780,61 +613,6 @@ onBeforeUnmount(() => {
 .usage-stack {
   min-width: 0;
   display: grid;
-}
-
-.quota-banner {
-  padding: 14px 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  border-bottom: 1px solid var(--em-border);
-}
-
-.quota-banner.warning {
-  background: var(--em-warning-soft);
-  border-bottom-color: var(--em-warning-border);
-}
-
-.quota-banner.danger {
-  background: var(--em-danger-soft);
-  border-bottom-color: var(--em-danger-border);
-}
-
-.quota-banner-copy {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-}
-
-.banner-icon {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 auto;
-  margin-top: 2px;
-}
-
-.quota-banner.warning .banner-icon,
-.quota-banner.warning strong {
-  color: var(--em-warning);
-}
-
-.quota-banner.danger .banner-icon,
-.quota-banner.danger strong {
-  color: var(--em-danger);
-}
-
-.quota-banner-copy strong {
-  font-size: 13px;
-  display: block;
-}
-
-.quota-banner-copy p {
-  margin: 3px 0 0;
-  font-size: 12px;
-  color: var(--em-text-soft);
-  line-height: 1.45;
 }
 
 .settings-section {
@@ -931,29 +709,6 @@ onBeforeUnmount(() => {
 
 .tabular {
   font-variant-numeric: tabular-nums;
-}
-
-.mini-progress {
-  width: 100%;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--em-border);
-  overflow: hidden;
-}
-
-.mini-progress-bar {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--em-accent);
-}
-
-.mini-progress-bar.warning {
-  background: var(--em-warning);
-}
-
-.mini-progress-bar.danger {
-  background: var(--em-danger);
 }
 
 .usage-toolbar {
@@ -1178,12 +933,6 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-.breakdown-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
 .breakdown-card {
   padding: 16px 18px;
   border: 1px solid var(--em-border);
@@ -1252,10 +1001,6 @@ onBeforeUnmount(() => {
   height: 100%;
   border-radius: 999px;
   background: var(--em-accent);
-}
-
-.bar-fill.byok {
-  background: var(--em-pink);
 }
 
 .breakdown-note {
@@ -1393,10 +1138,6 @@ onBeforeUnmount(() => {
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .breakdown-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 720px) {
@@ -1404,8 +1145,7 @@ onBeforeUnmount(() => {
     padding: 20px;
   }
 
-  .usage-header,
-  .quota-banner {
+  .usage-header {
     flex-direction: column;
     align-items: flex-start;
   }

@@ -140,7 +140,7 @@ async def test_missing_qwen_vl_key_is_validated_lazily_without_breaking_text_sta
         assert text_resp.content == "text ok"
 
         # 只有真正调用视觉 purpose 时才懒校验独立 Key
-        with pytest.raises(LLMConfigurationError, match="QWEN_VL_API_KEY"):
+        with pytest.raises(LLMConfigurationError, match="VISION_API_KEY"):
             await runtime.client.complete(
                 [LLMMessage(role="user", content=(LLMTextPart(text="看图"),))],
                 context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE),

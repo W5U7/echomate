@@ -27,7 +27,7 @@ def import_models() -> None:
     from app.models.chat import Conversation, MergeHistory, Message, MessageDeadLetter
     from app.models.debug import LLMRawOutput, PromptAssemblyReportRecord
     from app.models.live2d_proactive_task import Live2DProactiveTask
-    from app.models.llm_settings import LLMUsageLedger, UserLLMPreference, UserLLMSlotConfig
+    from app.models.llm_settings import LLMUsageLedger, UserLLMSlotConfig
     from app.models.lorebook import LorebookEntry
     from app.models.memory import ConversationSummary, ExplicitNote, RelationshipEvent, UserProfileFact
     from app.models.screen_observation_debug import ScreenObservationDebugRecord

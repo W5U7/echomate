@@ -117,26 +117,20 @@ ENV=development
 SECRET_KEY=<replace with 32+ random characters, not the .env.example placeholder>
 DATABASE_URL=postgresql+asyncpg://postgres:123456@127.0.0.1:5432/echomate
 REDIS_URL=redis://127.0.0.1:6379/0
-DEEPSEEK_API_KEY=
-QWEN_VL_API_KEY=
 ```
 
-Optional CORS and LLM overrides (unknown environment keys are rejected because
+Optional HTTP/CORS overrides (unknown environment keys are rejected because
 `Settings` uses `extra="forbid"`):
 
 - `CORS_ALLOW_ORIGINS`: Comma-separated list or JSON array of allowed origins
   (e.g. `https://app.example.com,https://admin.example.com`).
 - `CORS_ALLOW_ORIGIN_REGEX`: Optional regex pattern for allowed origins.
-- `DEEPSEEK_BASE_URL`: Defaults to `https://api.deepseek.com/v1`.
-- `DEEPSEEK_CHAT_MODEL`: Defaults to `deepseek-v4-flash`.
-- `QWEN_VL_BASE_URL`: Defaults to `https://dashscope.aliyuncs.com/compatible-mode/v1`.
-- `QWEN_VL_MODEL`: Defaults to `qwen3-vl-flash`.
+- `COOKIE_SECURE`: Optional boolean override for cookie `Secure` attribute.
 
 Security notes:
 
-- `DEEPSEEK_API_KEY` is required for chat replies in the API/worker.
-  `QWEN_VL_API_KEY` is only needed when screen observation vision analysis is
-  enabled.
+- Model endpoints and API keys are configured per user in **设置 → 模型与密钥**
+  and encrypted at rest via AES-256-GCM derived from `SECRET_KEY`.
 - `postgres:123456` is for **local development** only.
 - In `ENV=production`, `Settings` rejects the `.env.example` placeholder
   `SECRET_KEY`, disables wildcard CORS by default (`allow_origins=[]`,

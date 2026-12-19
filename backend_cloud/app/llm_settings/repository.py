@@ -3,49 +3,13 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Select, delete, distinct, func, select
+from sqlalchemy import Select, delete, distinct, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.llm_settings import LLMUsageLedger, UserLLMPreference, UserLLMSlotConfig
+from app.models.llm_settings import LLMUsageLedger, UserLLMSlotConfig
 
 
 class LLMSettingsRepository:
-    async def get_preference(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-    ) -> UserLLMPreference | None:
-        stmt = select(UserLLMPreference).where(UserLLMPreference.user_id == user_id)
-        return (await db.execute(stmt)).scalars().first()
-
-    async def upsert_preference(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        fallback_to_platform_enabled: bool,
-        platform_monthly_token_limit: int | None | object = ...,
-    ) -> UserLLMPreference:
-        pref = await self.get_preference(db, user_id=user_id)
-        if pref is None:
-            pref = UserLLMPreference(
-                user_id=user_id,
-                fallback_to_platform_enabled=fallback_to_platform_enabled,
-                platform_monthly_token_limit=(
-                    None
-                    if platform_monthly_token_limit is ...
-                    else platform_monthly_token_limit  # type: ignore[arg-type]
-                ),
-            )
-            db.add(pref)
-        else:
-            pref.fallback_to_platform_enabled = fallback_to_platform_enabled
-            if platform_monthly_token_limit is not ...:
-                pref.platform_monthly_token_limit = platform_monthly_token_limit  # type: ignore[assignment]
-        await db.flush()
-        return pref
-
     async def list_slot_configs(
         self,
         db: AsyncSession,
@@ -108,7 +72,6 @@ class LLMSettingsRepository:
         user_id: int,
         purpose: str,
         slot: str,
-        credential_source: str,
         provider_name: str,
         model: str,
         trace_id: str | None,
@@ -127,7 +90,6 @@ class LLMSettingsRepository:
             user_id=user_id,
             purpose=purpose,
             slot=slot,
-            credential_source=credential_source,
             provider_name=provider_name,
             model=model,
             trace_id=trace_id,
@@ -154,7 +116,6 @@ class LLMSettingsRepository:
         user_id: int,
         start_utc: datetime,
         end_utc: datetime,
-        source: str | None = None,
         purpose: str | None = None,
         model: str | None = None,
     ) -> list[LLMUsageLedger]:
@@ -167,8 +128,6 @@ class LLMSettingsRepository:
             )
             .order_by(LLMUsageLedger.created_at.asc(), LLMUsageLedger.id.asc())
         )
-        if source:
-            stmt = stmt.where(LLMUsageLedger.credential_source == source)
         if purpose:
             stmt = stmt.where(LLMUsageLedger.purpose == purpose)
         if model:
@@ -201,20 +160,3 @@ class LLMSettingsRepository:
             .limit(1)
         )
         return (await db.execute(stmt)).scalars().first() is not None
-
-    async def sum_platform_tokens_in_range(
-        self,
-        db: AsyncSession,
-        *,
-        user_id: int,
-        start_utc: datetime,
-        end_utc: datetime,
-    ) -> int:
-        stmt = select(func.coalesce(func.sum(LLMUsageLedger.total_tokens), 0)).where(
-            LLMUsageLedger.user_id == user_id,
-            LLMUsageLedger.credential_source == "platform",
-            LLMUsageLedger.created_at >= start_utc,
-            LLMUsageLedger.created_at < end_utc,
-        )
-        result = (await db.execute(stmt)).scalars().first()
-        return int(result or 0)

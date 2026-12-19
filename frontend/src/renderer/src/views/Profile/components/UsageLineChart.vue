@@ -19,25 +19,6 @@
           <span>{{ seriesItem.label }}</span>
         </button>
       </div>
-
-      <div v-if="metric === 'tokens'" class="mode-switch" role="group" aria-label="Token 展示维度">
-        <button
-          type="button"
-          class="mode-btn"
-          :class="{ active: tokenSeriesMode === 'breakdown' }"
-          @click="emit('update:tokenSeriesMode', 'breakdown')"
-        >
-          按构成
-        </button>
-        <button
-          type="button"
-          class="mode-btn"
-          :class="{ active: tokenSeriesMode === 'source' }"
-          @click="emit('update:tokenSeriesMode', 'source')"
-        >
-          平台 vs BYOK
-        </button>
-      </div>
     </div>
 
     <div
@@ -76,29 +57,6 @@
               class="axis-text tabular"
             >
               {{ formatYTick(tick) }}
-            </text>
-          </template>
-        </g>
-
-        <!-- Optional quota threshold horizontal dashed lines -->
-        <g v-if="visibleThresholds.length" class="threshold-group">
-          <template v-for="threshold in visibleThresholds" :key="threshold.key">
-            <line
-              :x1="PAD_LEFT"
-              :x2="svgWidth - PAD_RIGHT"
-              :y1="yPos(threshold.value)"
-              :y2="yPos(threshold.value)"
-              class="threshold-line"
-              :style="{ stroke: threshold.color }"
-            />
-            <text
-              :x="svgWidth - PAD_RIGHT - 4"
-              :y="yPos(threshold.value) - 6"
-              text-anchor="end"
-              class="threshold-label"
-              :style="{ fill: threshold.color }"
-            >
-              {{ threshold.label }}
             </text>
           </template>
         </g>
@@ -216,10 +174,6 @@
 
         <div class="tooltip-footer">
           <div class="tooltip-meta-row">
-            <span>平台 {{ formatCompactNumber(hoveredPoint.platform_tokens) }}</span>
-            <span>BYOK {{ formatCompactNumber(hoveredPoint.byok_tokens) }}</span>
-          </div>
-          <div class="tooltip-meta-row">
             <span>调用 {{ formatExactNumber(hoveredPoint.request_count) }} 次</span>
             <span v-if="hoveredPoint.input_tokens > 0">
               缓存命中 {{ formatBucketCacheRate(hoveredPoint) }}
@@ -249,8 +203,7 @@ import { chatWorkspaceStore, resolveEffectiveTheme } from '@renderer/stores/chat
 import type {
   UsageBucketPoint,
   UsageGranularity,
-  UsageMetric,
-  UsageTokenSeriesMode
+  UsageMetric
 } from '@renderer/types/llmSettingsType'
 import {
   computeNiceYAxisTicks,
@@ -266,27 +219,13 @@ interface SeriesDef {
   accessor: (point: UsageBucketPoint) => number
 }
 
-interface ThresholdLine {
-  key: string
-  label: string
-  value: number
-  color: string
-}
-
 const props = defineProps<{
   points: UsageBucketPoint[]
   metric: UsageMetric
   granularity: UsageGranularity
-  tokenSeriesMode: UsageTokenSeriesMode
-  quotaWarningTokens?: number | null
-  quotaLimitTokens?: number | null
-  quotaWarningLabel?: string | null
-  quotaLimitLabel?: string | null
-  alwaysShowWarningThreshold?: boolean
 }>()
 
 const emit = defineEmits<{
-  (event: 'update:tokenSeriesMode', mode: UsageTokenSeriesMode): void
   (event: 'drill-down-day', isoDate: string): void
 }>()
 
@@ -347,22 +286,6 @@ const activeSeriesDefs = computed<SeriesDef[]>(() => {
       }
     ]
   }
-  if (props.tokenSeriesMode === 'source') {
-    return [
-      {
-        key: 'platform_tokens',
-        label: '平台默认额度',
-        color: 'var(--em-accent)',
-        accessor: (p) => p.platform_tokens
-      },
-      {
-        key: 'byok_tokens',
-        label: '自定义 BYOK',
-        color: 'var(--em-pink)',
-        accessor: (p) => p.byok_tokens
-      }
-    ]
-  }
   return [
     {
       key: 'input_tokens',
@@ -392,7 +315,7 @@ const activeSeriesDefs = computed<SeriesDef[]>(() => {
 })
 
 watch(
-  () => [props.metric, props.tokenSeriesMode],
+  () => props.metric,
   () => {
     hiddenSeriesKeys.value = new Set()
     hoveredIndex.value = null
@@ -430,48 +353,7 @@ const rawMaxValue = computed(() => {
   return max
 })
 
-const visibleThresholds = computed<ThresholdLine[]>(() => {
-  if (props.metric !== 'tokens') return []
-  const items: ThresholdLine[] = []
-  const dataMax = rawMaxValue.value
-  const warnValue = props.quotaWarningTokens ?? null
-  const limitValue = props.quotaLimitTokens ?? null
-  if (
-    warnValue &&
-    warnValue > 0 &&
-    (dataMax >= warnValue * 0.15 || (props.alwaysShowWarningThreshold && dataMax > 0))
-  ) {
-    items.push({
-      key: 'warning',
-      label: props.quotaWarningLabel || `80% 预警线 (${formatCompactNumber(warnValue)})`,
-      value: warnValue,
-      color: 'var(--em-warning)'
-    })
-  }
-  if (
-    limitValue &&
-    limitValue > 0 &&
-    (dataMax >= limitValue * 0.25 || (props.alwaysShowWarningThreshold && dataMax > 0))
-  ) {
-    items.push({
-      key: 'limit',
-      label: props.quotaLimitLabel || `配额上限 (${formatCompactNumber(limitValue)})`,
-      value: limitValue,
-      color: 'var(--em-danger)'
-    })
-  }
-  return items
-})
-
-const scaleMaxInput = computed(() => {
-  let max = rawMaxValue.value
-  for (const t of visibleThresholds.value) {
-    if (t.value > max) max = t.value
-  }
-  return max
-})
-
-const yTicks = computed(() => computeNiceYAxisTicks(scaleMaxInput.value, 4))
+const yTicks = computed(() => computeNiceYAxisTicks(rawMaxValue.value, 4))
 const yMax = computed(() => {
   const ticks = yTicks.value
   return ticks[ticks.length - 1] || 1
@@ -794,32 +676,6 @@ onBeforeUnmount(() => {
   border-radius: 999px;
 }
 
-.mode-switch {
-  display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: var(--em-panel-soft);
-}
-
-.mode-btn {
-  height: 24px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--em-muted);
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.mode-btn.active {
-  background: var(--em-panel);
-  color: var(--em-accent-strong);
-  box-shadow: var(--em-shadow-xs);
-}
-
 .chart-stage {
   position: relative;
   width: 100%;
@@ -858,17 +714,6 @@ onBeforeUnmount(() => {
   stroke: var(--em-border-strong);
   stroke-width: 1;
   stroke-dasharray: 3 3;
-}
-
-.threshold-line {
-  stroke-width: 1.3;
-  stroke-dasharray: 5 4;
-  opacity: 0.85;
-}
-
-.threshold-label {
-  font-size: 11px;
-  font-weight: 700;
 }
 
 .axis-text {

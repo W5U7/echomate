@@ -28,24 +28,12 @@ def test_settings_only_expose_environment_specific_values() -> None:
         "CORS_ALLOW_ORIGINS",
         "CORS_ALLOW_ORIGIN_REGEX",
         "COOKIE_SECURE",
-        "DEEPSEEK_API_KEY",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_CHAT_MODEL",
-        "QWEN_VL_API_KEY",
-        "QWEN_VL_BASE_URL",
-        "QWEN_VL_MODEL",
     }
     assert settings.REDIS_URL == "redis://127.0.0.1:6379/0"
     assert settings.CORS_ALLOW_ORIGINS == []
     assert settings.CORS_ALLOW_ORIGIN_REGEX is None
     assert settings.COOKIE_SECURE is None
     assert settings.cookie_secure_effective is False
-    assert settings.DEEPSEEK_API_KEY == ""
-    assert settings.DEEPSEEK_BASE_URL == "https://api.deepseek.com/v1"
-    assert settings.DEEPSEEK_CHAT_MODEL == "deepseek-v4-flash"
-    assert settings.QWEN_VL_API_KEY == ""
-    assert settings.QWEN_VL_BASE_URL == "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    assert settings.QWEN_VL_MODEL == "qwen3-vl-flash"
 
 
 def test_settings_reject_unknown_environment_options() -> None:
@@ -163,29 +151,17 @@ def test_resolve_cors_policy_tightens_production_and_preserves_dev_test_defaults
     }
 
 
-def test_llm_override_settings_validate_urls_and_reject_empty_values() -> None:
-    overridden = _settings(
-        DEEPSEEK_BASE_URL=" https://deepseek.proxy.example/v1/ ",
-        DEEPSEEK_CHAT_MODEL=" deepseek-custom ",
-        QWEN_VL_BASE_URL=" http://127.0.0.1:8080/v1/ ",
-        QWEN_VL_MODEL=" qwen-custom ",
-    )
-    assert overridden.DEEPSEEK_BASE_URL == "https://deepseek.proxy.example/v1"
-    assert overridden.DEEPSEEK_CHAT_MODEL == "deepseek-custom"
-    assert overridden.QWEN_VL_BASE_URL == "http://127.0.0.1:8080/v1"
-    assert overridden.QWEN_VL_MODEL == "qwen-custom"
-
-    for invalid_url in ("", "   ", "ftp://example.com/v1", "/relative/path", "https:///no-host"):
+def test_settings_reject_removed_platform_llm_env_keys() -> None:
+    for deprecated_key in (
+        "DEEPSEEK_API_KEY",
+        "DEEPSEEK_BASE_URL",
+        "DEEPSEEK_CHAT_MODEL",
+        "QWEN_VL_API_KEY",
+        "QWEN_VL_BASE_URL",
+        "QWEN_VL_MODEL",
+    ):
         with pytest.raises(ValidationError):
-            _settings(DEEPSEEK_BASE_URL=invalid_url)
-        with pytest.raises(ValidationError):
-            _settings(QWEN_VL_BASE_URL=invalid_url)
-
-    for empty_model in ("", "   "):
-        with pytest.raises(ValidationError):
-            _settings(DEEPSEEK_CHAT_MODEL=empty_model)
-        with pytest.raises(ValidationError):
-            _settings(QWEN_VL_MODEL=empty_model)
+            _settings(**{deprecated_key: "deprecated-value"})
 
 
 def test_cookie_secure_effective_defaults_and_override() -> None:

@@ -38,12 +38,13 @@ frontend/        Electron + Vue + TypeScript desktop client (see frontend/README
 
 ## What leaves your machine
 
-- Chat text is sent to DeepSeek (`https://api.deepseek.com/v1` by default, or
-  `DEEPSEEK_BASE_URL`) using `DEEPSEEK_API_KEY` (required for replies).
+- Chat text is sent to the OpenAI-compatible text model endpoint and API key
+  configured by the user in **设置 → 模型与密钥** (for example DeepSeek or
+  OpenAI).
 - Screen observation is **off** until you enable it. When enabled, window
-  screenshots go to this backend and to Alibaba Cloud DashScope
-  (`https://dashscope.aliyuncs.com/compatible-mode/v1` and `qwen3-vl-flash` by
-  default, or `QWEN_VL_BASE_URL` / `QWEN_VL_MODEL`) using `QWEN_VL_API_KEY`.
+  screenshots go to this backend and to the OpenAI-compatible multimodal vision
+  endpoint and API key configured by the user in **设置 → 模型与密钥** (for
+  example Alibaba Cloud DashScope Qwen-VL).
 - There is no third-party product analytics in this codebase.
 
 See [SECURITY.md](SECURITY.md) to report vulnerabilities privately.
@@ -54,8 +55,10 @@ See [SECURITY.md](SECURITY.md) to report vulnerabilities privately.
 - Node.js 24 (`>=24.0.0`), `pnpm` `10.18.3` (`>=10.0.0`)
 - Windows desktop builds/dev: `get-windows` currently provides a prebuilt
   native binding for **Windows x64** (`win32/x64`)
-- A DeepSeek API key for chat (`DEEPSEEK_API_KEY`)
-- Optional: Alibaba Cloud DashScope key for screen observation (`QWEN_VL_API_KEY`)
+- An OpenAI-compatible chat model API key (e.g. DeepSeek), configured in the
+  app under **设置 → 模型与密钥**
+- Optional: a multimodal vision API key (e.g. Alibaba Cloud DashScope Qwen-VL)
+  for screen observation, also configured in **设置 → 模型与密钥**
 
 ## Local run
 
@@ -76,7 +79,6 @@ ENV=development
 SECRET_KEY=<32+ random chars, not the example placeholder>
 DATABASE_URL=postgresql+asyncpg://postgres:123456@127.0.0.1:5432/echomate
 REDIS_URL=redis://127.0.0.1:6379/0
-DEEPSEEK_API_KEY=<your key>
 ```
 
 `postgres:123456` is a **local development** example only.
@@ -86,10 +88,11 @@ Optional overrides in `backend_cloud/.env`:
 - `CORS_ALLOW_ORIGINS` / `CORS_ALLOW_ORIGIN_REGEX`: In `ENV=production`,
   wildcard CORS is disabled by default and wildcard `*` or catch-all regexes are
   rejected; configure explicit origins if cross-origin browser access is needed.
-- `DEEPSEEK_BASE_URL`, `DEEPSEEK_CHAT_MODEL`: Override the DeepSeek OpenAI-compatible
-  endpoint and chat model name.
-- `QWEN_VL_BASE_URL`, `QWEN_VL_MODEL`: Override the vision model endpoint and
-  model name used by screen observation analysis.
+- `COOKIE_SECURE`: Override cookie `Secure` flag (defaults to `true` in
+  `ENV=production`).
+
+After signing in to the desktop client, open **设置 → 模型与密钥** to configure
+and test your text chat model and (optionally) vision observation model API keys.
 
 ### 2. API
 

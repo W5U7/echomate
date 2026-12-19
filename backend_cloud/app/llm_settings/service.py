@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Literal, cast
+from typing import cast
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -22,8 +22,6 @@ from app.llm_settings.presets import (
     LlmVerificationStatus,
     VALID_PRESETS,
     VALID_SLOTS,
-    any_platform_default_available,
-    get_slot_platform_default,
 )
 from app.llm_settings.probe import probe_llm_endpoint
 from app.llm_settings.repository import LLMSettingsRepository
@@ -38,7 +36,6 @@ from app.models.llm_settings import UserLLMSlotConfig
 class LlmSlotConfigView(BaseModel):
     slot: LlmSlotKey
     enabled: bool
-    active_source: Literal["byok", "platform_default", "disabled"]
     has_custom_key: bool
     provider_preset: LlmProviderPreset | None
     base_url: str | None
@@ -53,23 +50,11 @@ class LlmSlotConfigView(BaseModel):
     last_error_code: str | None
     last_error_message: str | None
     updated_at: datetime | None
-    platform_default_model: str
-    platform_default_base_url: str
-    platform_default_available: bool
 
 
 class LlmSettingsOverview(BaseModel):
-    fallback_to_platform_enabled: bool
-    platform_default_available: bool
     allow_private_endpoints: bool
-    platform_monthly_token_limit: int | None
     slots: list[LlmSlotConfigView]
-
-
-class LlmRoutingUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    fallback_to_platform_enabled: bool
 
 
 class LlmSlotUpsertRequest(BaseModel):
@@ -147,12 +132,10 @@ def _build_slot_view(
     slot: LlmSlotKey,
     record: UserLLMSlotConfig | None,
 ) -> LlmSlotConfigView:
-    platform_default = get_slot_platform_default(slot)
     if record is None:
         return LlmSlotConfigView(
             slot=slot,
             enabled=False,
-            active_source="platform_default" if platform_default.available else "disabled",
             has_custom_key=False,
             provider_preset=None,
             base_url=None,
@@ -167,18 +150,7 @@ def _build_slot_view(
             last_error_code=None,
             last_error_message=None,
             updated_at=None,
-            platform_default_model=platform_default.model,
-            platform_default_base_url=platform_default.base_url,
-            platform_default_available=platform_default.available,
         )
-
-    active_source: Literal["byok", "platform_default", "disabled"]
-    if record.enabled:
-        active_source = "byok"
-    elif platform_default.available:
-        active_source = "platform_default"
-    else:
-        active_source = "disabled"
 
     preset = (
         cast(LlmProviderPreset, record.provider_preset)
@@ -194,7 +166,6 @@ def _build_slot_view(
     return LlmSlotConfigView(
         slot=slot,
         enabled=bool(record.enabled),
-        active_source=active_source,
         has_custom_key=True,
         provider_preset=preset,
         base_url=record.base_url,
@@ -209,9 +180,6 @@ def _build_slot_view(
         last_error_code=record.last_error_code,
         last_error_message=record.last_error_message,
         updated_at=record.updated_at,
-        platform_default_model=platform_default.model,
-        platform_default_base_url=platform_default.base_url,
-        platform_default_available=platform_default.available,
     )
 
 
@@ -225,39 +193,12 @@ class LLMSettingsService:
         db: AsyncSession,
         user_id: int,
     ) -> LlmSettingsOverview:
-        pref = await self._repository.get_preference(db, user_id=user_id)
         records = await self._repository.list_slot_configs(db, user_id=user_id)
         by_slot = {row.slot: row for row in records}
         return LlmSettingsOverview(
-            fallback_to_platform_enabled=(
-                True if pref is None else bool(pref.fallback_to_platform_enabled)
-            ),
-            platform_default_available=any_platform_default_available(),
             allow_private_endpoints=allow_private_llm_endpoints(),
-            platform_monthly_token_limit=(
-                None if pref is None else pref.platform_monthly_token_limit
-            ),
             slots=[_build_slot_view(slot, by_slot.get(slot)) for slot in VALID_SLOTS],
         )
-
-    async def update_routing(
-        self,
-        *,
-        db: AsyncSession,
-        user_id: int,
-        fallback_to_platform_enabled: bool,
-    ) -> LlmSettingsOverview:
-        try:
-            await self._repository.upsert_preference(
-                db,
-                user_id=user_id,
-                fallback_to_platform_enabled=fallback_to_platform_enabled,
-            )
-            await db.commit()
-        except Exception:
-            await db.rollback()
-            raise
-        return await self.get_overview(db=db, user_id=user_id)
 
     async def upsert_slot(
         self,

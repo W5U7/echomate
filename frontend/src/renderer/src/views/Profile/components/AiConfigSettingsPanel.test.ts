@@ -10,15 +10,11 @@ import {
 } from '@renderer/utils/uiFeedback'
 
 const mockOverview: LlmSettingsOverview = {
-  fallback_to_platform_enabled: true,
-  platform_default_available: true,
   allow_private_endpoints: true,
-  platform_monthly_token_limit: null,
   slots: [
     {
       slot: 'text_primary',
       enabled: true,
-      active_source: 'byok',
       has_custom_key: true,
       provider_preset: 'deepseek',
       base_url: 'https://api.deepseek.com/v1',
@@ -32,15 +28,11 @@ const mockOverview: LlmSettingsOverview = {
       last_latency_ms: 142,
       last_error_code: null,
       last_error_message: null,
-      updated_at: '2026-12-18T04:00:00Z',
-      platform_default_model: 'deepseek-v4-flash',
-      platform_default_base_url: 'https://api.deepseek.com/v1',
-      platform_default_available: true
+      updated_at: '2026-12-18T04:00:00Z'
     },
     {
       slot: 'vision_observation',
       enabled: false,
-      active_source: 'platform_default',
       has_custom_key: false,
       provider_preset: null,
       base_url: null,
@@ -54,23 +46,18 @@ const mockOverview: LlmSettingsOverview = {
       last_latency_ms: null,
       last_error_code: null,
       last_error_message: null,
-      updated_at: null,
-      platform_default_model: 'qwen3-vl-flash',
-      platform_default_base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      platform_default_available: true
+      updated_at: null
     }
   ]
 }
 
 const getLlmSettingsOverviewMock = vi.fn()
-const updateLlmRoutingMock = vi.fn()
 const upsertLlmSlotMock = vi.fn()
 const testLlmSlotMock = vi.fn()
 const deleteLlmSlotMock = vi.fn()
 
 vi.mock('@renderer/services/llmSettingsService', () => ({
   getLlmSettingsOverview: (...args: unknown[]) => getLlmSettingsOverviewMock(...args),
-  updateLlmRouting: (...args: unknown[]) => updateLlmRoutingMock(...args),
   upsertLlmSlot: (...args: unknown[]) => upsertLlmSlotMock(...args),
   testLlmSlot: (...args: unknown[]) => testLlmSlotMock(...args),
   deleteLlmSlot: (...args: unknown[]) => deleteLlmSlotMock(...args)
@@ -85,14 +72,15 @@ describe('AiConfigSettingsPanel', () => {
     getLlmSettingsOverviewMock.mockResolvedValue(structuredClone(mockOverview))
   })
 
-  it('renders partial-slot BYOK overview with masked key and platform default badge', async () => {
+  it('renders configured text slot with masked key and unconfigured vision slot state', async () => {
     const wrapper = mount(AiConfigSettingsPanel)
     await flushPromises()
 
-    expect(wrapper.text()).toContain('使用自定义 Key · 已验证 142ms')
+    expect(wrapper.text()).toContain('已启用 · 已验证 142ms')
     expect(wrapper.text()).toContain('sk-••••••a8f2')
-    expect(wrapper.text()).toContain('使用平台默认 · 未配置自定义')
-    expect(wrapper.text()).toContain('qwen3-vl-flash')
+    expect(wrapper.text()).toContain('未配置')
+    expect(wrapper.text()).not.toContain('平台默认')
+    expect(wrapper.text()).not.toContain('自动回退')
   })
 
   it('tracks dirty state, clears plaintext via exposed discardDraftAndClearSecrets, and submits verification token after test', async () => {
@@ -108,7 +96,6 @@ describe('AiConfigSettingsPanel', () => {
     upsertLlmSlotMock.mockResolvedValue({
       ...mockOverview.slots[1],
       enabled: true,
-      active_source: 'byok',
       has_custom_key: true,
       provider_preset: 'dashscope',
       base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
@@ -123,9 +110,7 @@ describe('AiConfigSettingsPanel', () => {
     await flushPromises()
 
     // Open vision slot create form
-    const openBtn = wrapper
-      .findAll('button')
-      .find((b) => b.text().includes('配置自定义视觉模型 Key'))
+    const openBtn = wrapper.findAll('button').find((b) => b.text().includes('配置视觉模型 Key'))
     expect(openBtn).toBeTruthy()
     await openBtn!.trigger('click')
 
@@ -200,7 +185,7 @@ describe('AiConfigSettingsPanel', () => {
       // Open vision slot create form
       const openVisionBtn = wrapper
         .findAll('button')
-        .find((b) => b.text().includes('配置自定义视觉模型 Key'))
+        .find((b) => b.text().includes('配置视觉模型 Key'))
       await openVisionBtn!.trigger('click')
       await flushPromises()
 

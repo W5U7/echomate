@@ -24,15 +24,11 @@ const mockUser = {
 }
 
 const mockOverview: LlmSettingsOverview = {
-  fallback_to_platform_enabled: true,
-  platform_default_available: true,
   allow_private_endpoints: true,
-  platform_monthly_token_limit: null,
   slots: [
     {
       slot: 'text_primary',
       enabled: false,
-      active_source: 'platform_default',
       has_custom_key: false,
       provider_preset: null,
       base_url: null,
@@ -46,15 +42,11 @@ const mockOverview: LlmSettingsOverview = {
       last_latency_ms: null,
       last_error_code: null,
       last_error_message: null,
-      updated_at: null,
-      platform_default_model: 'deepseek-v4-flash',
-      platform_default_base_url: 'https://api.deepseek.com/v1',
-      platform_default_available: true
+      updated_at: null
     },
     {
       slot: 'vision_observation',
       enabled: false,
-      active_source: 'platform_default',
       has_custom_key: false,
       provider_preset: null,
       base_url: null,
@@ -68,10 +60,7 @@ const mockOverview: LlmSettingsOverview = {
       last_latency_ms: null,
       last_error_code: null,
       last_error_message: null,
-      updated_at: null,
-      platform_default_model: 'qwen3-vl-flash',
-      platform_default_base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      platform_default_available: true
+      updated_at: null
     }
   ]
 }
@@ -89,21 +78,12 @@ const mockUsage: UsageAnalyticsResponse = {
     cache_hit_tokens: 0,
     total_requests: 0,
     estimated_cost_usd: 0,
-    byok_token_ratio: 0,
     cache_hit_ratio: 0,
     unreported_usage_requests: 0,
     has_any_history: false
   },
-  quota: {
-    has_platform_quota: true,
-    period_label: '本月',
-    used_tokens: 500_000,
-    limit_tokens: 500_000,
-    usage_ratio: 1
-  },
   series: [],
   breakdown_by_purpose: [],
-  breakdown_by_source: [],
   available_models: []
 }
 
@@ -118,7 +98,6 @@ vi.mock('@renderer/services/authSessionStateStore', () => ({
 
 vi.mock('@renderer/services/llmSettingsService', () => ({
   getLlmSettingsOverview: vi.fn(async () => structuredClone(mockOverview)),
-  updateLlmRouting: vi.fn(async () => structuredClone(mockOverview)),
   upsertLlmSlot: vi.fn(),
   testLlmSlot: vi.fn(),
   deleteLlmSlot: vi.fn(),
@@ -160,9 +139,7 @@ describe('Settings 5-tab shell & intra-page dirty guard', () => {
     const { router, wrapper } = await mountInRouterView()
 
     // Open text slot form and type an unsaved plaintext key
-    const openBtn = wrapper
-      .findAll('button')
-      .find((b) => b.text().includes('配置自定义对话模型 Key'))
+    const openBtn = wrapper.findAll('button').find((b) => b.text().includes('配置对话模型 Key'))
     await openBtn!.trigger('click')
     const secret = ['sk', 'unsaved', 'guard', '9999'].join('-')
     await wrapper.find('input[type="password"]').setValue(secret)
@@ -200,16 +177,18 @@ describe('Settings 5-tab shell & intra-page dirty guard', () => {
     await flushPromises()
     expect(router.currentRoute.value.name).toBe('profile-settings')
 
-    // 4. Confirming switch to usage clears plaintext and renders Module B quota banner
+    // 4. Confirming switch to usage clears plaintext and renders brand-new empty state
     await usageTabBtn!.trigger('click')
     await flushPromises()
     resolveActiveConfirmDialog('confirm')
     await flushPromises()
     expect(router.currentRoute.value.query.tab).toBe('usage')
-    expect(wrapper.text()).toContain('平台默认额度已用尽')
+    expect(wrapper.text()).toContain('暂无模型消耗记录')
 
-    // 5. Module B -> Module A CTA banner jumps back to ai-config with clean form
-    await wrapper.find('.quota-banner button').trigger('click')
+    // 5. Usage empty state CTA jumps back to ai-config with clean form
+    const ctaBtn = wrapper.findAll('button').find((b) => b.text().includes('配置模型 API Key'))
+    expect(ctaBtn).toBeTruthy()
+    await ctaBtn!.trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.query.tab).toBe('ai-config')
     expect(wrapper.find('input[type="password"]').exists()).toBe(false)

@@ -33,17 +33,9 @@ function makeAnalytics(overrides: Partial<UsageAnalyticsResponse> = {}): UsageAn
       cache_hit_tokens: 4500,
       total_requests: 20,
       estimated_cost_usd: 0.012,
-      byok_token_ratio: 0.4,
       cache_hit_ratio: 0.5,
       unreported_usage_requests: 0,
       has_any_history: true
-    },
-    quota: {
-      has_platform_quota: false,
-      period_label: '本月',
-      used_tokens: 7200,
-      limit_tokens: null,
-      usage_ratio: null
     },
     series: [
       {
@@ -57,8 +49,6 @@ function makeAnalytics(overrides: Partial<UsageAnalyticsResponse> = {}): UsageAn
         total_tokens: 6500,
         request_count: 10,
         estimated_cost_usd: 0.006,
-        platform_tokens: 4000,
-        byok_tokens: 2500,
         unreported_usage_requests: 0
       },
       {
@@ -72,8 +62,6 @@ function makeAnalytics(overrides: Partial<UsageAnalyticsResponse> = {}): UsageAn
         total_tokens: 5500,
         request_count: 10,
         estimated_cost_usd: 0.006,
-        platform_tokens: 3200,
-        byok_tokens: 2300,
         unreported_usage_requests: 0
       }
     ],
@@ -82,10 +70,6 @@ function makeAnalytics(overrides: Partial<UsageAnalyticsResponse> = {}): UsageAn
       { purpose: 'screen_proactive_runtime', tokens: 2500, requests: 5 },
       { purpose: 'memory_extraction', tokens: 1000, requests: 2 },
       { purpose: 'history_conversation_summary', tokens: 500, requests: 1 }
-    ],
-    breakdown_by_source: [
-      { source: 'byok', tokens: 4800, requests: 8 },
-      { source: 'platform', tokens: 7200, requests: 12 }
     ],
     available_models: ['deepseek-v4-flash', 'qwen3-vl-flash'],
     ...overrides
@@ -97,29 +81,7 @@ describe('UsageAnalyticsPanel', () => {
     vi.clearAllMocks()
   })
 
-  it('shows 100% quota exceeded banner and emits navigate-ai-config CTA', async () => {
-    getUsageAnalyticsMock.mockResolvedValue(
-      makeAnalytics({
-        quota: {
-          has_platform_quota: true,
-          period_label: '本月',
-          used_tokens: 500_000,
-          limit_tokens: 500_000,
-          usage_ratio: 1.0
-        }
-      })
-    )
-
-    const wrapper = mount(UsageAnalyticsPanel)
-    await flushPromises()
-
-    expect(wrapper.find('.quota-banner.danger').exists()).toBe(true)
-    const ctaBtn = wrapper.find('.quota-banner button')
-    await ctaBtn.trigger('click')
-    expect(wrapper.emitted('navigate-ai-config')).toHaveLength(1)
-  })
-
-  it('shows brand-new empty state when user has zero lifetime history', async () => {
+  it('shows brand-new empty state with navigate-ai-config CTA when user has zero lifetime history', async () => {
     getUsageAnalyticsMock.mockResolvedValue(
       makeAnalytics({
         kpis: {
@@ -130,7 +92,6 @@ describe('UsageAnalyticsPanel', () => {
           cache_hit_tokens: 0,
           total_requests: 0,
           estimated_cost_usd: 0,
-          byok_token_ratio: 0,
           cache_hit_ratio: 0,
           unreported_usage_requests: 0,
           has_any_history: false
@@ -143,7 +104,10 @@ describe('UsageAnalyticsPanel', () => {
 
     expect(wrapper.text()).toContain('暂无模型消耗记录')
     expect(wrapper.text()).toContain('前往对话')
-    expect(wrapper.text()).toContain('配置自定义 API Key')
+    const aiConfigBtn = wrapper.findAll('button').find((b) => b.text().includes('配置模型 API Key'))
+    expect(aiConfigBtn).toBeTruthy()
+    await aiConfigBtn!.trigger('click')
+    expect(wrapper.emitted('navigate-ai-config')).toHaveLength(1)
   })
 
   it('shows filtered empty state with reset action when history exists but filter returns 0', async () => {
@@ -157,7 +121,6 @@ describe('UsageAnalyticsPanel', () => {
           cache_hit_tokens: 0,
           total_requests: 0,
           estimated_cost_usd: 0,
-          byok_token_ratio: 0,
           cache_hit_ratio: 0,
           unreported_usage_requests: 0,
           has_any_history: true
@@ -168,6 +131,7 @@ describe('UsageAnalyticsPanel', () => {
     const wrapper = mount(UsageAnalyticsPanel)
     await flushPromises()
 
+    expect(wrapper.find('select[aria-label="按凭证来源筛选"]').exists()).toBe(false)
     const purposeSelect = wrapper.find('select[aria-label="按业务场景筛选"]')
     await purposeSelect.setValue('memory_extraction')
     await flushPromises()
@@ -190,6 +154,8 @@ describe('UsageAnalyticsPanel', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('12K')
+    expect(wrapper.text()).not.toContain('平台配额')
+    expect(wrapper.text()).not.toContain('凭证来源')
   })
 
   it('shows 7d-empty fallback with 30d CTA when older history exists and does not prematurely mutate query on clicking custom', async () => {
@@ -204,7 +170,6 @@ describe('UsageAnalyticsPanel', () => {
             cache_hit_tokens: 0,
             total_requests: 0,
             estimated_cost_usd: 0,
-            byok_token_ratio: 0,
             cache_hit_ratio: 0,
             unreported_usage_requests: 0,
             has_any_history: true
@@ -237,30 +202,5 @@ describe('UsageAnalyticsPanel', () => {
       expect.any(Object)
     )
     expect(wrapper.text()).toContain('12K')
-  })
-
-  it('renders daily-pace quota threshold lines on platform/all and hides them when filtering BYOK-only', async () => {
-    const quotaAnalytics = makeAnalytics({
-      quota: {
-        has_platform_quota: true,
-        period_label: '本月 (UTC)',
-        used_tokens: 430_000,
-        limit_tokens: 500_000,
-        usage_ratio: 0.86
-      }
-    })
-    getUsageAnalyticsMock.mockResolvedValue(quotaAnalytics)
-
-    const wrapper = mount(UsageAnalyticsPanel)
-    await flushPromises()
-
-    expect(wrapper.find('.quota-banner.warning').exists()).toBe(true)
-    expect(wrapper.findAll('.threshold-line').length).toBeGreaterThanOrEqual(1)
-
-    // Switching source filter to BYOK hides platform quota reference lines on chart
-    const sourceSelect = wrapper.find('select[aria-label="按凭证来源筛选"]')
-    await sourceSelect.setValue('byok')
-    await flushPromises()
-    expect(wrapper.findAll('.threshold-line')).toHaveLength(0)
   })
 })

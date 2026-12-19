@@ -56,7 +56,7 @@ async def test_llm_settings_and_usage_endpoints_end_to_end_on_postgresql(
         child_env["ENV"] = "test"
         child_env["SECRET_KEY"] = settings.SECRET_KEY
 
-        for args in (["upgrade", "head"], ["downgrade", "025"], ["upgrade", "head"]):
+        for args in (["upgrade", "head"], ["downgrade", "026"], ["downgrade", "025"], ["upgrade", "head"]):
             res = subprocess.run(
                 [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), *args],
                 cwd=BACKEND_ROOT,
@@ -112,7 +112,7 @@ async def test_llm_settings_and_usage_endpoints_end_to_end_on_postgresql(
                 assert r_get.status_code == 200
                 body = r_get.json()
                 assert body["success"] is True
-                assert body["data"]["fallback_to_platform_enabled"] is True
+                assert "fallback_to_platform_enabled" not in body["data"]
                 assert len(body["data"]["slots"]) == 2
 
                 # 2. PUT create slot (verify reveal-never masking)
@@ -151,21 +151,12 @@ async def test_llm_settings_and_usage_endpoints_end_to_end_on_postgresql(
                 assert r_edit.json()["data"]["enabled"] is False
                 assert r_edit.json()["data"]["compat_send_thinking"] is False
 
-                # 4. PUT routing preference
-                r_route = await client.put(
-                    "/api/settings/llm/routing",
-                    json={"fallback_to_platform_enabled": False},
-                )
-                assert r_route.status_code == 200
-                assert r_route.json()["data"]["fallback_to_platform_enabled"] is False
-
-                # 5. Record usage via UsageLedgerRecorder (real PostgreSQL INSERT)
+                # 4. Record usage via UsageLedgerRecorder (real PostgreSQL INSERT)
                 recorder = UsageLedgerRecorder(session_factory=session_factory)
                 await recorder.record(
                     user_id=int(test_user.id),
                     purpose="character_runtime",
-                    credential_source="platform",
-                    provider_name="deepseek_http",
+                    provider_name="user_deepseek",
                     model="deepseek-v4-flash",
                     usage=LLMUsage(
                         input_tokens=2000,
@@ -181,15 +172,14 @@ async def test_llm_settings_and_usage_endpoints_end_to_end_on_postgresql(
                 await recorder.record(
                     user_id=int(test_user.id),
                     purpose="screen_proactive_runtime",
-                    credential_source="byok",
-                    provider_name="byok_dashscope",
+                    provider_name="user_dashscope",
                     model="qwen3-vl-flash",
                     usage=None,
                     trace_id="pg-trace-2",
                     latency_ms=190,
                 )
 
-                # 6. GET analytics (real PostgreSQL SELECT + Numeric coercion)
+                # 5. GET analytics (real PostgreSQL SELECT + Numeric coercion)
                 r_usage = await client.get(
                     "/api/usage/analytics",
                     params={"preset": "7d", "granularity": "1d", "tz": "Asia/Shanghai"},
@@ -201,7 +191,7 @@ async def test_llm_settings_and_usage_endpoints_end_to_end_on_postgresql(
                 assert usage_data["kpis"]["unreported_usage_requests"] == 1
                 assert usage_data["kpis"]["has_any_history"] is True
                 assert usage_data["available_models"] == ["deepseek-v4-flash", "qwen3-vl-flash"]
-                assert usage_data["quota"]["period_label"] == "本月 (UTC)"
+                assert "quota" not in usage_data
                 assert len(usage_data["series"]) == 7
 
                 # 7. GET CSV export with cross-origin header verifying Content-Disposition is exposed

@@ -33,7 +33,6 @@ async def get_usage_analytics(
     end: Annotated[str | None, Query(max_length=32)] = None,
     granularity: Annotated[UsageGranularity | None, Query()] = None,
     tz: Annotated[str | None, Query(max_length=64)] = None,
-    source: Annotated[str | None, Query(max_length=32)] = None,
     purpose: Annotated[str | None, Query(max_length=64)] = None,
     model: Annotated[str | None, Query(max_length=128)] = None,
     db: AsyncSession = Depends(get_async_db),
@@ -47,7 +46,6 @@ async def get_usage_analytics(
         end=end,
         granularity=granularity,
         tz_name=tz,
-        source=source,
         purpose=purpose,
         model=model,
     )
@@ -64,7 +62,6 @@ async def export_usage_csv(
     end: Annotated[str | None, Query(max_length=32)] = None,
     granularity: Annotated[UsageGranularity | None, Query()] = None,
     tz: Annotated[str | None, Query(max_length=64)] = None,
-    source: Annotated[str | None, Query(max_length=32)] = None,
     purpose: Annotated[str | None, Query(max_length=64)] = None,
     model: Annotated[str | None, Query(max_length=128)] = None,
     db: AsyncSession = Depends(get_async_db),
@@ -78,7 +75,6 @@ async def export_usage_csv(
         end=end,
         granularity=granularity,
         tz_name=tz,
-        source=source,
         purpose=purpose,
         model=model,
     )

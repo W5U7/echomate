@@ -13,47 +13,6 @@
     </div>
 
     <template v-else-if="overview">
-      <section class="settings-section">
-        <div class="section-head">
-          <h2>自定义密钥路由策略</h2>
-          <p>
-            支持仅为文本对话或屏幕观察单独配置密钥（部分槽位
-            BYOK）；未配置槽位自动使用平台默认配置。密钥经服务端加密存储，保存后永不回显完整明文。
-          </p>
-        </div>
-
-        <button
-          type="button"
-          class="toggle-row"
-          :class="{
-            active: overview.fallback_to_platform_enabled && overview.platform_default_available
-          }"
-          :disabled="savingRouting || !overview.platform_default_available"
-          :aria-pressed="overview.fallback_to_platform_enabled"
-          @click="toggleFallback"
-        >
-          <span class="toggle-copy">
-            <strong>自定义 Key 不可用时自动回退至平台默认配置</strong>
-            <small v-if="overview.platform_default_available">
-              开启后，当您的 Key 返回 401/402/429
-              或网络超时时，将自动使用平台默认额度保障对话不中断；关闭则严格仅使用自定义 Key。
-            </small>
-            <small v-else>
-              当前后端未配置平台默认兜底 Key，所有槽位仅支持使用您配置的自定义密钥。
-            </small>
-          </span>
-          <span
-            class="pill-switch"
-            :class="{
-              active: overview.fallback_to_platform_enabled && overview.platform_default_available
-            }"
-            aria-hidden="true"
-          >
-            <span class="pill-thumb"></span>
-          </span>
-        </button>
-      </section>
-
       <section v-for="slotView in overview.slots" :key="slotView.slot" class="settings-section">
         <div class="slot-header">
           <div class="section-head compact-head">
@@ -63,8 +22,8 @@
             <p>
               {{
                 slotView.slot === 'text_primary'
-                  ? '用于角色对话、记忆提取与历史摘要（平台默认：DeepSeek）。'
-                  : '用于桌面主动屏幕观察的多模态视觉理解（平台默认：阿里云百炼 Qwen-VL）。'
+                  ? '用于角色对话、记忆提取与历史摘要。密钥经服务端加密存储，保存后永不回显明文。'
+                  : '用于桌面主动屏幕观察的多模态视觉理解，需支持图像输入（image_url）。'
               }}
             </p>
           </div>
@@ -145,7 +104,7 @@
               spellcheck="false"
               :class="{ invalid: Boolean(formErrors.model) }"
               :disabled="slotBusy"
-              :placeholder="slotView.platform_default_model"
+              :placeholder="defaultModelPlaceholder(slotView.slot)"
               @input="onDraftFieldMutated"
               @blur="runClientValidation(slotView)"
             />
@@ -413,11 +372,13 @@
 
         <!-- State C: Unconfigured Empty State -->
         <div v-else class="slot-empty-card">
-          <p v-if="slotView.platform_default_available">
-            当前由平台默认配置（<code>{{ slotView.platform_default_model }}</code
-            >）提供服务，无需额外操作即可使用。
+          <p>
+            {{
+              slotView.slot === 'text_primary'
+                ? '尚未配置对话模型密钥，配置 API Key 后即可开启角色对话与长期记忆能力。'
+                : '尚未配置视觉观察模型密钥，配置支持图像输入的 API Key 后即可开启桌面屏幕观察。'
+            }}
           </p>
-          <p v-else>当前未配置平台默认 Key，配置自定义 API Key 后即可启用该能力。</p>
           <button
             type="button"
             class="primary-button"
@@ -425,9 +386,7 @@
             @click="openCreateSlot(slotView)"
           >
             <Key class="button-icon" />
-            {{
-              slotView.slot === 'text_primary' ? '配置自定义对话模型 Key' : '配置自定义视觉模型 Key'
-            }}
+            {{ slotView.slot === 'text_primary' ? '配置对话模型 Key' : '配置视觉模型 Key' }}
           </button>
         </div>
       </section>
@@ -456,7 +415,6 @@ import {
   deleteLlmSlot,
   getLlmSettingsOverview,
   testLlmSlot,
-  updateLlmRouting,
   upsertLlmSlot
 } from '@renderer/services/llmSettingsService'
 import type {
@@ -484,7 +442,6 @@ const emit = defineEmits<{
 const loading = ref(false)
 const loadError = ref('')
 const overview = ref<LlmSettingsOverview | null>(null)
-const savingRouting = ref(false)
 const editingSlot = ref<LlmSlotKey | null>(null)
 const testingSlot = ref<LlmSlotKey | null>(null)
 const savingSlot = ref<LlmSlotKey | null>(null)
@@ -593,20 +550,8 @@ function replaceSlotInOverview(updated: LlmSlotConfigView): void {
   }
 }
 
-async function toggleFallback(): Promise<void> {
-  if (!overview.value || savingRouting.value || !overview.value.platform_default_available) return
-  savingRouting.value = true
-  try {
-    const nextEnabled = !overview.value.fallback_to_platform_enabled
-    overview.value = await updateLlmRouting(nextEnabled)
-    notify.success(
-      nextEnabled ? '已开启自定义 Key 异常时自动回退平台默认' : '已关闭自动回退，仅使用自定义 Key'
-    )
-  } catch (error) {
-    notify.error(getErrorMessage(error, '更新路由策略失败'))
-  } finally {
-    savingRouting.value = false
-  }
+function defaultModelPlaceholder(slot: LlmSlotKey): string {
+  return getPresetsForSlot(slot)[0]?.defaultModels[0] || '请输入模型名称'
 }
 
 function focusRefElement(target: HTMLInputElement[] | HTMLInputElement | null): void {
@@ -642,8 +587,8 @@ async function openCreateSlot(slotView: LlmSlotConfigView): Promise<void> {
   const presets = getPresetsForSlot(slotView.slot)
   const defaultPreset = presets[0]
   draft.provider_preset = defaultPreset.value
-  draft.base_url = defaultPreset.defaultBaseUrl || slotView.platform_default_base_url
-  draft.model = defaultPreset.defaultModels[0] || slotView.platform_default_model
+  draft.base_url = defaultPreset.defaultBaseUrl
+  draft.model = defaultPreset.defaultModels[0] || ''
   draft.api_key = ''
   draft.compat_send_thinking =
     slotView.slot === 'text_primary' ? defaultPreset.defaultSendThinking : false
@@ -670,11 +615,10 @@ async function openEditSlot(slotView: LlmSlotConfigView): Promise<void> {
     if (!ok) return
   }
   clearDraftSecrets()
-  const fallbackPreset: LlmProviderPreset =
-    slotView.slot === 'vision_observation' ? 'dashscope' : 'deepseek'
-  draft.provider_preset = slotView.provider_preset || fallbackPreset
-  draft.base_url = slotView.base_url || slotView.platform_default_base_url
-  draft.model = slotView.model || slotView.platform_default_model
+  const defaultPreset = getPresetsForSlot(slotView.slot)[0]
+  draft.provider_preset = slotView.provider_preset || defaultPreset.value
+  draft.base_url = slotView.base_url || defaultPreset.defaultBaseUrl
+  draft.model = slotView.model || defaultPreset.defaultModels[0] || ''
   draft.api_key = ''
   draft.compat_send_thinking = slotView.compat_send_thinking
   draft.compat_json_object = slotView.compat_json_object
@@ -880,12 +824,12 @@ async function submitSlotForm(slotView: LlmSlotConfigView): Promise<void> {
     replaceSlotInOverview(updated)
     discardDraftAndClearSecrets()
     if (updated.verification_status === 'verified') {
-      notify.success('自定义模型配置已保存并启用')
+      notify.success('模型配置已保存并启用')
     } else {
       notify.warning('配置已保存，但尚未通过连通性测试，建议点击「立即重测」确认可用')
     }
   } catch (error) {
-    notify.error(getErrorMessage(error, '保存自定义模型配置失败'))
+    notify.error(getErrorMessage(error, '保存模型配置失败'))
   } finally {
     savingSlot.value = null
   }
@@ -926,7 +870,7 @@ async function handleToggleSlotEnabled(slotView: LlmSlotConfigView): Promise<voi
       compat_json_object: slotView.compat_json_object
     })
     replaceSlotInOverview(updated)
-    notify.info(nextEnabled ? '已重新启用自定义 Key' : '已停用自定义 Key，当前回退使用平台默认配置')
+    notify.info(nextEnabled ? '已重新启用该模型配置' : '已停用该模型配置，对应功能将暂停调用')
   } catch (error) {
     notify.error(getErrorMessage(error, '切换槽位状态失败'))
   } finally {
@@ -937,8 +881,8 @@ async function handleToggleSlotEnabled(slotView: LlmSlotConfigView): Promise<voi
 async function handleDeleteSlot(slotView: LlmSlotConfigView): Promise<void> {
   try {
     await confirmDialog(
-      '清除后该槽位的自定义密钥与接口地址将被永久删除并恢复使用平台默认配置；若未配置平台默认 Key，对应功能将暂不可用。',
-      '确认清除自定义密钥？',
+      '清除后该槽位的 API Key 与接口地址将被永久删除，对应能力需重新配置后方可使用。',
+      '确认清除模型配置？',
       {
         confirmButtonText: '确认清除',
         cancelButtonText: '取消',
@@ -954,7 +898,7 @@ async function handleDeleteSlot(slotView: LlmSlotConfigView): Promise<void> {
   try {
     const res = await deleteLlmSlot(slotView.slot)
     replaceSlotInOverview(res.slot_config)
-    notify.success('已清除该槽位的自定义密钥配置')
+    notify.success('已清除该槽位的模型配置')
   } catch (error) {
     notify.error(getErrorMessage(error, '清除配置失败'))
   } finally {
@@ -973,31 +917,31 @@ async function copyMaskedKey(maskedKey: string | null): Promise<void> {
 }
 
 function slotStatusTone(slotView: LlmSlotConfigView): string {
-  if (slotView.active_source === 'byok') {
-    if (slotView.verification_status === 'verified') return 'byok-verified'
-    if (slotView.verification_status === 'failed') return 'byok-failed'
-    return 'byok-unverified'
+  if (slotView.has_custom_key && slotView.enabled) {
+    if (slotView.verification_status === 'verified') return 'slot-verified'
+    if (slotView.verification_status === 'failed') return 'slot-failed'
+    return 'slot-unverified'
   }
   if (slotView.has_custom_key && !slotView.enabled) return 'paused'
-  return 'platform'
+  return 'unconfigured'
 }
 
 function slotStatusLabel(slotView: LlmSlotConfigView): string {
-  if (slotView.active_source === 'byok') {
+  if (slotView.has_custom_key && slotView.enabled) {
     if (slotView.verification_status === 'verified') {
       return slotView.last_latency_ms !== null
-        ? `使用自定义 Key · 已验证 ${slotView.last_latency_ms}ms`
-        : '使用自定义 Key · 已验证'
+        ? `已启用 · 已验证 ${slotView.last_latency_ms}ms`
+        : '已启用 · 已验证'
     }
     if (slotView.verification_status === 'failed') {
-      return '自定义 Key · 校验异常'
+      return '已启用 · 校验异常'
     }
     return '已保存 · 未验证'
   }
   if (slotView.has_custom_key && !slotView.enabled) {
-    return slotView.platform_default_available ? '已停用（已回退平台默认）' : '已停用'
+    return '已停用'
   }
-  return slotView.platform_default_available ? '使用平台默认 · 未配置自定义' : '未配置自定义'
+  return '未配置'
 }
 
 function formatDateTime(value: string): string {
@@ -1094,112 +1038,26 @@ onBeforeUnmount(() => {
   background: currentColor;
 }
 
-.status-pill.byok-verified {
+.status-pill.slot-verified {
   border-color: rgba(82, 119, 255, 0.34);
   background: var(--em-accent-soft);
   color: var(--em-accent-strong);
 }
 
-.status-pill.byok-verified .status-dot {
+.status-pill.slot-verified .status-dot {
   background: var(--em-success);
 }
 
-.status-pill.byok-unverified {
+.status-pill.slot-unverified {
   border-color: var(--em-warning-border);
   background: var(--em-warning-soft);
   color: var(--em-warning);
 }
 
-.status-pill.byok-failed {
+.status-pill.slot-failed {
   border-color: var(--em-danger-border);
   background: var(--em-danger-soft);
   color: var(--em-danger);
-}
-
-.toggle-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 13px 16px;
-  border: 1px solid var(--em-border);
-  border-radius: 12px;
-  background: var(--em-panel-soft);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  transition:
-    border-color var(--em-duration-fast) ease,
-    background-color var(--em-duration-fast) ease;
-}
-
-.toggle-row:hover:not(:disabled) {
-  border-color: var(--em-border-strong);
-  background: color-mix(in srgb, var(--em-panel-soft) 80%, var(--em-accent-soft));
-}
-
-.toggle-row.active {
-  border-color: color-mix(in srgb, var(--em-accent) 28%, var(--em-border));
-  background: color-mix(in srgb, var(--em-accent-soft) 32%, var(--em-panel));
-}
-
-.toggle-row:focus-visible {
-  outline: 2px solid var(--em-accent);
-  outline-offset: 2px;
-}
-
-.toggle-row:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-.toggle-copy {
-  min-width: 0;
-  display: grid;
-  gap: 3px;
-}
-
-.toggle-copy strong {
-  color: var(--em-text);
-  font-size: 13px;
-}
-
-.toggle-copy small {
-  color: var(--em-muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.pill-switch {
-  flex: 0 0 auto;
-  width: 40px;
-  height: 22px;
-  border-radius: 999px;
-  padding: 2px;
-  box-sizing: border-box;
-  background: rgba(133, 146, 179, 0.36);
-  display: inline-flex;
-  align-items: center;
-  transition: background-color 0.16s ease;
-}
-
-.pill-switch.active {
-  background: var(--em-accent);
-}
-
-.pill-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(31, 38, 54, 0.22);
-  transform: translateX(0);
-  transition: transform 0.16s ease;
-}
-
-.pill-switch.active .pill-thumb {
-  transform: translateX(18px);
 }
 
 .slot-summary-card,

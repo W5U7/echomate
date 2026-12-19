@@ -40,7 +40,7 @@ external proprietary SDK or sample downloads.
 cd backend_cloud
 Copy-Item .env.example .env
 # Set SECRET_KEY, DATABASE_URL, and REDIS_URL.
-# DEEPSEEK_API_KEY and QWEN_VL_API_KEY are optional when users configure BYOK keys in Settings.
+# Configure LLM endpoints and API keys in the desktop app under 设置 -> 模型与密钥.
 uv sync --locked
 uv run pytest -q
 ```

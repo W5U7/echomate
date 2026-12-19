@@ -19,17 +19,6 @@ export async function getLlmSettingsOverview(): Promise<LlmSettingsOverview> {
   return apiRequest<LlmSettingsOverview>('/settings/llm', { method: 'GET' })
 }
 
-export async function updateLlmRouting(
-  fallbackToPlatformEnabled: boolean
-): Promise<LlmSettingsOverview> {
-  return apiRequest<LlmSettingsOverview>('/settings/llm/routing', {
-    method: 'PUT',
-    body: {
-      fallback_to_platform_enabled: fallbackToPlatformEnabled
-    }
-  })
-}
-
 export async function upsertLlmSlot(
   slot: LlmSlotKey,
   payload: LlmSlotUpsertRequest
@@ -64,7 +53,6 @@ export function buildUsageQueryString(query: UsageAnalyticsQuery): string {
   if (query.end) params.set('end', query.end)
   if (query.granularity) params.set('granularity', query.granularity)
   if (query.tz) params.set('tz', query.tz)
-  if (query.source && query.source !== 'all') params.set('source', query.source)
   if (query.purpose && query.purpose !== 'all') params.set('purpose', query.purpose)
   if (query.model && query.model !== 'all') params.set('model', query.model)
   const serialized = params.toString()

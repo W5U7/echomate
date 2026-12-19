@@ -455,8 +455,8 @@ class ProactiveObserveExecutor:
                 source_name=None if settings.ENV == "production" else safe_source_name,
                 app_name=None if settings.ENV == "production" else safe_app_name,
                 captured_at=safe_captured_at,
-                model_name=settings.QWEN_VL_MODEL,
-                base_url=settings.QWEN_VL_BASE_URL,
+                model_name="pending",
+                base_url="",
                 analysis_mode=analysis_mode,
                 hash_similarity=parsed_diff.hash_similarity,
                 changed_pixel_ratio=parsed_diff.changed_pixel_ratio,
@@ -792,8 +792,8 @@ class ProactiveObserveExecutor:
                 observation_id=job.observation_id,
                 user_id=job.user_id,
                 character_id=job.character_id,
-                model_name=runtime_result.prompt_report.model_name or settings.QWEN_VL_MODEL,
-                base_url=settings.QWEN_VL_BASE_URL,
+                model_name=runtime_result.prompt_report.model_name or "user_configured",
+                base_url="",
                 request_json=(
                     {"messages": runtime_result.prompt_report.prompt_messages}
                     if retain_diagnostics

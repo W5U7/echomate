@@ -366,7 +366,7 @@ async def test_startup_failure_closes_runtime_permanently() -> None:
 
 
 @pytest.mark.asyncio
-async def test_pure_byok_runtime_starts_without_platform_deepseek_key() -> None:
+async def test_user_configured_runtime_starts_without_server_keys_and_requires_slot_config() -> None:
     from app.llm_gateway.contracts import LLMUserRouteDecision, LLMUserRouteOverride
 
     captured_auth_headers: list[str] = []
@@ -376,21 +376,21 @@ async def test_pure_byok_runtime_starts_without_platform_deepseek_key() -> None:
         return httpx.Response(
             200,
             json={
-                "id": "byok-resp-1",
+                "id": "user-resp-1",
                 "object": "chat.completion",
                 "model": "gpt-4o-mini",
                 "choices": [
                     {
                         "index": 0,
                         "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "hello from byok"},
+                        "message": {"role": "assistant", "content": "hello from user slot"},
                     }
                 ],
                 "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
             },
         )
 
-    class FakeByokHooks:
+    class FakeUserHooks:
         def __init__(self, *, has_override: bool) -> None:
             self.has_override = has_override
 
@@ -399,9 +399,9 @@ async def test_pure_byok_runtime_starts_without_platform_deepseek_key() -> None:
                 LLMUserRouteOverride(
                     slot="text_primary",
                     provider_preset="openai_compat",
-                    base_url="https://byok.example/v1",
+                    base_url="https://user-llm.example/v1",
                     model="gpt-4o-mini",
-                    api_key="sk-" + "byokuserkey00000001",
+                    api_key="sk-" + "userkey000000000001",
                     compat_send_thinking=False,
                     compat_json_object=True,
                 )
@@ -410,8 +410,6 @@ async def test_pure_byok_runtime_starts_without_platform_deepseek_key() -> None:
             )
             return LLMUserRouteDecision(
                 slot="text_primary",
-                fallback_to_platform_enabled=True,
-                platform_default_available=False,
                 override=override,
             )
 
@@ -426,91 +424,38 @@ async def test_pure_byok_runtime_starts_without_platform_deepseek_key() -> None:
 
     external_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
-        hooks = FakeByokHooks(has_override=False)
+        hooks = FakeUserHooks(has_override=False)
         runtime = build_llm_runtime(
-            api_key="",
-            vision_api_key="",
             http_async_client=external_client,
             user_hooks=hooks,
         )
         await runtime.startup()
         assert runtime.state == "started"
 
-        # Without a user BYOK key or platform key, request fails cleanly with LLMConfigurationError.
+        # Without a user-configured key, request fails cleanly with LLMConfigurationError.
         with pytest.raises(LLMConfigurationError) as exc_info:
             await runtime.client.complete(
                 [LLMMessage(role="user", content="hi")],
                 context=LLMCallContext(purpose="character_runtime", user_id=7),
             )
-        assert exc_info.value.details.get("reason") == "platform_llm_unavailable"
+        assert exc_info.value.details.get("reason") == "llm_slot_not_configured"
 
-        # Without user hooks at all, calling default platform provider also raises at call time.
+        # Without user hooks at all, calling direct provider with empty key also raises at call time.
         with pytest.raises(LLMConfigurationError):
             await runtime.client.complete(
                 [LLMMessage(role="user", content="hi")],
                 context=LLMCallContext(purpose="character_runtime"),
             )
 
-        # Once user configures BYOK, requests succeed even though DEEPSEEK_API_KEY is empty.
+        # Once user configures a slot, requests succeed via their key.
         hooks.has_override = True
         response = await runtime.client.complete(
             [LLMMessage(role="user", content="hi")],
             context=LLMCallContext(purpose="character_runtime", user_id=7),
         )
-        assert response.content == "hello from byok"
-        assert captured_auth_headers == ["Bearer " + "sk-" + "byokuserkey00000001"]
+        assert response.content == "hello from user slot"
+        assert captured_auth_headers == ["Bearer " + "sk-" + "userkey000000000001"]
 
         await runtime.shutdown()
     finally:
         await external_client.aclose()
-
-
-
-@pytest.mark.asyncio
-async def test_builder_uses_settings_base_url_and_model_when_args_omitted(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: dict[str, object] = {}
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured["url"] = str(request.url)
-        captured["body"] = json.loads(request.content)
-        return httpx.Response(
-            200,
-            json={
-                "id": "override-response-1",
-                "object": "chat.completion",
-                "model": "custom-deepseek-model",
-                "choices": [
-                    {
-                        "index": 0,
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "ok"},
-                    }
-                ],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            },
-        )
-
-    monkeypatch.setattr(runtime_module.settings, "DEEPSEEK_BASE_URL", "https://llm.local.test/v1")
-    monkeypatch.setattr(runtime_module.settings, "DEEPSEEK_CHAT_MODEL", "custom-deepseek-model")
-
-    external_async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    try:
-        runtime = build_llm_runtime(
-            api_key="test-key",
-            thinking_mode="disabled",
-            http_async_client=external_async_client,
-        )
-        await runtime.startup()
-        response = await runtime.client.complete(
-            [LLMMessage(role="user", content="hello")],
-            context=LLMCallContext(purpose="character_runtime"),
-        )
-        await runtime.shutdown()
-
-        assert response.content == "ok"
-        assert captured["url"] == "https://llm.local.test/v1/chat/completions"
-        assert captured["body"]["model"] == "custom-deepseek-model"  # type: ignore[index]
-    finally:
-        await external_async_client.aclose()

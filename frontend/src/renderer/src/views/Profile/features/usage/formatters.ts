@@ -1,5 +1,4 @@
 import type {
-  UsageCredentialSource,
   UsageGranularity,
   UsagePurpose,
   UsageTimePreset
@@ -202,10 +201,6 @@ export function purposeLabel(purpose: UsagePurpose): string {
     case 'history_conversation_summary':
       return '历史摘要'
   }
-}
-
-export function sourceLabel(source: UsageCredentialSource): string {
-  return source === 'byok' ? '自定义 BYOK' : '平台默认额度'
 }
 
 export function toLocalIsoDate(d: Date): string {

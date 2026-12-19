@@ -184,11 +184,6 @@ class LLMUserRouteOverride:
 @dataclass(frozen=True, slots=True)
 class LLMUserRouteDecision:
     slot: str
-    fallback_to_platform_enabled: bool = True
-    platform_default_available: bool = True
-    platform_quota_exceeded: bool = False
-    platform_quota_used: int = 0
-    platform_quota_limit: int | None = None
     override: LLMUserRouteOverride | None = None
 
 
@@ -207,7 +202,6 @@ class LLMUserRouteHooks(Protocol):
         *,
         user_id: int,
         purpose: str,
-        credential_source: Literal["platform", "byok"],
         provider_name: str,
         model: str,
         usage: LLMUsage | None,

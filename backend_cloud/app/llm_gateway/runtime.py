@@ -10,7 +10,6 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel
 
-from app.core.config import settings
 from app.llm_gateway.application.resilient_client import ResilientLLMClient
 from app.llm_gateway.contracts import (
     LLMCallContext,
@@ -55,7 +54,12 @@ SCREEN_PROACTIVE_PURPOSE = "screen_proactive_runtime"
 DEFAULT_CHARACTER_RUNTIME_MAX_OUTPUT_TOKENS = 8192
 DEFAULT_BACKGROUND_MAX_OUTPUT_TOKENS = 4096
 
-_FALLBACK_ELIGIBLE_ERRORS = (
+_DEFAULT_TEXT_BASE_URL = "https://api.deepseek.com/v1"
+_DEFAULT_TEXT_MODEL = "deepseek-v4-flash"
+_DEFAULT_VISION_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+_DEFAULT_VISION_MODEL = "qwen3-vl-flash"
+
+_RECORDABLE_SLOT_ERRORS = (
     LLMAuthenticationError,
     LLMQuotaError,
     LLMRateLimitError,
@@ -111,19 +115,19 @@ class PurposeRoutedLLMClient:
 
 
 class _UserHookRoutedLLMClient:
-    """Applies injected user-level BYOK routing, fallback, quota check, and usage ledger hooks."""
+    """Applies injected user-level configured model slot routing and usage ledger hooks."""
 
     def __init__(
         self,
         *,
-        platform_client: LLMClient,
+        direct_client: LLMClient,
         http_client: httpx.AsyncClient,
         use_injected_http_client: bool,
         default_policy: LLMPurposePolicy,
         purpose_policies: Mapping[str, LLMPurposePolicy],
         get_hooks: Callable[[], LLMUserRouteHooks | None],
     ) -> None:
-        self._platform_client = platform_client
+        self._direct_client = direct_client
         self._http_client = http_client
         self._use_injected_http_client = use_injected_http_client
         self._default_policy = default_policy
@@ -137,6 +141,63 @@ class _UserHookRoutedLLMClient:
         cause = getattr(exc, "__cause__", None)
         return getattr(cause, "code", None) == "SSRF_BLOCKED"
 
+    @staticmethod
+    def _require_slot_override(decision: LLMUserRouteDecision) -> LLMUserRouteOverride:
+        if decision.override is not None:
+            return decision.override
+        slot_label = "屏幕观察视觉模型" if decision.slot == "vision_observation" else "对话模型"
+        raise LLMConfigurationError(
+            f"尚未配置或启用{slot_label} API Key，请前往「设置 → 模型与密钥」完成配置。",
+            details={
+                "slot": decision.slot,
+                "reason": "llm_slot_not_configured",
+            },
+        )
+
+    async def _run_with_user_hooks[R: LLMResponse | StructuredLLMResponse](
+        self,
+        *,
+        hooks: LLMUserRouteHooks,
+        context: LLMCallContext,
+        invoke: Callable[[LLMClient], Awaitable[R]],
+    ) -> R:
+        assert context.user_id is not None
+        decision = await hooks.resolve_route(user_id=context.user_id, purpose=context.purpose)
+        override = self._require_slot_override(decision)
+        started = time.perf_counter()
+        try:
+            override_client = await self._build_override_client(
+                override=override,
+                purpose=context.purpose,
+                hooks=hooks,
+            )
+            response = await invoke(override_client)
+            await self._safe_record_usage(
+                hooks=hooks,
+                context=context,
+                provider_name=str(
+                    response.metadata.get("provider") or override.provider_preset or "custom"
+                ),
+                model=response.model or override.model,
+                usage=response.usage,
+                latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
+            )
+            return response
+        except Exception as exc:
+            is_ssrf = self._is_ssrf_blocked(exc)
+            if isinstance(exc, _RECORDABLE_SLOT_ERRORS) or is_ssrf:
+                await hooks.record_slot_error(
+                    user_id=context.user_id,
+                    slot=decision.slot,
+                    error=exc,
+                    secret=override.api_key,
+                )
+            if is_ssrf:
+                cause = getattr(exc, "__cause__", None)
+                msg = str(cause) if getattr(cause, "code", None) == "SSRF_BLOCKED" else str(exc)
+                raise LLMConfigurationError(msg) from exc
+            raise
+
     async def complete(
         self,
         messages: Sequence[LLMMessage],
@@ -146,77 +207,16 @@ class _UserHookRoutedLLMClient:
     ) -> LLMResponse:
         hooks = self._get_hooks()
         if hooks is None or context.user_id is None:
-            return await self._platform_client.complete(
+            return await self._direct_client.complete(
                 messages,
                 context=context,
                 options=options,
             )
-
-        decision = await hooks.resolve_route(user_id=context.user_id, purpose=context.purpose)
-        if decision.override is not None:
-            started = time.perf_counter()
-            try:
-                byok_client = await self._build_override_client(
-                    override=decision.override,
-                    purpose=context.purpose,
-                    hooks=hooks,
-                )
-                response = await byok_client.complete(messages, context=context, options=options)
-                await self._safe_record_usage(
-                    hooks=hooks,
-                    context=context,
-                    source="byok",
-                    provider_name=str(
-                        response.metadata.get("provider")
-                        or decision.override.provider_preset
-                        or "byok"
-                    ),
-                    model=response.model or decision.override.model,
-                    usage=response.usage,
-                    latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
-                )
-                return response
-            except Exception as exc:
-                is_ssrf = self._is_ssrf_blocked(exc)
-                if not isinstance(exc, _FALLBACK_ELIGIBLE_ERRORS) and not is_ssrf:
-                    raise
-                await hooks.record_slot_error(
-                    user_id=context.user_id,
-                    slot=decision.slot,
-                    error=exc,
-                    secret=decision.override.api_key,
-                )
-                if not (decision.fallback_to_platform_enabled and decision.platform_default_available):
-                    if is_ssrf:
-                        cause = getattr(exc, "__cause__", None)
-                        msg = str(cause) if getattr(cause, "code", None) == "SSRF_BLOCKED" else str(exc)
-                        raise LLMConfigurationError(msg) from exc
-                    raise
-                logger.warning(
-                    "BYOK call failed; falling back to platform default user_id=%s slot=%s error=%s",
-                    context.user_id,
-                    decision.slot,
-                    type(exc).__name__,
-                )
-
-        self._ensure_platform_default_available(decision)
-        self._enforce_platform_quota(decision)
-        started = time.perf_counter()
-        response = await self._platform_client.complete(
-            messages,
-            context=context,
-            options=options,
-        )
-        await self._safe_record_usage(
+        return await self._run_with_user_hooks(
             hooks=hooks,
             context=context,
-            source="platform",
-            provider_name=str(response.metadata.get("provider") or "platform"),
-            model=response.model or self._policy_for(context.purpose).model,
-            usage=response.usage,
-            latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
+            invoke=lambda client: client.complete(messages, context=context, options=options),
         )
-        return response
 
     async def complete_structured[T: BaseModel](
         self,
@@ -228,84 +228,22 @@ class _UserHookRoutedLLMClient:
     ) -> StructuredLLMResponse[T]:
         hooks = self._get_hooks()
         if hooks is None or context.user_id is None:
-            return await self._platform_client.complete_structured(
+            return await self._direct_client.complete_structured(
                 messages,
                 schema=schema,
                 context=context,
                 options=options,
             )
-
-        decision = await hooks.resolve_route(user_id=context.user_id, purpose=context.purpose)
-        if decision.override is not None:
-            started = time.perf_counter()
-            try:
-                byok_client = await self._build_override_client(
-                    override=decision.override,
-                    purpose=context.purpose,
-                    hooks=hooks,
-                )
-                response = await byok_client.complete_structured(
-                    messages,
-                    schema=schema,
-                    context=context,
-                    options=options,
-                )
-                await self._safe_record_usage(
-                    hooks=hooks,
-                    context=context,
-                    source="byok",
-                    provider_name=str(
-                        response.metadata.get("provider")
-                        or decision.override.provider_preset
-                        or "byok"
-                    ),
-                    model=response.model or decision.override.model,
-                    usage=response.usage,
-                    latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
-                )
-                return response
-            except Exception as exc:
-                is_ssrf = self._is_ssrf_blocked(exc)
-                if not isinstance(exc, _FALLBACK_ELIGIBLE_ERRORS) and not is_ssrf:
-                    raise
-                await hooks.record_slot_error(
-                    user_id=context.user_id,
-                    slot=decision.slot,
-                    error=exc,
-                    secret=decision.override.api_key,
-                )
-                if not (decision.fallback_to_platform_enabled and decision.platform_default_available):
-                    if is_ssrf:
-                        cause = getattr(exc, "__cause__", None)
-                        msg = str(cause) if getattr(cause, "code", None) == "SSRF_BLOCKED" else str(exc)
-                        raise LLMConfigurationError(msg) from exc
-                    raise
-                logger.warning(
-                    "BYOK call failed; falling back to platform default user_id=%s slot=%s error=%s",
-                    context.user_id,
-                    decision.slot,
-                    type(exc).__name__,
-                )
-
-        self._ensure_platform_default_available(decision)
-        self._enforce_platform_quota(decision)
-        started = time.perf_counter()
-        response = await self._platform_client.complete_structured(
-            messages,
-            schema=schema,
-            context=context,
-            options=options,
-        )
-        await self._safe_record_usage(
+        return await self._run_with_user_hooks(
             hooks=hooks,
             context=context,
-            source="platform",
-            provider_name=str(response.metadata.get("provider") or "platform"),
-            model=response.model or self._policy_for(context.purpose).model,
-            usage=response.usage,
-            latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
+            invoke=lambda client: client.complete_structured(
+                messages,
+                schema=schema,
+                context=context,
+                options=options,
+            ),
         )
-        return response
 
     def _policy_for(self, purpose: str) -> LLMPurposePolicy:
         return self._purpose_policies.get(purpose, self._default_policy)
@@ -336,7 +274,7 @@ class _UserHookRoutedLLMClient:
                 api_key=override.api_key,
                 base_url=validated_base_url,
                 http_client=effective_http_client,
-                provider_name=f"byok_{override.provider_preset or 'vision'}",
+                provider_name=f"user_{override.provider_preset or 'vision'}",
                 api_key_env_name="USER_VISION_API_KEY",
                 send_response_format_json=override.compat_json_object,
                 follow_redirects=False,
@@ -350,7 +288,7 @@ class _UserHookRoutedLLMClient:
                 send_thinking=override.compat_send_thinking,
                 send_response_format_json=override.compat_json_object,
                 strict_usage=(override.provider_preset == "deepseek"),
-                provider_name=f"byok_{override.provider_preset or 'custom'}",
+                provider_name=f"user_{override.provider_preset or 'custom'}",
                 follow_redirects=False,
             )
         return ResilientLLMClient(
@@ -360,33 +298,10 @@ class _UserHookRoutedLLMClient:
         )
 
     @staticmethod
-    def _ensure_platform_default_available(decision: LLMUserRouteDecision) -> None:
-        if not decision.platform_default_available:
-            raise LLMConfigurationError(
-                "当前服务端未配置平台默认模型密钥，请在设置「模型与密钥」中配置自定义 API Key。",
-                details={
-                    "slot": decision.slot,
-                    "reason": "platform_llm_unavailable",
-                },
-            )
-
-    @staticmethod
-    def _enforce_platform_quota(decision: LLMUserRouteDecision) -> None:
-        if decision.platform_quota_exceeded:
-            raise LLMQuotaError(
-                "平台默认额度已用尽，请在个人设置「模型与密钥」中配置自定义 API Key 继续使用。",
-                details={
-                    "used_tokens": decision.platform_quota_used,
-                    "limit_tokens": decision.platform_quota_limit,
-                },
-            )
-
-    @staticmethod
     async def _safe_record_usage(
         *,
         hooks: LLMUserRouteHooks,
         context: LLMCallContext,
-        source: Literal["platform", "byok"],
         provider_name: str,
         model: str,
         usage: LLMUsage | None,
@@ -397,7 +312,6 @@ class _UserHookRoutedLLMClient:
         await hooks.record_usage(
             user_id=context.user_id,
             purpose=context.purpose,
-            credential_source=source,
             provider_name=provider_name,
             model=model,
             usage=usage,
@@ -556,17 +470,15 @@ def build_llm_runtime(
     http_async_client: httpx.AsyncClient | None = None,
     user_hooks: LLMUserRouteHooks | None = None,
 ) -> LLMRuntime:
-    effective_api_key = settings.DEEPSEEK_API_KEY if api_key is None else api_key
-    effective_base_url = settings.DEEPSEEK_BASE_URL if base_url is None else base_url
-    effective_model = settings.DEEPSEEK_CHAT_MODEL if model is None else model
+    effective_api_key = "" if api_key is None else api_key
+    effective_base_url = _DEFAULT_TEXT_BASE_URL if base_url is None else base_url
+    effective_model = _DEFAULT_TEXT_MODEL if model is None else model
     effective_thinking_mode = DEEPSEEK_THINKING_MODE if thinking_mode is None else thinking_mode
-    effective_vision_api_key = (
-        settings.QWEN_VL_API_KEY if vision_api_key is None else vision_api_key
-    )
+    effective_vision_api_key = "" if vision_api_key is None else vision_api_key
     effective_vision_base_url = (
-        settings.QWEN_VL_BASE_URL if vision_base_url is None else vision_base_url
+        _DEFAULT_VISION_BASE_URL if vision_base_url is None else vision_base_url
     )
-    effective_vision_model = settings.QWEN_VL_MODEL if vision_model is None else vision_model
+    effective_vision_model = _DEFAULT_VISION_MODEL if vision_model is None else vision_model
 
     default_policy = LLMPurposePolicy(
         model=effective_model,
@@ -671,12 +583,12 @@ async def _build_native_client(
             default_policy=vision_policy,
             purpose_policies={SCREEN_PROACTIVE_PURPOSE: vision_policy},
         )
-        platform_client: LLMClient = PurposeRoutedLLMClient(
+        direct_client: LLMClient = PurposeRoutedLLMClient(
             default_client=default_client,
             purpose_clients={SCREEN_PROACTIVE_PURPOSE: vision_client},
         )
         client: LLMClient = _UserHookRoutedLLMClient(
-            platform_client=platform_client,
+            direct_client=direct_client,
             http_client=async_client,
             use_injected_http_client=not owns_async_client,
             default_policy=default_policy,

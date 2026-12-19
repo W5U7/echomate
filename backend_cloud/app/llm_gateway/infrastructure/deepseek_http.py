@@ -50,7 +50,7 @@ class DeepSeekHTTPProvider:
     ) -> None:
         effective_api_key = api_key.strip()
         if not effective_api_key and not allow_missing_api_key:
-            raise LLMConfigurationError("DEEPSEEK_API_KEY is required")
+            raise LLMConfigurationError("API key is required")
         if thinking_mode not in {None, "enabled", "disabled"}:
             raise LLMConfigurationError("DeepSeek thinking mode is invalid")
 
@@ -67,10 +67,10 @@ class DeepSeekHTTPProvider:
     async def complete(self, request: LLMProviderRequest) -> LLMResponse:
         if not self._api_key:
             raise LLMConfigurationError(
-                "DEEPSEEK_API_KEY is required when no user BYOK key is configured",
+                "尚未配置对话模型 API Key，请前往「设置 → 模型与密钥」完成配置。",
                 details={
                     "provider": self._provider_name,
-                    "reason": "platform_llm_unavailable",
+                    "reason": "llm_slot_not_configured",
                 },
             )
         payload = await post_chat_completions(

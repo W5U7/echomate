@@ -34,7 +34,7 @@ class OpenAICompatibleMultimodalProvider:
         http_client: httpx.AsyncClient,
         base_url: str,
         provider_name: str = "qwen_vl_http",
-        api_key_env_name: str = "QWEN_VL_API_KEY",
+        api_key_env_name: str = "VISION_API_KEY",
         send_response_format_json: bool = True,
         follow_redirects: bool | None = None,
     ) -> None:
