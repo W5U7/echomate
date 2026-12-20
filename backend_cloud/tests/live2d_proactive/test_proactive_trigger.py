@@ -392,3 +392,168 @@ async def test_proactive_trigger_commits_newly_created_conversation_and_locks_pr
     assert True in profile_for_update_flags
     assert any(db.commits >= 1 for db in bg_dbs)
     assert isinstance(profile.proactive_policy_state.get("last_text_triggered_at"), str)
+
+
+@pytest.mark.asyncio
+async def test_proactive_trigger_commits_reply_and_policy_state_atomically_with_real_sender(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.message.public import MessageSender
+    from app.message.sender import message_sender as message_sender_module
+
+    strategy = default_reply_strategy_for_persist()
+    strategy["live2d"]["proactive_frequency"] = {
+        "mode": "custom",
+        "interval_minutes": 10,
+        "probability": 100,
+    }
+    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
+    conversation = SimpleNamespace(
+        id=88,
+        user_id=2,
+        character_id=3,
+        channel="live2d",
+        last_message_content=None,
+        last_message_at=None,
+    )
+
+    class _TrackingTxDb:
+        def __init__(self) -> None:
+            self.commits = 0
+            self.rollbacks = 0
+            self.nested_enters = 0
+            self.flushes = 0
+
+        @asynccontextmanager
+        async def begin_nested(self):
+            self.nested_enters += 1
+            yield self
+
+        async def flush(self) -> None:
+            self.flushes += 1
+
+        async def commit(self) -> None:
+            self.commits += 1
+
+        async def rollback(self) -> None:
+            self.rollbacks += 1
+
+    class _Publisher:
+        def __init__(self) -> None:
+            self.events: list[tuple[int, str, dict[str, object]]] = []
+
+        async def publish(self, user_id: int, *, event: str, data: dict[str, object]) -> None:
+            self.events.append((user_id, event, data))
+
+    bg_dbs: list[_TrackingTxDb] = []
+    fail_profile_write = [False]
+
+    @asynccontextmanager
+    async def session_factory():
+        tx_db = _TrackingTxDb()
+        bg_dbs.append(tx_db)
+        yield tx_db
+
+    async def fake_owned(**_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(id=3, user_id=2)
+
+    async def fake_get_or_create_conv(**_kwargs: object) -> tuple[SimpleNamespace, bool]:
+        return conversation, False
+
+    async def fake_get_conv(**_kwargs: object) -> SimpleNamespace:
+        return conversation
+
+    async def fake_lock_conv(**_kwargs: object) -> SimpleNamespace:
+        return conversation
+
+    async def fake_profile(**kwargs: object) -> SimpleNamespace:
+        if kwargs.get("for_update") and fail_profile_write[0]:
+            raise RuntimeError("simulated profile lock failure")
+        return profile
+
+    async def fake_recent(**_kwargs: object) -> list[SimpleNamespace]:
+        return []
+
+    async def fake_find_by_key(**_kwargs: object) -> None:
+        return None
+
+    async def fake_next_turn(**_kwargs: object) -> int:
+        return 1
+
+    async def fake_create_mh(**kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=901,
+            turn_index=kwargs["turn_index"],
+            assistant_content=kwargs["assistant_content"],
+        )
+
+    async def fake_create_msg(**kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=902,
+            conversation_id=kwargs["conversation_id"],
+            sender_type=kwargs["sender_type"],
+            content=kwargs["content"],
+            emotion=kwargs["emotion"],
+            merge_history_id=kwargs["merge_history_id"],
+            created_at=datetime.now(timezone.utc),
+        )
+
+    monkeypatch.setattr(trigger_module, "assert_character_owned", fake_owned)
+    monkeypatch.setattr(trigger_module, "get_or_create_conversation", fake_get_or_create_conv)
+    monkeypatch.setattr(trigger_module, "get_conversation_by_id", fake_get_conv)
+    monkeypatch.setattr(trigger_module, "get_profile_by_character_id", fake_profile)
+    monkeypatch.setattr(trigger_module, "list_completed_merge_histories_by_conversation", fake_recent)
+    monkeypatch.setattr(message_sender_module, "get_completed_merge_history_by_idempotency_key", fake_find_by_key)
+    monkeypatch.setattr(message_sender_module, "lock_conversation_for_update", fake_lock_conv)
+    monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_next_turn)
+    monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_mh)
+    monkeypatch.setattr(message_sender_module, "create_message", fake_create_msg)
+
+    publisher = _Publisher()
+    real_sender = MessageSender(publisher)  # type: ignore[arg-type]
+    executor = Live2DProactiveTriggerExecutor(
+        session_factory=session_factory,  # type: ignore[arg-type]
+        processor=_FakeProcessor(),  # type: ignore[arg-type]
+        message_sender=real_sender,
+    )
+
+    # 1. Happy path: reply persistence + last_text_triggered_at commit together in exactly 1 commit
+    queued = await executor.trigger(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-atomic-text-ok",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert queued.status == "queued"
+    await executor.wait_for_idle()
+
+    write_db_ok = bg_dbs[-1]
+    assert write_db_ok.commits == 1
+    assert write_db_ok.rollbacks == 0
+    assert write_db_ok.nested_enters == 1
+    assert isinstance(profile.proactive_policy_state.get("last_text_triggered_at"), str)
+    assert [ev for _, ev, _ in publisher.events] == ["processing", "reply_chunk", "reply_done"]
+
+    # 2. Failure path: if policy update fails after staging reply, write tx rolls back with 0 commits and no SSE
+    publisher.events.clear()
+    profile.proactive_policy_state = {}
+    executor._last_triggered_at.clear()
+    fail_profile_write[0] = True
+    queued_fail = await executor.trigger(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-atomic-text-fail",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert queued_fail.status == "queued"
+    await executor.wait_for_idle()
+
+    write_db_fail = bg_dbs[-1]
+    assert write_db_fail.commits == 0
+    assert write_db_fail.rollbacks == 1
+    assert profile.proactive_policy_state == {}
+    assert publisher.events == []

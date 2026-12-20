@@ -551,3 +551,106 @@ async def test_send_existing_reply_skips_delay_for_first_chunk_and_paces_subsequ
 
 async def _record_sleep(bucket: list[float], delay: float) -> None:
     bucket.append(delay)
+
+
+@pytest.mark.asyncio
+async def test_persist_reply_plan_with_commit_false_stages_inside_savepoint_and_retries_without_outer_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import asynccontextmanager
+    from sqlalchemy.exc import IntegrityError
+
+    class SavepointDb:
+        def __init__(self) -> None:
+            self.commit_count = 0
+            self.rollback_count = 0
+            self.flush_count = 0
+            self.savepoint_entries = 0
+            self.savepoint_rollbacks = 0
+
+        @asynccontextmanager
+        async def begin_nested(self):
+            self.savepoint_entries += 1
+            try:
+                yield self
+            except Exception:
+                self.savepoint_rollbacks += 1
+                raise
+
+        async def flush(self) -> None:
+            self.flush_count += 1
+
+        async def commit(self) -> None:
+            self.commit_count += 1
+
+        async def rollback(self) -> None:
+            self.rollback_count += 1
+
+    db = SavepointDb()
+    sender = MessageSender(FakePublisher())  # type: ignore[arg-type]
+    conversation = SimpleNamespace(id=100, user_id=1, character_id=10)
+    turns = iter([1, 2])
+
+    async def fake_none(**_kwargs: object) -> None:
+        return None
+
+    async def fake_lock(**_kwargs: object) -> object:
+        return conversation
+
+    async def fake_next_turn(**_kwargs: object) -> int:
+        return next(turns)
+
+    async def fake_create_mh(**kwargs: object) -> object:
+        if kwargs["turn_index"] == 1:
+            raise IntegrityError("INSERT", {}, Exception("turn race"))
+        return SimpleNamespace(id=912, turn_index=2, assistant_content="")
+
+    async def fake_create_msg(**kwargs: object) -> object:
+        return SimpleNamespace(
+            id=801,
+            conversation_id=kwargs["conversation_id"],
+            sender_type=kwargs["sender_type"],
+            content=kwargs["content"],
+            emotion=kwargs["emotion"],
+            merge_history_id=kwargs["merge_history_id"],
+            created_at=datetime.now(timezone.utc),
+        )
+
+    monkeypatch.setattr(message_sender_module, "get_completed_merge_history_by_idempotency_key", fake_none)
+    monkeypatch.setattr(message_sender_module, "lock_conversation_for_update", fake_lock)
+    monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_next_turn)
+    monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_mh)
+    monkeypatch.setattr(message_sender_module, "create_message", fake_create_msg)
+
+    plan = ReplyChunkPlan(
+        user_id=1,
+        character_id=10,
+        conversation_id=100,
+        merged_user_content="hello",
+        full_reply_text="staged reply",
+        sanitized_reply_text="staged reply",
+        emotion="calm",
+        chunk_list=["staged reply"],
+        chunk_count=1,
+        chunk_strategy="single",
+        timing=None,
+        request_ids=["req-stage"],
+        trace_id="trace-stage",
+    )
+
+    merge_history_id, messages = await sender.persist_reply_plan(
+        db=db,  # type: ignore[arg-type]
+        conversation=conversation,  # type: ignore[arg-type]
+        plan=plan,
+        source_user_message_ids=[],
+        idempotency_key="live2d_proactive:stage",
+        commit=False,
+    )
+
+    assert merge_history_id == 912
+    assert len(messages) == 1
+    assert db.commit_count == 0
+    assert db.rollback_count == 0
+    assert db.savepoint_entries == 2
+    assert db.savepoint_rollbacks == 1
+    assert db.flush_count == 1

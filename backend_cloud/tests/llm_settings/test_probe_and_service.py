@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import socket
 from types import SimpleNamespace
 
 import httpx
@@ -8,6 +10,7 @@ import pytest
 
 from app.core.errors import ValidationError
 from app.llm_settings.probe import probe_llm_endpoint
+from app.llm_settings.security import SSRFBlockedError
 from app.llm_settings.service import (
     LLMSettingsService,
     LlmSlotTestRequest,
@@ -377,3 +380,57 @@ async def test_draft_test_failure_does_not_overwrite_existing_verified_slot() ->
     assert draft_fail.ok is False
     assert draft_fail.slot_config is None
     assert repo.slots[(20, "text_primary")].verification_status == "verified"
+
+
+@pytest.mark.asyncio
+async def test_probe_and_upsert_block_dns_resolved_ssrf_bypass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loop = asyncio.get_running_loop()
+
+    async def fake_getaddrinfo(host: str, port: int, **_kwargs: object) -> list[tuple[object, ...]]:
+        if host == "imds.nip.io":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("169.254.169.254", int(port)))]
+        if host == "local.nip.io":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("127.0.0.1", int(port)))]
+        raise socket.gaierror(socket.EAI_NONAME, "not found")
+
+    monkeypatch.setattr(loop, "getaddrinfo", fake_getaddrinfo)
+
+    # Probe blocks DNS -> cloud metadata even when private endpoints are enabled
+    meta_probe = await probe_llm_endpoint(
+        slot="text_primary",
+        base_url="http://imds.nip.io/v1",
+        model="gpt-4o-mini",
+        api_key=_sample_key("dns1"),
+        allow_private_network=True,
+    )
+    assert meta_probe.ok is False
+    assert meta_probe.error_code == "SSRF_BLOCKED"
+
+    # Probe blocks DNS -> loopback when allow_private_network=False
+    local_probe = await probe_llm_endpoint(
+        slot="text_primary",
+        base_url="http://local.nip.io:11434/v1",
+        model="llama3",
+        api_key=_sample_key("dns2"),
+        allow_private_network=False,
+    )
+    assert local_probe.ok is False
+    assert local_probe.error_code == "SSRF_BLOCKED"
+
+    # Saving a slot with a domain resolving to cloud metadata is rejected immediately
+    repo = _InMemorySettingsRepo()
+    service = LLMSettingsService(repository=repo)  # type: ignore[arg-type]
+    with pytest.raises(SSRFBlockedError):
+        await service.upsert_slot(
+            db=_FakeDb(),  # type: ignore[arg-type]
+            user_id=30,
+            slot="text_primary",
+            payload=LlmSlotUpsertRequest(
+                provider_preset="custom",
+                base_url="http://imds.nip.io/v1",
+                model="gpt-4o-mini",
+                api_key=_sample_key("dns3"),
+            ),
+        )

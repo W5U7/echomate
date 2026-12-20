@@ -177,3 +177,15 @@ async def test_upsert_conversation_summary_returns_persisted_row() -> None:
     assert summary is returned
     assert len(db.statements) == 1
     assert "ON CONFLICT" in str(db.statements[0])
+
+
+async def test_get_character_memory_by_capture_key_supports_for_update() -> None:
+    import_models()
+    db = FakeDB(execute_result=FakeResult(value=None))
+    repo = MemoryRepository()
+
+    await repo.get_character_memory_by_capture_key(db, capture_key="k1")  # type: ignore[arg-type]
+    await repo.get_character_memory_by_capture_key(db, capture_key="k1", for_update=True)  # type: ignore[arg-type]
+
+    assert "FOR UPDATE" not in str(db.statements[0])
+    assert "FOR UPDATE" in str(db.statements[1])

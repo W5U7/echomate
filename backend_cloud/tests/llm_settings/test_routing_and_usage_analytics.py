@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import socket
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
@@ -8,6 +10,7 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
+from app.core.config import settings
 from app.llm_gateway.contracts import LLMCallContext, LLMMessage
 from app.llm_gateway.public import (
     LLMAuthenticationError,
@@ -17,6 +20,7 @@ from app.llm_gateway.public import (
 from app.llm_settings.crypto import compute_key_fingerprint, encrypt_api_key, mask_api_key
 from app.llm_settings.repository import UsageSummaryAggregates
 from app.llm_settings.routing import DatabaseUserRouteHooks
+from app.llm_settings.security import SSRFBlockedError, SSRFSafeNetworkBackend
 from app.llm_settings.usage_ledger import UsageLedgerRecorder
 from app.llm_settings.usage_service import UsageSummaryService
 from app.models.llm_settings import LLMUsageLedger, UserLLMSlotConfig
@@ -400,3 +404,64 @@ async def test_usage_summary_aggregates_today_month_and_all_time_with_timezone()
     )
     assert fallback.timezone == "Asia/Shanghai"
     assert fallback.today.total_tokens == 850
+
+
+@pytest.mark.asyncio
+async def test_route_hooks_attach_ssrf_safe_transport_and_block_dns_ssrf_at_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _InMemoryFullRepo()
+    secret = "sk-" + "ssrf-runtime-key-7777"
+    repo.slots[(7, "text_primary")] = UserLLMSlotConfig(
+        user_id=7,
+        slot="text_primary",
+        enabled=True,
+        provider_preset="custom",
+        base_url="http://rebind-meta.nip.io/v1",
+        model="gpt-4o-mini",
+        encrypted_api_key=encrypt_api_key(secret, user_id=7, slot="text_primary"),
+        masked_key=mask_api_key(secret),
+        key_fingerprint=compute_key_fingerprint(secret),
+        compat_send_thinking=False,
+        compat_json_object=False,
+        verification_status="verified",
+    )
+
+    hooks = DatabaseUserRouteHooks(
+        session_factory=_dummy_session_factory,  # type: ignore[arg-type]
+        repository=repo,  # type: ignore[arg-type]
+        ledger_recorder=UsageLedgerRecorder(
+            session_factory=_dummy_session_factory,  # type: ignore[arg-type]
+            repository=repo,  # type: ignore[arg-type]
+        ),
+    )
+    byok_client = hooks.get_byok_http_client()
+    assert isinstance(byok_client._transport._pool._network_backend, SSRFSafeNetworkBackend)  # type: ignore[attr-defined]
+
+    loop = asyncio.get_running_loop()
+
+    async def fake_getaddrinfo(host: str, port: int, **_kwargs: object) -> list[tuple[object, ...]]:
+        if host == "rebind-meta.nip.io":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("169.254.169.254", int(port)))]
+        if host == "private-lan.nip.io":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("10.0.0.8", int(port)))]
+        raise socket.gaierror(socket.EAI_NONAME, "not found")
+
+    monkeypatch.setattr(loop, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(settings, "LLM_ALLOW_PRIVATE_ENDPOINTS", False)
+
+    with pytest.raises(SSRFBlockedError):
+        await hooks.validate_override_url("http://private-lan.nip.io/v1")
+
+    runtime = build_llm_runtime(user_hooks=hooks)
+    await runtime.startup()
+    try:
+        with pytest.raises(LLMConfigurationError):
+            await runtime.client.complete(
+                [LLMMessage(role="user", content="hello")],
+                context=LLMCallContext(purpose="character_runtime", user_id=7),
+            )
+        assert repo.slots[(7, "text_primary")].last_error_code == "SSRF_BLOCKED"
+        assert repo.slots[(7, "text_primary")].verification_status == "failed"
+    finally:
+        await runtime.shutdown()

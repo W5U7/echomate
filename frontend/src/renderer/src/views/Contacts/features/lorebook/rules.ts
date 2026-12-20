@@ -59,19 +59,75 @@ export function buildLorebookPayload(form: LorebookForm, keysText: string): Lore
   }
 }
 
-const NESTED_QUANTIFIER_PATTERN = /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*?{]/
-const REPEATED_WILDCARD_PATTERN = /(\.\*|\.\+){2,}/
+export const MAX_LOREBOOK_REGEX_LENGTH = 256
+const QUANTIFIER_PATTERN = /^(?:([*+?])|\{(\d+)(?:,(\d*))?\})[?+]?/
+const GROUP_PREFIX_PATTERN = /^\?(?:<=|<!|[:=!]|<[^>]*>|[ims-]+:)?/
+const BACKREF_PATTERN = /^\\(?:[1-9]\d?(?!\d)|k<[^>]+>)/
+const CHAR_CLASS_PATTERN = /^\[\^?(?:\\.?|[^\]\\])*\]?/s
+const ALL_CHAR_CLASS = /^\[(?:\^|\\s\\S|\\S\\s|\\w\\W|\\W\\w|\\d\\D|\\D\\d)\]$/
+
+function readQuantifier(pattern: string, i: number): [boolean, boolean, boolean, number] | null {
+  const m = QUANTIFIER_PATTERN.exec(pattern.slice(i))
+  if (!m) return null
+  if (m[1]) return [m[1] !== '?', true, m[1] !== '?', i + m[0].length]
+  const max = m[3] === undefined ? Number(m[2]) : m[3] === '' ? Infinity : Number(m[3])
+  return [max > 1, max !== Number(m[2]), max === Infinity, i + m[0].length]
+}
+
+export function hasUnsafeLorebookRegex(pattern: string): boolean {
+  const stack: boolean[] = []
+  let prevWildcard = false
+  for (let i = 0; i < pattern.length; ) {
+    const ch = pattern[i]
+    if (ch === '\\') {
+      prevWildcard = false
+      const ref = BACKREF_PATTERN.exec(pattern.slice(i))
+      i += ref ? ref[0].length : 2
+      if (!ref) continue
+      const q = readQuantifier(pattern, i)
+      if (q?.[0]) return true
+      if (q) i = q[3]
+      if (stack.length) stack[stack.length - 1] = true
+    } else if (ch === '.' || ch === '[') {
+      const tok = ch === '.' ? '.' : (CHAR_CLASS_PATTERN.exec(pattern.slice(i))?.[0] ?? '[')
+      i += tok.length
+      const q = ch === '.' || ALL_CHAR_CLASS.test(tok) ? readQuantifier(pattern, i) : null
+      if (q?.[2] && prevWildcard) return true
+      prevWildcard = Boolean(q?.[2])
+      if (q && stack.length && q[1]) stack[stack.length - 1] = true
+      if (q) i = q[3]
+    } else if (ch === '(') {
+      i += 1 + (GROUP_PREFIX_PATTERN.exec(pattern.slice(i + 1))?.[0].length ?? 0)
+      stack.push(false)
+    } else if (ch === ')') {
+      const hasVar = stack.pop() ?? false
+      const q = readQuantifier(pattern, i + 1)
+      if (q?.[0] && hasVar) return true
+      i = q ? q[3] : i + 1
+      if (stack.length && (hasVar || q?.[1])) stack[stack.length - 1] = true
+    } else {
+      const q = readQuantifier(pattern, i)
+      if (q && stack.length && q[1]) stack[stack.length - 1] = true
+      if (!q) prevWildcard = false
+      i = q ? q[3] : i + 1
+    }
+  }
+  return false
+}
 
 export function validateLorebookRegex(pattern: string): string {
   const trimmed = pattern.trim()
   if (!trimmed) return ''
+  if (trimmed.length > MAX_LOREBOOK_REGEX_LENGTH) {
+    return `正则表达式长度不能超过 ${MAX_LOREBOOK_REGEX_LENGTH} 个字符`
+  }
   try {
     new RegExp(trimmed)
   } catch {
     return '正则表达式语法无效，请检查括号与转义字符'
   }
-  if (NESTED_QUANTIFIER_PATTERN.test(trimmed) || REPEATED_WILDCARD_PATTERN.test(trimmed)) {
-    return '正则表达式存在嵌套量词或重复通配符风险，请简化表达式'
+  if (hasUnsafeLorebookRegex(trimmed)) {
+    return '正则表达式存在嵌套量词、重复通配符或重复反向引用风险，请简化表达式'
   }
   return ''
 }

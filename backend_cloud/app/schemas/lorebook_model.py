@@ -1,10 +1,14 @@
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+
+from app.lorebook.regex_validation import (
+    MAX_LOREBOOK_REGEX_LENGTH,
+    validate_lorebook_regex_pattern,
+)
 
 
 LorebookTriggerType = Literal["keyword", "regex", "always"]
@@ -15,7 +19,7 @@ class LorebookEntryCreateRequest(BaseModel):
     content: str = Field(min_length=1, max_length=20000)
     trigger_type: LorebookTriggerType = "keyword"
     keys: list[str] = Field(default_factory=list, max_length=50)
-    regex_pattern: str | None = Field(default=None, max_length=1000)
+    regex_pattern: str | None = Field(default=None, max_length=MAX_LOREBOOK_REGEX_LENGTH)
     priority: int = Field(default=50, ge=0, le=100)
     token_budget: int = Field(default=200, ge=1, le=2000)
     enabled: StrictBool = True
@@ -64,11 +68,8 @@ class LorebookEntryCreateRequest(BaseModel):
             raise ValueError("keyword lorebook entries require at least one key")
         if self.trigger_type == "regex" and not self.regex_pattern:
             raise ValueError("regex lorebook entries require regex_pattern")
-        if self.trigger_type == "regex" and self.regex_pattern:
-            try:
-                re.compile(self.regex_pattern)
-            except re.error as exc:
-                raise ValueError(f"invalid regex_pattern: {exc}") from exc
+        if self.regex_pattern:
+            validate_lorebook_regex_pattern(self.regex_pattern)
         return self
 
 
@@ -79,7 +80,7 @@ class LorebookEntryUpdateRequest(BaseModel):
     content: str | None = Field(default=None, min_length=1, max_length=20000)
     trigger_type: LorebookTriggerType | None = None
     keys: list[str] | None = Field(default=None, max_length=50)
-    regex_pattern: str | None = Field(default=None, max_length=1000)
+    regex_pattern: str | None = Field(default=None, max_length=MAX_LOREBOOK_REGEX_LENGTH)
     priority: int | None = Field(default=None, ge=0, le=100)
     token_budget: int | None = Field(default=None, ge=1, le=2000)
     enabled: StrictBool | None = None
@@ -98,11 +99,13 @@ class LorebookEntryUpdateRequest(BaseModel):
     @field_validator("regex_pattern")
     @classmethod
     def normalize_optional_text(cls, value: str | None) -> str | None:
-        """裁剪更新请求中的可选文本，并把空字符串归一为 None。"""
+        """裁剪更新请求中的可选文本，并在非空时复用统一安全正则校验。"""
         if value is None:
             return None
         normalized = value.strip()
-        return normalized or None
+        if not normalized:
+            return None
+        return validate_lorebook_regex_pattern(normalized)
 
     @field_validator("keys")
     @classmethod

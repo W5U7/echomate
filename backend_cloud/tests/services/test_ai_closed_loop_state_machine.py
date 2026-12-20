@@ -117,6 +117,9 @@ def _wire_state_machine_harness(
             "interval_minutes": 10,
             "probability": 100,
         },
+        "proactive_screen_observation": {
+            "enabled": True,
+        },
     }
     is_chat_active_box = chat_active_flag if chat_active_flag is not None else [False]
     wm_store = working_memory_store or create_screen_working_memory_store(redis_client=None)

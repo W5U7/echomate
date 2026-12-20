@@ -116,6 +116,7 @@ def _wire_executor_harness(
     llm_client: _FakeLLMClient,
     profile_state: dict[str, object] | None = None,
     chat_active: bool = False,
+    screen_observation_enabled: bool = True,
 ) -> tuple[ProactiveObserveExecutor, _FakePublisher, dict[str, object]]:
     publisher = _FakePublisher()
     sender = MessageSender(publisher)
@@ -126,6 +127,9 @@ def _wire_executor_harness(
             "mode": "custom",
             "interval_minutes": 10,
             "probability": 100,
+        },
+        "proactive_screen_observation": {
+            "enabled": screen_observation_enabled,
         },
     }
     chat_active_box = [chat_active]
@@ -667,3 +671,403 @@ async def test_accept_proactive_observe_skips_image_decode_and_keeps_kv_cache_st
     assert sys1 == sys2 and "工作记忆轨迹" not in sys2 and "工作记忆轨迹" in user2
     assert len(mem_calls) == 1
     assert state["sent_plans"][0]["plan"].timing is None  # type: ignore[index]
+
+
+@pytest.mark.asyncio
+async def test_accept_proactive_observe_rejects_when_screen_observation_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _SpyUpload(_BytesUpload):
+        read_calls = 0
+
+        async def read(self, size: int = -1) -> bytes:
+            self.read_calls += 1
+            return await super().read(size)
+
+    llm_client = _FakeLLMClient(
+        ScreenProactiveReply(
+            action="bubble_comment",
+            change_level="major",
+            activity="coding",
+            confidence=90,
+            scene_summary="写代码",
+            bubble_text="不应该被发送",
+            compact_text="不应发送",
+        )
+    )
+    executor, _, state = _wire_executor_harness(
+        monkeypatch,
+        llm_client=llm_client,
+        screen_observation_enabled=False,
+    )
+
+    cur_spy = _SpyUpload(_webp_bytes())
+    anc_spy = _SpyUpload(_webp_bytes())
+    disabled_res = await executor.accept_proactive_observe(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-screen-disabled",
+        current_image=cur_spy,
+        anchor_image=anc_spy,
+        candidate_id="cand-screen-disabled",
+        source_name="VS Code",
+        captured_at=datetime.now(timezone.utc),
+        width=320,
+        height=180,
+    )
+    assert disabled_res.status == "skipped_cooldown"
+    assert disabled_res.skip_reason == "screen_observation_disabled"
+    assert cur_spy.read_calls == 0
+    assert anc_spy.read_calls == 0
+    assert llm_client.calls == []
+
+    # Missing profile fails fast with ValidationError before any image decode or VLM invocation
+    from app.core.errors import ValidationError
+
+    state["profile"] = None
+    cur_spy_no_profile = _SpyUpload(_webp_bytes())
+    with pytest.raises(ValidationError) as exc_info:
+        await executor.accept_proactive_observe(
+            db=_FakeDb(),  # type: ignore[arg-type]
+            user_id=2,
+            character_id=3,
+            trace_id="trace-no-profile",
+            current_image=cur_spy_no_profile,
+            candidate_id="cand-no-profile",
+            source_name="VS Code",
+            captured_at=datetime.now(timezone.utc),
+            width=320,
+            height=180,
+        )
+    assert exc_info.value.code == "INVALID_CHARACTER_RUNTIME_CONFIG"
+    assert cur_spy_no_profile.read_calls == 0
+    assert llm_client.calls == []
+
+
+@pytest.mark.asyncio
+async def test_execute_job_suppresses_output_if_screen_observation_disabled_inflight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = asyncio.Event()
+    llm_client = _FakeLLMClient(
+        ScreenProactiveReply(
+            action="bubble_comment",
+            change_level="major",
+            activity="coding",
+            confidence=92,
+            scene_summary="写代码",
+            bubble_text="写得真认真！",
+            compact_text="写得真认真！",
+            emotion="happy",
+            micro_action="cheer",
+        ),
+        release_event=release,
+    )
+    mem_calls: list[object] = []
+    executor, publisher, state = _wire_executor_harness(
+        monkeypatch,
+        llm_client=llm_client,
+        screen_observation_enabled=True,
+    )
+    executor.configure(
+        memory_capture_dispatcher=SimpleNamespace(dispatch_turn=lambda **kw: mem_calls.append(kw))
+    )
+
+    accepted = await executor.accept_proactive_observe(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-inflight-disable",
+        current_image=_BytesUpload(_webp_bytes()),
+        candidate_id="cand-inflight-disable",
+        source_name="VS Code",
+        captured_at=datetime.now(timezone.utc),
+        width=320,
+        height=180,
+    )
+    assert accepted.status == "accepted"
+
+    # Toggle screen observation off while VLM call is still in flight
+    state["profile"].reply_strategy["live2d"]["proactive_screen_observation"]["enabled"] = False  # type: ignore[index,attr-defined]
+    release.set()
+    await executor.wait_for_idle(timeout_seconds=5.0)
+
+    assert publisher.events == []
+    assert state["sent_plans"] == []
+    assert mem_calls == []
+    assert state["profile"].proactive_policy_state == {}  # type: ignore[attr-defined]
+    wm_nodes = await executor.working_memory_store.list_nodes(user_id=2, character_id=3)
+    assert wm_nodes == []
+
+
+@pytest.mark.asyncio
+async def test_execute_job_skips_l1_and_l2_memory_when_disabled_inflight_even_on_silent_vlm_reply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = asyncio.Event()
+    llm_client = _FakeLLMClient(
+        ScreenProactiveReply(
+            action="silent",
+            change_level="major",
+            activity="finance",
+            confidence=95,
+            scene_summary="打开网银页面",
+            memory_draft="用户在查看网银余额",
+            emotion="calm",
+            micro_action="none",
+        ),
+        release_event=release,
+    )
+    mem_calls: list[object] = []
+    executor, publisher, state = _wire_executor_harness(
+        monkeypatch,
+        llm_client=llm_client,
+        screen_observation_enabled=True,
+    )
+    executor.configure(
+        memory_capture_dispatcher=SimpleNamespace(dispatch_turn=lambda **kw: mem_calls.append(kw))
+    )
+
+    accepted = await executor.accept_proactive_observe(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-inflight-disable-silent",
+        current_image=_BytesUpload(_webp_bytes((15, 25, 35))),
+        candidate_id="cand-inflight-disable-silent",
+        source_name="Browser",
+        captured_at=datetime.now(timezone.utc),
+        width=320,
+        height=180,
+    )
+    assert accepted.status == "accepted"
+
+    # Toggle screen observation off while VLM call is still in flight
+    state["profile"].reply_strategy["live2d"]["proactive_screen_observation"]["enabled"] = False  # type: ignore[index,attr-defined]
+    release.set()
+    await executor.wait_for_idle(timeout_seconds=5.0)
+
+    assert publisher.events == []
+    assert mem_calls == []
+    assert state["profile"].proactive_policy_state == {}  # type: ignore[attr-defined]
+    wm_nodes = await executor.working_memory_store.list_nodes(user_id=2, character_id=3)
+    assert wm_nodes == []
+
+
+@pytest.mark.asyncio
+async def test_proactive_observe_commits_policy_and_reply_in_single_atomic_transaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.message.sender import message_sender as message_sender_module
+
+    reply = ScreenProactiveReply(
+        action="bubble_comment",
+        change_level="major",
+        activity="coding",
+        topic_tag="atomic_tx",
+        app_category="ide",
+        confidence=95,
+        scene_summary="原子提交测试",
+        visual_evidence="pytest ok",
+        bubble_text="测试一次过啦！",
+        compact_text="测试一次过啦！",
+        emotion="happy",
+        micro_action="cheer",
+    )
+    llm_client = _FakeLLMClient(reply)
+    publisher = _FakePublisher()
+    sender = MessageSender(publisher)
+
+    strategy = default_reply_strategy_for_persist()
+    strategy["live2d"] = {
+        **dict(strategy["live2d"]),  # type: ignore[arg-type]
+        "proactive_frequency": {
+            "mode": "custom",
+            "interval_minutes": 10,
+            "probability": 100,
+        },
+        "proactive_screen_observation": {"enabled": True},
+    }
+    profile = SimpleNamespace(
+        personality_traits="细心",
+        speaking_style="短句",
+        system_prompt="你是星见",
+        reply_strategy=strategy,
+        proactive_policy_state={},
+    )
+    character = SimpleNamespace(id=3, user_id=2, name="星见", short_description="桌宠")
+    conversation = SimpleNamespace(
+        id=41,
+        user_id=2,
+        character_id=3,
+        channel="live2d",
+        last_message_content=None,
+        last_message_at=None,
+    )
+
+    class _TrackingTxDb:
+        def __init__(self, *, fail_on_create_message: bool = False) -> None:
+            self.commits = 0
+            self.rollbacks = 0
+            self.flushes = 0
+            self.nested_enters = 0
+            self.fail_on_create_message = fail_on_create_message
+
+        @asynccontextmanager
+        async def begin_nested(self):
+            self.nested_enters += 1
+            yield self
+
+        async def flush(self) -> None:
+            self.flushes += 1
+
+        async def commit(self) -> None:
+            self.commits += 1
+
+        async def rollback(self) -> None:
+            self.rollbacks += 1
+
+    created_dbs: list[_TrackingTxDb] = []
+    fail_flag = [False]
+
+    @asynccontextmanager
+    async def session_factory():
+        tx_db = _TrackingTxDb(fail_on_create_message=fail_flag[0])
+        created_dbs.append(tx_db)
+        yield tx_db
+
+    async def fake_owned(**_kwargs: object) -> SimpleNamespace:
+        return character
+
+    async def fake_profile(**_kwargs: object) -> SimpleNamespace:
+        return profile
+
+    async def fake_get_or_create_conv(**_kwargs: object) -> tuple[SimpleNamespace, bool]:
+        return conversation, False
+
+    async def fake_get_conv(**_kwargs: object) -> SimpleNamespace:
+        return conversation
+
+    async def fake_lock_conv(**_kwargs: object) -> SimpleNamespace:
+        return conversation
+
+    async def fake_recent_histories(**_kwargs: object) -> list[object]:
+        return []
+
+    async def fake_chat_active(**_kwargs: object) -> bool:
+        return False
+
+    async def fake_cross_channel(**_kwargs: object) -> tuple[str, ...]:
+        return ()
+
+    async def fake_find_by_key(**_kwargs: object) -> None:
+        return None
+
+    async def fake_next_turn(**_kwargs: object) -> int:
+        return 1
+
+    async def fake_create_mh(**kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=501,
+            turn_index=kwargs["turn_index"],
+            assistant_content=kwargs["assistant_content"],
+        )
+
+    async def fake_create_msg(*, db: object, **kwargs: object) -> SimpleNamespace:
+        if getattr(db, "fail_on_create_message", False):
+            raise RuntimeError("simulated message insert failure")
+        return SimpleNamespace(
+            id=601,
+            conversation_id=kwargs["conversation_id"],
+            sender_type=kwargs["sender_type"],
+            content=kwargs["content"],
+            emotion=kwargs["emotion"],
+            merge_history_id=kwargs["merge_history_id"],
+            created_at=datetime.now(timezone.utc),
+        )
+
+    monkeypatch.setattr(observe_module, "get_owned_character", fake_owned)
+    monkeypatch.setattr(observe_module, "get_profile_by_character_id", fake_profile)
+    monkeypatch.setattr(observe_module, "get_or_create_conversation", fake_get_or_create_conv)
+    monkeypatch.setattr(observe_module, "get_conversation_by_id", fake_get_conv)
+    monkeypatch.setattr(observe_module, "lock_conversation_for_update", fake_lock_conv)
+    monkeypatch.setattr(observe_module, "list_completed_merge_histories_by_conversation", fake_recent_histories)
+    monkeypatch.setattr(observe_module, "_is_main_chat_recently_active", fake_chat_active)
+    monkeypatch.setattr(observe_module, "_load_cross_channel_readonly_context", fake_cross_channel)
+    monkeypatch.setattr(message_sender_module, "get_completed_merge_history_by_idempotency_key", fake_find_by_key)
+    monkeypatch.setattr(message_sender_module, "lock_conversation_for_update", fake_lock_conv)
+    monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_next_turn)
+    monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_mh)
+    monkeypatch.setattr(message_sender_module, "create_message", fake_create_msg)
+
+    executor = ProactiveObserveExecutor(
+        session_factory=session_factory,
+        runtime_service=CharacterRuntimeService(llm_client=llm_client),
+        message_sender=sender,
+    )
+
+    # 1. Happy path: bubble reply + proactive_policy_state commit together in exactly 1 commit
+    res1 = await executor.accept_proactive_observe(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-atomic-ok",
+        current_image=_BytesUpload(_webp_bytes()),
+        candidate_id="cand-atomic-ok",
+        source_name="VS Code",
+        captured_at=datetime.now(timezone.utc),
+        width=320,
+        height=180,
+    )
+    assert res1.status == "accepted"
+    await executor.wait_for_idle(timeout_seconds=5.0)
+
+    write_db_ok = created_dbs[-1]
+    assert write_db_ok.commits == 1
+    assert write_db_ok.rollbacks == 0
+    assert write_db_ok.nested_enters == 1
+    assert profile.proactive_policy_state["daily_bubble_used"] == 1
+    assert [ev for _, ev, _ in publisher.events] == ["processing", "reply_chunk", "reply_done"]
+
+    # 2. Failure path: if message persistence fails, entire write tx rolls back (0 commits, budget unchanged, no SSE)
+    publisher.events.clear()
+    llm_client.reply = ScreenProactiveReply(
+        action="bubble_comment",
+        change_level="major",
+        activity="debugging",
+        topic_tag="atomic_tx_rollback",
+        app_category="terminal",
+        confidence=95,
+        scene_summary="数据库事务回滚校验",
+        visual_evidence="traceback shown",
+        bubble_text="这次落库失败时应该整笔回滚！",
+        compact_text="落库失败整笔回滚！",
+        emotion="calm",
+        micro_action="peek",
+    )
+    profile.proactive_policy_state = {
+        "daily_bubble_used": 1,
+        "last_screen_triggered_at": (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat(),
+    }
+    fail_flag[0] = True
+    res2 = await executor.accept_proactive_observe(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-atomic-fail",
+        current_image=_BytesUpload(_webp_bytes((90, 80, 70))),
+        candidate_id="cand-atomic-fail",
+        source_name="VS Code",
+        captured_at=datetime.now(timezone.utc),
+        width=320,
+        height=180,
+    )
+    assert res2.status == "accepted"
+    await executor.wait_for_idle(timeout_seconds=5.0)
+
+    write_db_fail = created_dbs[-1]
+    assert write_db_fail.commits == 0
+    assert write_db_fail.rollbacks == 1
+    assert profile.proactive_policy_state["daily_bubble_used"] == 1
+    assert publisher.events == []

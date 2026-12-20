@@ -10,11 +10,52 @@ import {
 } from './rules'
 
 describe('lorebook rules validation and token estimation', () => {
-  it('validates regex syntax and rejects nested quantifiers', () => {
+  it('validates regex syntax, length limit, and lightweight ReDoS pre-checks', () => {
     expect(validateLorebookRegex('hello|world')).toBe('')
+    expect(validateLorebookRegex('a'.repeat(256))).toBe('')
+    expect(validateLorebookRegex('a'.repeat(257))).toContain('256')
     expect(validateLorebookRegex('[unclosed')).toContain('语法无效')
-    expect(validateLorebookRegex('(a+)+$')).toContain('嵌套量词')
-    expect(validateLorebookRegex('.*.*foo')).toContain('重复通配符')
+
+    for (const unsafePattern of [
+      '(a+)+$',
+      '((a+))+',
+      '(a?)+',
+      '(a{1,5})+',
+      '([a-z]+){2,}',
+      '(?:a+b)+',
+      '((a+)?)+',
+      '.*.*foo',
+      '.*?.*?x',
+      '.+?.+?x',
+      '(?:.*).*x',
+      '(?<x>.*)(?<y>.*)',
+      '[\\s\\S]*[\\s\\S]*x',
+      '[^]*[^]*x',
+      '(\\w+)\\1+',
+      '((\\w+)\\1)+',
+      '(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\\10+',
+      '(?<w>\\w+)\\k<w>+'
+    ]) {
+      expect(validateLorebookRegex(unsafePattern), unsafePattern).toContain('风险')
+    }
+
+    for (const safePattern of [
+      '中山[區区]',
+      '(?:foo|bar)+',
+      '(?:foo|far)+',
+      '(?:[\u4e00-\u9fff]|[0-9])+',
+      '(?:[\\u4e00-\\u9fff]|[0-9])+',
+      '(?:[\u4e00-\u9fff]|[\u3040-\u309f])+',
+      '(\\+)+',
+      '([+])+',
+      '(a+)?',
+      '(\\d{2}:){2}\\d{2}',
+      'foo.*bar',
+      '\\.+.*',
+      '[.*.*]'
+    ]) {
+      expect(validateLorebookRegex(safePattern), safePattern).toBe('')
+    }
   })
 
   it('rejects invalid regex inside buildLorebookPayload', () => {

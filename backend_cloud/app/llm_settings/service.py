@@ -26,7 +26,7 @@ from app.llm_settings.repository import LLMSettingsRepository
 from app.llm_settings.security import (
     allow_private_llm_endpoints,
     sanitize_and_validate_api_key,
-    validate_custom_base_url,
+    validate_custom_base_url_ssrf_async,
 )
 from app.models.llm_settings import UserLLMSlotConfig
 
@@ -202,7 +202,7 @@ class LLMSettingsService:
         payload: LlmSlotUpsertRequest,
     ) -> LlmSlotConfigView:
         slot_key = validate_slot_key(slot)
-        normalized_base_url = validate_custom_base_url(payload.base_url)
+        normalized_base_url = await validate_custom_base_url_ssrf_async(payload.base_url)
         normalized_model = payload.model.strip()
         if not normalized_model:
             raise ValidationError("模型名称不能为空", code="INVALID_MODEL")

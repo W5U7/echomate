@@ -331,6 +331,14 @@ class ProactiveObserveExecutor:
                 skip_reason="proactive_silent",
             )
 
+        if not frequency_config.screen_observation_enabled:
+            return Live2DProactiveObserveAcceptedResponse(
+                status="skipped_cooldown",
+                candidate_id=effective_candidate_id,
+                trace_id=effective_trace_id,
+                skip_reason="screen_observation_disabled",
+            )
+
         if frequency_config.quiet_hours_enabled:
             quiet_retry_after = Live2DProactiveDecider.remaining_quiet_hours_seconds(
                 now=now,
@@ -713,108 +721,139 @@ class ProactiveObserveExecutor:
         bubble_persisted: tuple[int, list[Message]] | None = None
         bubble_extra_fields: dict[str, object] | None = None
 
-        # 短事务 B：统一锁 character_profiles FOR UPDATE（与反馈路径对齐防并发丢失更新）+ 落库后立即释放连接
+        # 短事务 B：统一锁 conversation -> character_profiles FOR UPDATE，
+        # 将消息/合批历史落库与策略状态更新合并为单次原子提交，避免双提交事务撕裂
+        disabled_in_flight = False
         async with self._session_factory() as write_db:
-            now = datetime.now(timezone.utc)
-            await lock_conversation_for_update(
-                db=write_db,
-                conversation_id=job.conversation_id,
-            )
-            profile = await get_profile_by_character_id(
-                db=write_db,
-                character_id=job.character_id,
-                for_update=True,
-            )
-            if action != "silent" and await _is_main_chat_recently_active(
-                db=write_db,
-                user_id=job.user_id,
-                character_id=job.character_id,
-                now=now,
-            ):
-                action = "silent"
-                effective_skip_reason = "chat_active_suppressed"
-                sanitized_bubble = None
-                sanitized_compact = None
-
-            if profile is not None:
-                profile.proactive_policy_state = record_screen_dispatch(
-                    getattr(profile, "proactive_policy_state", None),
-                    action=action,
-                    base_interval_seconds=job.base_interval_seconds,
-                    now=now,
-                )
-            await write_db.commit()
-
-            if settings.DEBUG_LLM_TRACE:
-                trace_payload = {
-                    "event": "screen_observation_trace",
-                    "observation_id": job.observation_id,
-                    "trace_id": job.trace_id,
-                    "user_id": job.user_id,
-                    "character_id": job.character_id,
-                    "conversation_id": job.conversation_id,
-                    "model_name": runtime_result.prompt_report.model_name or "user_configured",
-                    "analysis_mode": runtime_result.analysis_mode,
-                    "action": action,
-                    "skip_reason": effective_skip_reason,
-                    "change_level": reply.change_level,
-                    "activity": reply.activity,
-                    "topic_tag": reply.topic_tag,
-                    "app_category": reply.app_category,
-                    "confidence": reply.confidence,
-                    "latency_ms": _elapsed_ms(started_at),
-                    "prompt_messages": runtime_result.prompt_report.prompt_messages,
-                    "raw_output_text": runtime_result.raw_output_text,
-                    "parsed_json": runtime_result.parsed_json,
-                    "response_metadata": runtime_result.response_metadata,
-                }
-                trace_logger.info("%s", json.dumps(trace_payload, ensure_ascii=False, default=str))
-
-            if action == "bubble_comment" and sanitized_bubble:
-                conversation = await get_conversation_by_id(
+            try:
+                now = datetime.now(timezone.utc)
+                locked_conversation = await lock_conversation_for_update(
                     db=write_db,
                     conversation_id=job.conversation_id,
                 )
-                if conversation is not None:
-                    bubble_plan = ReplyChunkPlan(
-                        user_id=job.user_id,
-                        character_id=job.character_id,
-                        conversation_id=job.conversation_id,
-                        merged_user_content=sanitized_summary or "屏幕观察主动互动",
-                        full_reply_text=sanitized_bubble,
-                        sanitized_reply_text=sanitized_bubble,
-                        emotion=reply.emotion,
-                        chunk_list=[sanitized_bubble],
-                        chunk_count=1,
-                        chunk_strategy="single",
-                        timing=None,
-                        request_ids=[job.candidate_id],
-                        trace_id=job.trace_id,
-                        source="proactive_screen_observation",
-                        display_target="live2d",
-                        trigger_type="screen",
-                        observation_id=job.observation_id,
-                        companion_mode=True,
-                        turn_kind="proactive",
-                    )
-                    bubble_extra_fields = {
-                        "interaction_id": interaction_id,
-                        "compact_text": sanitized_compact or sanitized_bubble[:28],
-                        "bubble_text": sanitized_bubble,
-                        "topic_tag": reply.topic_tag,
-                        "app_category": reply.app_category,
-                        "micro_action": reply.micro_action,
-                    }
-                    idempotency_key = build_live2d_proactive_idempotency_key(
-                        task_id=f"obs_{job.observation_id}"
-                    )
-                    bubble_persisted = await sender.persist_reply_plan(
-                        db=write_db,
-                        conversation=conversation,
-                        plan=bubble_plan,
-                        source_user_message_ids=[],
-                        idempotency_key=idempotency_key,
-                    )
+                profile = await get_profile_by_character_id(
+                    db=write_db,
+                    character_id=job.character_id,
+                    for_update=True,
+                )
+                current_frequency_config = resolve_live2d_proactive_frequency(
+                    profile.reply_strategy if profile is not None else None
+                )
+                if not current_frequency_config.enabled:
+                    action = "silent"
+                    effective_skip_reason = "proactive_silent"
+                    sanitized_bubble = None
+                    sanitized_compact = None
+                    disabled_in_flight = True
+                elif not current_frequency_config.screen_observation_enabled:
+                    action = "silent"
+                    effective_skip_reason = "screen_observation_disabled"
+                    sanitized_bubble = None
+                    sanitized_compact = None
+                    disabled_in_flight = True
+                elif action != "silent" and await _is_main_chat_recently_active(
+                    db=write_db,
+                    user_id=job.user_id,
+                    character_id=job.character_id,
+                    now=now,
+                ):
+                    action = "silent"
+                    effective_skip_reason = "chat_active_suppressed"
+                    sanitized_bubble = None
+                    sanitized_compact = None
+
+                if not disabled_in_flight:
+                    if action == "bubble_comment" and sanitized_bubble:
+                        conversation = locked_conversation or await get_conversation_by_id(
+                            db=write_db,
+                            conversation_id=job.conversation_id,
+                        )
+                        if conversation is not None:
+                            bubble_plan = ReplyChunkPlan(
+                                user_id=job.user_id,
+                                character_id=job.character_id,
+                                conversation_id=job.conversation_id,
+                                merged_user_content=sanitized_summary or "屏幕观察主动互动",
+                                full_reply_text=sanitized_bubble,
+                                sanitized_reply_text=sanitized_bubble,
+                                emotion=reply.emotion,
+                                chunk_list=[sanitized_bubble],
+                                chunk_count=1,
+                                chunk_strategy="single",
+                                timing=None,
+                                request_ids=[job.candidate_id],
+                                trace_id=job.trace_id,
+                                source="proactive_screen_observation",
+                                display_target="live2d",
+                                trigger_type="screen",
+                                observation_id=job.observation_id,
+                                companion_mode=True,
+                                turn_kind="proactive",
+                            )
+                            bubble_extra_fields = {
+                                "interaction_id": interaction_id,
+                                "compact_text": sanitized_compact or sanitized_bubble[:28],
+                                "bubble_text": sanitized_bubble,
+                                "topic_tag": reply.topic_tag,
+                                "app_category": reply.app_category,
+                                "micro_action": reply.micro_action,
+                            }
+                            idempotency_key = build_live2d_proactive_idempotency_key(
+                                task_id=f"obs_{job.observation_id}"
+                            )
+                            bubble_persisted = await _persist_reply_plan_in_tx(
+                                sender=sender,
+                                db=write_db,
+                                conversation=conversation,
+                                plan=bubble_plan,
+                                source_user_message_ids=[],
+                                idempotency_key=idempotency_key,
+                            )
+                        else:
+                            action = "silent"
+                            effective_skip_reason = "conversation_missing"
+                            sanitized_bubble = None
+                            sanitized_compact = None
+
+                    if profile is not None:
+                        profile.proactive_policy_state = record_screen_dispatch(
+                            getattr(profile, "proactive_policy_state", None),
+                            action=action,
+                            base_interval_seconds=job.base_interval_seconds,
+                            now=now,
+                        )
+                    await write_db.commit()
+            except Exception:
+                await write_db.rollback()
+                raise
+
+        if settings.DEBUG_LLM_TRACE:
+            trace_payload = {
+                "event": "screen_observation_trace",
+                "observation_id": job.observation_id,
+                "trace_id": job.trace_id,
+                "user_id": job.user_id,
+                "character_id": job.character_id,
+                "conversation_id": job.conversation_id,
+                "model_name": runtime_result.prompt_report.model_name or "user_configured",
+                "analysis_mode": runtime_result.analysis_mode,
+                "action": action,
+                "skip_reason": effective_skip_reason,
+                "change_level": reply.change_level,
+                "activity": reply.activity,
+                "topic_tag": reply.topic_tag,
+                "app_category": reply.app_category,
+                "confidence": reply.confidence,
+                "latency_ms": _elapsed_ms(started_at),
+                "prompt_messages": runtime_result.prompt_report.prompt_messages,
+                "raw_output_text": runtime_result.raw_output_text,
+                "parsed_json": runtime_result.parsed_json,
+                "response_metadata": runtime_result.response_metadata,
+            }
+            trace_logger.info("%s", json.dumps(trace_payload, ensure_ascii=False, default=str))
+
+        if disabled_in_flight:
+            return
 
         # 纯异步后置阶段（已退出 write_db，0 DB 连接）：写入 L1 Redis 工作记忆并投递 SSE
         await self._working_memory_store.append_node(
@@ -858,13 +897,20 @@ class ProactiveObserveExecutor:
             )
 
         # L2 屏幕记忆闭环：气泡互动必沉淀；非气泡仅在画面存在实质变化且高置信度时沉淀，
-        # 避免 silent/unchanged 帧因默认 confidence=70 触发无意义的后台 DeepSeek 抽取
-        should_capture_memory = action == "bubble_comment" or (
-            reply.change_level != "unchanged"
-            and reply.confidence >= 70
-            and (
-                action == "react_only"
-                or (reply.change_level in {"initial", "major"} and bool(reply.memory_draft))
+        # 避免 silent/unchanged 帧因默认 confidence=70 触发无意义的后台 DeepSeek 抽取；
+        # 若飞行途中用户已关闭屏幕观察或切换为静默模式，则不再沉淀屏幕记忆。
+        should_capture_memory = effective_skip_reason not in {
+            "screen_observation_disabled",
+            "proactive_silent",
+        } and (
+            action == "bubble_comment"
+            or (
+                reply.change_level != "unchanged"
+                and reply.confidence >= 70
+                and (
+                    action == "react_only"
+                    or (reply.change_level in {"initial", "major"} and bool(reply.memory_draft))
+                )
             )
         )
         if (
@@ -1228,6 +1274,34 @@ def _opt_non_neg_int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return 0
     return max(0, value)
+
+
+async def _persist_reply_plan_in_tx(
+    *,
+    sender: MessageSender,
+    db: AsyncSession,
+    conversation: Any,
+    plan: ReplyChunkPlan,
+    source_user_message_ids: list[int],
+    idempotency_key: str,
+) -> tuple[int, list[Message]]:
+    """Persist reply rows without committing when using the real MessageSender."""
+    if isinstance(sender, MessageSender):
+        return await sender.persist_reply_plan(
+            db=db,
+            conversation=conversation,
+            plan=plan,
+            source_user_message_ids=source_user_message_ids,
+            idempotency_key=idempotency_key,
+            commit=False,
+        )
+    return await sender.persist_reply_plan(
+        db=db,
+        conversation=conversation,
+        plan=plan,
+        source_user_message_ids=source_user_message_ids,
+        idempotency_key=idempotency_key,
+    )
 
 
 def _elapsed_ms(started_at: float) -> int:

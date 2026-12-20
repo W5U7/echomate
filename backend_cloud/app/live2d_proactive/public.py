@@ -6,7 +6,10 @@ from app.live2d_proactive.application.proactive_trigger import (
     live2d_proactive_executor,
 )
 from app.live2d_proactive.application.results import ProactiveMessageAttemptResult
-from app.live2d_proactive.application.runtime_config import resolve_live2d_proactive_frequency
+from app.live2d_proactive.application.runtime_config import (
+    resolve_live2d_proactive_frequency,
+    resolve_live2d_proactive_screen_observation_enabled,
+)
 from app.live2d_proactive.domain.policies import (
     Live2DProactiveDecider,
     as_aware_utc,
@@ -40,4 +43,5 @@ __all__ = [
     "record_text_dispatch",
     "resolve_latest_proactive_timestamp",
     "resolve_live2d_proactive_frequency",
+    "resolve_live2d_proactive_screen_observation_enabled",
 ]

@@ -303,3 +303,211 @@ async def test_screen_memory_capture_feedback_boost_lock_and_prompt_attribution(
     )
     assert r2.created_records == []
     assert record.content == "用户手动备注：已改用连接池预热解决"
+
+
+async def test_daily_screen_digest_update_preserves_positive_feedback_salience_boost() -> None:
+    repo = _InMemoryMemoryRepository()
+    db = _FakeDb()
+    extractor = _StubScreenExtractor(
+        [
+            [
+                MemoryExtractionCandidate(
+                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    content="CONTACT_USER 上午在写后端接口",
+                    confidence=72,
+                    salience=40,
+                    reason="screen_digest",
+                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
+                )
+            ],
+            [
+                MemoryExtractionCandidate(
+                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    content="CONTACT_USER 上午在写后端接口并补充单元测试",
+                    confidence=75,
+                    salience=55,
+                    reason="screen_digest",
+                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
+                )
+            ],
+            [
+                MemoryExtractionCandidate(
+                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    content="CONTACT_USER 下午在排查数据库迁移脚本",
+                    confidence=75,
+                    salience=55,
+                    reason="screen_digest",
+                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
+                )
+            ],
+            [
+                MemoryExtractionCandidate(
+                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    content="CONTACT_USER 傍晚完成了全部回归测试",
+                    confidence=75,
+                    salience=45,
+                    reason="screen_digest",
+                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
+                )
+            ],
+        ]
+    )
+    service = MemoryCaptureService(llm_extractor=extractor, repository=repo)  # type: ignore[arg-type]
+    runtime_result = RuntimeReplyResult(raw_output_text="{}", visible_text="加油！", emotion="calm")
+
+    # 1. Initial digest starts at salience=40
+    r1 = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
+        batch=_make_screen_batch("写后端接口"),
+        runtime_result=runtime_result,
+    )
+    record = r1.created_records[0]
+    assert record.salience == 40
+
+    # 2. Regular update with higher candidate salience upgrades up to SCREEN_OBSERVATION_MAX_SALIENCE (55)
+    r2 = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
+        batch=_make_screen_batch("写单元测试"),
+        runtime_result=runtime_result,
+    )
+    assert len(r2.created_records) == 1
+    assert record.salience == 55
+
+    # 3. Positive feedback boosts salience from 55 -> 70 (and a second boost -> 80)
+    await promote_daily_screen_observation_on_feedback(
+        db=db,  # type: ignore[arg-type]
+        repository=repo,
+        user_id=2,
+        character_id=3,
+        now=datetime(2026, 5, 24, 14, 5, tzinfo=timezone.utc),
+    )
+    assert record.salience == 70
+
+    # 4. Later same-day screen observation updates content WITHOUT erasing salience=70 back to <=55
+    r3 = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
+        batch=_make_screen_batch("排查迁移脚本"),
+        runtime_result=runtime_result,
+    )
+    assert len(r3.created_records) == 1
+    assert "数据库迁移脚本" in record.content
+    assert record.salience == 70
+
+    # 5. Another positive feedback caps at 80, and another lower-salience update preserves 80
+    await promote_daily_screen_observation_on_feedback(
+        db=db,  # type: ignore[arg-type]
+        repository=repo,
+        user_id=2,
+        character_id=3,
+        now=datetime(2026, 5, 24, 15, 0, tzinfo=timezone.utc),
+    )
+    assert record.salience == 80
+    r4 = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
+        batch=_make_screen_batch("完成回归测试"),
+        runtime_result=runtime_result,
+    )
+    assert len(r4.created_records) == 1
+    assert "回归测试" in record.content
+    assert record.salience == 80
+
+
+async def test_promote_daily_screen_observation_handles_zero_and_never_downgrades_high_salience() -> None:
+    repo = _InMemoryMemoryRepository()
+    db = _FakeDb()
+    now = datetime(2026, 5, 24, 14, 5, tzinfo=timezone.utc)
+    from app.memory.screen_observation_capture import (
+        build_daily_screen_digest_capture_key,
+        screen_observation_digest_day,
+    )
+
+    ckey = build_daily_screen_digest_capture_key(
+        user_id=2,
+        character_id=3,
+        day=screen_observation_digest_day(now),
+    )
+    record = await repo.insert_character_memory_on_conflict_do_nothing(
+        db,
+        user_id=2,
+        character_id=3,
+        conversation_id=41,
+        category="event",
+        content="CONTACT_USER 初始记录",
+        capture_key=ckey,
+        salience=0,
+    )
+    assert record is not None
+    assert record.salience == 0
+
+    # Zero salience must boost to 15 (not jump to 70 via falsy `or 55`)
+    await promote_daily_screen_observation_on_feedback(
+        db=db,  # type: ignore[arg-type]
+        repository=repo,
+        user_id=2,
+        character_id=3,
+        now=now,
+    )
+    assert record.salience == 15
+
+    # High salience (> 80) must never be downgraded by positive feedback
+    record.salience = 92
+    await promote_daily_screen_observation_on_feedback(
+        db=db,  # type: ignore[arg-type]
+        repository=repo,
+        user_id=2,
+        character_id=3,
+        now=now,
+    )
+    assert record.salience == 92
+
+
+async def test_daily_screen_digest_recovers_on_concurrent_first_insert_conflict() -> None:
+    class _RacyRepo(_InMemoryMemoryRepository):
+        def __init__(self) -> None:
+            super().__init__()
+            self._injected_race = False
+
+        async def insert_character_memory_on_conflict_do_nothing(self, db, **kwargs):  # type: ignore[no-untyped-def]
+            if not self._injected_race:
+                self._injected_race = True
+                # Simulate another worker inserting & boosting the daily digest right before our INSERT
+                await super().insert_character_memory_on_conflict_do_nothing(
+                    db,
+                    user_id=kwargs["user_id"],
+                    character_id=kwargs["character_id"],
+                    conversation_id=kwargs["conversation_id"],
+                    category=kwargs["category"],
+                    content="CONTACT_USER 并发写入的旧纪要",
+                    capture_key=kwargs["capture_key"],
+                    salience=75,
+                )
+                return None
+            return await super().insert_character_memory_on_conflict_do_nothing(db, **kwargs)
+
+    repo = _RacyRepo()
+    db = _FakeDb()
+    extractor = _StubScreenExtractor(
+        [
+            [
+                MemoryExtractionCandidate(
+                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    content="CONTACT_USER 合并后的最新纪要",
+                    confidence=75,
+                    salience=45,
+                    reason="screen_digest",
+                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
+                )
+            ]
+        ]
+    )
+    service = MemoryCaptureService(llm_extractor=extractor, repository=repo)  # type: ignore[arg-type]
+    runtime_result = RuntimeReplyResult(raw_output_text="{}", visible_text="加油！", emotion="calm")
+
+    res = await service.capture_turn_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
+        batch=_make_screen_batch("并发冲突恢复"),
+        runtime_result=runtime_result,
+    )
+    assert len(res.created_records) == 1
+    assert res.created_records[0].content == "CONTACT_USER 合并后的最新纪要"
+    assert res.created_records[0].salience == 75

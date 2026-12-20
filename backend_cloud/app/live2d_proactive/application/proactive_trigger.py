@@ -29,6 +29,7 @@ from app.crud.conversation import (
     LIVE2D_CONVERSATION_CHANNEL,
     get_conversation_by_id,
     get_or_create_conversation,
+    lock_conversation_for_update,
 )
 from app.crud.merge_history import (
     build_live2d_proactive_idempotency_key,
@@ -324,58 +325,70 @@ class Live2DProactiveTriggerExecutor:
         plan = self._chunker.build_plan(processed, timing=timing)
         idempotency_key = build_live2d_proactive_idempotency_key(task_id=task_id)
 
-        # 3) Short write transaction: duplicate guard + policy timestamp + persist reply
+        # 3) Short write transaction: lock conversation -> duplicate guard -> persist reply ->
+        #    lock character_profiles & update policy timestamp (single atomic commit, matching
+        #    the conversation -> character_profiles lock order used by ProactiveObserveExecutor)
         async with self._session_factory() as write_session:
-            recent_histories = await list_completed_merge_histories_by_conversation(
-                db=write_session,
-                conversation_id=batch.conversation_id,
-                limit=10,
-            )
-            suppression = self._reply_guard.evaluate(
-                candidate_text=getattr(processed, "sanitized_reply_text", ""),
-                recent_replies=[
-                    (int(item.id), item.assistant_content)
-                    for item in recent_histories
-                    if item.id is not None and item.assistant_content.strip()
-                ],
-            )
-            if suppression.suppressed:
-                logger.info(
-                    "live2d proactive reply suppressed duplicate conversation_id=%s similarity=%.3f",
-                    batch.conversation_id,
-                    suppression.similarity,
-                )
-                return
-
-            await processor.save_prompt_report(batch, processed=processed, db=write_session)
-            conversation = await get_conversation_by_id(
-                db=write_session,
-                conversation_id=batch.conversation_id,
-            )
-            if conversation is None:
-                raise NotFoundError("Conversation not found", code="CONVERSATION_NOT_FOUND")
-
-            merge_history_id, assistant_messages = await sender.persist_reply_plan(
-                db=write_session,
-                conversation=conversation,
-                plan=plan,
-                source_user_message_ids=[],
-                idempotency_key=idempotency_key,
-            )
-
-            if batch.trigger_type == "schedule":
-                profile_write = await get_profile_by_character_id(
+            try:
+                locked_conversation = await lock_conversation_for_update(
                     db=write_session,
-                    character_id=batch.character_id,
-                    for_update=True,
+                    conversation_id=batch.conversation_id,
                 )
-                if profile_write is not None:
-                    profile_write.proactive_policy_state = record_text_dispatch(
-                        profile_write.proactive_policy_state,
-                        base_interval_seconds=base_interval_seconds,
-                        now=datetime.now(timezone.utc),
+                recent_histories = await list_completed_merge_histories_by_conversation(
+                    db=write_session,
+                    conversation_id=batch.conversation_id,
+                    limit=10,
+                )
+                suppression = self._reply_guard.evaluate(
+                    candidate_text=getattr(processed, "sanitized_reply_text", ""),
+                    recent_replies=[
+                        (int(item.id), item.assistant_content)
+                        for item in recent_histories
+                        if item.id is not None and item.assistant_content.strip()
+                    ],
+                )
+                if suppression.suppressed:
+                    logger.info(
+                        "live2d proactive reply suppressed duplicate conversation_id=%s similarity=%.3f",
+                        batch.conversation_id,
+                        suppression.similarity,
                     )
-                    await write_session.commit()
+                    return
+
+                await processor.save_prompt_report(batch, processed=processed, db=write_session)
+                conversation = locked_conversation or await get_conversation_by_id(
+                    db=write_session,
+                    conversation_id=batch.conversation_id,
+                )
+                if conversation is None:
+                    raise NotFoundError("Conversation not found", code="CONVERSATION_NOT_FOUND")
+
+                merge_history_id, assistant_messages = await _persist_reply_plan_in_tx(
+                    sender=sender,
+                    db=write_session,
+                    conversation=conversation,
+                    plan=plan,
+                    source_user_message_ids=[],
+                    idempotency_key=idempotency_key,
+                )
+
+                if batch.trigger_type == "schedule":
+                    profile_write = await get_profile_by_character_id(
+                        db=write_session,
+                        character_id=batch.character_id,
+                        for_update=True,
+                    )
+                    if profile_write is not None:
+                        profile_write.proactive_policy_state = record_text_dispatch(
+                            profile_write.proactive_policy_state,
+                            base_interval_seconds=base_interval_seconds,
+                            now=datetime.now(timezone.utc),
+                        )
+
+                await write_session.commit()
+            except Exception:
+                await write_session.rollback()
+                raise
 
         # 4) Async SSE delivery (0 DB connections held)
         await sender.publish_reply_events(
@@ -383,6 +396,34 @@ class Live2DProactiveTriggerExecutor:
             merge_history_id=merge_history_id,
             assistant_messages=assistant_messages,
         )
+
+
+async def _persist_reply_plan_in_tx(
+    *,
+    sender: MessageSender,
+    db: AsyncSession,
+    conversation: object,
+    plan: object,
+    source_user_message_ids: list[int],
+    idempotency_key: str,
+) -> tuple[int, list[object]]:
+    """Persist reply rows without committing when using the real MessageSender."""
+    if isinstance(sender, MessageSender):
+        return await sender.persist_reply_plan(
+            db=db,
+            conversation=conversation,  # type: ignore[arg-type]
+            plan=plan,  # type: ignore[arg-type]
+            source_user_message_ids=source_user_message_ids,
+            idempotency_key=idempotency_key,
+            commit=False,
+        )
+    return await sender.persist_reply_plan(
+        db=db,
+        conversation=conversation,  # type: ignore[arg-type]
+        plan=plan,  # type: ignore[arg-type]
+        source_user_message_ids=source_user_message_ids,
+        idempotency_key=idempotency_key,
+    )
 
 
 def _build_proactive_batch(

@@ -118,44 +118,79 @@ class MemoryCaptureService:
             return MemoryCaptureResult(candidates=[], created_records=[])
 
         candidate = candidates[0]
+        candidate_salience = min(
+            int(candidate.salience),
+            SCREEN_OBSERVATION_MAX_SALIENCE,
+        )
         async with session_factory() as write_db:
             try:
-                existing = await self._repository.get_character_memory_by_capture_key(
+                existing = await self._get_daily_screen_memory_for_update(
                     write_db,
                     capture_key=capture_key,
                 )
-                if existing is not None:
-                    if bool(getattr(existing, "locked_by_user", False)):
-                        return MemoryCaptureResult(candidates=candidates, created_records=[])
-                    if existing.content.strip() == candidate.content.strip():
-                        return MemoryCaptureResult(candidates=candidates, created_records=[])
-                    updated = await self._repository.update_character_memory(
+                if existing is None:
+                    record = await self._repository.insert_character_memory_on_conflict_do_nothing(
                         write_db,
-                        memory=existing,
+                        user_id=batch.user_id,
+                        character_id=batch.character_id,
+                        conversation_id=batch.conversation_id,
+                        category="event",
                         content=candidate.content,
-                        salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
+                        capture_key=capture_key,
+                        salience=candidate_salience,
                     )
-                    await write_db.commit()
-                    return MemoryCaptureResult(candidates=candidates, created_records=[updated])
+                    if record is not None:
+                        await write_db.commit()
+                        return MemoryCaptureResult(
+                            candidates=candidates,
+                            created_records=[record],
+                        )
+                    # Concurrent writer inserted the daily digest between SELECT and INSERT;
+                    # re-acquire FOR UPDATE so the update preserves boosted salience.
+                    existing = await self._get_daily_screen_memory_for_update(
+                        write_db,
+                        capture_key=capture_key,
+                    )
+                    if existing is None:
+                        await write_db.commit()
+                        return MemoryCaptureResult(candidates=candidates, created_records=[])
 
-                record = await self._repository.insert_character_memory_on_conflict_do_nothing(
+                if bool(getattr(existing, "locked_by_user", False)):
+                    return MemoryCaptureResult(candidates=candidates, created_records=[])
+                if existing.content.strip() == candidate.content.strip():
+                    return MemoryCaptureResult(candidates=candidates, created_records=[])
+                raw_existing_salience = getattr(existing, "salience", None)
+                existing_salience = (
+                    0 if raw_existing_salience is None else int(raw_existing_salience)
+                )
+                updated = await self._repository.update_character_memory(
                     write_db,
-                    user_id=batch.user_id,
-                    character_id=batch.character_id,
-                    conversation_id=batch.conversation_id,
-                    category="event",
+                    memory=existing,
                     content=candidate.content,
-                    capture_key=capture_key,
-                    salience=min(candidate.salience, SCREEN_OBSERVATION_MAX_SALIENCE),
+                    salience=max(existing_salience, candidate_salience),
                 )
                 await write_db.commit()
-                return MemoryCaptureResult(
-                    candidates=candidates,
-                    created_records=[record] if record is not None else [],
-                )
+                return MemoryCaptureResult(candidates=candidates, created_records=[updated])
             except Exception:
                 await write_db.rollback()
                 raise
+
+    async def _get_daily_screen_memory_for_update(
+        self,
+        db: AsyncSession,
+        *,
+        capture_key: str,
+    ) -> MemoryRecord | None:
+        if isinstance(self._repository, MemoryRepository):
+            return await self._repository.get_character_memory_by_capture_key(
+                db,
+                capture_key=capture_key,
+                for_update=True,
+            )
+        return await self._repository.get_character_memory_by_capture_key(
+            db,
+            capture_key=capture_key,
+        )
 
     async def _persist_candidates(
         self,
