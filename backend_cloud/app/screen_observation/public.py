@@ -9,8 +9,6 @@ from app.screen_observation.application.observations import (
     validate_screen_observation_bytes,
 )
 from app.screen_observation.application.validation import (
-    validate_capture_session_id,
-    validate_captured_at,
     validate_source_name,
 )
 from app.screen_observation.application.working_memory import (
@@ -33,8 +31,6 @@ __all__ = (
     "is_semantic_topic_duplicate",
     "recent_bubble_topic_tags",
     "run_screen_observation_image_task",
-    "validate_capture_session_id",
-    "validate_captured_at",
     "validate_screen_observation_bytes",
     "validate_source_name",
 )

@@ -29,7 +29,13 @@ from app.live2d_proactive.public import live2d_proactive_executor
 from app.memory.capture_dispatcher import MemoryCaptureDispatcher
 from app.memory.capture_service import MemoryCaptureService
 from app.memory.llm_extractor import MemoryLLMExtractor
-from app.message.public import MessageProcessor, MessageSender, SSEEventPublisher
+from app.message.public import (
+    ConversationHistoryCompressor,
+    MessageProcessor,
+    MessageSender,
+    SSEEventPublisher,
+    SummaryRunner,
+)
 from app.services.chat_flow_service import chat_flow_service
 from app.services.screen_proactive_observe_service import proactive_observe_executor
 
@@ -51,13 +57,18 @@ async def lifespan(app: FastAPI):
     observe_redis_client = redis_from_url(settings.REDIS_URL, decode_responses=True)
     observe_publisher = SSEEventPublisher(redis_client=observe_redis_client)
     shared_proactive_sender = MessageSender(observe_publisher)
+    live2d_history_compressor = ConversationHistoryCompressor(
+        summary_runner=SummaryRunner(llm=llm_runtime.client)
+    )
     live2d_proactive_executor.configure(
         processor=processor,
         message_sender=shared_proactive_sender,
+        history_compressor=live2d_history_compressor,
     )
     proactive_observe_executor.configure(
         runtime_service=runtime_service,
         message_sender=shared_proactive_sender,
+        history_compressor=live2d_history_compressor,
         memory_capture_dispatcher=memory_capture_dispatcher,
         redis_client=observe_redis_client,
     )

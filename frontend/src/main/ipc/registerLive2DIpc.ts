@@ -1,11 +1,14 @@
+import type { WebContents } from 'electron'
+
 import {
   IPC_CHANNELS,
   isLive2DPetCharacterContext,
-  isLive2DPetCommand,
+  isLive2DPetDragPoint,
+  isLive2DPetRendererCommand,
   isProactiveContextAnchor,
   type Live2DPetCharacterContext,
-  type Live2DPetCommand,
   type Live2DPetDragPoint,
+  type Live2DPetRendererCommand,
   type Live2DPetSyncSnapshot,
   type Live2DPetWindowResult,
   type ProactiveContextAnchor
@@ -34,7 +37,7 @@ export interface Live2DIpcPort {
   setScale(scaleMultiplier: Live2DPetScaleMultiplier): MaybePromise<Live2DPetWindowResult>
   setAlwaysOnTop(alwaysOnTop: boolean): MaybePromise<Live2DPetWindowResult>
   resetPosition(): MaybePromise<Live2DPetWindowResult>
-  getSyncSnapshot(): MaybePromise<Live2DPetSyncSnapshot>
+  getSyncSnapshot(sender?: WebContents): MaybePromise<Live2DPetSyncSnapshot>
   setRendererPreferences(patch: PetRendererPreferencesPatch): MaybePromise<PetRendererPreferences>
   setIgnoreMouseEvents(ignored: boolean): void
   showContextMenu(): void
@@ -42,7 +45,7 @@ export interface Live2DIpcPort {
   beginDrag(point: Live2DPetDragPoint): void
   moveDrag(point: Live2DPetDragPoint): void
   endDrag(): void
-  handleCommand(command: Live2DPetCommand): void
+  handleCommand(command: Live2DPetRendererCommand): void
   openMainChat(anchor: ProactiveContextAnchor): void
 }
 
@@ -100,8 +103,8 @@ export function registerLive2DIpc(
     port.resetPosition()
   )
 
-  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getSyncSnapshot, () =>
-    port.getSyncSnapshot()
+  registerInvokeHandler(ipcMain, authorizer, IPC_CHANNELS.live2dPet.getSyncSnapshot, (event) =>
+    port.getSyncSnapshot(event.sender)
   )
 
   registerInvokeHandler(
@@ -138,7 +141,11 @@ export function registerLive2DIpc(
     ipcMain,
     authorizer,
     IPC_CHANNELS.live2dPet.dragStart,
-    (_event, point: Live2DPetDragPoint) => {
+    (_event, point: unknown) => {
+      if (!isLive2DPetDragPoint(point)) {
+        console.error('[Live2D pet main] invalid dragStart payload', point)
+        return
+      }
       port.beginDrag(point)
     }
   )
@@ -147,7 +154,11 @@ export function registerLive2DIpc(
     ipcMain,
     authorizer,
     IPC_CHANNELS.live2dPet.dragMove,
-    (_event, point: Live2DPetDragPoint) => {
+    (_event, point: unknown) => {
+      if (!isLive2DPetDragPoint(point)) {
+        console.error('[Live2D pet main] invalid dragMove payload', point)
+        return
+      }
       port.moveDrag(point)
     }
   )
@@ -161,7 +172,7 @@ export function registerLive2DIpc(
     authorizer,
     IPC_CHANNELS.live2dPet.command,
     (_event, command: unknown) => {
-      if (!isLive2DPetCommand(command)) {
+      if (!isLive2DPetRendererCommand(command)) {
         console.error('[Live2D pet main] invalid command payload', command)
         return
       }

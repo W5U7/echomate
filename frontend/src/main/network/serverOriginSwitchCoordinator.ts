@@ -25,19 +25,18 @@ export class ServerOriginSwitchCoordinator {
         return persistOrigin()
       }
 
+      const persisted = persistOrigin()
       const previousTokens = this.options.tokenStore.getTokens(previousOrigin)
       // Clear the OLD server's tokens and tear down old session state BEFORE mutating activeApiOrigin
       // so the old server's credentials are removed and the new server's stored credentials remain intact.
       this.options.tokenStore.clearOrigin(previousOrigin)
       this.options.onBeforeOriginSwitch()
 
-      let persisted: string
       try {
         if (previousTokens) {
           await this.options.revokeOriginSession(previousOrigin, previousTokens)
         }
 
-        persisted = persistOrigin()
         this.options.setActiveOrigin(persisted)
       } finally {
         this.options.onAfterOriginSwitch?.()

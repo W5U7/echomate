@@ -4,12 +4,9 @@ import type {
   ScreenObservationForegroundScope
 } from '../../shared/electronIpcContract'
 import { windowHandleMatchesAnySourceId, type ForegroundWindowMetadata } from './foregroundWindow'
-import {
-  DEFAULT_PRIVACY_DENYLIST_PATTERNS,
-  matchesAnyAllowlistRule,
-  matchesPrivacyDenylist,
-  type ScreenObservationCaptureRule
-} from './privacyPolicy'
+import { matchesPrivacyDenylist } from './privacyPolicy'
+
+export const DEFAULT_DWELL_THRESHOLD_MS = 8_000
 
 export type CaptureDecision =
   | { kind: 'capture'; sourceId: string }
@@ -32,8 +29,6 @@ export type ResolveCaptureDecisionOptions = {
   foregroundScope: ScreenObservationForegroundScope
   pinnedSourceId: string | null
   allowlist: readonly string[]
-  allowlistRules?: readonly ScreenObservationCaptureRule[]
-  denylistPatterns?: readonly string[]
   windows: readonly CaptureWindowCandidate[]
   selfSourceIds: readonly string[]
 }
@@ -50,20 +45,17 @@ export type Tier1GateOptions = {
   mode: ScreenObservationCaptureMode
   foregroundScope: ScreenObservationForegroundScope
   pinnedSourceId: string | null
-  pinnedAppHint?: ScreenObservationCaptureRule | null
   allowlist: readonly string[]
-  allowlistRules?: readonly ScreenObservationCaptureRule[]
-  denylistPatterns?: readonly string[]
   selfSourceIds: readonly string[]
   foregroundWindow: ForegroundWindowMetadata | null
   dwellMs: number
-  dwellThresholdMs: number
+  dwellThresholdMs?: number
   platform?: NodeJS.Platform
 }
 
 export function evaluateTier1CaptureGate(options: Tier1GateOptions): Tier1GateDecision {
-  const denylist = options.denylistPatterns ?? DEFAULT_PRIVACY_DENYLIST_PATTERNS
   const selfSourceIds = new Set(options.selfSourceIds)
+  const dwellThresholdMs = options.dwellThresholdMs ?? DEFAULT_DWELL_THRESHOLD_MS
 
   if (options.mode === 'pinned_window') {
     if (!options.pinnedSourceId) {
@@ -71,18 +63,6 @@ export function evaluateTier1CaptureGate(options: Tier1GateOptions): Tier1GateDe
     }
     if (selfSourceIds.has(options.pinnedSourceId)) {
       return { kind: 'skip', reason: 'self_window', fallbackToTextNudge: false }
-    }
-    if (
-      options.pinnedAppHint &&
-      matchesPrivacyDenylist(
-        {
-          appName: options.pinnedAppHint.appKey,
-          title: options.pinnedAppHint.displayLabel
-        },
-        denylist
-      )
-    ) {
-      return { kind: 'skip', reason: 'privacy_blocked', fallbackToTextNudge: false }
     }
     return { kind: 'proceed' }
   }
@@ -97,14 +77,11 @@ export function evaluateTier1CaptureGate(options: Tier1GateOptions): Tier1GateDe
   }
 
   if (
-    matchesPrivacyDenylist(
-      {
-        title: foreground.title,
-        appName: foreground.appName,
-        processPath: foreground.processPath
-      },
-      denylist
-    )
+    matchesPrivacyDenylist({
+      title: foreground.title,
+      appName: foreground.appName,
+      processPath: foreground.processPath
+    })
   ) {
     return { kind: 'skip', reason: 'privacy_blocked', fallbackToTextNudge: false }
   }
@@ -115,20 +92,12 @@ export function evaluateTier1CaptureGate(options: Tier1GateOptions): Tier1GateDe
       options.allowlist,
       options.platform
     )
-    const matchedRule = matchesAnyAllowlistRule(
-      {
-        title: foreground.title,
-        appName: foreground.appName,
-        processPath: foreground.processPath
-      },
-      options.allowlistRules ?? []
-    )
-    if (!matchedSessionId && !matchedRule) {
+    if (!matchedSessionId) {
       return { kind: 'skip', reason: 'active_window_not_allowed', fallbackToTextNudge: true }
     }
   }
 
-  if (options.dwellMs < options.dwellThresholdMs) {
+  if (options.dwellMs < dwellThresholdMs) {
     return { kind: 'skip', reason: 'dwell_too_short', fallbackToTextNudge: false }
   }
 
@@ -137,8 +106,6 @@ export function evaluateTier1CaptureGate(options: Tier1GateOptions): Tier1GateDe
 
 export function resolveCaptureDecision(options: ResolveCaptureDecisionOptions): CaptureDecision {
   const selfSourceIds = new Set(options.selfSourceIds)
-  const denylist = options.denylistPatterns ?? DEFAULT_PRIVACY_DENYLIST_PATTERNS
-  const allowlistRules = options.allowlistRules ?? []
 
   if (options.mode === 'pinned_window') {
     if (!options.pinnedSourceId) {
@@ -155,14 +122,11 @@ export function resolveCaptureDecision(options: ResolveCaptureDecisionOptions): 
     }
 
     if (
-      matchesPrivacyDenylist(
-        {
-          title: pinnedWindow.title,
-          appName: pinnedWindow.appName,
-          processPath: pinnedWindow.processPath
-        },
-        denylist
-      )
+      matchesPrivacyDenylist({
+        title: pinnedWindow.title,
+        appName: pinnedWindow.appName,
+        processPath: pinnedWindow.processPath
+      })
     ) {
       return { kind: 'skip', reason: 'privacy_blocked' }
     }
@@ -180,29 +144,17 @@ export function resolveCaptureDecision(options: ResolveCaptureDecisionOptions): 
   }
 
   if (
-    matchesPrivacyDenylist(
-      {
-        title: activeWindow.title,
-        appName: activeWindow.appName,
-        processPath: activeWindow.processPath
-      },
-      denylist
-    )
+    matchesPrivacyDenylist({
+      title: activeWindow.title,
+      appName: activeWindow.appName,
+      processPath: activeWindow.processPath
+    })
   ) {
     return { kind: 'skip', reason: 'privacy_blocked' }
   }
 
   if (options.foregroundScope === 'allowlist') {
-    const allowedBySessionId = options.allowlist.includes(activeWindow.id)
-    const allowedByRule = matchesAnyAllowlistRule(
-      {
-        title: activeWindow.title,
-        appName: activeWindow.appName,
-        processPath: activeWindow.processPath
-      },
-      allowlistRules
-    )
-    if (!allowedBySessionId && !allowedByRule) {
+    if (!options.allowlist.includes(activeWindow.id)) {
       return { kind: 'skip', reason: 'active_window_not_allowed' }
     }
   }

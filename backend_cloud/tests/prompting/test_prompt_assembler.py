@@ -393,3 +393,24 @@ def test_prompt_assembler_syncs_memory_and_lorebook_refs_when_dynamic_blocks_dro
     post_text = "\n".join(str(msg.content) for msg in header_only.messages[1:])
     assert ":11]" not in post_text
     assert header_only.report.included_memory_refs == []
+
+
+def test_prompt_assembler_skips_report_when_build_report_is_false() -> None:
+    batch = make_batch()
+    state = RuntimeStateResolver().resolve(
+        batch=batch,
+        character_context=make_context(),
+        history_messages=[
+            make_history_item(item_id=1, sender_type="user", content="最近好忙"),
+            make_history_item(item_id=2, sender_type="assistant", content="记得休息"),
+        ],
+    )
+    plan_with_refs = ContextPlanner().plan(state=state, intent=RuntimeIntent(), include_refs=True)
+    plan_without_refs = ContextPlanner().plan(state=state, intent=RuntimeIntent(), include_refs=False)
+
+    with_report = PromptAssembler().assemble(context_plan=plan_with_refs, build_report=True)
+    without_report = PromptAssembler().assemble(context_plan=plan_without_refs, build_report=False)
+
+    assert with_report.report is not None
+    assert without_report.report is None
+    assert without_report.messages == with_report.messages

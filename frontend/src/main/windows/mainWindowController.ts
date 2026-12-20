@@ -3,7 +3,8 @@ import type { BrowserWindow, BrowserWindowConstructorOptions, Event, WebContents
 import {
   IPC_CHANNELS,
   type MainWindowNavigatePayload,
-  type MainWindowState
+  type MainWindowState,
+  type ProactiveContextAnchor
 } from '../../shared/electronIpcContract'
 import { sendToRenderer } from '../ipc/typedIpc'
 
@@ -26,6 +27,7 @@ export interface MainWindowControllerDependencies {
 export class MainWindowController {
   private window: BrowserWindow | null = null
   private pendingNavigation: MainWindowNavigatePayload | null = null
+  private pendingOpenMainChat: ProactiveContextAnchor | null = null
 
   constructor(private readonly dependencies: MainWindowControllerDependencies) {}
 
@@ -46,8 +48,15 @@ export class MainWindowController {
         this.pendingNavigation = null
         sendToRenderer(window.webContents, IPC_CHANNELS.mainWindow.navigate, nextNavigation)
       }
+      if (this.pendingOpenMainChat) {
+        const nextAnchor = this.pendingOpenMainChat
+        this.pendingOpenMainChat = null
+        sendToRenderer(window.webContents, IPC_CHANNELS.live2dPet.openMainChat, nextAnchor)
+      }
     })
     window.webContents.on('render-process-gone', () => {
+      this.pendingNavigation = null
+      this.pendingOpenMainChat = null
       this.dependencies.onRendererReset?.()
     })
     window.webContents.on('did-start-navigation', (_event, _url, isInPlace) => {
@@ -63,7 +72,11 @@ export class MainWindowController {
     window.on('restore', () => this.sendState(window))
     window.on('closed', () => {
       this.dependencies.onRendererReset?.()
-      if (this.window === window) this.window = null
+      if (this.window === window) {
+        this.window = null
+        this.pendingNavigation = null
+        this.pendingOpenMainChat = null
+      }
     })
 
     this.dependencies.loadRenderer(window)
@@ -96,6 +109,23 @@ export class MainWindowController {
 
     this.pendingNavigation = null
     sendToRenderer(window.webContents, IPC_CHANNELS.mainWindow.navigate, payload)
+  }
+
+  openMainChat(anchor: ProactiveContextAnchor): void {
+    this.show()
+    const window = this.getWindow()
+    if (!window || window.webContents.isDestroyed()) {
+      this.pendingOpenMainChat = anchor
+      return
+    }
+
+    if (window.webContents.isLoading()) {
+      this.pendingOpenMainChat = anchor
+      return
+    }
+
+    this.pendingOpenMainChat = null
+    sendToRenderer(window.webContents, IPC_CHANNELS.live2dPet.openMainChat, anchor)
   }
 
   hideToTray(): void {

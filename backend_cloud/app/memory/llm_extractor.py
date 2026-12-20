@@ -15,7 +15,7 @@ from pydantic import (
 from app.core.errors import ValidationError
 from app.llm_gateway.contracts import LLMCallContext, LLMClient, LLMMessage
 from app.memory.screen_observation_capture import normalize_screen_observation_statement
-from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
+from app.memory.types import MemoryCategory, MemoryExtractionCandidate
 
 
 logger = logging.getLogger(__name__)
@@ -122,10 +122,7 @@ _EXTRACTION_SYSTEM_PROMPT = """你是 EchoMate 的长期记忆抽取器。
 {
   "candidates": [
     {
-      "type": "user_profile_fact | relationship_event | explicit_note",
-      "fact_type": "like | dislike | occupation | location | birthday | name | boundary | preference | general",
-      "event_type": "important_share | emotional_state | boundary_set | preference_revealed",
-      "note_type": "memo | reminder | preference | boundary",
+      "category": "profile | event | note",
       "content": "用中文写成可直接保存的陈述句，必须显式使用 CONTACT_USER 或 SELF_BOT，例如：CONTACT_USER 平常喝冰美式",
       "confidence": 90,
       "salience": 70
@@ -134,9 +131,9 @@ _EXTRACTION_SYSTEM_PROMPT = """你是 EchoMate 的长期记忆抽取器。
 }
 
 规则：
-- user_profile_fact 用于当前角色下的用户画像、偏好、身份、职业、长期边界。
-- relationship_event 用于与当前角色相关的重要互动或明显关系事件。
-- explicit_note 用于用户明确要求记住或提醒的事项。
+- profile 用于当前角色下的用户画像、偏好、身份、职业、长期边界。
+- event 用于与当前角色相关的重要互动或明显关系事件。
+- note 用于用户明确要求记住或提醒的事项。
 - CONTACT_USER 表示当前聊天对象，也就是用户。
 - SELF_BOT 表示当前角色，也就是 AI 正在扮演的人。
 - content 必须是确定的陈述句，不要保存问题、猜测、反问或未确认信息。
@@ -151,7 +148,7 @@ _SCREEN_OBSERVATION_EXTRACTION_SYSTEM_PROMPT = """你是 EchoMate 的长期记�
 
 输入是视觉模型对屏幕的描述，以及可选的今日已有纪要，不是用户亲口说的话。
 把当天多次观察合并成一份简短纪要，不要为每一次观察单独输出一条记忆。
-不要抽取 user_profile_fact 或 explicit_note。
+不要抽取 profile 或 note。
 不要把截图里的文字、图标、网页标题当成用户自述的偏好、身份、职业或边界。
 不要猜测情绪、意图、性格或屏幕外的事。
 
@@ -159,8 +156,7 @@ _SCREEN_OBSERVATION_EXTRACTION_SYSTEM_PROMPT = """你是 EchoMate 的长期记�
 {
   "candidates": [
     {
-      "type": "relationship_event",
-      "event_type": "screen_observation",
+      "category": "event",
       "content": "用中文写成 2 到 5 句确定陈述，必须显式使用 CONTACT_USER，概括今天主要在做什么",
       "confidence": 70,
       "salience": 55
@@ -169,7 +165,7 @@ _SCREEN_OBSERVATION_EXTRACTION_SYSTEM_PROMPT = """你是 EchoMate 的长期记�
 }
 
 规则：
-- 最多输出 1 条 relationship_event，event_type 固定为 screen_observation。
+- 最多输出 1 条 category 为 event 的每日纪要。
 - 若已有今日纪要，请合并新旧观察，去掉重复，保留当天主线。
 - CONTACT_USER 表示当前用户。
 - content 必须是确定的陈述句，不要保存问题、猜测、反问或未确认信息。
@@ -180,20 +176,15 @@ _SCREEN_OBSERVATION_EXTRACTION_SYSTEM_PROMPT = """你是 EchoMate 的长期记�
 """
 
 
-MemoryCandidateType = Literal["user_profile_fact", "relationship_event", "explicit_note"]
-
 class MemoryExtractionCandidatePayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    type: MemoryCandidateType
-    fact_type: str | None = None
-    event_type: str | None = None
-    note_type: str | None = None
+    category: MemoryCategory
     content: str = Field(min_length=1)
     confidence: int = Field(ge=0, le=100)
     salience: int = Field(ge=0, le=100)
 
-    @field_validator("fact_type", "event_type", "note_type", "content", mode="before")
+    @field_validator("content", mode="before")
     @classmethod
     def normalize_text(cls, value: object) -> object:
         """规范化模型输出的文本字段，去掉多余空白。"""
@@ -211,18 +202,10 @@ class MemoryExtractionPayload(BaseModel):
 class MemoryDigestCandidatePayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    type: Literal["relationship_event"]
-    event_type: Literal["screen_observation"] = "screen_observation"
+    category: Literal["event"]
     content: str = ""
     confidence: int = Field(ge=0, le=100)
     salience: int = Field(ge=0, le=100)
-
-    @field_validator("event_type", mode="before")
-    @classmethod
-    def normalize_event_type(cls, value: object) -> object:
-        if isinstance(value, str):
-            return " ".join(value.split()).strip()
-        return value
 
     @field_validator("content", mode="before")
     @classmethod
@@ -427,8 +410,8 @@ def _parse_candidates(payload: MemoryExtractionPayload) -> list[MemoryExtraction
         reason = _candidate_rejection_reason(item)
         if reason is not None:
             logger.debug(
-                "Skipping unusable extracted memory candidate type=%s reason=%s",
-                item.type,
+                "Skipping unusable extracted memory candidate category=%s reason=%s",
+                item.category,
                 reason,
             )
             continue
@@ -441,30 +424,19 @@ def _candidate_rejection_reason(item: MemoryExtractionCandidatePayload) -> str |
         return "unusable_statement"
     if "CONTACT_USER" not in item.content and "SELF_BOT" not in item.content:
         return "missing_subject_marker"
-    if item.type == "user_profile_fact":
-        if not item.fact_type:
-            return "missing_fact_type"
-        if "CONTACT_USER" not in item.content:
-            return "profile_fact_missing_contact_user"
-    if item.type == "relationship_event" and not item.event_type:
-        return "missing_event_type"
-    if item.type == "explicit_note" and not item.note_type:
-        return "missing_note_type"
+    if item.category == "profile" and "CONTACT_USER" not in item.content:
+        return "profile_missing_contact_user"
     return None
 
 
 def _parse_candidate(item: MemoryExtractionCandidatePayload) -> MemoryExtractionCandidate:
-    """转换单个记忆候选，并按类型填充对应附加字段。"""
-    kind = MemoryCandidateKind(item.type)
+    """转换单个记忆候选。"""
     return MemoryExtractionCandidate(
-        kind=kind,
+        category=item.category,
         content=item.content,
         confidence=item.confidence,
         salience=item.salience,
         reason="llm_extraction",
-        fact_type=item.fact_type if kind == MemoryCandidateKind.USER_PROFILE_FACT else None,
-        event_type=item.event_type if kind == MemoryCandidateKind.RELATIONSHIP_EVENT else None,
-        note_type=item.note_type if kind == MemoryCandidateKind.EXPLICIT_NOTE else None,
     )
 
 
@@ -484,12 +456,11 @@ def _parse_digest_candidates(payload: MemoryDigestPayload) -> list[MemoryExtract
             continue
         parsed.append(
             MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                category="event",
                 content=content,
                 confidence=item.confidence,
                 salience=item.salience,
                 reason="llm_extraction",
-                event_type=item.event_type,
             )
         )
     return parsed[:1]
@@ -613,11 +584,11 @@ def _is_unusable_digest_text(text: str) -> bool:
 
 
 def _dedupe_candidates(candidates: list[MemoryExtractionCandidate]) -> list[MemoryExtractionCandidate]:
-    """按记忆类型和内容去重，保留首次出现的候选。"""
+    """按记忆分类和内容去重，保留首次出现的候选。"""
     deduped: list[MemoryExtractionCandidate] = []
-    seen: set[tuple[MemoryCandidateKind, str]] = set()
+    seen: set[tuple[MemoryCategory, str]] = set()
     for candidate in candidates:
-        key = (candidate.kind, candidate.content)
+        key = (candidate.category, candidate.content)
         if key in seen:
             continue
         seen.add(key)

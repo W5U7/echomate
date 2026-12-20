@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { DEFAULT_DWELL_THRESHOLD_MS } from '../persistence/screenObservationSettingsRepository'
+import { DEFAULT_DWELL_THRESHOLD_MS } from './resolveCaptureDecision'
 import {
   bgraToLuma,
   classifyLocalDiff,

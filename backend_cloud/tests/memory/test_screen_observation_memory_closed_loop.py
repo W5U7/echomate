@@ -22,11 +22,10 @@ from app.memory.capture_service import MemoryCaptureService
 from app.memory.llm_extractor import MemoryDigestCandidatePayload, is_unusable_memory_text
 from app.memory.retriever import MemoryRetriever
 from app.memory.screen_observation_capture import (
-    SCREEN_OBSERVATION_EVENT_TYPE,
     normalize_screen_observation_statement,
     promote_daily_screen_observation_on_feedback,
 )
-from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
+from app.memory.types import MemoryExtractionCandidate
 from app.models.memory import CharacterMemory
 
 
@@ -206,8 +205,7 @@ def test_vlm_question_style_summary_is_normalized_cleanly() -> None:
     assert is_unusable_memory_text(normalized) is False
 
     payload = MemoryDigestCandidatePayload(
-        type="relationship_event",
-        event_type=SCREEN_OBSERVATION_EVENT_TYPE,
+        category="event",
         content=raw_vlm_summary,
         confidence=70,
         salience=55,
@@ -223,22 +221,20 @@ async def test_screen_memory_capture_feedback_boost_lock_and_prompt_attribution(
         [
             [
                 MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    category="event",
                     content="CONTACT_USER 在 VS Code 中排查异步数据库连接超时",
                     confidence=72,
                     salience=55,
                     reason="screen_digest",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 )
             ],
             [
                 MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    category="event",
                     content="CONTACT_USER 在 VS Code 中修复了异步连接池超时问题",
                     confidence=74,
                     salience=55,
                     reason="screen_digest",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 )
             ],
         ]
@@ -312,42 +308,38 @@ async def test_daily_screen_digest_update_preserves_positive_feedback_salience_b
         [
             [
                 MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    category="event",
                     content="CONTACT_USER 上午在写后端接口",
                     confidence=72,
                     salience=40,
                     reason="screen_digest",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 )
             ],
             [
                 MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    category="event",
                     content="CONTACT_USER 上午在写后端接口并补充单元测试",
                     confidence=75,
                     salience=55,
                     reason="screen_digest",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 )
             ],
             [
                 MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    category="event",
                     content="CONTACT_USER 下午在排查数据库迁移脚本",
                     confidence=75,
                     salience=55,
                     reason="screen_digest",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 )
             ],
             [
                 MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    category="event",
                     content="CONTACT_USER 傍晚完成了全部回归测试",
                     confidence=75,
                     salience=45,
                     reason="screen_digest",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 )
             ],
         ]
@@ -490,12 +482,11 @@ async def test_daily_screen_digest_recovers_on_concurrent_first_insert_conflict(
         [
             [
                 MemoryExtractionCandidate(
-                    kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                    category="event",
                     content="CONTACT_USER 合并后的最新纪要",
                     confidence=75,
                     salience=45,
                     reason="screen_digest",
-                    event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 )
             ]
         ]

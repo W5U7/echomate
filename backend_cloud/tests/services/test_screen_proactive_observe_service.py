@@ -267,7 +267,6 @@ async def test_proactive_observe_http_returns_202_within_150ms_and_completes_det
                 "candidate_id": "cand-fast-202",
                 "source_name": "VS Code - test.py",
                 "app_name": "Code.exe",
-                "captured_at": datetime.now(timezone.utc).isoformat(),
                 "width": "320",
                 "height": "180",
                 "local_diff_json": json.dumps(
@@ -341,7 +340,6 @@ async def test_production_env_zero_disk_writes_and_multiturn_dual_anchor_in_memo
         candidate_id="cand-prod-1",
         source_name="Secret Window Title",
         app_name="Code.exe",
-        captured_at=datetime.now(timezone.utc),
         width=320,
         height=180,
     )
@@ -361,7 +359,6 @@ async def test_production_env_zero_disk_writes_and_multiturn_dual_anchor_in_memo
         current_image=_BytesUpload(_webp_bytes((80, 90, 100))),
         candidate_id="cand-prod-cool",
         source_name="VS Code",
-        captured_at=datetime.now(timezone.utc),
         width=320,
         height=180,
     )
@@ -382,7 +379,6 @@ async def test_production_env_zero_disk_writes_and_multiturn_dual_anchor_in_memo
         candidate_id="cand-prod-2",
         source_name="VS Code",
         app_name="Code.exe",
-        captured_at=datetime.now(timezone.utc),
         width=320,
         height=180,
     )
@@ -419,7 +415,6 @@ async def test_proactive_observe_suppresses_when_main_chat_active_within_180s(
         current_image=_BytesUpload(_webp_bytes()),
         candidate_id="cand-chat-active",
         source_name="VS Code",
-        captured_at=datetime.now(timezone.utc),
         width=320,
         height=180,
     )
@@ -593,7 +588,6 @@ async def test_accept_proactive_observe_enforces_quiet_hours_and_crud_preserves_
         character_id=3,
         trace_id="trace-quiet-v2",
         source_name="Display 1",
-        captured_at=datetime.now(timezone.utc),
         current_image=_BytesUpload(_webp_bytes()),
     )
 
@@ -630,7 +624,7 @@ async def test_accept_proactive_observe_skips_image_decode_and_keeps_kv_cache_st
     gated = await executor.accept_proactive_observe(
         db=_FakeDb(), user_id=2, character_id=3, trace_id="trace-gated",  # type: ignore[arg-type]
         current_image=cur_spy, anchor_image=anc_spy, candidate_id="cand-gated",
-        source_name="VS Code", captured_at=datetime.now(timezone.utc), width=320, height=180,
+        source_name="VS Code", width=320, height=180,
     )
     assert (gated.status, gated.skip_reason, cur_spy.read_calls, anc_spy.read_calls) == (
         "skipped_cooldown", "chat_active_suppressed", 0, 0
@@ -642,7 +636,7 @@ async def test_accept_proactive_observe_skips_image_decode_and_keeps_kv_cache_st
         db=_FakeDb(), user_id=2, character_id=3, trace_id="trace-kv-1",  # type: ignore[arg-type]
         current_image=_BytesUpload(_webp_bytes((10, 20, 30))), candidate_id="cand-kv-1",
         source_name="VS Code - a.py", app_name="Code.exe",
-        captured_at=datetime.now(timezone.utc), width=320, height=180,
+        width=320, height=180,
     )
     assert r1.status == "accepted"
     await executor.wait_for_idle(timeout_seconds=5.0)
@@ -661,7 +655,7 @@ async def test_accept_proactive_observe_skips_image_decode_and_keeps_kv_cache_st
         db=_FakeDb(), user_id=2, character_id=3, trace_id="trace-kv-2",  # type: ignore[arg-type]
         current_image=_BytesUpload(_webp_bytes((50, 60, 70))), candidate_id="cand-kv-2",
         source_name="VS Code - b.py", app_name="Code.exe",
-        captured_at=datetime.now(timezone.utc), width=320, height=180,
+        width=320, height=180,
     )
     assert r2.status == "accepted"
     await executor.wait_for_idle(timeout_seconds=5.0)
@@ -712,7 +706,6 @@ async def test_accept_proactive_observe_rejects_when_screen_observation_disabled
         anchor_image=anc_spy,
         candidate_id="cand-screen-disabled",
         source_name="VS Code",
-        captured_at=datetime.now(timezone.utc),
         width=320,
         height=180,
     )
@@ -736,7 +729,6 @@ async def test_accept_proactive_observe_rejects_when_screen_observation_disabled
             current_image=cur_spy_no_profile,
             candidate_id="cand-no-profile",
             source_name="VS Code",
-            captured_at=datetime.now(timezone.utc),
             width=320,
             height=180,
         )
@@ -782,7 +774,6 @@ async def test_execute_job_suppresses_output_if_screen_observation_disabled_infl
         current_image=_BytesUpload(_webp_bytes()),
         candidate_id="cand-inflight-disable",
         source_name="VS Code",
-        captured_at=datetime.now(timezone.utc),
         width=320,
         height=180,
     )
@@ -837,7 +828,6 @@ async def test_execute_job_skips_l1_and_l2_memory_when_disabled_inflight_even_on
         current_image=_BytesUpload(_webp_bytes((15, 25, 35))),
         candidate_id="cand-inflight-disable-silent",
         source_name="Browser",
-        captured_at=datetime.now(timezone.utc),
         width=320,
         height=180,
     )
@@ -1016,7 +1006,6 @@ async def test_proactive_observe_commits_policy_and_reply_in_single_atomic_trans
         current_image=_BytesUpload(_webp_bytes()),
         candidate_id="cand-atomic-ok",
         source_name="VS Code",
-        captured_at=datetime.now(timezone.utc),
         width=320,
         height=180,
     )
@@ -1059,7 +1048,6 @@ async def test_proactive_observe_commits_policy_and_reply_in_single_atomic_trans
         current_image=_BytesUpload(_webp_bytes((90, 80, 70))),
         candidate_id="cand-atomic-fail",
         source_name="VS Code",
-        captured_at=datetime.now(timezone.utc),
         width=320,
         height=180,
     )
@@ -1071,3 +1059,62 @@ async def test_proactive_observe_commits_policy_and_reply_in_single_atomic_trans
     assert write_db_fail.rollbacks == 1
     assert profile.proactive_policy_state["daily_bubble_used"] == 1
     assert publisher.events == []
+
+
+@pytest.mark.asyncio
+async def test_proactive_observe_compresses_live2d_history_and_skips_report_when_trace_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(observe_module.settings, "DEBUG_LLM_TRACE", False)
+    reply = ScreenProactiveReply(
+        action="bubble_comment",
+        change_level="major",
+        activity="coding",
+        topic_tag="compress_check",
+        app_category="ide",
+        confidence=92,
+        scene_summary="写测试",
+        visual_evidence="pytest",
+        bubble_text="写测试辛苦啦！",
+        compact_text="写测试辛苦啦！",
+        emotion="happy",
+        micro_action="cheer",
+    )
+    llm_client = _FakeLLMClient(reply)
+    executor, _, _ = _wire_executor_harness(monkeypatch, llm_client=llm_client)
+    compressed_calls: list[dict[str, object]] = []
+    observed_reports: list[object] = []
+
+    class _FakeCompressor:
+        async def compress_if_needed_with_short_transactions(self, **kwargs: object) -> None:
+            compressed_calls.append(kwargs)
+
+    original_observe = executor._runtime_service.observe_screen  # type: ignore[union-attr]
+
+    async def spy_observe(runtime_input: ScreenProactiveRuntimeInput, *, build_report: bool = True):
+        res = await original_observe(runtime_input, build_report=build_report)
+        observed_reports.append(res.prompt_report)
+        return res
+
+    monkeypatch.setattr(executor._runtime_service, "observe_screen", spy_observe)
+    executor.configure(history_compressor=_FakeCompressor())  # type: ignore[arg-type]
+
+    accepted = await executor.accept_proactive_observe(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-compress-obs",
+        current_image=_BytesUpload(_webp_bytes()),
+        candidate_id="cand-compress-obs",
+        source_name="VS Code",
+        width=320,
+        height=180,
+    )
+    assert accepted.status == "accepted"
+    await executor.wait_for_idle(timeout_seconds=5.0)
+
+    assert observed_reports == [None]
+    assert len(compressed_calls) == 1
+    assert compressed_calls[0]["conversation_id"] == 41
+    assert compressed_calls[0]["character_id"] == 3
+    assert compressed_calls[0]["user_id"] == 2

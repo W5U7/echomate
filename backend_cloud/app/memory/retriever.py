@@ -17,13 +17,6 @@ from app.memory.repository import MemoryRepository
 from app.memory.screen_observation_capture import DAILY_SCREEN_CAPTURE_KEY_PREFIX
 
 
-_CATEGORY_TO_MEMORY_TYPE = {
-    "profile": "user_profile_fact",
-    "event": "relationship_event",
-    "note": "explicit_note",
-}
-
-
 class MemoryRetriever:
     """为角色回复检索统一长期记忆表（character_memories）和会话滚动摘要。"""
 
@@ -71,7 +64,8 @@ class MemoryRetriever:
             if isinstance(capture_key, str) and capture_key.startswith(DAILY_SCREEN_CAPTURE_KEY_PREFIX):
                 memory_type = "screen_digest"
             else:
-                memory_type = _CATEGORY_TO_MEMORY_TYPE.get(getattr(row, "category", "profile"), "user_profile_fact")
+                category = getattr(row, "category", "profile")
+                memory_type = category if category in {"profile", "event", "note"} else "profile"
             memories.append(
                 self._score_memory(
                     memory_type=memory_type,

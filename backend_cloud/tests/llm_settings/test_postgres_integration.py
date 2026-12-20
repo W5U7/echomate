@@ -197,9 +197,6 @@ async def test_llm_settings_and_usage_endpoints_end_to_end_on_postgresql(
                 recorder = UsageLedgerRecorder(session_factory=session_factory)
                 await recorder.record(
                     user_id=int(test_user.id),
-                    purpose="character_runtime",
-                    provider_name="user_deepseek",
-                    model="deepseek-v4-flash",
                     usage=LLMUsage(
                         input_tokens=2000,
                         output_tokens=500,
@@ -208,17 +205,10 @@ async def test_llm_settings_and_usage_endpoints_end_to_end_on_postgresql(
                         prompt_cache_hit_tokens=800,
                         prompt_cache_miss_tokens=1200,
                     ),
-                    trace_id="pg-trace-1",
-                    latency_ms=310,
                 )
                 await recorder.record(
                     user_id=int(test_user.id),
-                    purpose="screen_proactive_runtime",
-                    provider_name="user_dashscope",
-                    model="qwen3-vl-flash",
                     usage=None,
-                    trace_id="pg-trace-2",
-                    latency_ms=190,
                 )
 
                 # 5. GET lightweight usage summary (real PostgreSQL conditional aggregation)
@@ -241,6 +231,42 @@ async def test_llm_settings_and_usage_endpoints_end_to_end_on_postgresql(
                 assert r_del.status_code == 200
                 assert r_del.json()["data"]["cleared"] is True
                 assert r_del.json()["data"]["slot_config"]["has_custom_key"] is False
+
+            # 7. Populated llm_usage_ledger round-trip: downgrade 030 -> 029 -> upgrade head
+            await engine.dispose()
+            for args in (["downgrade", "029"], ["upgrade", "head"]):
+                res_rt = subprocess.run(
+                    [sys.executable, "-m", "alembic", "-c", str(ALEMBIC_INI), *args],
+                    cwd=BACKEND_ROOT,
+                    env=child_env,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    timeout=60,
+                    check=False,
+                )
+                assert res_rt.returncode == 0, f"populated alembic {args} failed:\n{res_rt.stderr}"
+
+            conn_rt = await asyncpg.connect(
+                target_url.set(drivername="postgresql").render_as_string(hide_password=False)
+            )
+            try:
+                totals = await conn_rt.fetchrow(
+                    "SELECT COUNT(*) AS cnt, COALESCE(SUM(total_tokens), 0) AS sum_tokens FROM llm_usage_ledger WHERE user_id = $1",
+                    int(test_user.id),
+                )
+                assert totals is not None
+                assert totals["cnt"] == 2
+                assert totals["sum_tokens"] == 2500
+                cols = {
+                    row["column_name"]
+                    for row in await conn_rt.fetch(
+                        "SELECT column_name FROM information_schema.columns WHERE table_name = 'llm_usage_ledger'"
+                    )
+                }
+                assert cols == {"id", "user_id", "total_tokens", "created_at"}
+            finally:
+                await conn_rt.close()
         finally:
             await engine.dispose()
     finally:
@@ -558,8 +584,8 @@ async def test_populated_027_to_029_migration_memory_crud_and_proactive_trigger_
                         turn_kind="proactive",
                     )
 
-                async def save_prompt_report(self, batch: object, *, processed: object, db: object) -> None:
-                    _ = batch, processed, db
+                async def save_prompt_report(self, batch: object, *, processed: object) -> None:
+                    _ = batch, processed
 
             published_events: list[str] = []
 
@@ -637,12 +663,11 @@ async def test_p1_atomic_proactive_savepoint_and_concurrent_salience_on_postgres
     from app.memory.capture_service import MemoryCaptureService
     from app.memory.repository import MemoryRepository
     from app.memory.screen_observation_capture import (
-        SCREEN_OBSERVATION_EVENT_TYPE,
         build_daily_screen_digest_capture_key,
         promote_daily_screen_observation_on_feedback,
         screen_observation_digest_day,
     )
-    from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
+    from app.memory.types import MemoryExtractionCandidate
     from app.message.sender import message_sender as message_sender_module
     from app.models.chat import Conversation, MergeHistory, Message
 
@@ -874,12 +899,11 @@ async def test_p1_atomic_proactive_savepoint_and_concurrent_salience_on_postgres
                 async def extract_screen_observation(self, **_kwargs: object):
                     return [
                         MemoryExtractionCandidate(
-                            kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                            category="event",
                             content="CONTACT_USER 合并更新后的屏幕纪要",
                             confidence=75,
                             salience=45,
                             reason="screen_digest",
-                            event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                         )
                     ]
 

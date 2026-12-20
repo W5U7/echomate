@@ -31,46 +31,29 @@ class UsageLedgerRecorder:
         self,
         *,
         user_id: int | None,
-        purpose: str,
-        provider_name: str = "",
-        model: str = "unknown",
         usage: LLMUsage | None = None,
-        trace_id: str | None = None,
-        latency_ms: int | None = None,
     ) -> None:
-        del provider_name, trace_id, latency_ms
         if user_id is None or user_id <= 0:
             return
-        usage_reported = usage is not None
-        input_tokens = max(0, int(usage.input_tokens or 0)) if usage is not None else 0
-        output_tokens = max(0, int(usage.output_tokens or 0)) if usage is not None else 0
-        reasoning_tokens = max(0, int(usage.reasoning_tokens or 0)) if usage is not None else 0
-        cache_hit_tokens = (
-            max(0, int(usage.prompt_cache_hit_tokens or 0)) if usage is not None else 0
-        )
         if usage is not None and usage.total_tokens is not None:
             total_tokens = max(0, int(usage.total_tokens))
-        else:
+        elif usage is not None:
+            input_tokens = max(0, int(usage.input_tokens or 0))
+            output_tokens = max(0, int(usage.output_tokens or 0))
             total_tokens = input_tokens + output_tokens
+        else:
+            total_tokens = 0
 
         try:
             async with self._session_factory() as db:
                 await self._repository.insert_usage_ledger(
                     db,
                     user_id=user_id,
-                    purpose=purpose,
-                    model=(model or "unknown")[:128],
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    reasoning_tokens=reasoning_tokens,
-                    cache_hit_tokens=cache_hit_tokens,
                     total_tokens=total_tokens,
-                    usage_reported=usage_reported,
                 )
                 await db.commit()
         except Exception:
             logger.exception(
-                "Failed to persist LLM usage ledger user_id=%s purpose=%s",
+                "Failed to persist LLM usage ledger user_id=%s",
                 user_id,
-                purpose,
             )

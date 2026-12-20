@@ -369,3 +369,76 @@ async def test_history_compressor_marks_turns_compressed_on_valid_empty_summary_
     assert marked["merge_history_ids"] == [900, 901]
     assert memory_repository.upsert_calls == []
     assert db.flush_count == 1
+
+
+@pytest.mark.asyncio
+async def test_history_compressor_strips_proactive_prompt_from_user_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = FakeDb()
+    conversation = SimpleNamespace(id=100, user_id=1, character_id=10, channel="live2d")
+    profile = SimpleNamespace(id=90, character_id=10)
+    proactive_histories = [
+        SimpleNamespace(
+            id=910,
+            turn_index=1,
+            turn_kind="proactive",
+            merged_user_content="请以当前角色身份发起一次自然、简短的桌宠陪伴互动。",
+            assistant_content="写了半天代码，记得伸个懒腰呀～",
+            source_user_message_ids=[],
+            created_at=datetime(2026, 5, 6, 13, 43, 52, tzinfo=timezone.utc),
+        ),
+        SimpleNamespace(
+            id=911,
+            turn_index=2,
+            turn_kind="proactive",
+            merged_user_content="用户在 IDE 排查测试报错",
+            assistant_content="这个报错看起来是少了个字段，慢慢来！",
+            source_user_message_ids=[],
+            created_at=datetime(2026, 5, 6, 14, 1, 2, tzinfo=timezone.utc),
+        ),
+    ]
+    marked: dict[str, object] = {}
+    _patch_ready_compression_dependencies(
+        monkeypatch,
+        conversation=conversation,
+        profile=profile,
+        histories=proactive_histories,
+        marked=marked,
+    )
+
+    summary_runner = FakeSummaryRunner(
+        {
+            "text": "[2026-05-06]：SELF_BOT 提醒 CONTACT_USER 休息并鼓励排查报错。",
+            "json": {
+                "items": [
+                    {
+                        "date": "2026-05-06",
+                        "event": "SELF_BOT 提醒 CONTACT_USER 休息并鼓励排查报错。",
+                    }
+                ]
+            },
+        }
+    )
+    compressor = ConversationHistoryCompressor(
+        summary_runner=summary_runner,
+        memory_repository=FakeMemoryRepository(),  # type: ignore[arg-type]
+        threshold_turns=20,
+        compress_turns=2,
+    )
+
+    result = await compressor.compress_if_needed_with_short_transactions(
+        session_factory=_session_factory(db),  # type: ignore[arg-type]
+        conversation_id=100,
+        character_id=10,
+        user_id=1,
+        trace_id="trace-live2d-summary",
+    )
+
+    assert result.compressed is True
+    assert result.compressed_turn_count == 2
+    summary_input = summary_runner.calls[0]["summary_input"]
+    assert [(item.turn_kind, item.user_content, item.assistant_content) for item in summary_input.histories] == [
+        ("proactive", "", "写了半天代码，记得伸个懒腰呀～"),
+        ("proactive", "", "这个报错看起来是少了个字段，慢慢来！"),
+    ]

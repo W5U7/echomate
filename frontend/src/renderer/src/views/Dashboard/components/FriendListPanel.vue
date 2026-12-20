@@ -312,29 +312,30 @@ watch(pendingProactiveAnchor, (anchor) => {
   selectCharacterById(anchor.characterId)
 })
 
-const unsubscribeStream = chatStreamManager.subscribe((event) => {
-  if (event.event === 'reply_done') {
-    const payload = event.data
-    if (!shouldRenderInChat(payload)) return
-
-    const assistantMessages = payload.assistant_messages
-    const last = assistantMessages.length
-      ? assistantMessages[assistantMessages.length - 1]
-      : undefined
-    if (!last) return
-
-    patchConversation({
-      id: payload.conversation_id,
-      user_id: 0,
-      character_id: payload.character_id,
-      channel: 'chat',
-      last_message_content: last.content,
-      last_message_at: last.created_at
-    })
-  }
-})
+let unsubscribeStream: (() => void) | null = null
 
 onMounted(async () => {
+  unsubscribeStream = chatStreamManager.subscribe((event) => {
+    if (event.event === 'reply_done') {
+      const payload = event.data
+      if (!shouldRenderInChat(payload)) return
+
+      const assistantMessages = payload.assistant_messages
+      const last = assistantMessages.length
+        ? assistantMessages[assistantMessages.length - 1]
+        : undefined
+      if (!last) return
+
+      patchConversation({
+        id: payload.conversation_id,
+        user_id: 0,
+        character_id: payload.character_id,
+        channel: 'chat',
+        last_message_content: last.content,
+        last_message_at: last.created_at
+      })
+    }
+  })
   await loadCharacters()
 })
 
@@ -345,7 +346,8 @@ onActivated(() => {
 })
 
 onBeforeUnmount(() => {
-  unsubscribeStream()
+  unsubscribeStream?.()
+  unsubscribeStream = null
 })
 </script>
 

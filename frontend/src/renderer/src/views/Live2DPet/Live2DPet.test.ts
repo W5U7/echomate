@@ -9,7 +9,7 @@ import {
   computePixelPetLayout
 } from '@renderer/pet/pixel/pixelPetHitMask'
 import type { PetInteractionEvent, PetInteractiveBounds } from '@renderer/pet/rendererContract'
-import type { Live2DPetCommand } from '@shared/electronIpcContract'
+import type { Live2DPetCommand, Live2DPetSyncSnapshot } from '@shared/electronIpcContract'
 import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererContract'
 
 vi.mock('./application/proactiveScheduler', () => ({
@@ -304,6 +304,80 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
     })
     await nextTick()
     expect(wrapper.find('.bubble-inspect-stub').attributes('data-max-bottom')).toBe('202')
+
+    wrapper.unmount()
+  })
+
+  it('queues pre-init toggle-quick-reply until sync snapshot resolves and closes quick reply when pet hides', async () => {
+    const hooks: {
+      resolveSnapshot: ((value: Live2DPetSyncSnapshot) => void) | null
+      stateSyncHandler: ((snapshot: Live2DPetSyncSnapshot) => void) | null
+    } = {
+      resolveSnapshot: null,
+      stateSyncHandler: null
+    }
+
+    const QuickReplyInspectStub = {
+      props: ['visible', 'sending'],
+      template: '<div class="quick-reply-stub" :data-visible="String(visible)" />',
+      methods: {
+        getElement: () => null,
+        focus: vi.fn(),
+        clear: vi.fn()
+      }
+    }
+
+    vi.mocked(window.api.live2dPet.getSyncSnapshot).mockImplementationOnce(
+      () =>
+        new Promise<Live2DPetSyncSnapshot>((resolve) => {
+          hooks.resolveSnapshot = resolve
+        })
+    )
+    vi.mocked(window.api.live2dPet.onStateSync).mockImplementationOnce((cb) => {
+      hooks.stateSyncHandler = cb
+      return () => {
+        hooks.stateSyncHandler = null
+      }
+    })
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          Live2DPetBubble: StubElementComponent,
+          Live2DPetQuickReply: QuickReplyInspectStub
+        }
+      }
+    })
+
+    // toggle-quick-reply arrives BEFORE getSyncSnapshot() resolves
+    commandHandler?.({ type: 'toggle-quick-reply' })
+    await nextTick()
+    expect(wrapper.find('.quick-reply-stub').attributes('data-visible')).toBe('false')
+
+    const snapshot: Live2DPetSyncSnapshot = {
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      scaleMultiplier: 1,
+      context: { characterId: 1, modelId: 'pixel-dog', emotion: 'calm' },
+      rendererPreferences: {
+        defaultPixelStyle: 'dog',
+        pixelStyleOverride: null
+      },
+      screenObservationPaused: false
+    }
+
+    // Once getSyncSnapshot() resolves, queued toggle opens quick reply
+    hooks.resolveSnapshot?.(snapshot)
+    await Promise.resolve()
+    await nextTick()
+    expect(wrapper.find('.quick-reply-stub').attributes('data-visible')).toBe('true')
+
+    // Hiding pet window via stateSync closes quick reply so next Alt+Space opens it cleanly
+    hooks.stateSyncHandler?.({ ...snapshot, visible: false })
+    await nextTick()
+    expect(wrapper.find('.quick-reply-stub').attributes('data-visible')).toBe('false')
 
     wrapper.unmount()
   })

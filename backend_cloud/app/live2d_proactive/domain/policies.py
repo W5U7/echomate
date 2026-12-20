@@ -32,17 +32,6 @@ def normalize_candidate_id(candidate_id: str | None) -> str:
     return value
 
 
-def normalize_task_id(value: str | None) -> str:
-    return value.strip()[:64] if isinstance(value, str) else ""
-
-
-def normalize_optional_text(value: str | None, limit: int) -> str | None:
-    if not isinstance(value, str):
-        return None
-    normalized = value.strip()
-    return normalized[:limit] if normalized else None
-
-
 def as_aware_utc(value: object) -> datetime | None:
     """把 datetime 或 ISO 字符串规范为带 UTC 时区的 datetime。"""
     if isinstance(value, str):
@@ -229,7 +218,5 @@ class Live2DProactiveDecider:
 __all__ = [
     "Live2DProactiveDecider",
     "as_aware_utc",
-    "normalize_optional_text",
-    "normalize_task_id",
     "resolve_next_check_after_seconds",
 ]

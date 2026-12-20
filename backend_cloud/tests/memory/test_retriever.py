@@ -77,7 +77,7 @@ async def test_memory_retriever_returns_top_memories_with_pinned_priority_and_su
     assert len(result.memories) == 2
     assert {item.memory_id for item in result.memories} == {1, 4}
     fact_item = next(item for item in result.memories if item.memory_id == 1)
-    assert fact_item.memory_type == "user_profile_fact"
+    assert fact_item.memory_type == "profile"
     assert fact_item.keyword_score is not None
     assert fact_item.salience_score == 0.9
     assert fact_item.recency_score is not None

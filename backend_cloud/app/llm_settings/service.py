@@ -235,6 +235,7 @@ class LLMSettingsService:
         config_params_changed = (
             existing is None
             or key_changed
+            or existing.provider_preset != payload.provider_preset
             or existing.base_url != normalized_base_url
             or existing.model != normalized_model
             or bool(existing.compat_send_thinking) != compat_send_thinking
@@ -386,8 +387,10 @@ class LLMSettingsService:
         matches_saved = is_empty_retest
         if not matches_saved and existing is not None:
             normalized_input_url = raw_base_url.strip().rstrip("/")
+            effective_preset = req.provider_preset or existing.provider_preset
             matches_saved = (
-                existing.base_url == normalized_input_url
+                existing.provider_preset == effective_preset
+                and existing.base_url == normalized_input_url
                 and existing.model == raw_model.strip()
                 and existing.key_fingerprint == key_fingerprint
                 and bool(existing.compat_send_thinking) == compat_send_thinking

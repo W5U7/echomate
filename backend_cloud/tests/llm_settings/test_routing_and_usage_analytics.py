@@ -12,6 +12,11 @@ from pydantic import BaseModel
 
 from app.core.config import settings
 from app.llm_gateway.contracts import LLMCallContext, LLMMessage
+from app.llm_gateway.errors import (
+    LLMIncompleteResponseError,
+    LLMJSONDecodeError,
+    LLMSchemaValidationError,
+)
 from app.llm_gateway.public import (
     LLMAuthenticationError,
     LLMConfigurationError,
@@ -222,12 +227,10 @@ async def test_user_configured_slots_route_text_and_vision_and_reject_unconfigur
 
     # Verify persistent ledger recorded both successful calls
     assert len(repo.ledger) == 2
-    assert repo.ledger[0].purpose == "character_runtime"
-    assert repo.ledger[0].usage_reported is False
+    assert repo.ledger[0].user_id == 1
     assert repo.ledger[0].total_tokens == 0
 
-    assert repo.ledger[1].purpose == "screen_proactive_runtime"
-    assert repo.ledger[1].usage_reported is True
+    assert repo.ledger[1].user_id == 1
     assert repo.ledger[1].total_tokens == 250
 
 
@@ -305,14 +308,7 @@ async def test_usage_summary_aggregates_today_month_and_all_time_with_timezone()
         LLMUsageLedger(
             id=1,
             user_id=5,
-            purpose="character_runtime",
-            model="deepseek-v4-flash",
-            input_tokens=600,
-            output_tokens=250,
-            reasoning_tokens=100,
-            cache_hit_tokens=300,
             total_tokens=850,
-            usage_reported=True,
             created_at=datetime(2026, 12, 17, 16, 30, tzinfo=timezone.utc),
         )
     )
@@ -321,14 +317,7 @@ async def test_usage_summary_aggregates_today_month_and_all_time_with_timezone()
         LLMUsageLedger(
             id=2,
             user_id=5,
-            purpose="screen_proactive_runtime",
-            model="qwen3-vl-flash",
-            input_tokens=0,
-            output_tokens=0,
-            reasoning_tokens=0,
-            cache_hit_tokens=0,
             total_tokens=0,
-            usage_reported=False,
             created_at=datetime(2026, 12, 15, 5, 0, tzinfo=timezone.utc),
         )
     )
@@ -337,14 +326,7 @@ async def test_usage_summary_aggregates_today_month_and_all_time_with_timezone()
         LLMUsageLedger(
             id=3,
             user_id=5,
-            purpose="character_runtime",
-            model="deepseek-chat",
-            input_tokens=1000,
-            output_tokens=500,
-            reasoning_tokens=0,
-            cache_hit_tokens=0,
             total_tokens=1500,
-            usage_reported=True,
             created_at=datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc),
         )
     )
@@ -353,14 +335,7 @@ async def test_usage_summary_aggregates_today_month_and_all_time_with_timezone()
         LLMUsageLedger(
             id=4,
             user_id=99,
-            purpose="character_runtime",
-            model="deepseek-chat",
-            input_tokens=9999,
-            output_tokens=1,
-            reasoning_tokens=0,
-            cache_hit_tokens=0,
             total_tokens=10000,
-            usage_reported=True,
             created_at=datetime(2026, 12, 18, 1, 0, tzinfo=timezone.utc),
         )
     )
@@ -465,3 +440,291 @@ async def test_route_hooks_attach_ssrf_safe_transport_and_block_dns_ssrf_at_runt
         assert repo.slots[(7, "text_primary")].verification_status == "failed"
     finally:
         await runtime.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_user_slot_records_accumulated_usage_when_structured_validation_and_repair_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _InMemoryFullRepo()
+    secret = "sk-" + "repair-fail-key-4455"
+    repo.slots[(11, "text_primary")] = UserLLMSlotConfig(
+        user_id=11,
+        slot="text_primary",
+        enabled=True,
+        provider_preset="deepseek",
+        base_url="https://user-repair.example.com/v1",
+        model="deepseek-chat",
+        encrypted_api_key=encrypt_api_key(secret, user_id=11, slot="text_primary"),
+        masked_key=mask_api_key(secret),
+        key_fingerprint=compute_key_fingerprint(secret),
+        compat_send_thinking=False,
+        compat_json_object=True,
+        verification_status="verified",
+    )
+
+    attempt = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempt
+        attempt += 1
+        if attempt == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "bad-json-1",
+                    "model": "deepseek-chat",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": "not-json-at-all"},
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "bad-schema-2",
+                "model": "deepseek-chat",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": '{"wrong_field": 123}'},
+                    }
+                ],
+                "usage": {"prompt_tokens": 60, "completion_tokens": 20, "total_tokens": 80},
+            },
+        )
+
+    hooks = DatabaseUserRouteHooks(
+        session_factory=_dummy_session_factory,  # type: ignore[arg-type]
+        repository=repo,  # type: ignore[arg-type]
+        ledger_recorder=UsageLedgerRecorder(
+            session_factory=_dummy_session_factory,  # type: ignore[arg-type]
+            repository=repo,  # type: ignore[arg-type]
+        ),
+    )
+
+    async def passthrough_validate(url: str) -> str:
+        return url.rstrip("/")
+
+    monkeypatch.setattr(hooks, "validate_override_url", passthrough_validate)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        runtime = build_llm_runtime(http_async_client=client, user_hooks=hooks)
+        await runtime.startup()
+        try:
+            with pytest.raises((LLMJSONDecodeError, LLMSchemaValidationError)):
+                await runtime.client.complete_structured(
+                    [LLMMessage(role="user", content="hi")],
+                    schema=_DummyStructured,
+                    context=LLMCallContext(purpose="character_runtime", user_id=11, trace_id="tr-fail-1"),
+                )
+        finally:
+            await runtime.shutdown()
+
+    assert attempt == 2
+    assert len(repo.ledger) == 1
+    assert repo.ledger[0].user_id == 11
+    assert repo.ledger[0].total_tokens == 200
+
+
+@pytest.mark.asyncio
+async def test_user_slot_records_usage_when_incomplete_response_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _InMemoryFullRepo()
+    secret = "sk-" + "incomplete-key-8899"
+    repo.slots[(12, "text_primary")] = UserLLMSlotConfig(
+        user_id=12,
+        slot="text_primary",
+        enabled=True,
+        provider_preset="deepseek",
+        base_url="https://user-trunc.example.com/v1",
+        model="deepseek-chat",
+        encrypted_api_key=encrypt_api_key(secret, user_id=12, slot="text_primary"),
+        masked_key=mask_api_key(secret),
+        key_fingerprint=compute_key_fingerprint(secret),
+        compat_send_thinking=False,
+        compat_json_object=False,
+        verification_status="verified",
+    )
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "trunc-1",
+                "model": "deepseek-chat",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "length",
+                        "message": {"role": "assistant", "content": "cut off..."},
+                    }
+                ],
+                "usage": {"prompt_tokens": 300, "completion_tokens": 33, "total_tokens": 333},
+            },
+        )
+
+    hooks = DatabaseUserRouteHooks(
+        session_factory=_dummy_session_factory,  # type: ignore[arg-type]
+        repository=repo,  # type: ignore[arg-type]
+        ledger_recorder=UsageLedgerRecorder(
+            session_factory=_dummy_session_factory,  # type: ignore[arg-type]
+            repository=repo,  # type: ignore[arg-type]
+        ),
+    )
+
+    async def passthrough_validate(url: str) -> str:
+        return url.rstrip("/")
+
+    monkeypatch.setattr(hooks, "validate_override_url", passthrough_validate)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        runtime = build_llm_runtime(http_async_client=client, user_hooks=hooks)
+        await runtime.startup()
+        try:
+            with pytest.raises(LLMIncompleteResponseError):
+                await runtime.client.complete(
+                    [LLMMessage(role="user", content="write long text")],
+                    context=LLMCallContext(purpose="character_runtime", user_id=12, trace_id="tr-trunc-1"),
+                )
+        finally:
+            await runtime.shutdown()
+
+    assert len(repo.ledger) == 1
+    assert repo.ledger[0].user_id == 12
+    assert repo.ledger[0].total_tokens == 333
+
+
+@pytest.mark.asyncio
+async def test_user_slot_records_accumulated_usage_when_retryable_provider_response_then_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _InMemoryFullRepo()
+    secret = "sk-" + "retry-succeed-key-7788"
+    repo.slots[(13, "text_primary")] = UserLLMSlotConfig(
+        user_id=13,
+        slot="text_primary",
+        enabled=True,
+        provider_preset="deepseek",
+        base_url="https://user-retry-ok.example.com/v1",
+        model="deepseek-chat",
+        encrypted_api_key=encrypt_api_key(secret, user_id=13, slot="text_primary"),
+        masked_key=mask_api_key(secret),
+        key_fingerprint=compute_key_fingerprint(secret),
+        compat_send_thinking=False,
+        compat_json_object=True,
+        verification_status="verified",
+    )
+
+    attempt = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempt
+        attempt += 1
+        if attempt == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "retryable-1",
+                    "model": "deepseek-chat",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "insufficient_system_resource",
+                            "message": {"role": "assistant", "content": ""},
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 300, "completion_tokens": 100, "total_tokens": 400},
+                },
+            )
+        if attempt == 2:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "bad-json-2",
+                    "model": "deepseek-chat",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "stop",
+                            "message": {"role": "assistant", "content": "not-json"},
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 200, "completion_tokens": 50, "total_tokens": 250},
+                },
+            )
+        if attempt == 3:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "retryable-3",
+                    "model": "deepseek-chat",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "finish_reason": "insufficient_system_resource",
+                            "message": {"role": "assistant", "content": ""},
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "ok-4",
+                "model": "deepseek-chat",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": '{"answer": "done"}'},
+                    }
+                ],
+                "usage": {"prompt_tokens": 400, "completion_tokens": 100, "total_tokens": 500},
+            },
+        )
+
+    hooks = DatabaseUserRouteHooks(
+        session_factory=_dummy_session_factory,  # type: ignore[arg-type]
+        repository=repo,  # type: ignore[arg-type]
+        ledger_recorder=UsageLedgerRecorder(
+            session_factory=_dummy_session_factory,  # type: ignore[arg-type]
+            repository=repo,  # type: ignore[arg-type]
+        ),
+    )
+
+    async def passthrough_validate(url: str) -> str:
+        return url.rstrip("/")
+
+    async def no_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr(hooks, "validate_override_url", passthrough_validate)
+    monkeypatch.setattr("app.llm_gateway.application.resilient_client.asyncio.sleep", no_sleep)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        runtime = build_llm_runtime(http_async_client=client, user_hooks=hooks)
+        await runtime.startup()
+        try:
+            result = await runtime.client.complete_structured(
+                [LLMMessage(role="user", content="hi")],
+                schema=_DummyStructured,
+                context=LLMCallContext(purpose="character_runtime", user_id=13, trace_id="tr-retry-ok"),
+            )
+        finally:
+            await runtime.shutdown()
+
+    assert result.parsed.answer == "done"
+    assert attempt == 4
+    assert len(repo.ledger) == 1
+    assert repo.ledger[0].user_id == 13
+    # 400 + 250 + 150 + 500 = 1300 total billed tokens across all retryable & repair attempts
+    assert repo.ledger[0].total_tokens == 1300

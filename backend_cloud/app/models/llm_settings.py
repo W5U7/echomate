@@ -150,7 +150,6 @@ class LLMUsageLedger(Base):
     __tablename__ = "llm_usage_ledger"
     __table_args__ = (
         Index("idx_llm_usage_ledger_user_created", "user_id", "created_at"),
-        Index("idx_llm_usage_ledger_user_purpose_created", "user_id", "purpose", "created_at"),
         {"comment": "用户 LLM 调用持久化用量账本表"},
     )
 
@@ -166,57 +165,12 @@ class LLMUsageLedger(Base):
         nullable=False,
         comment="所属用户 ID",
     )
-    purpose: Mapped[str] = mapped_column(
-        String(48),
-        nullable=False,
-        comment="调用业务用途",
-    )
-    model: Mapped[str] = mapped_column(
-        String(128),
-        nullable=False,
-        comment="实际响应或请求的模型名称",
-    )
-    input_tokens: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=0,
-        server_default=text("0"),
-        comment="输入 Token 数",
-    )
-    output_tokens: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=0,
-        server_default=text("0"),
-        comment="输出 Token 数",
-    )
-    reasoning_tokens: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=0,
-        server_default=text("0"),
-        comment="思考推理 Token 数",
-    )
-    cache_hit_tokens: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=0,
-        server_default=text("0"),
-        comment="提示词缓存命中 Token 数",
-    )
     total_tokens: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
         default=0,
         server_default=text("0"),
         comment="总消耗 Token 数",
-    )
-    usage_reported: Mapped[bool] = mapped_column(
-        Boolean,
-        nullable=False,
-        default=True,
-        server_default=text("true"),
-        comment="上游响应是否返回了精确 usage 字段",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

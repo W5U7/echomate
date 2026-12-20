@@ -107,21 +107,11 @@ class DatabaseUserRouteHooks:
         self,
         *,
         user_id: int,
-        purpose: str,
-        provider_name: str,
-        model: str,
         usage: LLMUsage | None,
-        trace_id: str | None = None,
-        latency_ms: int | None = None,
     ) -> None:
         await self._ledger.record(
             user_id=user_id,
-            purpose=purpose,
-            provider_name=provider_name,
-            model=model,
             usage=usage,
-            trace_id=trace_id,
-            latency_ms=latency_ms,
         )
 
     async def record_slot_error(

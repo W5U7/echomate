@@ -100,6 +100,8 @@ const characterKey = computed(() =>
   petState.characterId === null ? 'default' : String(petState.characterId)
 )
 let manualProactiveBusy = false
+let runtimeInitialized = false
+let pendingQuickReplyToggleOnInit = false
 let pendingQuickReplyCharacterId: number | null = null
 let pendingQuickReplyTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -308,6 +310,10 @@ function handleCommand(command: Live2DPetCommand): void {
   }
 
   if (command.type === 'toggle-quick-reply') {
+    if (!runtimeInitialized) {
+      pendingQuickReplyToggleOnInit = !pendingQuickReplyToggleOnInit
+      return
+    }
     toggleQuickReply()
     return
   }
@@ -391,6 +397,11 @@ async function initializePetRuntime(): Promise<void> {
   }
 
   if (!mounted) return
+  runtimeInitialized = true
+  if (pendingQuickReplyToggleOnInit) {
+    pendingQuickReplyToggleOnInit = false
+    toggleQuickReply()
+  }
   proactiveScheduler.start()
   stopActivePetCharacterWatcher = watch(
     () => petState.characterId,
@@ -468,6 +479,9 @@ onMounted(() => {
   removeCommandListener = window.api.live2dPet.onCommand(handleCommand)
   removeStateSyncListener = window.api.live2dPet.onStateSync((snapshot) => {
     gravityEnabled.value = snapshot.gravityEnabled
+    if (!snapshot.visible) {
+      closeQuickReply()
+    }
   })
   unsubscribeChatStream = window.api.chatStream.onEvent((event, rawData) => {
     handleStreamEvent(parseChatStreamEvent(event, rawData))
@@ -477,6 +491,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   mounted = false
+  runtimeInitialized = false
+  pendingQuickReplyToggleOnInit = false
   clearPendingQuickReply()
   closeQuickReply()
   window.removeEventListener('resize', handleWindowResize)

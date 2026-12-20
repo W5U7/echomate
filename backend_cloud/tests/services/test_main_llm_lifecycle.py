@@ -46,10 +46,25 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         async def shutdown(self) -> None:
             events.append("memory_capture:shutdown")
 
+    class FakeSummaryRunner:
+        def __init__(self, *, llm: object) -> None:
+            created["summary_llm_client"] = llm
+
+    class FakeHistoryCompressor:
+        def __init__(self, *, summary_runner: object) -> None:
+            created["summary_runner"] = summary_runner
+
     class FakeProactiveExecutor:
-        def configure(self, *, processor: object, message_sender: object) -> None:
+        def configure(
+            self,
+            *,
+            processor: object,
+            message_sender: object,
+            history_compressor: object | None = None,
+        ) -> None:
             created["processor"] = processor
             created["proactive_message_sender"] = message_sender
+            created["proactive_history_compressor"] = history_compressor
 
         async def shutdown(self) -> None:
             events.append("proactive:shutdown")
@@ -64,11 +79,13 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
             *,
             runtime_service: object,
             message_sender: object,
+            history_compressor: object | None = None,
             memory_capture_dispatcher: object,
             redis_client: object | None = None,
         ) -> None:
             created["observe_runtime_service"] = runtime_service
             created["observe_message_sender"] = message_sender
+            created["observe_history_compressor"] = history_compressor
             created["observe_memory_capture_dispatcher"] = memory_capture_dispatcher
             created["observe_redis_client"] = redis_client
 
@@ -109,6 +126,8 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         FakeCharacterRuntimeService,
     )
     monkeypatch.setattr(main_module, "MessageProcessor", FakeMessageProcessor)
+    monkeypatch.setattr(main_module, "SummaryRunner", FakeSummaryRunner)
+    monkeypatch.setattr(main_module, "ConversationHistoryCompressor", FakeHistoryCompressor)
     monkeypatch.setattr(main_module, "live2d_proactive_executor", FakeProactiveExecutor())
     monkeypatch.setattr(main_module, "MemoryCaptureDispatcher", FakeMemoryCaptureDispatcher)
     monkeypatch.setattr(main_module, "MemoryCaptureService", FakeMemoryCaptureService)
@@ -126,6 +145,8 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
     assert created["llm_client"] is runtime.client
     assert created["runtime_build_count"] == 1
     assert created["processor"] is not None
+    assert created["summary_llm_client"] is runtime.client
+    assert created["proactive_history_compressor"] is created["observe_history_compressor"]
     assert created["memory_llm_client"] is runtime.client
     assert created["observe_memory_capture_dispatcher"] is not None
     assert created["observe_redis_client"] is fake_redis

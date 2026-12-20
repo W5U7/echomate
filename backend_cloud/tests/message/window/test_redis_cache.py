@@ -307,6 +307,7 @@ async def test_pop_due_batches_quarantines_poison_pill_without_blocking_healthy_
     now = datetime.now(timezone.utc)
     poison_cid = 100
     await redis_window_cache._redis.rpush(redis_window_cache._window_key(poison_cid), "{broken")
+    await redis_window_cache._redis.set(redis_window_cache._cap_key(poison_cid), str(now.timestamp()))
     await redis_window_cache._redis.hset(
         redis_window_cache._meta_key(poison_cid),
         mapping={
@@ -328,6 +329,7 @@ async def test_pop_due_batches_quarantines_poison_pill_without_blocking_healthy_
     assert len(batches) == 1
     assert batches[0].conversation_id == 200
     assert await redis_window_cache._redis.zscore(due_key, str(poison_cid)) is None
+    assert await redis_window_cache._redis.get(redis_window_cache._cap_key(poison_cid)) is None
     quarantine_items = await redis_window_cache._redis.lrange(
         f"{redis_window_cache._prefix}:quarantine:{poison_cid}", 0, -1
     )

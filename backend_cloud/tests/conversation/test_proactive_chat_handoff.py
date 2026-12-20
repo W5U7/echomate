@@ -197,7 +197,6 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
             trace_id_normalizer=lambda v: v or "t",
             merge_window_resolver=lambda _: 0,
             reply_to_proactive_message_id=9001,
-            observation_id="obs_handoff_ts2345",
         )
     assert exc_info.value.code == "PROACTIVE_MESSAGE_NOT_FOUND"
 
@@ -215,7 +214,6 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
             trace_id_normalizer=lambda v: v or "t",
             merge_window_resolver=lambda _: 0,
             reply_to_proactive_message_id=9001,
-            observation_id="obs_handoff_ts2345",
         )
     assert empty_exc.value.code == "EMPTY_MESSAGE"
 
@@ -232,7 +230,6 @@ async def test_proactive_handoff_single_write_ownership_and_channel_isolation(
         trace_id_normalizer=lambda v: v or "t",
         merge_window_resolver=lambda _: 0,
         reply_to_proactive_message_id=9001,
-        observation_id="obs_handoff_ts2345",
     )
     assert "[引用桌宠刚才的屏幕提示" in queued.user_message.content
     assert "VS Code" in queued.user_message.content

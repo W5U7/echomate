@@ -16,10 +16,8 @@ export interface ScreenObservationObservePayload {
   currentImage: File
   anchorImage?: File | null
   candidateId: string
-  captureSessionId?: string | null
   sourceName: string
   appName?: string | null
-  capturedAt: string
   width: number
   height: number
   localDiff?: LocalDiffMetrics | null

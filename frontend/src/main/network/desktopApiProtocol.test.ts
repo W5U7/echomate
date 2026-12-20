@@ -891,6 +891,52 @@ describe('ServerOriginSwitchCoordinator', () => {
     expect(activeOrigin).toBe('http://localhost:8000')
     expect(tokenStore.getTokens('http://dead-server:8000')).toBeNull()
   })
+
+  it('preserves active origin, tokens, and session if persisting the new server config fails', async () => {
+    const tokenStore = new DesktopAuthTokenStore({
+      userDataRoot: '/mock-user-data',
+      safeStorage: createFakeSafeStorage(true),
+      fileSystem: createMemoryFs()
+    })
+    tokenStore.setTokens('http://server-a:8000', {
+      accessToken: 'a-access',
+      refreshToken: 'a-refresh'
+    })
+
+    let activeOrigin = 'http://server-a:8000'
+    const revokeOriginSession = vi.fn(async () => undefined)
+    const onBeforeOriginSwitch = vi.fn()
+    const onAfterOriginSwitch = vi.fn()
+    const onOriginSwitched = vi.fn()
+
+    const coordinator = new ServerOriginSwitchCoordinator({
+      getActiveOrigin: () => activeOrigin,
+      setActiveOrigin: (next) => {
+        activeOrigin = next
+      },
+      tokenStore,
+      revokeOriginSession,
+      onBeforeOriginSwitch,
+      onAfterOriginSwitch,
+      onOriginSwitched
+    })
+
+    await expect(
+      coordinator.switchOrigin('http://server-b:8000', () => {
+        throw new Error('EACCES: read-only filesystem')
+      })
+    ).rejects.toThrow('EACCES')
+
+    expect(activeOrigin).toBe('http://server-a:8000')
+    expect(tokenStore.getTokens('http://server-a:8000')).toEqual({
+      accessToken: 'a-access',
+      refreshToken: 'a-refresh'
+    })
+    expect(revokeOriginSession).not.toHaveBeenCalled()
+    expect(onBeforeOriginSwitch).not.toHaveBeenCalled()
+    expect(onAfterOriginSwitch).not.toHaveBeenCalled()
+    expect(onOriginSwitched).not.toHaveBeenCalled()
+  })
 })
 
 describe('WINDOW_IPC_CAPABILITIES tightening', () => {

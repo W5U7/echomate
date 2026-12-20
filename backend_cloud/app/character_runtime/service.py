@@ -70,7 +70,7 @@ class ScreenProactiveRuntimeResult:
     reply: ScreenProactiveReply
     raw_output_text: str
     parsed_json: dict[str, RuntimeJSON]
-    prompt_report: PromptAssemblyReport
+    prompt_report: PromptAssemblyReport | None
     response_type: str | None
     response_metadata: dict[str, RuntimeJSON]
     additional_kwargs: dict[str, RuntimeJSON]
@@ -111,6 +111,7 @@ class CharacterRuntimeService:
         character_context: CharacterReplyContext | None = None,
         history_messages: list[ConversationHistoryItem] | None = None,
         db: AsyncSession | None = None,
+        build_report: bool = True,
     ) -> PromptAssemblyResult:
         """短事务读取阶段：解析状态、召回记忆与世界书并完成 Prompt 组装（不发起外部 LLM 调用）。"""
         runtime_state = self._state_resolver.resolve(
@@ -134,8 +135,15 @@ class CharacterRuntimeService:
                 state=runtime_state,
             )
 
-        context_plan = self._context_planner.plan(state=runtime_state, intent=intent)
-        return self._prompt_assembler.assemble(context_plan=context_plan)
+        context_plan = self._context_planner.plan(
+            state=runtime_state,
+            intent=intent,
+            include_refs=build_report,
+        )
+        return self._prompt_assembler.assemble(
+            context_plan=context_plan,
+            build_report=build_report,
+        )
 
     async def complete_prepared_prompt(
         self,
@@ -149,7 +157,8 @@ class CharacterRuntimeService:
             user_id=batch.user_id,
             trace_id=batch.trace_id,
         )
-        _apply_response_model_name(prompt_assembly.report, structured_result.response_metadata)
+        if prompt_assembly.report is not None:
+            _apply_response_model_name(prompt_assembly.report, structured_result.response_metadata)
         return RuntimeReplyResult(
             raw_output_text=structured_result.raw_text,
             visible_text=structured_result.reply.visible_text,
@@ -164,6 +173,8 @@ class CharacterRuntimeService:
     async def observe_screen(
         self,
         runtime_input: ScreenProactiveRuntimeInput,
+        *,
+        build_report: bool = True,
     ) -> ScreenProactiveRuntimeResult:
         """VLM-First 单次多模态屏幕观察决策与桌宠台词生成入口。"""
         system_prompt = _build_screen_proactive_system_prompt(runtime_input)
@@ -222,31 +233,29 @@ class CharacterRuntimeService:
         raw_text = _structured_raw_text(structured_response.raw_content)
         response_debug = _response_debug_info(structured_response)
 
-        serialized_messages = PromptAssembler._serialize_messages(messages)
-        report = PromptAssemblyReport(
-            trace_id=runtime_input.trace_id,
-            user_id=runtime_input.user_id,
-            character_id=runtime_input.character_id,
-            conversation_id=runtime_input.conversation_id,
-            model_name=_extract_model_name(response_debug.response_metadata),
-            total_input_tokens=estimate_message_tokens(messages),
-            prompt_messages=serialized_messages,
-            included_blocks=[
-                IncludedPromptBlock(
-                    name="screen_proactive_system",
-                    tokens=estimate_text_tokens(system_prompt),
-                    role="system",
-                ),
-                IncludedPromptBlock(
-                    name="screen_proactive_multimodal_user",
-                    tokens=estimate_message_tokens([messages[1]]),
-                    role="user",
-                ),
-            ],
-            included_memory_refs=[],
-            included_lorebook_refs=[],
-            recent_history_count=len(runtime_input.recent_proactive_replies),
-        )
+        report: PromptAssemblyReport | None = None
+        if build_report:
+            report = self._prompt_assembler.build_report(
+                trace_id=runtime_input.trace_id,
+                user_id=runtime_input.user_id,
+                character_id=runtime_input.character_id,
+                conversation_id=runtime_input.conversation_id,
+                model_name=_extract_model_name(response_debug.response_metadata),
+                messages=messages,
+                included_blocks=[
+                    IncludedPromptBlock(
+                        name="screen_proactive_system",
+                        tokens=estimate_text_tokens(system_prompt),
+                        role="system",
+                    ),
+                    IncludedPromptBlock(
+                        name="screen_proactive_multimodal_user",
+                        tokens=estimate_message_tokens([messages[1]]),
+                        role="user",
+                    ),
+                ],
+                recent_history_count=len(runtime_input.recent_proactive_replies),
+            )
         return ScreenProactiveRuntimeResult(
             reply=reply,
             raw_output_text=raw_text,

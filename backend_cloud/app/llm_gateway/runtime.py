@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Literal
@@ -10,7 +9,7 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel
 
-from app.llm_gateway.application.resilient_client import ResilientLLMClient
+from app.llm_gateway.application.resilient_client import ResilientLLMClient, merge_llm_usage
 from app.llm_gateway.contracts import (
     LLMCallContext,
     LLMClient,
@@ -125,26 +124,37 @@ class _UserHookRoutedLLMClient:
         hooks, user_id = self._require_hooks_and_user(context)
         decision = await hooks.resolve_route(user_id=user_id, purpose=context.purpose)
         override = self._require_slot_override(decision)
-        started = time.perf_counter()
+        observed_responses: list[LLMResponse] = []
         try:
             override_client = await self._build_override_client(
                 override=override,
                 purpose=context.purpose,
                 hooks=hooks,
+                on_provider_response=observed_responses.append,
             )
             response = await invoke(override_client)
+            recorded_usage = (
+                self._accumulate_observed_usage(observed_responses)
+                if observed_responses
+                else response.usage
+            )
             await self._safe_record_usage(
                 hooks=hooks,
                 context=context,
-                provider_name=str(
-                    response.metadata.get("provider") or override.provider_preset or "custom"
-                ),
-                model=response.model or override.model,
-                usage=response.usage,
-                latency_ms=max(1, int((time.perf_counter() - started) * 1000)),
+                usage=recorded_usage,
             )
             return response
         except Exception as exc:
+            if observed_responses:
+                accumulated_usage = self._accumulate_observed_usage(observed_responses)
+                try:
+                    await self._safe_record_usage(
+                        hooks=hooks,
+                        context=context,
+                        usage=accumulated_usage,
+                    )
+                except Exception:
+                    logger.debug("Failed to record usage on failed LLM invocation", exc_info=True)
             is_ssrf = self._is_ssrf_blocked(exc)
             if isinstance(exc, _RECORDABLE_SLOT_ERRORS) or is_ssrf:
                 await hooks.record_slot_error(
@@ -198,6 +208,7 @@ class _UserHookRoutedLLMClient:
         override: LLMUserRouteOverride,
         purpose: str,
         hooks: LLMUserRouteHooks,
+        on_provider_response: Callable[[LLMResponse], None] | None = None,
     ) -> LLMClient:
         validated_base_url = await hooks.validate_override_url(override.base_url)
         base_policy = self._policy_for(purpose)
@@ -239,28 +250,28 @@ class _UserHookRoutedLLMClient:
             provider=provider,
             default_policy=effective_policy,
             purpose_policies={purpose: effective_policy},
+            on_provider_response=on_provider_response,
         )
+
+    @staticmethod
+    def _accumulate_observed_usage(responses: Sequence[LLMResponse]) -> LLMUsage | None:
+        accumulated: LLMUsage | None = None
+        for item in responses:
+            accumulated = merge_llm_usage(accumulated, item.usage)
+        return accumulated
 
     @staticmethod
     async def _safe_record_usage(
         *,
         hooks: LLMUserRouteHooks,
         context: LLMCallContext,
-        provider_name: str,
-        model: str,
         usage: LLMUsage | None,
-        latency_ms: int,
     ) -> None:
         if context.user_id is None:
             return
         await hooks.record_usage(
             user_id=context.user_id,
-            purpose=context.purpose,
-            provider_name=provider_name,
-            model=model,
             usage=usage,
-            trace_id=context.trace_id,
-            latency_ms=latency_ms,
         )
 
 

@@ -16,7 +16,7 @@ def make_reply_strategy() -> dict[str, object]:
             "max_delay_seconds": 4.0,
         },
         "live2d": {
-            "model_id": "haru",
+            "model_id": "pixel-cat",
             "proactive_frequency": {
                 "mode": "medium",
                 "interval_minutes": 30,
@@ -32,21 +32,25 @@ def test_runtime_validation_returns_typed_strategy() -> None:
 
     assert isinstance(result, ReplyStrategyConfig)
     assert result.merge.window_seconds == 10
-    assert result.live2d.model_id == "haru"
+    assert result.live2d.model_id == "pixel-cat"
 
 
-def test_runtime_validation_accepts_user_installed_model_ids() -> None:
+def test_runtime_validation_accepts_known_pixel_model_ids() -> None:
+    for model_id in ("default", "pixel-cat", "pixel-dog", "pixel-slime"):
+        payload = make_reply_strategy()
+        payload["live2d"]["model_id"] = model_id
+
+        result = character_config.validate_reply_strategy_for_runtime(payload)
+
+        assert result.live2d.model_id == model_id
+
+
+@pytest.mark.parametrize("invalid_model_id", ("Haru", "haru", "my-char"))
+def test_runtime_validation_rejects_invalid_or_legacy_live2d_model_ids(
+    invalid_model_id: str,
+) -> None:
     payload = make_reply_strategy()
-    payload["live2d"]["model_id"] = "my-char"
-
-    result = character_config.validate_reply_strategy_for_runtime(payload)
-
-    assert result.live2d.model_id == "my-char"
-
-
-def test_runtime_validation_rejects_invalid_live2d_model_ids() -> None:
-    payload = make_reply_strategy()
-    payload["live2d"]["model_id"] = "Haru"
+    payload["live2d"]["model_id"] = invalid_model_id
 
     with pytest.raises(ValidationError) as exc_info:
         character_config.validate_reply_strategy_for_runtime(payload)

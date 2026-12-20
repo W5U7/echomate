@@ -83,13 +83,10 @@ async def test_issue_auth_session_persists_refresh_hash_and_sets_cookies(monkeyp
     db = FakeDb()
     response = Response()
     user = make_user()
-    request = make_request(**{"user-agent": "pytest", "x-forwarded-for": "203.0.113.8, 10.0.0.1"})
-
     tokens = await auth_service.issue_auth_session(
         db=db,  # type: ignore[arg-type]
         response=response,
         user=user,  # type: ignore[arg-type]
-        request=request,  # type: ignore[arg-type]
     )
 
     session = db.added
@@ -146,7 +143,6 @@ async def test_refresh_auth_session_rotates_refresh_token_and_revokes_reuse(
         db=db,  # type: ignore[arg-type]
         response=response,
         refresh_token=initial.refresh_token,
-        request=make_request(**{"x-forwarded-for": "198.51.100.10"}),  # type: ignore[arg-type]
     )
 
     assert rotated.refresh_token != initial.refresh_token

@@ -71,10 +71,8 @@ async def test_proactive_observe_delegates_to_executor_and_returns_202_envelope(
         current_image=object(),  # type: ignore[arg-type]
         anchor_image=None,
         candidate_id="candidate-observe",
-        capture_session_id="11111111-1111-4111-8111-111111111111",
         source_name="VS Code",
         app_name="Code.exe",
-        captured_at=None,
         width=1280,
         height=720,
         local_diff_json=None,

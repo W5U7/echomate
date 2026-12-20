@@ -18,7 +18,6 @@ FORBIDDEN_IMPORT_PREFIXES = (
     "app.crud",
     "app.memory",
     "app.screen_observation.public",
-    "app.services.screen_observation_analyzer",
 )
 FORBIDDEN_SESSION_CALLS = {"commit", "refresh", "rollback"}
 

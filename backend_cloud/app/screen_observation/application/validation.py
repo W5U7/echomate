@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from uuid import UUID
-
 from app.core.errors import ValidationError
 from app.screen_observation.contracts import ScreenObservationUploadSource
 from app.screen_observation.domain.image_validation import (
@@ -43,15 +40,6 @@ def _format_byte_limit(max_bytes: int) -> str:
     if max_bytes >= 1024 and max_bytes % 1024 == 0:
         return f"{max_bytes // 1024}KB"
     return f"{max_bytes}B"
-
-
-def validate_captured_at(value: datetime | None) -> datetime:
-    """校验截图采集时间并转换为 UTC。"""
-    if value is None:
-        raise ValidationError("屏幕截图 captured_at 不能为空", code="SCREEN_OBSERVATION_METADATA_REQUIRED")
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
 
 
 def validate_dimension(value: int | None, field_name: str) -> int:
@@ -93,17 +81,3 @@ def validate_source_name(value: str | None) -> str:
             code="SCREEN_OBSERVATION_METADATA_INVALID",
         )
     return normalized
-
-
-def validate_capture_session_id(value: str | None) -> str | None:
-    """允许旧客户端缺省；新客户端统一为规范小写 UUID，避免逻辑会话分裂。"""
-    if value is None:
-        return None
-    normalized = value.strip()
-    try:
-        return str(UUID(normalized))
-    except (ValueError, AttributeError):
-        raise ValidationError(
-            "屏幕截图 capture_session_id 格式无效",
-            code="SCREEN_OBSERVATION_CAPTURE_SESSION_INVALID",
-        ) from None

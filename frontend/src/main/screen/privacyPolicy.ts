@@ -1,10 +1,3 @@
-export type ScreenObservationCaptureRule = {
-  id: string
-  appKey: string
-  titlePattern?: string | null
-  displayLabel: string
-}
-
 export const DEFAULT_PRIVACY_DENYLIST_PATTERNS: readonly string[] = [
   '1password',
   'bitwarden',
@@ -42,27 +35,6 @@ export type WindowIdentityCandidate = {
   processPath?: string | null
 }
 
-export function normalizeAppKey(value: string | null | undefined): string {
-  if (!value) return ''
-  const trimmed = value.trim().toLowerCase()
-  if (!trimmed) return ''
-  const baseName = trimmed.split(/[\\/]/).pop() ?? trimmed
-  return baseName.replace(/\.(exe|app)$/i, '')
-}
-
-export function normalizeDenylistPatterns(patterns: readonly string[]): string[] {
-  const seen = new Set<string>()
-  const normalized: string[] = []
-  for (const raw of patterns) {
-    if (typeof raw !== 'string') continue
-    const trimmed = raw.trim().toLowerCase()
-    if (!trimmed || seen.has(trimmed)) continue
-    seen.add(trimmed)
-    normalized.push(trimmed)
-  }
-  return normalized
-}
-
 export function matchesPrivacyDenylist(
   candidate: WindowIdentityCandidate,
   patterns: readonly string[] = DEFAULT_PRIVACY_DENYLIST_PATTERNS
@@ -76,49 +48,10 @@ export function matchesPrivacyDenylist(
   for (const rawPattern of patterns) {
     const pattern = rawPattern.trim().toLowerCase()
     if (!pattern) continue
-    if (haystacks.some((text) => matchesPattern(text, pattern))) {
+    if (haystacks.some((text) => text.includes(pattern))) {
       return true
     }
   }
 
   return false
-}
-
-export function matchesAllowlistRule(
-  candidate: WindowIdentityCandidate,
-  rule: ScreenObservationCaptureRule
-): boolean {
-  const expectedAppKey = normalizeAppKey(rule.appKey)
-  if (!expectedAppKey) return false
-
-  const candidateKeys = [
-    normalizeAppKey(candidate.appName),
-    normalizeAppKey(candidate.processPath)
-  ].filter((key) => key.length > 0)
-
-  const appMatched = candidateKeys.some(
-    (key) => key === expectedAppKey || key.includes(expectedAppKey)
-  )
-  if (!appMatched) return false
-
-  const titlePattern = rule.titlePattern?.trim().toLowerCase()
-  if (!titlePattern) return true
-
-  const candidateTitle = (candidate.title ?? '').toLowerCase()
-  return matchesPattern(candidateTitle, titlePattern)
-}
-
-export function matchesAnyAllowlistRule(
-  candidate: WindowIdentityCandidate,
-  rules: readonly ScreenObservationCaptureRule[]
-): boolean {
-  return rules.some((rule) => matchesAllowlistRule(candidate, rule))
-}
-
-function matchesPattern(text: string, pattern: string): boolean {
-  if (!pattern.includes('*')) {
-    return text.includes(pattern)
-  }
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
-  return new RegExp(escaped, 'i').test(text)
 }

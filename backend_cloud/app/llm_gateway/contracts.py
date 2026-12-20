@@ -201,12 +201,7 @@ class LLMUserRouteHooks(Protocol):
         self,
         *,
         user_id: int,
-        purpose: str,
-        provider_name: str,
-        model: str,
         usage: LLMUsage | None,
-        trace_id: str | None = None,
-        latency_ms: int | None = None,
     ) -> None: ...
 
     async def record_slot_error(

@@ -5,7 +5,7 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
 
-from fastapi import Request, Response
+from fastapi import Response
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -333,7 +333,6 @@ async def issue_auth_session(
     db: AsyncSession,
     response: Response,
     user: User,
-    request: Request | None = None,
     set_cookies: bool = True,
 ) -> AuthTokens:
     ensure_user_active(user)
@@ -344,7 +343,6 @@ async def issue_auth_session(
     access_token = await create_access_token({**token_payload, "sid": session_id})
     refresh_token, refresh_jti, expires_at = await create_refresh_token(token_payload, session_id=session_id)
 
-    del request
     session = UserSession(
         user_id=user.id,
         session_id=session_id,
@@ -368,7 +366,6 @@ async def refresh_auth_session(
     db: AsyncSession,
     response: Response,
     refresh_token: str | None,
-    request: Request | None = None,
     set_cookies: bool = True,
 ) -> tuple[User, AuthTokens]:
     if not refresh_token:
@@ -404,7 +401,6 @@ async def refresh_auth_session(
         session_id=session_id,
     )
 
-    del request
     now = utc_now()
     session.refresh_jti = new_refresh_jti
     session.refresh_token_hash = hash_token(new_refresh_token)

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.character_runtime.prompt_reporter import PromptReporter
 from app.character_runtime.service import CharacterRuntimeService
-from app.contracts.runtime import CharacterReplyContext, ConversationHistoryItem, RuntimeReplyResult
+from app.contracts.runtime import RuntimeReplyResult
 from app.contracts.message import PendingMessageBatch, ProcessedReplyResult
 from app.llm_gateway.public import LLMResponseShapeError
 from app.message.processor.context_resolver import CharacterContextResolver
@@ -16,14 +15,6 @@ from app.message.processor.reply_sanitizer import ReplySanitizer
 
 if TYPE_CHECKING:
     from app.prompting.assembler import PromptAssemblyResult
-
-
-@dataclass(slots=True)
-class RuntimeProcessorContext:
-    """调用角色运行时前需要补齐的数据库上下文。"""
-
-    character_context: CharacterReplyContext
-    history_messages: list[ConversationHistoryItem]
 
 
 class MessageProcessor:
@@ -57,12 +48,26 @@ class MessageProcessor:
         db: AsyncSession,
     ) -> PromptAssemblyResult:
         """短事务读取阶段：读取角色配置/历史并组装 Prompt（允许调用方在 LLM 前释放 DB 连接）。"""
-        runtime_context = await self._build_runtime_context(batch=batch, db=db)
+        character_context = await self._context_resolver.resolve(
+            db=db,
+            user_id=batch.user_id,
+            character_id=batch.character_id,
+        )
+        history_messages = await self._history_resolver.resolve(
+            db=db,
+            conversation_id=batch.conversation_id,
+        )
+        prepare_kwargs: dict[str, object] = {
+            "character_context": character_context,
+            "history_messages": history_messages,
+            "db": db,
+        }
+        if isinstance(self._runtime_service, CharacterRuntimeService):
+            is_enabled = getattr(self._prompt_reporter, "is_enabled", None)
+            prepare_kwargs["build_report"] = bool(is_enabled()) if callable(is_enabled) else True
         return await self._runtime_service.prepare_prompt(
             batch,
-            character_context=runtime_context.character_context,
-            history_messages=runtime_context.history_messages,
-            db=db,
+            **prepare_kwargs,  # type: ignore[arg-type]
         )
 
     async def generate_turn(
@@ -83,13 +88,11 @@ class MessageProcessor:
         batch: PendingMessageBatch,
         *,
         processed: ProcessedReplyResult,
-        db: AsyncSession,
     ) -> None:
-        """短事务落库阶段：写入调试用 prompt report（生产默认关闭）。"""
+        """按需输出调试用 prompt report 日志（生产默认关闭，零 DB 依赖）。"""
         if processed.runtime_result is None:
             return
         await self._prompt_reporter.save(
-            db=db,
             result=processed.runtime_result,
             input_message_id=self._first_source_user_message_id(batch),
         )
@@ -129,24 +132,3 @@ class MessageProcessor:
             if message.user_message_id is not None:
                 return message.user_message_id
         return None
-
-    async def _build_runtime_context(
-        self,
-        *,
-        batch: PendingMessageBatch,
-        db: AsyncSession,
-    ) -> RuntimeProcessorContext:
-        """从数据库读取角色配置和最近历史，为 runtime 组装输入上下文。"""
-        character_context = await self._context_resolver.resolve(
-            db=db,
-            user_id=batch.user_id,
-            character_id=batch.character_id,
-        )
-        history_messages = await self._history_resolver.resolve(
-            db=db,
-            conversation_id=batch.conversation_id,
-        )
-        return RuntimeProcessorContext(
-            character_context=character_context,
-            history_messages=history_messages,
-        )

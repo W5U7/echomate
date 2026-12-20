@@ -58,8 +58,8 @@ class _FakeProcessor:
             runtime_result=None,
         )
 
-    async def save_prompt_report(self, batch: object, *, processed: object, db: object) -> None:
-        _ = batch, processed, db
+    async def save_prompt_report(self, batch: object, *, processed: object) -> None:
+        _ = batch, processed
 
 
 class _FakeSender:
@@ -557,3 +557,105 @@ async def test_proactive_trigger_commits_reply_and_policy_state_atomically_with_
     assert write_db_fail.rollbacks == 1
     assert profile.proactive_policy_state == {}
     assert publisher.events == []
+
+
+def test_proactive_candidate_cache_expires_entries_by_ttl_and_evicts_lru() -> None:
+    from app.live2d_proactive.public import ProactiveCandidateCache
+
+    now = [100.0]
+    cache: ProactiveCandidateCache[str, str] = ProactiveCandidateCache(
+        max_size=2,
+        ttl_seconds=60.0,
+        clock=lambda: now[0],
+    )
+    cache.set("a", "1")
+    cache.set("b", "2")
+    assert cache.get("a") == "1"  # promotes 'a' over 'b'
+    cache.set("c", "3")
+    assert cache.get("b") is None  # evicted LRU
+    assert cache.get("a") == "1"
+    assert cache.get("c") == "3"
+
+    now[0] += 61.0
+    assert cache.get("a") is None
+    assert cache.get("c") is None
+
+
+@pytest.mark.asyncio
+async def test_proactive_trigger_invokes_history_compressor_after_delivery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    strategy = default_reply_strategy_for_persist()
+    strategy["live2d"]["proactive_frequency"] = {
+        "mode": "custom",
+        "interval_minutes": 10,
+        "probability": 100,
+    }
+    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
+    _, session_factory = _wire_harness(monkeypatch, profile=profile)
+    compressed_calls: list[dict[str, object]] = []
+
+    class _FakeCompressor:
+        async def compress_if_needed_with_short_transactions(self, **kwargs: object) -> None:
+            compressed_calls.append(kwargs)
+
+    executor = Live2DProactiveTriggerExecutor(
+        session_factory=session_factory,  # type: ignore[arg-type]
+        processor=_FakeProcessor(),  # type: ignore[arg-type]
+        message_sender=_FakeSender(),  # type: ignore[arg-type]
+        history_compressor=_FakeCompressor(),  # type: ignore[arg-type]
+    )
+    queued = await executor.trigger(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-compress-1",
+        trigger_type="manual",
+        source="system_nudge",
+    )
+    assert queued.status == "queued"
+    await executor.wait_for_idle()
+
+    assert len(compressed_calls) == 1
+    assert compressed_calls[0]["conversation_id"] == 55
+    assert compressed_calls[0]["character_id"] == 3
+    assert compressed_calls[0]["user_id"] == 2
+
+
+@pytest.mark.asyncio
+async def test_proactive_trigger_isolates_history_compressor_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    strategy = default_reply_strategy_for_persist()
+    strategy["live2d"]["proactive_frequency"] = {
+        "mode": "custom",
+        "interval_minutes": 10,
+        "probability": 100,
+    }
+    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
+    _, session_factory = _wire_harness(monkeypatch, profile=profile)
+    sender = _FakeSender()
+
+    class _FailingCompressor:
+        async def compress_if_needed_with_short_transactions(self, **_kwargs: object) -> None:
+            raise RuntimeError("summary llm failed")
+
+    executor = Live2DProactiveTriggerExecutor(
+        session_factory=session_factory,  # type: ignore[arg-type]
+        processor=_FakeProcessor(),  # type: ignore[arg-type]
+        message_sender=sender,  # type: ignore[arg-type]
+        history_compressor=_FailingCompressor(),  # type: ignore[arg-type]
+    )
+    queued = await executor.trigger(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-compress-fail-1",
+        trigger_type="manual",
+        source="system_nudge",
+    )
+    assert queued.status == "queued"
+    await executor.wait_for_idle()
+
+    assert len(sender.published) == 1
+    assert not executor._inflight_owners

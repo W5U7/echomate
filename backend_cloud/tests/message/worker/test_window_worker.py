@@ -189,8 +189,8 @@ class FakeProcessor:
             runtime_result=None,
         )
 
-    async def save_prompt_report(self, batch: PendingMessageBatch, *, processed: object, db: object) -> None:
-        _ = batch, processed, db
+    async def save_prompt_report(self, batch: PendingMessageBatch, *, processed: object) -> None:
+        _ = batch, processed
 
 
 class FakeChunker:
@@ -628,8 +628,8 @@ async def test_process_due_batch_dispatches_memory_capture_after_reply_is_sent(
                 runtime_result=runtime_result,
             )
 
-        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object, db: object) -> None:
-            _ = item, processed, db
+        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object) -> None:
+            _ = item, processed
 
     async def fake_get_profile_by_character_id(**_: object) -> object:
         return SimpleNamespace(reply_strategy=make_reply_strategy_with_zero_chunk_delay())
@@ -801,8 +801,8 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
                 runtime_result=None,
             )
 
-        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object, db: object) -> None:
-            _ = item, processed, db
+        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object) -> None:
+            _ = item, processed
 
     class FailsFirstChunkPublisher(FakePublisher):
         def __init__(self) -> None:

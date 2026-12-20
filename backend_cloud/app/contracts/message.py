@@ -136,6 +136,9 @@ class MessageWindowCache(ABC):
     ) -> None:
         raise NotImplementedError
 
+    async def clear_conversation_window(self, conversation_id: int) -> None:
+        return None
+
     async def startup(self) -> None:
         return None
 

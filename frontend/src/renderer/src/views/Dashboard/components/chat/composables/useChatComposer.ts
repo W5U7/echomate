@@ -147,13 +147,8 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
 
     try {
       const requestPayload: ConversationChatRequest = { message: content }
-      if (anchor && anchor.characterId === characterId) {
-        if (anchor.proactiveMessageId) {
-          requestPayload.reply_to_proactive_message_id = anchor.proactiveMessageId
-        }
-        if (anchor.observationId) {
-          requestPayload.observation_id = anchor.observationId
-        }
+      if (anchor && anchor.characterId === characterId && anchor.proactiveMessageId) {
+        requestPayload.reply_to_proactive_message_id = anchor.proactiveMessageId
       }
       const response = await gateway.sendMessage(characterId, requestPayload)
       if (!isCurrent(operationGeneration)) return

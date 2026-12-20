@@ -244,8 +244,8 @@ function bootstrapMainProcess(): void {
   const closeSettings = {
     getCloseBehavior: (): MainWindowCloseBehavior => closeBehavior,
     setCloseBehavior: (nextBehavior: MainWindowCloseBehavior): void => {
-      closeBehavior = nextBehavior
       mainWindowSettingsRepository.write({ closeBehavior: nextBehavior })
+      closeBehavior = nextBehavior
       trayController.update()
     }
   }
@@ -359,7 +359,7 @@ function bootstrapMainProcess(): void {
     setScale: (scaleMultiplier) => live2DPetWindowController.setScale(scaleMultiplier),
     setAlwaysOnTop: (alwaysOnTop) => live2DPetWindowController.setAlwaysOnTop(alwaysOnTop),
     resetPosition: () => live2DPetWindowController.resetPosition(),
-    getSyncSnapshot: () => live2DPetWindowController.getSyncSnapshot(),
+    getSyncSnapshot: (sender) => live2DPetWindowController.getSyncSnapshot(sender),
     setRendererPreferences: (patch) => live2DPetWindowController.setRendererPreferences(patch),
     setIgnoreMouseEvents: (ignored) => live2DPetWindowController.setIgnoreMouseEvents(ignored),
     showContextMenu: () => live2DPetWindowController.showContextMenu(),
@@ -369,11 +369,11 @@ function bootstrapMainProcess(): void {
     endDrag: () => live2DPetWindowController.endDrag(),
     handleCommand: (command) => live2DPetWindowController.handleCommand(command),
     openMainChat: (anchor) => {
-      mainWindowController.show()
-      const mainWindow = mainWindowController.getWindow()
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send(IPC_CHANNELS.live2dPet.openMainChat, anchor)
+      if (!startupWindowController.isCompleted()) {
+        showPrimaryWindow?.()
+        return
       }
+      mainWindowController.openMainChat(anchor)
     }
   })
 

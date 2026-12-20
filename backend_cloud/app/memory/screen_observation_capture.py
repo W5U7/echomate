@@ -9,9 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.message import PendingMessageBatch
 from app.memory.repository import MemoryRepository
-from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
+from app.memory.types import MemoryExtractionCandidate
 
-SCREEN_OBSERVATION_EVENT_TYPE = "screen_observation"
 DAILY_SCREEN_CAPTURE_KEY_PREFIX = "relationship_event:daily_screen:"
 SCREEN_OBSERVATION_MAX_CONFIDENCE = 75
 SCREEN_OBSERVATION_MAX_SALIENCE = 55
@@ -88,7 +87,7 @@ def prepare_screen_observation_candidates(
     """屏幕观察只保留一条事件纪要，规范化陈述句并限制单次显著性。"""
     prepared: list[MemoryExtractionCandidate] = []
     for candidate in candidates:
-        if candidate.kind != MemoryCandidateKind.RELATIONSHIP_EVENT:
+        if candidate.category != "event":
             continue
         normalized_content = normalize_screen_observation_statement(candidate.content)
         if not normalized_content:
@@ -97,7 +96,6 @@ def prepare_screen_observation_candidates(
             replace(
                 candidate,
                 content=normalized_content,
-                event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 confidence=min(int(candidate.confidence), SCREEN_OBSERVATION_MAX_CONFIDENCE),
                 salience=min(int(candidate.salience), SCREEN_OBSERVATION_MAX_SALIENCE),
             )

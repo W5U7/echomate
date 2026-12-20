@@ -54,12 +54,16 @@ from app.contracts.live2d import ProactiveFeedbackSignal
 from app.live2d_proactive.public import (
     CHAT_ACTIVE_SUPPRESS_SECONDS,
     Live2DProactiveDecider,
+    ProactiveCandidateCache,
     ProactiveReplyGuard,
+    ProactiveTaskPool,
     apply_feedback_signal,
     as_aware_utc,
+    compress_live2d_history_if_configured,
     is_daily_bubble_budget_exhausted,
     normalize_candidate_id,
     normalize_policy_state,
+    persist_reply_plan_in_tx,
     record_screen_dispatch,
     resolve_latest_proactive_timestamp,
     resolve_live2d_proactive_frequency,
@@ -67,11 +71,11 @@ from app.live2d_proactive.public import (
 from app.memory.repository import MemoryRepository
 from app.memory.retriever import MemoryRetriever
 from app.memory.screen_observation_capture import (
-    SCREEN_OBSERVATION_EVENT_TYPE,
     normalize_screen_observation_statement,
     promote_daily_screen_observation_on_feedback,
 )
 from app.message.public import (
+    ConversationHistoryCompressor,
     MessageSender,
     ReplySanitizer,
     SSEEventPublisher,
@@ -95,8 +99,6 @@ from app.screen_observation.public import (
     is_semantic_topic_duplicate,
     recent_bubble_topic_tags,
     run_screen_observation_image_task,
-    validate_capture_session_id,
-    validate_captured_at,
     validate_screen_observation_bytes,
     validate_source_name,
 )
@@ -193,6 +195,7 @@ class ProactiveObserveExecutor:
         session_factory: Callable[[], Any] = AsyncSessionLocal,
         runtime_service: CharacterRuntimeService | None = None,
         message_sender: MessageSender | None = None,
+        history_compressor: ConversationHistoryCompressor | None = None,
         memory_capture_dispatcher: Any | None = None,
         reply_guard: ProactiveReplyGuard | None = None,
         reply_sanitizer: ReplySanitizer | None = None,
@@ -205,6 +208,7 @@ class ProactiveObserveExecutor:
         self._session_factory = session_factory
         self._runtime_service = runtime_service
         self._message_sender = message_sender
+        self._history_compressor = history_compressor
         self._memory_capture_dispatcher = memory_capture_dispatcher
         self._reply_guard = reply_guard or ProactiveReplyGuard()
         self._reply_sanitizer = reply_sanitizer or ReplySanitizer()
@@ -218,15 +222,21 @@ class ProactiveObserveExecutor:
         )
         self._redis = redis_client
         self._lock_manager = _ObserveLeaseLockManager(redis_client=redis_client)
-        self._semaphore = asyncio.Semaphore(max(1, max_concurrency))
-        self._tasks: set[asyncio.Task[None]] = set()
-        self._seen_candidates: dict[tuple[int, int, str], str] = {}
+        self._task_pool = ProactiveTaskPool(max_concurrency=max_concurrency)
+        self._seen_candidates: ProactiveCandidateCache[tuple[int, int, str], str] = (
+            ProactiveCandidateCache(max_size=512, ttl_seconds=600.0)
+        )
+
+    @property
+    def _tasks(self) -> set[asyncio.Task[None]]:
+        return self._task_pool.tasks
 
     def configure(
         self,
         *,
         runtime_service: CharacterRuntimeService | None = None,
         message_sender: MessageSender | None = None,
+        history_compressor: ConversationHistoryCompressor | None = None,
         memory_capture_dispatcher: Any | None = None,
         working_memory_store: ScreenWorkingMemoryStore | None = None,
         redis_client: Any | None = None,
@@ -236,6 +246,8 @@ class ProactiveObserveExecutor:
             self._runtime_service = runtime_service
         if message_sender is not None:
             self._message_sender = message_sender
+        if history_compressor is not None:
+            self._history_compressor = history_compressor
         if memory_capture_dispatcher is not None:
             self._memory_capture_dispatcher = memory_capture_dispatcher
         if working_memory_store is not None:
@@ -259,22 +271,15 @@ class ProactiveObserveExecutor:
             self._message_sender = MessageSender(SSEEventPublisher())
 
     async def shutdown(self, *, timeout_seconds: float = 10.0) -> None:
-        if not self._tasks:
-            return
-        pending = list(self._tasks)
-        done, still_pending = await asyncio.wait(pending, timeout=timeout_seconds)
-        for task in still_pending:
-            task.cancel()
-        if still_pending:
-            await asyncio.gather(*still_pending, return_exceptions=True)
-        for task in done:
-            _ = task.exception() if not task.cancelled() else None
+        await self._task_pool.shutdown(
+            timeout_seconds=timeout_seconds,
+            cancel_immediately=False,
+        )
+        self._seen_candidates.clear()
 
     async def wait_for_idle(self, *, timeout_seconds: float = 10.0) -> None:
         """供测试等待全部后台异步观察任务执行完毕。"""
-        if not self._tasks:
-            return
-        await asyncio.wait(list(self._tasks), timeout=timeout_seconds)
+        await self._task_pool.wait_for_idle(timeout_seconds=timeout_seconds)
 
     async def accept_proactive_observe(
         self,
@@ -286,10 +291,8 @@ class ProactiveObserveExecutor:
         current_image: ScreenObservationUploadSource,
         anchor_image: ScreenObservationUploadSource | None = None,
         candidate_id: str | None = None,
-        capture_session_id: str | None = None,
         source_name: str | None = None,
         app_name: str | None = None,
-        captured_at: datetime | None = None,
         width: int | None = None,
         height: int | None = None,
         local_diff_json: str | None = None,
@@ -297,8 +300,6 @@ class ProactiveObserveExecutor:
         """<150ms 快速受理：前置鉴权/幂等/冷却/抑制/拿锁 → 通过后再纯内存解码图像 → 派生后台任务 → 返回 202。"""
         effective_trace_id = normalize_trace_id(trace_id)
         effective_candidate_id = normalize_candidate_id(candidate_id)
-        validate_capture_session_id(capture_session_id)
-        validate_captured_at(captured_at)
         safe_source_name = validate_source_name(source_name)
         safe_app_name = _normalize_optional_label(app_name, 120)
         parsed_diff = _parse_local_diff_json(local_diff_json)
@@ -514,14 +515,12 @@ class ProactiveObserveExecutor:
         )
 
     def _spawn_job(self, job: _PendingObservationJob) -> None:
-        task = asyncio.create_task(self._run_job_guarded(job))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._task_pool.spawn(self._run_job_guarded(job))
 
     async def _run_job_guarded(self, job: _PendingObservationJob) -> None:
         started_at = perf_counter()
         try:
-            async with self._semaphore:
+            async with self._task_pool.semaphore():
                 await self._execute_job(job, started_at=started_at)
         except asyncio.CancelledError:
             raise
@@ -640,7 +639,13 @@ class ProactiveObserveExecutor:
             character_name=character_name,
             daily_bubble_budget_exhausted=job.daily_bubble_budget_exhausted,
         )
-        runtime_result = await self._runtime_service.observe_screen(runtime_input)
+        if isinstance(self._runtime_service, CharacterRuntimeService):
+            runtime_result = await self._runtime_service.observe_screen(
+                runtime_input,
+                build_report=bool(settings.DEBUG_LLM_TRACE),
+            )
+        else:
+            runtime_result = await self._runtime_service.observe_screen(runtime_input)
         reply = runtime_result.reply
 
         # 二阶安全洗净、偏好门控与前置语义/字面防重
@@ -801,7 +806,7 @@ class ProactiveObserveExecutor:
                             idempotency_key = build_live2d_proactive_idempotency_key(
                                 task_id=f"obs_{job.observation_id}"
                             )
-                            bubble_persisted = await _persist_reply_plan_in_tx(
+                            bubble_persisted = await persist_reply_plan_in_tx(
                                 sender=sender,
                                 db=write_db,
                                 conversation=conversation,
@@ -828,6 +833,7 @@ class ProactiveObserveExecutor:
                 raise
 
         if settings.DEBUG_LLM_TRACE:
+            prompt_report = runtime_result.prompt_report
             trace_payload = {
                 "event": "screen_observation_trace",
                 "observation_id": job.observation_id,
@@ -835,7 +841,8 @@ class ProactiveObserveExecutor:
                 "user_id": job.user_id,
                 "character_id": job.character_id,
                 "conversation_id": job.conversation_id,
-                "model_name": runtime_result.prompt_report.model_name or "user_configured",
+                "model_name": (prompt_report.model_name if prompt_report is not None else None)
+                or "user_configured",
                 "analysis_mode": runtime_result.analysis_mode,
                 "action": action,
                 "skip_reason": effective_skip_reason,
@@ -845,7 +852,9 @@ class ProactiveObserveExecutor:
                 "app_category": reply.app_category,
                 "confidence": reply.confidence,
                 "latency_ms": _elapsed_ms(started_at),
-                "prompt_messages": runtime_result.prompt_report.prompt_messages,
+                "prompt_messages": (
+                    prompt_report.prompt_messages if prompt_report is not None else []
+                ),
                 "raw_output_text": runtime_result.raw_output_text,
                 "parsed_json": runtime_result.parsed_json,
                 "response_metadata": runtime_result.response_metadata,
@@ -894,6 +903,14 @@ class ProactiveObserveExecutor:
                 merge_history_id=merge_history_id,
                 assistant_messages=assistant_messages,
                 extra_event_fields=bubble_extra_fields,
+            )
+            await compress_live2d_history_if_configured(
+                history_compressor=self._history_compressor,
+                session_factory=self._session_factory,
+                conversation_id=job.conversation_id,
+                character_id=job.character_id,
+                user_id=job.user_id,
+                trace_id=job.trace_id,
             )
 
         # L2 屏幕记忆闭环：气泡互动必沉淀；非气泡仅在画面存在实质变化且高置信度时沉淀，
@@ -1027,10 +1044,7 @@ class ProactiveObserveExecutor:
             return None
 
     async def _remember_candidate(self, key: tuple[int, int, str], observation_id: str) -> None:
-        if len(self._seen_candidates) >= 512:
-            oldest = next(iter(self._seen_candidates))
-            self._seen_candidates.pop(oldest, None)
-        self._seen_candidates[key] = observation_id
+        self._seen_candidates.set(key, observation_id)
         if self._redis is not None:
             try:
                 await self._redis.set(
@@ -1081,15 +1095,9 @@ class ProactiveObserveExecutor:
             content = " ".join(item.content.split()).strip()
             if not content:
                 continue
-            if (
-                item.memory_type == "screen_digest"
-                or (
-                    item.memory_type == "relationship_event"
-                    and getattr(item.source, "event_type", None) == SCREEN_OBSERVATION_EVENT_TYPE
-                )
-            ):
+            if item.memory_type == "screen_digest":
                 lines.append(f"[过往屏幕纪要（系统曾观察到，非用户口述）] {content}")
-            elif item.memory_type == "user_profile_fact":
+            elif item.memory_type == "profile":
                 lines.append(f"[用户画像] {content}")
             else:
                 lines.append(f"[{item.memory_type}] {content}")
@@ -1274,34 +1282,6 @@ def _opt_non_neg_int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return 0
     return max(0, value)
-
-
-async def _persist_reply_plan_in_tx(
-    *,
-    sender: MessageSender,
-    db: AsyncSession,
-    conversation: Any,
-    plan: ReplyChunkPlan,
-    source_user_message_ids: list[int],
-    idempotency_key: str,
-) -> tuple[int, list[Message]]:
-    """Persist reply rows without committing when using the real MessageSender."""
-    if isinstance(sender, MessageSender):
-        return await sender.persist_reply_plan(
-            db=db,
-            conversation=conversation,
-            plan=plan,
-            source_user_message_ids=source_user_message_ids,
-            idempotency_key=idempotency_key,
-            commit=False,
-        )
-    return await sender.persist_reply_plan(
-        db=db,
-        conversation=conversation,
-        plan=plan,
-        source_user_message_ids=source_user_message_ids,
-        idempotency_key=idempotency_key,
-    )
 
 
 def _elapsed_ms(started_at: float) -> int:

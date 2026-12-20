@@ -29,22 +29,21 @@ class ContextPlanner:
     def __init__(self, *, lorebook_total_token_budget: int = DEFAULT_LOREBOOK_TOTAL_TOKEN_BUDGET) -> None:
         self._lorebook_total_token_budget = max(1, int(lorebook_total_token_budget))
 
-    def plan(self, *, state: CharacterRuntimeState, intent: RuntimeIntent) -> ContextPlan:
+    def plan(
+        self,
+        *,
+        state: CharacterRuntimeState,
+        intent: RuntimeIntent,
+        include_refs: bool = True,
+    ) -> ContextPlan:
         """根据运行时状态和意图产出 prompt 上下文计划。"""
         selected_lorebook = (
             self._select_lorebook_entries_within_budget(state.triggered_lorebook_entries or [])
             if intent.needs_lorebook
             else []
         )
-        return ContextPlan(
-            state=state,
-            blocks=self._build_blocks(
-                state=state,
-                intent=intent,
-                selected_lorebook_entries=selected_lorebook,
-            ),
-            history_messages=state.history_messages or [],
-            included_memory_refs=[
+        included_memory_refs = (
+            [
                 MemoryReference(
                     memory_type=item.memory_type,
                     memory_id=item.memory_id,
@@ -59,8 +58,12 @@ class ContextPlanner:
                 )
                 for item in state.retrieved_memories or []
                 if intent.needs_memory and item.memory_id > 0 and item.content.strip()
-            ],
-            included_lorebook_refs=[
+            ]
+            if include_refs
+            else []
+        )
+        included_lorebook_refs = (
+            [
                 LorebookReference(
                     entry_id=item.entry_id,
                     title=item.title,
@@ -72,7 +75,20 @@ class ContextPlanner:
                 )
                 for item, trimmed_content, effective_budget in selected_lorebook
                 if item.entry_id > 0
-            ],
+            ]
+            if include_refs
+            else []
+        )
+        return ContextPlan(
+            state=state,
+            blocks=self._build_blocks(
+                state=state,
+                intent=intent,
+                selected_lorebook_entries=selected_lorebook,
+            ),
+            history_messages=state.history_messages or [],
+            included_memory_refs=included_memory_refs,
+            included_lorebook_refs=included_lorebook_refs,
         )
 
     def _build_blocks(
@@ -247,13 +263,7 @@ class ContextPlanner:
             content = item.content.strip()
             if not content:
                 continue
-            if (
-                item.memory_type == "screen_digest"
-                or (
-                    item.memory_type == "relationship_event"
-                    and getattr(item.source, "event_type", None) == "screen_observation"
-                )
-            ):
+            if item.memory_type == "screen_digest":
                 memory_lines.append(
                     f"- [过往屏幕纪要（系统曾观察到，非用户口述）:{item.memory_id}] {content}"
                 )

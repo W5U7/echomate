@@ -80,7 +80,11 @@ export class MainWindowCloseCoordinator {
       }
 
       if (result.remember) {
-        this.dependencies.settings.setCloseBehavior(result.decision)
+        try {
+          this.dependencies.settings.setCloseBehavior(result.decision)
+        } catch (error) {
+          console.warn('[Main window close] failed to persist remembered close behavior', error)
+        }
       }
 
       if (result.decision === 'quit') {

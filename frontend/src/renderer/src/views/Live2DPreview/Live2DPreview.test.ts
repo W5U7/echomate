@@ -197,4 +197,78 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
     expect(interactionEvents.filter((e) => e.type === 'preview-action').length).toBe(4)
     wrapper.unmount()
   })
+
+  it('opens desktop pet with previewed pixel style without overwriting global defaultPixelStyle or clearing pixelStyleOverride', async () => {
+    const setRendererPreferences = vi.fn()
+    const openMock = vi.fn().mockResolvedValue({
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      scaleMultiplier: 1
+    })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        live2dPet: {
+          getSyncSnapshot: vi.fn().mockResolvedValue({
+            visible: false,
+            alwaysOnTop: true,
+            gravityEnabled: false,
+            scaleMultiplier: 1,
+            context: { characterId: null, modelId: 'default', emotion: 'calm' },
+            rendererPreferences: {
+              defaultPixelStyle: 'dog',
+              pixelStyleOverride: 'cat'
+            },
+            screenObservationPaused: false
+          }),
+          onStateSync: vi.fn().mockReturnValue(() => undefined),
+          setRendererPreferences,
+          setAlwaysOnTop: vi.fn(),
+          setGravityEnabled: vi.fn(),
+          setScale: vi.fn(),
+          resetPosition: vi.fn(),
+          toggle: vi.fn(),
+          open: openMock
+        }
+      }
+    })
+
+    const wrapper = mount(Live2DPreview, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          PixelPetThumbnail: true,
+          Monitor: true,
+          RefreshRight: true
+        }
+      }
+    })
+
+    await Promise.resolve()
+    await nextTick()
+
+    // Select slime in preview workbench
+    const styleTiles = wrapper.findAll('.style-tile')
+    await styleTiles[2].trigger('click')
+    await nextTick()
+
+    // Click primary summon/toggle desktop pet button
+    const summonButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('唤起桌宠'))
+    expect(summonButton).toBeDefined()
+    await summonButton!.trigger('click')
+    await Promise.resolve()
+    await nextTick()
+
+    expect(setRendererPreferences).not.toHaveBeenCalled()
+    expect(openMock).toHaveBeenCalledWith({
+      characterId: null,
+      modelId: 'pixel-slime',
+      emotion: 'calm'
+    })
+
+    wrapper.unmount()
+  })
 })

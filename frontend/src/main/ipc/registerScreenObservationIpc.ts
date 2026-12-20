@@ -1,5 +1,7 @@
 import {
   IPC_CHANNELS,
+  isCaptureAndDiffOptions,
+  isScreenObservationCaptureSettingsInput,
   type CaptureAndDiffOptions,
   type CaptureAndDiffResult,
   type CaptureWindowInfo,
@@ -34,7 +36,13 @@ export function registerScreenObservationIpc(
     ipcMain,
     authorizer,
     IPC_CHANNELS.screenObservation.captureAndDiff,
-    (_event, options) => guardRejection('captureAndDiff', () => port.captureAndDiff(options))
+    (_event, options: unknown) =>
+      guardRejection('captureAndDiff', () => {
+        if (options !== undefined && !isCaptureAndDiffOptions(options)) {
+          throw new Error('INVALID_CAPTURE_AND_DIFF_OPTIONS')
+        }
+        return port.captureAndDiff(options)
+      })
   )
   registerInvokeHandler(
     ipcMain,
@@ -64,8 +72,13 @@ export function registerScreenObservationIpc(
     ipcMain,
     authorizer,
     IPC_CHANNELS.screenObservation.setCaptureSettings,
-    (_event, settings) =>
-      guardRejection('setCaptureSettings', () => port.setCaptureSettings(settings))
+    (_event, settings: unknown) =>
+      guardRejection('setCaptureSettings', () => {
+        if (!isScreenObservationCaptureSettingsInput(settings)) {
+          throw new Error('INVALID_SCREEN_OBSERVATION_CAPTURE_SETTINGS')
+        }
+        return port.setCaptureSettings(settings)
+      })
   )
   registerInvokeHandler(
     ipcMain,
@@ -77,7 +90,13 @@ export function registerScreenObservationIpc(
     ipcMain,
     authorizer,
     IPC_CHANNELS.screenObservation.reportChatActivity,
-    (_event, timestampMs?: number) => {
+    (_event, timestampMs?: unknown) => {
+      if (
+        timestampMs !== undefined &&
+        (typeof timestampMs !== 'number' || !Number.isFinite(timestampMs))
+      ) {
+        return
+      }
       port.reportChatActivity(timestampMs)
     }
   )

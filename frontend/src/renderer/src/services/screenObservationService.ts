@@ -18,14 +18,10 @@ export async function observeScreenProactiveByCharacter(
     formData.append('anchor_image', payload.anchorImage)
   }
   formData.append('candidate_id', payload.candidateId)
-  if (payload.captureSessionId) {
-    formData.append('capture_session_id', payload.captureSessionId)
-  }
   formData.append('source_name', payload.sourceName)
   if (payload.appName) {
     formData.append('app_name', payload.appName)
   }
-  formData.append('captured_at', payload.capturedAt)
   formData.append('width', String(payload.width))
   formData.append('height', String(payload.height))
   if (payload.localDiff) {

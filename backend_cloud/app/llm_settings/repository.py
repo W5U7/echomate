@@ -80,26 +80,12 @@ class LLMSettingsRepository:
         db: AsyncSession,
         *,
         user_id: int,
-        purpose: str,
-        model: str,
-        input_tokens: int,
-        output_tokens: int,
-        reasoning_tokens: int,
-        cache_hit_tokens: int,
         total_tokens: int,
-        usage_reported: bool,
         created_at: datetime | None = None,
     ) -> LLMUsageLedger:
         row = LLMUsageLedger(
             user_id=user_id,
-            purpose=purpose,
-            model=model,
-            input_tokens=max(0, int(input_tokens)),
-            output_tokens=max(0, int(output_tokens)),
-            reasoning_tokens=max(0, int(reasoning_tokens)),
-            cache_hit_tokens=max(0, int(cache_hit_tokens)),
             total_tokens=max(0, int(total_tokens)),
-            usage_reported=bool(usage_reported),
         )
         if created_at is not None:
             row.created_at = created_at

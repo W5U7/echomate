@@ -315,15 +315,14 @@ class MessageWindowWorker:
                 batch,
                 prompt_assembly=prepared_prompt,  # type: ignore[arg-type]
             )
+            await self._processor.save_prompt_report(
+                batch,
+                processed=processed,
+            )
             plan = self._chunker.build_plan(processed, timing=timing)
 
-            # 3) 短事务 B：落库 prompt report 与回复分片并提交释放连接
+            # 3) 短事务 B：落库回复分片并提交释放连接
             async with self._session_factory() as write_session:
-                await self._processor.save_prompt_report(
-                    batch,
-                    processed=processed,
-                    db=write_session,
-                )
                 conversation = await get_conversation_by_id(
                     db=write_session,
                     conversation_id=batch.conversation_id,

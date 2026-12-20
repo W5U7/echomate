@@ -112,7 +112,11 @@ export class AppTrayController {
       type: 'radio',
       checked: current === value,
       click: () => {
-        this.dependencies.setCloseBehavior(value)
+        try {
+          this.dependencies.setCloseBehavior(value)
+        } catch (error) {
+          console.warn('[App tray] failed to update close behavior', error)
+        }
         this.update()
       }
     }

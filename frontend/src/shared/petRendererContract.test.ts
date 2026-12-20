@@ -23,7 +23,6 @@ describe('petRendererContract', () => {
       expect(modelIdToPixelStyle(modelId)).toBe(style)
     }
     expect(modelIdToPixelStyle('default')).toBeNull()
-    expect(modelIdToPixelStyle('haru')).toBeNull()
   })
 
   it('validates type guards and preference normalization', () => {
@@ -68,8 +67,8 @@ describe('petRendererContract', () => {
     expect(
       resolvePetRenderTarget('pixel-cat', { preferences: { pixelStyleOverride: 'slime' } })
     ).toEqual({ pixelStyle: 'slime' })
-    expect(
-      resolvePetRenderTarget('my-char', { preferences: { defaultPixelStyle: 'dog' } })
-    ).toEqual({ pixelStyle: 'dog' })
+    expect(() =>
+      resolvePetRenderTarget('my-char' as never, { preferences: { defaultPixelStyle: 'dog' } })
+    ).toThrow('INVALID_LIVE2D_MODEL_ID:my-char')
   })
 })

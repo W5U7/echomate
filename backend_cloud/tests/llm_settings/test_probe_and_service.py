@@ -434,3 +434,96 @@ async def test_probe_and_upsert_block_dns_resolved_ssrf_bypass(
                 api_key=_sample_key("dns3"),
             ),
         )
+
+
+@pytest.mark.asyncio
+async def test_upsert_and_test_slot_track_provider_preset_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _InMemorySettingsRepo()
+    service = LLMSettingsService(repository=repo)  # type: ignore[arg-type]
+    db = _FakeDb()
+
+    async def passthrough_url(url: str, *, allow_private_network: bool = False) -> str:
+        _ = allow_private_network
+        return url.rstrip("/")
+
+    monkeypatch.setattr(
+        "app.llm_settings.service.validate_custom_base_url_ssrf_async",
+        passthrough_url,
+    )
+    monkeypatch.setattr(
+        "app.llm_settings.probe.validate_custom_base_url_ssrf_async",
+        passthrough_url,
+    )
+
+    def ok_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": '{"ok":true}'}}]},
+        )
+
+    await service.upsert_slot(
+        db=db,  # type: ignore[arg-type]
+        user_id=40,
+        slot="text_primary",
+        payload=LlmSlotUpsertRequest(
+            provider_preset="deepseek",
+            base_url="https://api.deepseek.com/v1",
+            model="deepseek-chat",
+            api_key=_sample_key("pre1"),
+            compat_send_thinking=False,
+            compat_json_object=True,
+        ),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as client:
+        verified = await service.test_slot(
+            db=db,  # type: ignore[arg-type]
+            user_id=40,
+            slot="text_primary",
+            payload=None,
+            http_client=client,
+        )
+    assert verified.ok is True
+    assert verified.slot_config is not None
+    assert verified.slot_config.verification_status == "verified"
+
+    # Changing ONLY provider_preset must invalidate verified status while keeping the saved key
+    changed = await service.upsert_slot(
+        db=db,  # type: ignore[arg-type]
+        user_id=40,
+        slot="text_primary",
+        payload=LlmSlotUpsertRequest(
+            enabled=True,
+            provider_preset="openai_compat",
+            base_url="https://api.deepseek.com/v1",
+            model="deepseek-chat",
+            api_key=None,
+            compat_send_thinking=False,
+            compat_json_object=True,
+        ),
+    )
+    assert changed.provider_preset == "openai_compat"
+    assert changed.masked_key == "sk-••••••pre1"
+    assert changed.verification_status == "unverified"
+    assert changed.last_verified_at is None
+
+    # Draft test with a different provider_preset must not overwrite the saved slot status
+    async with httpx.AsyncClient(transport=httpx.MockTransport(ok_handler)) as client:
+        draft_res = await service.test_slot(
+            db=db,  # type: ignore[arg-type]
+            user_id=40,
+            slot="text_primary",
+            payload=LlmSlotTestRequest(
+                provider_preset="deepseek",
+                base_url="https://api.deepseek.com/v1",
+                model="deepseek-chat",
+                api_key=None,
+                compat_send_thinking=False,
+                compat_json_object=True,
+            ),
+            http_client=client,
+        )
+    assert draft_res.ok is True
+    assert draft_res.slot_config is None
+    assert repo.slots[(40, "text_primary")].verification_status == "unverified"

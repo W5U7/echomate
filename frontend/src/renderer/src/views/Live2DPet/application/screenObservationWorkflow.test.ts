@@ -184,7 +184,6 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
       currentImage: currentFile,
       anchorImage: anchorFile,
       candidateId: 'cand-dual',
-      captureSessionId: 'session-1',
       appName: 'Code.exe'
     })
   })

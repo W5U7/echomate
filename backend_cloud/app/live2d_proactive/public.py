@@ -1,5 +1,11 @@
 """Live2D 主动消息模块的稳定跨模块入口。"""
 
+from app.live2d_proactive.application.execution_helpers import (
+    ProactiveCandidateCache,
+    ProactiveTaskPool,
+    compress_live2d_history_if_configured,
+    persist_reply_plan_in_tx,
+)
 from app.live2d_proactive.application.proactive_trigger import (
     Live2DProactiveTriggerExecutor,
     enqueue_live2d_proactive_message,
@@ -30,15 +36,19 @@ __all__ = [
     "CHAT_ACTIVE_SUPPRESS_SECONDS",
     "Live2DProactiveDecider",
     "Live2DProactiveTriggerExecutor",
+    "ProactiveCandidateCache",
     "ProactiveMessageAttemptResult",
     "ProactiveReplyGuard",
+    "ProactiveTaskPool",
     "apply_feedback_signal",
     "as_aware_utc",
+    "compress_live2d_history_if_configured",
     "enqueue_live2d_proactive_message",
     "is_daily_bubble_budget_exhausted",
     "live2d_proactive_executor",
     "normalize_candidate_id",
     "normalize_policy_state",
+    "persist_reply_plan_in_tx",
     "record_screen_dispatch",
     "record_text_dispatch",
     "resolve_latest_proactive_timestamp",

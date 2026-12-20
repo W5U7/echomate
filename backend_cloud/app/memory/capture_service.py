@@ -201,21 +201,20 @@ class MemoryCaptureService:
     ) -> list[MemoryRecord]:
         created: list[MemoryRecord] = []
         for candidate in candidates:
-            memory_type = candidate.fact_type or candidate.event_type or candidate.note_type
+            conversation_id = batch.conversation_id if candidate.category != "profile" else None
             capture_key = build_memory_capture_key(
-                memory_kind=candidate.kind.value,
+                memory_kind=candidate.category,
                 user_id=batch.user_id,
                 character_id=batch.character_id,
-                conversation_id=batch.conversation_id if candidate.kind.category != "profile" else None,
-                memory_type=memory_type,
+                conversation_id=conversation_id,
                 content=candidate.content,
             )
             record = await self._repository.insert_character_memory_on_conflict_do_nothing(
                 db,
                 user_id=batch.user_id,
                 character_id=batch.character_id,
-                conversation_id=batch.conversation_id if candidate.kind.category != "profile" else None,
-                category=candidate.kind.category,
+                conversation_id=conversation_id,
+                category=candidate.category,
                 content=candidate.content,
                 capture_key=capture_key,
                 salience=candidate.salience,

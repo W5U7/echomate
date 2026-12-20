@@ -124,4 +124,34 @@ describe('MainWindowCloseCoordinator', () => {
     await harness.coordinator.handleClose({ preventDefault: vi.fn() }, false)
     expect(harness.quit).toHaveBeenCalledTimes(1)
   })
+
+  it('still quits or minimizes to tray if persisting remembered closeBehavior throws', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const harness = createHarness()
+    harness.setCloseBehavior.mockImplementation(() => {
+      throw new Error('EACCES: read-only filesystem')
+    })
+
+    const quitClose = harness.coordinator.handleClose({ preventDefault: vi.fn() }, false)
+    harness.coordinator.resolveRequest({
+      requestId: 1,
+      decision: 'quit',
+      remember: true
+    })
+    await quitClose
+    expect(harness.setCloseBehavior).toHaveBeenCalledWith('quit')
+    expect(harness.quit).toHaveBeenCalledTimes(1)
+
+    const trayClose = harness.coordinator.handleClose({ preventDefault: vi.fn() }, false)
+    harness.coordinator.resolveRequest({
+      requestId: 2,
+      decision: 'minimize-to-tray',
+      remember: true
+    })
+    await trayClose
+    expect(harness.setCloseBehavior).toHaveBeenCalledWith('minimize-to-tray')
+    expect(harness.hideToTray).toHaveBeenCalledTimes(1)
+
+    warnSpy.mockRestore()
+  })
 })
