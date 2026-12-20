@@ -12,9 +12,12 @@ import { getErrorMessage } from '@renderer/utils'
 import type { ProactiveContextAnchor } from '@shared/electronIpcContract'
 
 import {
+  composeQuotedMessageContent,
   createTemporaryUserMessage,
+  extractQuoteDraftForRestore,
   replaceTemporaryUserMessage,
-  type ChatMessageItem
+  type ChatMessageItem,
+  type ChatQuoteDraft
 } from '../presentation'
 
 export const MAX_CHAT_MESSAGE_LENGTH = 4000
@@ -52,7 +55,10 @@ export interface ChatComposerOptions {
 
 export interface ChatComposer {
   chatInput: Ref<string>
+  quotedMessage: Ref<ChatQuoteDraft | null>
   pendingRequests: Ref<number>
+  setQuotedMessage: (quote: ChatQuoteDraft | null) => void
+  clearQuotedMessage: () => void
   dispose: () => void
   reset: () => void
   sendMessage: () => Promise<void>
@@ -69,6 +75,7 @@ const defaultGateway: ChatComposerGateway = {
 export function useChatComposer(options: ChatComposerOptions): ChatComposer {
   const gateway = options.gateway ?? defaultGateway
   const chatInput = ref(options.draftStorage?.get(options.getCharacterId()) ?? '')
+  const quotedMessage = ref<ChatQuoteDraft | null>(null)
   const pendingRequests = ref(0)
   const trackedTemporaryMessageIds = new Set<number>()
   let generation = 0
@@ -87,9 +94,18 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
     hydratingDraft = false
   }
 
+  function setQuotedMessage(quote: ChatQuoteDraft | null): void {
+    quotedMessage.value = quote
+  }
+
+  function clearQuotedMessage(): void {
+    quotedMessage.value = null
+  }
+
   function reset(): void {
     generation += 1
     syncDraft()
+    quotedMessage.value = null
     pendingRequests.value = 0
     if (trackedTemporaryMessageIds.size) {
       options.messages.value = options.messages.value.filter(
@@ -103,6 +119,7 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
     disposed = true
     stopDraftWatcher()
     generation += 1
+    quotedMessage.value = null
     pendingRequests.value = 0
     if (trackedTemporaryMessageIds.size) {
       options.messages.value = options.messages.value.filter(
@@ -175,8 +192,10 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
     const characterId = options.getCharacterId()
     if (!characterId) return
 
-    const content = chatInput.value.trim()
-    if (!content) return
+    const body = chatInput.value.trim()
+    if (!body) return
+    const activeQuote = quotedMessage.value
+    const content = composeQuotedMessageContent(body, activeQuote)
     if (content.length > MAX_CHAT_MESSAGE_LENGTH) {
       const message = `单条消息最多 ${MAX_CHAT_MESSAGE_LENGTH} 个字符，当前 ${content.length} 个字符`
       options.setError(message)
@@ -196,6 +215,7 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
     trackedTemporaryMessageIds.add(temporaryMessage.id)
     options.messages.value = [...options.messages.value, temporaryMessage]
     chatInput.value = ''
+    quotedMessage.value = null
     options.draftStorage?.set(characterId, '')
     void options.scrollToBottom()
 
@@ -237,9 +257,13 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
     )
     if (!target) return
 
+    const restored = extractQuoteDraftForRestore(target.content)
+    if (restored.quote) {
+      quotedMessage.value = restored.quote
+    }
     chatInput.value = chatInput.value.trim()
-      ? `${chatInput.value}\n${target.content}`
-      : target.content
+      ? `${chatInput.value}\n${restored.body}`
+      : restored.body
     dismissFailedMessage(tempId)
   }
 
@@ -250,7 +274,10 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
 
   return {
     chatInput,
+    quotedMessage,
     pendingRequests,
+    setQuotedMessage,
+    clearQuotedMessage,
     dispose,
     reset,
     sendMessage,

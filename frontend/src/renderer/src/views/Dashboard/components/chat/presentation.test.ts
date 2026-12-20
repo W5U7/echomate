@@ -1,8 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  buildChatQuoteDraft,
   buildChatStreamRenderItems,
   compareMessageTime,
+  composeQuotedMessageContent,
+  extractQuoteDraftForRestore,
+  findQuotedMessageTargetId,
   formatDateDividerLabel,
   parseUserQuotedMessage,
   promoteStreamingMessages,
@@ -292,5 +296,94 @@ describe('useChatComposer failure recovery', () => {
     composer.restoreFailedMessage(messages.value[1].id)
     expect(composer.chatInput.value).toBe('第二条消息')
     expect(messages.value).toHaveLength(1)
+  })
+
+  it('builds structured quotes without nested >, requires non-empty body, and restores failed quoted messages cleanly', async () => {
+    const longOriginal: ChatMessageItem = {
+      id: 10,
+      conversation_id: 1,
+      sender_type: 2,
+      content: '你今天倒是挺准时啊，这会儿才来找我。',
+      created_at: '2026-12-20T09:00:00.000Z'
+    }
+    const quotedUserReply: ChatMessageItem = {
+      id: 11,
+      conversation_id: 1,
+      sender_type: 1,
+      content: '> 你今天倒是挺准时啊，这会儿才来找我。\n\n刚忙完就来啦',
+      created_at: '2026-12-20T09:01:00.000Z'
+    }
+
+    const fromAssistant = buildChatQuoteDraft(longOriginal, '小猫')
+    expect(fromAssistant).toEqual({
+      sourceId: 10,
+      senderLabel: '小猫',
+      snippet: '你今天倒是挺准时啊，这会儿才来找我。'
+    })
+
+    // Quoting a quoted user message extracts only the reply body, avoiding nested > >
+    const fromUser = buildChatQuoteDraft(quotedUserReply, '我')
+    expect(fromUser?.snippet).toBe('刚忙完就来啦')
+
+    // Target lookup resolves the original message before the reply
+    expect(
+      findQuotedMessageTargetId([longOriginal, quotedUserReply], quotedUserReply.id, [
+        '你今天倒是挺准时啊，这会儿才来找我。'
+      ])
+    ).toBe(10)
+
+    const composed = composeQuotedMessageContent('马上就到', fromAssistant)
+    expect(composed).toBe('> 你今天倒是挺准时啊，这会儿才来找我。\n\n马上就到')
+    expect(extractQuoteDraftForRestore(composed)).toEqual({
+      quote: {
+        senderLabel: '引用消息',
+        snippet: '你今天倒是挺准时啊，这会儿才来找我。'
+      },
+      body: '马上就到'
+    })
+
+    const messages = ref<ChatMessageItem[]>([longOriginal])
+    const activeConversation = ref<ConversationSummary | null>(null)
+    const sendMock = vi.fn().mockRejectedValueOnce(new Error('网络断开'))
+    const composer = useChatComposer({
+      messages,
+      activeConversation,
+      getActiveChannel: () => 'chat',
+      getCharacterId: () => 7,
+      isBlocked: () => false,
+      onConversationUpdated: vi.fn(),
+      onConnectionError: vi.fn(),
+      setError: vi.fn(),
+      scrollToBottom: vi.fn(async () => undefined),
+      allocateTemporaryMessageId: () => {
+        nextTempId -= 1
+        return nextTempId
+      },
+      gateway: {
+        sendMessage: sendMock,
+        connectStream: vi.fn()
+      }
+    })
+
+    composer.setQuotedMessage(fromAssistant)
+    // Empty body should not send
+    composer.chatInput.value = '   '
+    await composer.sendMessage()
+    expect(sendMock).not.toHaveBeenCalled()
+
+    // Non-empty body sends composed markdown quote and clears quote state
+    composer.chatInput.value = '刚忙完就来找你啦'
+    await composer.sendMessage()
+    expect(sendMock).toHaveBeenCalledWith(7, {
+      message: '> 你今天倒是挺准时啊，这会儿才来找我。\n\n刚忙完就来找你啦'
+    })
+    expect(composer.quotedMessage.value).toBeNull()
+
+    // Restoring failed quoted message splits back into structured quote + clean body
+    const failedTemp = messages.value.find((m) => m.deliveryStatus === 'failed')
+    expect(failedTemp).toBeDefined()
+    composer.restoreFailedMessage(failedTemp!.id)
+    expect(composer.chatInput.value).toBe('刚忙完就来找你啦')
+    expect(composer.quotedMessage.value?.snippet).toBe('你今天倒是挺准时啊，这会儿才来找我。')
   })
 })

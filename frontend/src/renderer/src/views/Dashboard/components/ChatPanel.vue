@@ -60,32 +60,16 @@
         </Transition>
       </div>
 
-      <Transition name="proactive-strip-fade">
-        <div v-if="!isLive2DHistory && activeProactiveAnchor" class="proactive-anchor-wrap">
-          <div class="proactive-anchor-strip">
-            <div class="proactive-anchor-content">
-              <span class="proactive-anchor-badge">桌宠屏幕提示</span>
-              <span class="proactive-anchor-text">{{ activeProactiveAnchor.bubbleText }}</span>
-            </div>
-            <button
-              type="button"
-              class="proactive-anchor-dismiss"
-              aria-label="取消引用"
-              title="取消引用"
-              @click="dismissProactiveAnchor"
-            >
-              <Close />
-            </button>
-          </div>
-        </div>
-      </Transition>
-
       <ChatComposer
         v-if="!isLive2DHistory"
         ref="composerRef"
         v-model="chatInput"
         :disabled="loadingMessages || clearingMessages"
         :pending="pendingRequests > 0"
+        :quoted-message="quotedMessage"
+        :proactive-anchor="activeProactiveAnchor"
+        @clear-quote="composer.clearQuotedMessage"
+        @clear-proactive-anchor="dismissProactiveAnchor"
         @send="sendMessage"
       />
       <footer v-else class="history-readonly">
@@ -122,7 +106,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowDown, Close } from '@element-plus/icons-vue'
+import { ArrowDown } from '@element-plus/icons-vue'
 import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
@@ -160,6 +144,7 @@ import {
 } from './chat/stream/assistantStreamAssembler'
 import {
   appendMessageOrdered,
+  buildChatQuoteDraft,
   promoteStreamingMessages,
   resolveCurrentMood,
   resolveLatestAssistantEmotion,
@@ -257,7 +242,7 @@ const composer = useChatComposer({
     set: (characterId, value) => chatWorkspaceStore.setDraft(characterId, value)
   }
 })
-const { chatInput, pendingRequests } = composer
+const { chatInput, quotedMessage, pendingRequests } = composer
 const sendMessage = composer.sendMessage
 
 const currentMood = computed(() => resolveCurrentMood(messages.value))
@@ -394,12 +379,14 @@ function jumpToLatest(): void {
   void scrollToBottom()
 }
 
-function handleQuoteMessage(content: string): void {
-  const collapsed = content.replace(/\s+/g, ' ').trim()
-  if (!collapsed) return
-  const snippet = collapsed.length > 100 ? `${collapsed.slice(0, 100)}…` : collapsed
-  const quoteLine = `> ${snippet}\n`
-  chatInput.value = chatInput.value ? `${quoteLine}${chatInput.value}` : quoteLine
+function handleQuoteMessage(message: ChatMessageItem): void {
+  const senderLabel =
+    message.sender_type === 1
+      ? currentUser.value?.nickname || currentUser.value?.account || '我'
+      : props.activeCharacter?.name || '伙伴'
+  const draft = buildChatQuoteDraft(message, senderLabel)
+  if (!draft) return
+  composer.setQuotedMessage(draft)
   composerRef.value?.focus()
 }
 
@@ -511,6 +498,7 @@ async function clearMessages(): Promise<void> {
     const response = await history.clear(character.id)
     if (!response) return
     clearPendingProactiveAnchor()
+    composer.clearQuotedMessage()
     clearAssistantStreamDisplays()
     newMessagesBelowCount.value = 0
     notify.success(`${channelLabel}已清空`)
@@ -710,18 +698,14 @@ onBeforeUnmount(() => {
 }
 
 .scroll-fab-fade-enter-active,
-.scroll-fab-fade-leave-active,
-.proactive-strip-fade-enter-active,
-.proactive-strip-fade-leave-active {
+.scroll-fab-fade-leave-active {
   transition:
     opacity var(--em-duration-fast) ease,
     transform var(--em-duration-fast) var(--em-ease-out);
 }
 
 .scroll-fab-fade-enter-from,
-.scroll-fab-fade-leave-to,
-.proactive-strip-fade-enter-from,
-.proactive-strip-fade-leave-to {
+.scroll-fab-fade-leave-to {
   opacity: 0;
   transform: translateY(6px);
 }
@@ -770,76 +754,6 @@ onBeforeUnmount(() => {
   width: auto;
   flex-shrink: 0;
   margin: var(--em-space-3) var(--em-space-3) 0;
-}
-
-.proactive-anchor-wrap {
-  flex-shrink: 0;
-  padding: 4px 18px 2px;
-  background: var(--em-panel-soft);
-}
-
-.proactive-anchor-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--em-accent) 26%, transparent);
-  border-radius: var(--em-radius-md);
-  background: var(--em-accent-soft);
-  color: var(--em-text);
-  font-size: var(--em-font-xs);
-}
-
-.proactive-anchor-content {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.proactive-anchor-badge {
-  flex-shrink: 0;
-  padding: 2px 7px;
-  border-radius: var(--em-radius-pill);
-  background: color-mix(in srgb, var(--em-accent) 16%, transparent);
-  color: var(--em-accent-strong);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.proactive-anchor-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.proactive-anchor-dismiss {
-  flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: none;
-  border-radius: var(--em-radius-pill);
-  background: transparent;
-  color: var(--em-muted);
-  cursor: pointer;
-  transition:
-    background-color var(--em-duration-fast) ease,
-    color var(--em-duration-fast) ease;
-}
-
-.proactive-anchor-dismiss svg {
-  width: 13px;
-  height: 13px;
-}
-
-.proactive-anchor-dismiss:hover {
-  background: color-mix(in srgb, var(--em-accent) 14%, transparent);
-  color: var(--em-text);
 }
 
 .strip-retry-btn {
@@ -907,9 +821,7 @@ onBeforeUnmount(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .scroll-fab-fade-enter-active,
-  .scroll-fab-fade-leave-active,
-  .proactive-strip-fade-enter-active,
-  .proactive-strip-fade-leave-active {
+  .scroll-fab-fade-leave-active {
     transition: none;
   }
 

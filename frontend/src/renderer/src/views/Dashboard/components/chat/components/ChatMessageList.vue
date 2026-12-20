@@ -34,11 +34,13 @@
 
         <article
           class="msg-row"
+          :data-message-id="entry.message.id"
           :class="[
             entry.message.sender_type === 1 ? 'user' : 'assistant',
             {
               'is-group-start': entry.isGroupStart,
-              'is-group-end': entry.isGroupEnd
+              'is-group-end': entry.isGroupEnd,
+              'is-jump-highlighted': highlightedMessageId === entry.message.id
             }
           ]"
         >
@@ -58,11 +60,39 @@
                 :class="{ 'is-failed': entry.message.deliveryStatus === 'failed' }"
               >
                 <template v-if="entry.parsedUser">
-                  <div v-if="entry.parsedUser.quoteLines.length" class="user-quote-block">
-                    <span v-for="(line, quoteIdx) in entry.parsedUser.quoteLines" :key="quoteIdx">
-                      {{ line }}
-                    </span>
-                  </div>
+                  <component
+                    :is="entry.quotedTargetId !== null ? 'button' : 'div'"
+                    v-if="entry.parsedUser.quoteLines.length"
+                    :type="entry.quotedTargetId !== null ? 'button' : undefined"
+                    class="user-quote-block"
+                    :class="{ 'is-jumpable': entry.quotedTargetId !== null }"
+                    :title="entry.quotedTargetId !== null ? '点击定位到原消息' : undefined"
+                    @click="entry.quotedTargetId !== null && jumpToMessage(entry.quotedTargetId)"
+                  >
+                    <span class="user-quote-rail" aria-hidden="true"></span>
+                    <div class="user-quote-body">
+                      <span class="user-quote-head">
+                        <svg
+                          class="user-quote-icon"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M6.5 4.25 2.75 7.5l3.75 3.25M3.25 7.5h5.5a4.5 4.5 0 0 1 4.5 4.5v.25"
+                            stroke="currentColor"
+                            stroke-width="1.5"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          />
+                        </svg>
+                        <span>引用回复</span>
+                      </span>
+                      <span class="user-quote-text">
+                        {{ entry.parsedUser.quoteLines.join(' ') }}
+                      </span>
+                    </div>
+                  </component>
                   <p v-if="entry.parsedUser.body" class="bubble-plain">
                     {{ entry.parsedUser.body }}
                   </p>
@@ -127,7 +157,7 @@
                   class="hover-tool-btn"
                   title="引用回复"
                   aria-label="引用消息"
-                  @click="emit('quoteMessage', entry.message.content)"
+                  @click="emit('quoteMessage', entry.message)"
                 >
                   <ChatLineSquare />
                 </button>
@@ -191,6 +221,7 @@ import type { CharacterItem } from '@renderer/types/characterServiceType'
 import ChatMarkdownContent from './ChatMarkdownContent.vue'
 import {
   buildChatStreamRenderItems,
+  findQuotedMessageTargetId,
   formatTime,
   messageRenderKey,
   parseUserQuotedMessage,
@@ -222,20 +253,46 @@ const emit = defineEmits<{
   retryMessage: [tempId: number]
   restoreMessage: [tempId: number]
   dismissMessage: [tempId: number]
-  quoteMessage: [content: string]
+  quoteMessage: [message: ChatMessageItem]
 }>()
 
 const bodyRef = ref<HTMLElement | null>(null)
 const copiedMessageKey = ref<string | null>(null)
+const highlightedMessageId = ref<number | null>(null)
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null
+let highlightResetTimer: ReturnType<typeof setTimeout> | null = null
 
 const renderedMessages = computed(() =>
-  buildChatStreamRenderItems(props.messages).map((entry) => ({
-    ...entry,
-    parsedUser:
+  buildChatStreamRenderItems(props.messages).map((entry) => {
+    const parsedUser =
       entry.message.sender_type === 1 ? parseUserQuotedMessage(entry.message.content) : null
-  }))
+    const quotedTargetId =
+      parsedUser && parsedUser.quoteLines.length
+        ? findQuotedMessageTargetId(props.messages, entry.message.id, parsedUser.quoteLines)
+        : null
+    return {
+      ...entry,
+      parsedUser,
+      quotedTargetId
+    }
+  })
 )
+
+function jumpToMessage(messageId: number): void {
+  const container = bodyRef.value
+  if (!container) return
+  const target = container.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`)
+  if (!target) return
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  highlightedMessageId.value = messageId
+  if (highlightResetTimer !== null) {
+    clearTimeout(highlightResetTimer)
+  }
+  highlightResetTimer = setTimeout(() => {
+    highlightedMessageId.value = null
+    highlightResetTimer = null
+  }, 1300)
+}
 
 function getScrollElement(): HTMLElement | null {
   return bodyRef.value
@@ -261,6 +318,10 @@ onBeforeUnmount(() => {
   if (copyResetTimer !== null) {
     clearTimeout(copyResetTimer)
     copyResetTimer = null
+  }
+  if (highlightResetTimer !== null) {
+    clearTimeout(highlightResetTimer)
+    highlightResetTimer = null
   }
 })
 
@@ -497,21 +558,94 @@ defineExpose({ getScrollElement })
 }
 
 .user-quote-block {
-  display: grid;
-  gap: 2px;
-  margin-bottom: 6px;
-  padding: 5px 9px;
-  border-left: 3px solid var(--em-accent);
-  border-radius: 0 var(--em-radius-sm) var(--em-radius-sm) 0;
-  background: color-mix(in srgb, var(--em-panel) 68%, transparent);
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 7px 10px 7px 8px;
+  border: 1px solid color-mix(in srgb, var(--em-accent) 18%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--em-panel) 74%, transparent);
   color: var(--em-text-soft);
-  font-size: 12.5px;
-  line-height: 1.45;
+  text-align: left;
+  font: inherit;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease;
+}
+
+.user-quote-block.is-jumpable {
+  cursor: pointer;
+}
+
+.user-quote-block.is-jumpable:hover {
+  background: color-mix(in srgb, var(--em-panel) 92%, var(--em-accent-soft) 8%);
+  border-color: color-mix(in srgb, var(--em-accent) 34%, transparent);
+}
+
+.user-quote-block.is-jumpable:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 1px;
 }
 
 :global(html[data-theme='dark']) .user-quote-block {
-  background: color-mix(in srgb, var(--em-bg) 56%, transparent);
+  background: rgba(15, 19, 31, 0.42);
+  border-color: rgba(146, 173, 255, 0.24);
   color: var(--em-text-soft);
+}
+
+:global(html[data-theme='dark']) .user-quote-block.is-jumpable:hover {
+  background: rgba(15, 19, 31, 0.62);
+  border-color: rgba(146, 173, 255, 0.44);
+}
+
+.user-quote-rail {
+  flex: 0 0 3px;
+  border-radius: var(--em-radius-pill);
+  background: linear-gradient(180deg, var(--em-accent), var(--em-violet));
+}
+
+.user-quote-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.user-quote-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--em-accent-strong);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.user-quote-icon {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 auto;
+}
+
+.user-quote-text {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--em-text-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.msg-row.is-jump-highlighted .bubble {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--em-accent) 55%, transparent),
+    0 8px 22px rgba(82, 119, 255, 0.22);
 }
 
 .bubble-plain {

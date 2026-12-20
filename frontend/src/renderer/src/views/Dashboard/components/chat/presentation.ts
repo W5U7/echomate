@@ -29,6 +29,14 @@ export interface ParsedUserMessage {
   body: string
 }
 
+export interface ChatQuoteDraft {
+  sourceId?: number
+  senderLabel: string
+  snippet: string
+}
+
+export const MAX_QUOTE_SNIPPET_LENGTH = 120
+
 const MESSAGE_GROUP_WINDOW_MS = 5 * 60 * 1000
 
 const MOOD_META: Record<ReplyEmotion, ChatMood> = {
@@ -195,6 +203,88 @@ export function parseUserQuotedMessage(content: string): ParsedUserMessage {
     quoteLines,
     body: lines.slice(index).join('\n')
   }
+}
+
+export function buildChatQuoteDraft(
+  message: ChatMessageItem,
+  senderLabel: string
+): ChatQuoteDraft | null {
+  const rawText =
+    message.sender_type === 1
+      ? parseUserQuotedMessage(message.content).body || message.content
+      : message.content
+  const collapsed = rawText.replace(/\s+/g, ' ').trim()
+  if (!collapsed) return null
+  const snippet =
+    collapsed.length > MAX_QUOTE_SNIPPET_LENGTH
+      ? `${collapsed.slice(0, MAX_QUOTE_SNIPPET_LENGTH)}…`
+      : collapsed
+  const normalizedLabel = senderLabel.trim() || (message.sender_type === 1 ? '我' : '伙伴')
+  return {
+    sourceId: message.id,
+    senderLabel: normalizedLabel,
+    snippet
+  }
+}
+
+export function composeQuotedMessageContent(body: string, quote: ChatQuoteDraft | null): string {
+  const trimmedBody = body.trim()
+  if (!quote) return trimmedBody
+  const normalizedSnippet = quote.snippet.replace(/\s+/g, ' ').trim()
+  if (!normalizedSnippet) return trimmedBody
+  return `> ${normalizedSnippet}\n\n${trimmedBody}`
+}
+
+export function extractQuoteDraftForRestore(content: string): {
+  quote: ChatQuoteDraft | null
+  body: string
+} {
+  const parsed = parseUserQuotedMessage(content)
+  if (!parsed.quoteLines.length || !parsed.body.trim()) {
+    return { quote: null, body: content }
+  }
+  const snippet = parsed.quoteLines.join(' ').replace(/\s+/g, ' ').trim()
+  if (!snippet) {
+    return { quote: null, body: parsed.body }
+  }
+  return {
+    quote: {
+      senderLabel: '引用消息',
+      snippet
+    },
+    body: parsed.body
+  }
+}
+
+export function findQuotedMessageTargetId(
+  messages: readonly ChatMessageItem[],
+  currentMessageId: number,
+  quoteLines: readonly string[]
+): number | null {
+  const normalizedQuote = quoteLines.join(' ').replace(/\s+/g, ' ').trim()
+  if (!normalizedQuote) return null
+  const isTruncated = normalizedQuote.endsWith('…')
+  const matchNeedle = isTruncated ? normalizedQuote.slice(0, -1).trim() : normalizedQuote
+  if (!matchNeedle) return null
+
+  const currentIndex = messages.findIndex((item) => item.id === currentMessageId)
+  const searchUpperBound = currentIndex >= 0 ? currentIndex : messages.length
+
+  for (let i = searchUpperBound - 1; i >= 0; i -= 1) {
+    const candidate = messages[i]
+    const candidateText = (
+      candidate.sender_type === 1
+        ? parseUserQuotedMessage(candidate.content).body || candidate.content
+        : candidate.content
+    )
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!candidateText) continue
+    if (isTruncated ? candidateText.startsWith(matchNeedle) : candidateText === matchNeedle) {
+      return candidate.id
+    }
+  }
+  return null
 }
 
 export function messageRenderKey(message: ChatMessageItem): string {
