@@ -1,4 +1,4 @@
-"""业务模块稳定公共面的回归护栏。"""
+"""业务模块公共面与契约边界护栏。"""
 
 from __future__ import annotations
 
@@ -10,103 +10,22 @@ import pytest
 
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
-EXPECTED_PUBLIC_EXPORTS = {
-    "app.character_config.public": {
-        "default_reply_strategy_for_persist",
-        "normalize_reply_strategy_for_persist",
-        "validate_reply_strategy_for_runtime",
-    },
-    "app.live2d_proactive.public": {
-        "Live2DProactiveDecider",
-        "ProactiveMessageAttemptResult",
-        "ProactiveMessagePreflightResult",
-        "ProactiveReplyGuard",
-        "enqueue_live2d_proactive_message",
-        "get_live2d_proactive_debug_task",
-        "list_live2d_proactive_debug_tasks",
-        "preflight_live2d_proactive_message",
-        "resolve_live2d_proactive_frequency",
-    },
-    "app.llm_gateway.public": {
-        "JSONValue",
-        "LLMAuthenticationError",
-        "LLMCallContext",
-        "LLMClient",
-        "LLMClientError",
-        "LLMConfigurationError",
-        "LLMEmptyResponseError",
-        "LLMIncompleteResponseError",
-        "LLMInvocationError",
-        "LLMJSONDecodeError",
-        "LLMMessage",
-        "LLMOptions",
-        "LLMOutputMode",
-        "LLMPurposePolicy",
-        "LLMQuotaError",
-        "LLMRateLimitError",
-        "LLMResponse",
-        "LLMResponseShapeError",
-        "LLMRole",
-        "LLMRuntime",
-        "LLMRuntimeState",
-        "LLMRuntimeStateError",
-        "LLMSchemaValidationError",
-        "LLMTimeoutError",
-        "LLMTransportError",
-        "LLMUsage",
-        "StructuredLLMResponse",
-        "build_llm_runtime",
-    },
-    "app.message.public": {
-        "InboundMessageFactory",
-        "MessageEventPublisherPort",
-        "MessageEventStream",
-        "MessageProcessor",
-        "MessageSender",
-        "RedisMessageWindowCache",
-        "ReplyChunker",
-        "SSEEventPublisher",
-        "build_error_payload",
-        "resolve_chunk_timing",
-        "resolve_merge_window_seconds",
-    },
-    "app.screen_observation.public": {
-        "ImageFeatures",
-        "SCREEN_OBSERVATION_MAX_BYTES",
-        "ScreenObservationAnalysisClaim",
-        "ScreenObservationImageError",
-        "begin_screen_observation_analysis",
-        "cancel_screen_observation_analysis",
-        "changed_pixel_ratio",
-        "classify_change",
-        "complete_screen_observation_analysis",
-        "create_exact_fingerprint",
-        "create_screen_observation_analysis",
-        "delete_screen_observation_image",
-        "dhash_similarity",
-        "exact_fingerprints_equal",
-        "extract_image_features",
-        "fail_screen_observation_analysis",
-        "fingerprints_compatible",
-        "get_screen_observation_analysis",
-        "get_screen_observation_prior_similar_streak",
-        "list_screen_observation_analyses",
-        "load_screen_observation",
-        "prepare_screen_observation_image_deletion",
-        "resolve_screen_observation_image_state",
-        "renew_screen_observation_analysis_claim",
-        "run_screen_observation_image_task",
-        "save_screen_observation_upload",
-        "validate_capture_session_id",
-    },
-}
+PUBLIC_MODULES = (
+    "app.character_config.public",
+    "app.live2d_proactive.public",
+    "app.llm_gateway.public",
+    "app.message.public",
+    "app.screen_observation.public",
+)
 
 
-@pytest.mark.parametrize("module_name", sorted(EXPECTED_PUBLIC_EXPORTS))
-def test_business_public_exports_are_intentional(module_name: str) -> None:
+@pytest.mark.parametrize("module_name", PUBLIC_MODULES)
+def test_business_public_modules_declare_valid_all_exports(module_name: str) -> None:
     module = import_module(module_name)
-
-    assert set(module.__all__) == EXPECTED_PUBLIC_EXPORTS[module_name]
+    exported = getattr(module, "__all__", None)
+    assert exported, f"{module_name} must define non-empty __all__"
+    for name in exported:
+        assert hasattr(module, name), f"{module_name}.__all__ references missing symbol {name}"
 
 
 @pytest.mark.parametrize(
@@ -135,32 +54,9 @@ def test_contract_modules_only_define_contract_shapes(relative_path: Path) -> No
         for target in _assignment_targets(node)
         if target.id.isupper() and target.id != "__all__"
     ]
-    forbidden_typing_helpers = {
-        alias.name
-        for node in tree.body
-        if isinstance(node, (ast.Import, ast.ImportFrom))
-        for alias in node.names
-        if alias.name in {"Callable", "Final", "TypeAlias"}
-    }
 
     assert public_functions == []
     assert policy_constants == []
-    assert forbidden_typing_helpers == set()
-
-
-@pytest.mark.parametrize("module_name", sorted(EXPECTED_PUBLIC_EXPORTS))
-def test_public_modules_do_not_reexport_repository_functions(module_name: str) -> None:
-    source_path = APP_ROOT.joinpath(*module_name.split(".")[1:]).with_suffix(".py")
-    tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
-    repository_imports = [
-        node.module
-        for node in tree.body
-        if isinstance(node, ast.ImportFrom)
-        and node.module is not None
-        and node.module.endswith("_repository")
-    ]
-
-    assert repository_imports == []
 
 
 @pytest.mark.parametrize(

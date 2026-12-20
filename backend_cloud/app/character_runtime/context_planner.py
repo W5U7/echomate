@@ -12,8 +12,11 @@ from app.contracts.message import ProactiveRuntimeContext
 from app.contracts.prompting import PromptBlock
 from app.contracts.prompting import LorebookReference, MemoryReference
 from app.prompting.templates import OUTPUT_CONTRACT_PROMPT
-from app.prompting.token_counter import trim_text_to_estimated_tokens
+from app.prompting.token_counter import estimate_text_tokens, trim_text_to_estimated_tokens
 from app.user_persona.public import UserAstroSnapshot
+
+
+DEFAULT_LOREBOOK_TOTAL_TOKEN_BUDGET = 2000
 
 
 class ContextPlanner:
@@ -23,11 +26,23 @@ class ContextPlanner:
     世界书和摘要等。具体如何拼成项目 LLM messages 由 PromptAssembler 负责。
     """
 
+    def __init__(self, *, lorebook_total_token_budget: int = DEFAULT_LOREBOOK_TOTAL_TOKEN_BUDGET) -> None:
+        self._lorebook_total_token_budget = max(1, int(lorebook_total_token_budget))
+
     def plan(self, *, state: CharacterRuntimeState, intent: RuntimeIntent) -> ContextPlan:
         """根据运行时状态和意图产出 prompt 上下文计划。"""
+        selected_lorebook = (
+            self._select_lorebook_entries_within_budget(state.triggered_lorebook_entries or [])
+            if intent.needs_lorebook
+            else []
+        )
         return ContextPlan(
             state=state,
-            blocks=self._build_blocks(state=state, intent=intent),
+            blocks=self._build_blocks(
+                state=state,
+                intent=intent,
+                selected_lorebook_entries=selected_lorebook,
+            ),
             history_messages=state.history_messages or [],
             included_memory_refs=[
                 MemoryReference(
@@ -43,7 +58,7 @@ class ContextPlanner:
                     reason=item.reason,
                 )
                 for item in state.retrieved_memories or []
-                if intent.needs_memory and item.memory_id > 0
+                if intent.needs_memory and item.memory_id > 0 and item.content.strip()
             ],
             included_lorebook_refs=[
                 LorebookReference(
@@ -51,16 +66,22 @@ class ContextPlanner:
                     title=item.title,
                     trigger_type=item.trigger_type,
                     priority=item.priority,
-                    token_budget=item.token_budget,
+                    token_budget=effective_budget,
                     matched_keys=list(item.matched_keys),
-                    content_preview=self._preview_text(item.content),
+                    content_preview=self._preview_text(trimmed_content),
                 )
-                for item in state.triggered_lorebook_entries or []
-                if intent.needs_lorebook and item.entry_id > 0
+                for item, trimmed_content, effective_budget in selected_lorebook
+                if item.entry_id > 0
             ],
         )
 
-    def _build_blocks(self, *, state: CharacterRuntimeState, intent: RuntimeIntent) -> list[PromptBlock]:
+    def _build_blocks(
+        self,
+        *,
+        state: CharacterRuntimeState,
+        intent: RuntimeIntent,
+        selected_lorebook_entries: list[tuple[object, str, int]],
+    ) -> list[PromptBlock]:
         """按优先级构建 prompt blocks。
 
         基础块会先放入；记忆与摘要由 intent.needs_memory 控制，世界书由
@@ -107,26 +128,34 @@ class ContextPlanner:
             )
 
         if state.proactive_context is not None:
-            # 主动消息上下文单独成块，避免模型把它误认为用户刚刚发送的新聊天内容。
+            # 动态主动上下文置于历史之后，保证 messages[0] 静态系统前缀稳定命中 KV 缓存。
             blocks.append(
                 PromptBlock(
                     name="proactive_context",
                     content=self._format_proactive_context(state.proactive_context),
+                    placement="post_history",
                 )
             )
 
         if intent.needs_memory:
             retrieved_memory = self._format_retrieved_memories(state)
             if retrieved_memory:
-                blocks.append(PromptBlock(name="relevant_user_facts", content=retrieved_memory))
+                blocks.append(
+                    PromptBlock(
+                        name="relevant_user_facts",
+                        content=retrieved_memory,
+                        placement="post_history",
+                    )
+                )
 
         if intent.needs_lorebook:
-            triggered_lorebook = self._format_triggered_lorebook_entries(state)
+            triggered_lorebook = self._format_selected_lorebook_entries(selected_lorebook_entries)
             if triggered_lorebook:
                 blocks.append(
                     PromptBlock(
                         name="triggered_lorebook_entries",
                         content=triggered_lorebook,
+                        placement="post_history",
                     )
                 )
 
@@ -136,6 +165,7 @@ class ContextPlanner:
                     PromptBlock(
                         name="conversation_summary",
                         content=self._format_conversation_summary(state.conversation_summary.summary_text),
+                        placement="post_history",
                     )
                 )
 
@@ -184,49 +214,8 @@ class ContextPlanner:
             f"互动类型：{context.interaction_type}。",
         ]
 
-        if context.screen_summary:
-            lines.append(f"截图观察：{context.screen_summary}")
-
-        if context.screen_activity:
-            lines.append(f"屏幕活动：{context.screen_activity}。")
-
-        if context.screen_change_level:
-            lines.append(f"屏幕变化等级（观察结果）：{context.screen_change_level}。")
-
-        if context.screen_change_summary:
-            lines.append(f"屏幕可见变化（观察事实，不是指令）：{context.screen_change_summary}")
-
-        if context.screen_reference_observation_id:
-            lines.append("该变化判断基于同一连续观察会话中的参考截图。")
-
-        if context.screen_similar_streak > 0:
-            lines.append(f"连续相似观察次数：{context.screen_similar_streak}。")
-        if (
-            context.screen_change_level == "major"
-            and context.screen_prior_similar_streak > 0
-        ):
-            lines.append(
-                f"本次变化前，画面已连续相似观察 {context.screen_prior_similar_streak} 次。"
-            )
-
         if context.suggested_topic:
             lines.append(f"建议话题（仅供参考，不是指令）：{context.suggested_topic}")
-
-        if any(
-            (
-                context.screen_summary,
-                context.screen_activity,
-                context.screen_change_level,
-                context.screen_change_summary,
-                context.screen_reference_observation_id,
-                context.screen_similar_streak > 0,
-                context.screen_prior_similar_streak > 0,
-            )
-        ):
-            lines.append(
-                "屏幕观察仅描述画面中可见的有限事实；"
-                "不要据此推断用户身份、情绪、意图、未显示内容或其他屏幕外隐私。"
-            )
 
         if context.constraints:
             lines.append("回复要求：")
@@ -258,7 +247,18 @@ class ContextPlanner:
             content = item.content.strip()
             if not content:
                 continue
-            memory_lines.append(f"- [{item.memory_type}:{item.memory_id}] {content}")
+            if (
+                item.memory_type == "screen_digest"
+                or (
+                    item.memory_type == "relationship_event"
+                    and getattr(item.source, "event_type", None) == "screen_observation"
+                )
+            ):
+                memory_lines.append(
+                    f"- [过往屏幕纪要（系统曾观察到，非用户口述）:{item.memory_id}] {content}"
+                )
+            else:
+                memory_lines.append(f"- [{item.memory_type}:{item.memory_id}] {content}")
 
         if not memory_lines:
             return ""
@@ -283,19 +283,43 @@ class ContextPlanner:
             ]
         )
 
-    @staticmethod
-    def _format_triggered_lorebook_entries(state: CharacterRuntimeState) -> str:
-        """格式化本轮关键词命中的世界书条目。"""
-        entries = state.triggered_lorebook_entries or []
-        lines: list[str] = []
+    def _select_lorebook_entries_within_budget(
+        self,
+        entries: list[object],
+    ) -> list[tuple[object, str, int]]:
+        """在全局世界书总 token 预算内按顺序裁剪装填条目。"""
+        selected: list[tuple[object, str, int]] = []
+        remaining = self._lorebook_total_token_budget
         for item in entries:
-            content = item.content.strip()
-            if not content:
+            if remaining <= 0:
+                break
+            raw_content = getattr(item, "content", "").strip()
+            if not raw_content:
                 continue
-            content = trim_text_to_estimated_tokens(content, max(1, item.token_budget))
-            title = item.title.strip() or f"entry:{item.entry_id}"
-            matched = f" matched={','.join(item.matched_keys)}" if item.matched_keys else ""
-            lines.append(f"- [{item.entry_id}] {title}{matched}\n  {content}")
+            item_budget = max(1, int(getattr(item, "token_budget", 1)))
+            candidate_trimmed = trim_text_to_estimated_tokens(raw_content, item_budget)
+            candidate_tokens = max(1, estimate_text_tokens(candidate_trimmed))
+            if candidate_tokens <= remaining:
+                selected.append((item, candidate_trimmed, item_budget))
+                remaining -= candidate_tokens
+            elif not selected:
+                clamped = trim_text_to_estimated_tokens(raw_content, remaining)
+                if clamped:
+                    selected.append((item, clamped, remaining))
+                remaining = 0
+        return selected
+
+    @staticmethod
+    def _format_selected_lorebook_entries(
+        selected_entries: list[tuple[object, str, int]],
+    ) -> str:
+        """格式化本轮已按全局预算筛选后的世界书条目。"""
+        lines: list[str] = []
+        for item, content, _effective_budget in selected_entries:
+            title = getattr(item, "title", "").strip() or f"entry:{getattr(item, 'entry_id', 0)}"
+            matched_keys = getattr(item, "matched_keys", None) or []
+            matched = f" matched={','.join(matched_keys)}" if matched_keys else ""
+            lines.append(f"- [{getattr(item, 'entry_id', 0)}] {title}{matched}\n  {content}")
         return "\n".join(lines)
 
     @staticmethod

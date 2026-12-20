@@ -32,7 +32,7 @@
           type="button"
           @click="activeTab = 'memory'"
         >
-          记忆审核
+          长期记忆
         </button>
         <button
           class="tab"
@@ -42,62 +42,52 @@
         >
           世界观
         </button>
-        <button
-          v-if="debugEnabled"
-          class="tab"
-          :class="{ active: activeTab === 'debug' }"
-          type="button"
-          @click="activeTab = 'debug'"
-        >
-          Debug
-        </button>
       </div>
 
       <div class="config-scroll">
-        <DetailedConfigCard
-          v-if="activeTab === 'detail'"
-          v-model:system-prompt="profileForm.system_prompt"
-          v-model:speaking-style="profileForm.speaking_style"
-          v-model:personality-traits="profileForm.personality_traits"
-          v-model:chunk-seconds-per-char="profileForm.chunk_seconds_per_char"
-          v-model:chunk-min-delay-seconds="profileForm.chunk_min_delay_seconds"
-          v-model:chunk-max-delay-seconds="profileForm.chunk_max_delay_seconds"
-          v-model:merge-window-seconds="profileForm.merge_window_seconds"
-          v-model:live2-d-model-id="profileForm.live2d_model_id"
-          v-model:live2-d-proactive-frequency-mode="profileForm.live2d_proactive_frequency_mode"
-          v-model:live2-d-proactive-custom-interval-minutes="
-            profileForm.live2d_proactive_custom_interval_minutes
-          "
-          v-model:live2-d-proactive-custom-probability="
-            profileForm.live2d_proactive_custom_probability
-          "
-          v-model:live2-d-proactive-screen-observation-enabled="
-            profileForm.live2d_proactive_screen_observation_enabled
-          "
-          :character-id="characterId"
-        />
+        <div :key="activeTab" class="config-tab-body em-panel-enter">
+          <DetailedConfigCard
+            v-if="activeTab === 'detail'"
+            v-model:system-prompt="profileForm.system_prompt"
+            v-model:speaking-style="profileForm.speaking_style"
+            v-model:personality-traits="profileForm.personality_traits"
+            v-model:chunk-seconds-per-char="profileForm.chunk_seconds_per_char"
+            v-model:chunk-min-delay-seconds="profileForm.chunk_min_delay_seconds"
+            v-model:chunk-max-delay-seconds="profileForm.chunk_max_delay_seconds"
+            v-model:merge-window-seconds="profileForm.merge_window_seconds"
+            v-model:live2-d-model-id="profileForm.live2d_model_id"
+            v-model:live2-d-proactive-frequency-mode="profileForm.live2d_proactive_frequency_mode"
+            v-model:live2-d-proactive-custom-interval-minutes="
+              profileForm.live2d_proactive_custom_interval_minutes
+            "
+            v-model:live2-d-proactive-custom-probability="
+              profileForm.live2d_proactive_custom_probability
+            "
+            v-model:live2-d-proactive-screen-observation-enabled="
+              profileForm.live2d_proactive_screen_observation_enabled
+            "
+            v-model:live2-d-quiet-hours-enabled="profileForm.live2d_quiet_hours_enabled"
+            v-model:live2-d-quiet-hours-start-hour="profileForm.live2d_quiet_hours_start_hour"
+            v-model:live2-d-quiet-hours-end-hour="profileForm.live2d_quiet_hours_end_hour"
+          />
 
-        <BasicConfigCard
-          v-else-if="activeTab === 'basic'"
-          v-model:name="characterForm.name"
-          v-model:short-description="characterForm.short_description"
-          :avatar-url="characterForm.avatar_url"
-          :avatar-uploading="avatarUploading"
-          @avatar-file-selected="handleAvatarUpload"
-          @avatar-removed="handleAvatarRemove"
-        />
+          <BasicConfigCard
+            v-else-if="activeTab === 'basic'"
+            v-model:name="characterForm.name"
+            v-model:short-description="characterForm.short_description"
+            :avatar-url="characterForm.avatar_url"
+            :avatar-uploading="avatarUploading"
+            @avatar-file-selected="handleAvatarUpload"
+            @avatar-removed="handleAvatarRemove"
+          />
 
-        <MemoryReviewCard v-else-if="activeTab === 'memory'" :character-id="characterId" />
+          <MemoryReviewCard v-else-if="activeTab === 'memory'" :character-id="characterId" />
 
-        <LorebookCard v-else-if="activeTab === 'lorebook'" :character-id="characterId" />
-
-        <DebugWorkspace
-          v-else-if="activeTab === 'debug' && debugEnabled"
-          :character-id="characterId"
-        />
+          <LorebookCard v-else-if="activeTab === 'lorebook'" :character-id="characterId" />
+        </div>
       </div>
 
-      <footer v-if="activeTab !== 'debug'" class="actions">
+      <footer class="actions">
         <StateBlock
           v-if="errorMessage"
           class="footer-state"
@@ -114,6 +104,7 @@
         >
           {{ deleting ? '删除中...' : '删除伙伴' }}
         </button>
+        <span v-if="isDirty" class="unsaved-hint">有未保存的修改</span>
         <button class="btn ghost" type="button" @click="goBack">取消</button>
         <button
           class="btn primary"
@@ -129,38 +120,53 @@
 </template>
 
 <script setup lang="ts">
-import { useRoute, useRouter } from 'vue-router'
-import { ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
-import 'element-plus/es/components/message-box/style/css'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { defineAsyncComponent, watch } from 'vue'
+import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
-import BasicConfigCard from '@renderer/views/Contacts/components/BasicConfigCard.vue'
-import DebugWorkspace from '@renderer/views/Contacts/components/DebugWorkspace.vue'
 import DetailedConfigCard from '@renderer/views/Contacts/components/DetailedConfigCard.vue'
-import LorebookCard from '@renderer/views/Contacts/components/LorebookCard.vue'
-import MemoryReviewCard from '@renderer/views/Contacts/components/MemoryReviewCard.vue'
 import StateBlock from '@renderer/components/StateBlock.vue'
-import { ensureBackendReady } from '@renderer/services/startupService'
-import { parseCharacterIdParam } from '@renderer/views/Contacts/features/character-profile/rules'
+import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
+import {
+  parseCharacterIdParam,
+  type CharacterConfigTab
+} from '@renderer/views/Contacts/features/character-profile/rules'
 import { useCharacterProfileEditor } from '@renderer/views/Contacts/features/character-profile/useCharacterProfileEditor'
+
+const BasicConfigCard = defineAsyncComponent(
+  () => import('@renderer/views/Contacts/components/BasicConfigCard.vue')
+)
+const LorebookCard = defineAsyncComponent(
+  () => import('@renderer/views/Contacts/components/LorebookCard.vue')
+)
+const MemoryReviewCard = defineAsyncComponent(
+  () => import('@renderer/views/Contacts/components/MemoryReviewCard.vue')
+)
+
+const ALLOWED_TABS: readonly CharacterConfigTab[] = ['detail', 'basic', 'memory', 'lorebook']
 
 const route = useRoute()
 const router = useRouter()
 const characterId = parseCharacterIdParam(route.params.characterId)
-const debugEnabled = ref(false)
 
-void ensureBackendReady().then((ready) => {
-  debugEnabled.value = ready.debug_enabled
-})
+function resolveInitialTab(value: unknown): CharacterConfigTab {
+  if (typeof value === 'string' && ALLOWED_TABS.includes(value as CharacterConfigTab)) {
+    return value as CharacterConfigTab
+  }
+  return 'detail'
+}
 
 function goBack(): void {
+  if (route.query.from === 'dashboard') {
+    void router.push({ name: 'dashboard' })
+    return
+  }
   void router.push({ name: 'contacts' })
 }
 
 async function confirmDelete(): Promise<boolean> {
   try {
-    await ElMessageBox.confirm('删除后将同时删除该伙伴会话与消息，是否继续？', '删除确认', {
+    await confirmDialog('删除后将同时删除该伙伴会话与消息，是否继续？', '删除确认', {
       confirmButtonText: '删除',
       cancelButtonText: '取消',
       type: 'warning'
@@ -184,11 +190,16 @@ const {
   handleAvatarUpload,
   handleDelete,
   handleSave,
+  isDirty,
   profileForm,
   saving
 } = useCharacterProfileEditor(characterId, {
   confirmDelete,
   navigateBack: async () => {
+    if (route.query.from === 'dashboard') {
+      await router.push({ name: 'dashboard' })
+      return
+    }
     await router.push({ name: 'contacts' })
   },
   notifyConfigChanged: (id, live2DModelId) => {
@@ -198,18 +209,48 @@ const {
       modelId: live2DModelId
     })
   },
-  notifyError: (message) => ElMessage.error(message),
-  notifySuccess: (message) => ElMessage.success(message)
+  notifyDeleted: (id) => {
+    chatWorkspaceStore.removeCharacterState(id)
+    window.api.live2dPet.sendCommand({
+      type: 'character-deleted',
+      characterId: id
+    })
+  },
+  notifyError: (message) => notify.error(message),
+  notifySuccess: (message) => notify.success(message)
+})
+
+activeTab.value = resolveInitialTab(route.query.tab)
+
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (typeof tab === 'string') {
+      activeTab.value = resolveInitialTab(tab)
+    }
+  }
+)
+
+onBeforeRouteLeave(async () => {
+  if (!isDirty.value || deleting.value) return true
+  try {
+    await confirmDialog('当前伙伴配置有尚未保存的修改，确定离开吗？', '未保存的修改', {
+      confirmButtonText: '放弃修改并离开',
+      cancelButtonText: '留在本页',
+      type: 'warning'
+    })
+    return true
+  } catch {
+    return false
+  }
 })
 </script>
 
 <style scoped>
 .profile-page {
-  height: 100%;
-  min-height: 0;
-  padding: 10px;
+  min-height: 100%;
+  padding: 0;
   box-sizing: border-box;
-  overflow: auto;
 }
 
 .config-side {
@@ -220,7 +261,7 @@ const {
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
+  gap: 12px;
   overflow: visible;
   border: 0;
   border-radius: 0;
@@ -231,33 +272,39 @@ const {
 .config-header {
   min-height: 86px;
   padding: 18px 22px;
-  border: 1px solid rgba(197, 208, 234, 0.84);
-  border-radius: 8px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-md);
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.14), transparent 42%),
-    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), rgba(255, 255, 255, 0.9);
-  box-shadow: 0 16px 36px rgba(31, 38, 54, 0.08);
+    linear-gradient(300deg, rgba(255, 111, 174, 0.15), transparent 48%), var(--em-panel);
+  box-shadow: var(--em-shadow-card);
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   box-sizing: border-box;
 }
 
 .back-btn {
-  height: 34px;
+  height: var(--em-control-h-md);
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: #ffffff;
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   color: var(--em-text-soft);
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 700;
-  padding: 0 12px;
+  font-size: var(--em-font-sm);
+  font-weight: 600;
+  padding: 0 13px;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .back-btn:hover {
   background: var(--em-panel-soft);
+  border-color: var(--em-border-strong);
+  color: var(--em-text);
 }
 
 .title-stack {
@@ -268,7 +315,7 @@ const {
   display: block;
   margin-bottom: 3px;
   color: var(--em-accent);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 800;
 }
 
@@ -284,9 +331,12 @@ const {
 
 .tabs {
   display: flex;
-  gap: 8px;
-  padding: 10px 0;
-  border-bottom: 0;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-md);
+  background: var(--em-panel);
+  box-shadow: var(--em-shadow-card);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -299,28 +349,29 @@ const {
 
 .tab {
   flex: 0 0 auto;
-  border: 1px solid var(--em-border);
-  background: rgba(255, 255, 255, 0.72);
-  height: 36px;
-  padding: 0 13px;
-  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  height: var(--em-control-h-md);
+  padding: 0 14px;
+  border-radius: var(--em-radius-sm);
   color: var(--em-muted);
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--em-font-sm);
   font-weight: 700;
   position: relative;
   transition:
-    background-color 0.16s ease,
-    color 0.16s ease;
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease;
 }
 
 .tab:hover {
   color: var(--em-text);
-  background: #ffffff;
+  background: var(--em-panel-soft);
 }
 
 .tab.active {
-  border-color: rgba(82, 119, 255, 0.28);
+  border-color: color-mix(in srgb, var(--em-accent) 28%, var(--em-border));
   color: var(--em-accent-strong);
   background: var(--em-accent-soft);
 }
@@ -328,53 +379,82 @@ const {
 .config-scroll {
   min-height: 0;
   overflow: visible;
-  padding: 0 0 8px;
+  padding: 4px 0 8px;
   scrollbar-width: thin;
+}
+
+.config-tab-body {
+  min-width: 0;
 }
 
 .actions {
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
-  padding: 10px;
+  border-radius: var(--em-radius-md);
+  background: var(--em-panel);
+  box-shadow: var(--em-shadow-card);
+  padding: 12px 16px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
 }
 
-.btn {
-  border: 1px solid transparent;
-  border-radius: 8px;
-  height: 36px;
-  padding: 0 13px;
+.unsaved-hint {
+  border: 1px solid var(--em-warning-border);
+  border-radius: var(--em-radius-pill);
+  padding: 4px 10px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
-  cursor: pointer;
-  transition:
-    background-color 0.16s ease,
-    color 0.16s ease;
+  color: var(--em-warning);
+  background: var(--em-warning-soft);
 }
 
-.btn:not(:disabled):hover {
-  filter: brightness(0.98);
+.btn {
+  border: 1px solid transparent;
+  border-radius: var(--em-radius-sm);
+  height: var(--em-control-h-md);
+  padding: 0 14px;
+  font-size: var(--em-font-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
 .btn.ghost {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel);
   color: var(--em-text-soft);
+}
+
+.btn.ghost:not(:disabled):hover {
+  background: var(--em-panel-soft);
+  border-color: var(--em-border-strong);
+  color: var(--em-text);
 }
 
 .btn.primary {
   background: var(--em-accent);
-  color: #fff;
+  color: #ffffff;
+}
+
+.btn.primary:not(:disabled):hover {
+  background: var(--em-accent-hover);
+  box-shadow: 0 6px 16px rgba(82, 119, 255, 0.24);
 }
 
 .btn.danger {
   margin-right: auto;
-  background: #fff4f2;
+  background: var(--em-danger-soft);
   color: var(--em-danger);
-  border: 1px solid #f1c9c4;
+  border: 1px solid var(--em-danger-border);
+}
+
+.btn.danger:not(:disabled):hover {
+  border-color: var(--em-danger);
 }
 
 .btn:disabled {
@@ -398,9 +478,7 @@ const {
 }
 
 :deep(.field label),
-:deep(label span),
-:deep(.stage-header),
-:deep(.account-summary dt) {
+:deep(label span) {
   color: var(--em-text-soft);
 }
 
@@ -408,9 +486,9 @@ const {
 :deep(select),
 :deep(textarea) {
   border-color: var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   color: var(--em-text);
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 :deep(input:focus),
@@ -420,54 +498,30 @@ const {
   box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
 }
 
+:global(html[data-theme='dark']) :deep(input:focus),
+:global(html[data-theme='dark']) :deep(select:focus),
+:global(html[data-theme='dark']) :deep(textarea:focus) {
+  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
+}
+
 :deep(.small-btn),
-:deep(.add-btn),
-:deep(.remove-btn),
-:deep(.filter-btn),
-:deep(.refresh-btn),
 :deep(.primary-btn),
 :deep(.secondary-btn),
-:deep(.action-btn),
-:deep(.copy-btn) {
+:deep(.action-btn) {
   border-color: var(--em-border);
-  border-radius: 7px;
+  border-radius: var(--em-radius-sm);
   color: var(--em-text-soft);
-  background: #ffffff;
+  background: var(--em-panel);
 }
 
 :deep(.primary-btn),
-:deep(.action-btn.active),
-:deep(.filter-btn.active) {
+:deep(.action-btn.active) {
   border-color: var(--em-accent);
   background: var(--em-accent);
   color: #ffffff;
 }
 
-:deep(.metric),
-:deep(.stage-card),
-:deep(.entry-card),
-:deep(.memory-item),
-:deep(.event-card),
-:deep(.debug-item),
-:deep(.report-card),
-:deep(.task-card) {
-  border-color: var(--em-border);
-  border-radius: 8px;
-  background: var(--em-panel-soft);
-}
-
-:deep(.status-pill),
-:deep(.tag),
-:deep(.badge) {
-  background: var(--em-panel-soft);
-  color: var(--em-text-soft);
-}
-
 @media (max-width: 720px) {
-  .profile-page {
-    padding: 10px;
-  }
-
   .config-header {
     grid-template-columns: 1fr;
     align-items: start;
@@ -481,9 +535,16 @@ const {
     flex-wrap: wrap;
   }
 
-  .btn.danger,
-  .error {
+  .btn.danger {
     margin-right: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .back-btn,
+  .tab,
+  .btn {
+    transition: none;
   }
 }
 </style>

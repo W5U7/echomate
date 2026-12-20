@@ -25,13 +25,12 @@ similarity filtering, and storage rules remain unchanged.
 
 | Layer | File | Responsibility |
 | --- | --- | --- |
-| Capture entrypoint | `frontend/src/main/screen/captureAllowedWindow.ts` | Enumerates windows once, evaluates capture decision, converts only the selected window thumbnail |
-| IPC contract | `frontend/src/shared/electronIpcContract.ts` | Defines `IPC_CHANNELS.screenObservation` channels and shared payload/settings types |
-| IPC registration | `frontend/src/main/ipc/registerScreenObservationIpc.ts` | Registers and forwards `captureAllowedWindow`, `listCaptureWindows`, `getCaptureSettings`, `setCaptureSettings` |
+| Capture & local diff | `frontend/src/main/screen/captureAndDiff.ts` | Enumerates windows, evaluates capture decision + privacy rules, computes local diff & WebP encoding |
+| IPC contract | `frontend/src/shared/electronIpcContract.ts` | Defines `IPC_CHANNELS.screenObservation` channels and 4-field `ScreenObservationCaptureSettings` IPC type |
+| IPC registration | `frontend/src/main/ipc/registerScreenObservationIpc.ts` | Registers and forwards `captureAndDiff`, `listCaptureWindows`, `getCaptureSettings`, `setCaptureSettings` |
 | Preload bridge | `frontend/src/preload/index.ts` | Exposes `window.api.screenObservation.*` to authorized renderer windows |
 | Capability policy | `frontend/src/main/ipc/windowIpcCapabilities.ts` | Restricts screen observation IPC capabilities per window role (`mainWindow`, `live2dPet`) |
-| Proactive workflow | `frontend/src/renderer/src/views/Live2DPet/application/screenObservationWorkflow.ts` | Orchestrates `preflight -> capture -> upload -> analyze -> trigger` |
-| Idle scheduler | `frontend/src/renderer/src/views/Live2DPet/application/proactiveScheduler.ts` | Evaluates idle timers and `proactive_screen_observation.enabled` |
+| Idle scheduler | `frontend/src/renderer/src/views/Live2DPet/application/proactiveScheduler.ts` | Evaluates idle timers, local capture/diff, and `proactive_screen_observation.enabled` |
 
 ## 3. Design Decisions
 
@@ -80,15 +79,16 @@ inside `follow_foreground`:
 
 ```text
 frontend/src/main/screen/
-  captureAllowedWindow.ts          # Orchestration entrypoint (settings -> enumerate -> decide -> capture)
-  captureActiveWindow.ts           # Converts the already-selected source thumbnail
+  captureAndDiff.ts                # Orchestration entrypoint (settings -> enumerate -> decide -> privacy -> local diff -> WebP)
+  localScreenDiff.ts               # Local dHash & grid pixel diff + in-memory anchor ring cache
+  privacyPolicy.ts                 # Main-process-only privacy allowlist/denylist/dwell/idle rules
   foregroundWindow.ts              # Resolves active OS foreground HWND & maps to Electron source ID
   listCaptureWindows.ts            # Enumerates capturable non-self windows for the UI picker
   resolveCaptureDecision.ts        # Pure decision function returning capture(sourceId) or skip(reason)
   resolveThumbnailSize.ts          # Thumbnail sizing helper
   screenCapturePorts.ts            # Port interfaces for capture adapters
   screenObservationPort.ts         # Main-process screen observation service port
-  *.test.ts                        # Unit tests for capture, decision, enumeration, and foreground mapping
+  *.test.ts                        # Unit tests for capture, decision, enumeration, diff, and foreground mapping
 
 frontend/src/main/persistence/
   screenObservationSettingsRepository.ts
@@ -111,14 +111,11 @@ frontend/src/renderer/src/views/Contacts/components/
 ### 4.2 Proactive Capture Flow
 
 ```text
-proactiveScheduler idle trigger
-  └─ screenObservationWorkflow.preflightAndTrigger()
-       ├─ backend preflight ready?
-       │    └─ No -> skip (no capture)
-       ├─ window.api.screenObservation.captureAllowedWindow()
-       │    ├─ Main: read settings -> enumerate windows -> resolveCaptureDecision()
-       │    ├─ skip -> fall back to text-only proactive idle (if ready) or skip
-       │    └─ captured -> show capture notice -> upload -> analyze -> trigger
+proactiveScheduler tick
+  └─ window.api.screenObservation.captureAndDiff()
+       ├─ Main: read settings -> enumerate windows -> resolveCaptureDecision() -> privacyPolicy -> localScreenDiff
+       ├─ skip -> fall back to text-only proactive nudge (if eligible) or skip
+       └─ candidate -> POST /api/aichat/conversations/by-character/{id}/live2d/proactive-observe (202 Accepted)
 ```
 
 ### 4.3 Settings Flow
@@ -163,9 +160,6 @@ Persisted schema in `screenObservationSettingsRepository.ts`:
 
 - Defaults: `{ mode: 'follow_foreground', foregroundScope: 'all' }` with
   runtime `allowlist: []` and `pinnedSourceId: null`.
-- Legacy `active_window` values migrate to `follow_foreground + all`, and legacy
-  `allowed_windows` values migrate to `follow_foreground + allowlist` (never
-  auto-migrating to background `pinned_window`).
 - Corrupted or unrecognized config values fall back to defaults.
 
 ## 6. Edge-Case & Degradation Matrix

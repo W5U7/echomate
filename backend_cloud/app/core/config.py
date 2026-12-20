@@ -4,7 +4,6 @@ import json
 import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -12,11 +11,6 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_SECRET_KEY = "change-me-generate-with-openssl-rand-hex-32"
-
-DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
-DEFAULT_DEEPSEEK_CHAT_MODEL = "deepseek-v4-flash"
-DEFAULT_QWEN_VL_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-DEFAULT_QWEN_VL_MODEL = "qwen3-vl-flash"
 
 _WILDCARD_ORIGIN_REGEX_TOKENS = frozenset(
     {
@@ -54,14 +48,9 @@ class Settings(BaseSettings):
 
     CORS_ALLOW_ORIGINS: Annotated[list[str], NoDecode] = Field(default_factory=list)
     CORS_ALLOW_ORIGIN_REGEX: str | None = None
-
-    DEEPSEEK_API_KEY: str = ""
-    DEEPSEEK_BASE_URL: str = Field(default=DEFAULT_DEEPSEEK_BASE_URL, min_length=1)
-    DEEPSEEK_CHAT_MODEL: str = Field(default=DEFAULT_DEEPSEEK_CHAT_MODEL, min_length=1)
-
-    QWEN_VL_API_KEY: str = ""
-    QWEN_VL_BASE_URL: str = Field(default=DEFAULT_QWEN_VL_BASE_URL, min_length=1)
-    QWEN_VL_MODEL: str = Field(default=DEFAULT_QWEN_VL_MODEL, min_length=1)
+    COOKIE_SECURE: bool | None = None
+    DEBUG_LLM_TRACE: bool = False
+    LLM_ALLOW_PRIVATE_ENDPOINTS: bool = True
 
     model_config = SettingsConfigDict(env_file=BACKEND_ROOT / ".env", extra="forbid")
 
@@ -69,10 +58,6 @@ class Settings(BaseSettings):
         "SECRET_KEY",
         "DATABASE_URL",
         "REDIS_URL",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_CHAT_MODEL",
-        "QWEN_VL_BASE_URL",
-        "QWEN_VL_MODEL",
         mode="before",
     )
     @classmethod
@@ -128,16 +113,15 @@ class Settings(BaseSettings):
             return stripped or None
         return value
 
-    @field_validator("DEEPSEEK_BASE_URL", "QWEN_VL_BASE_URL", mode="after")
+    @field_validator("COOKIE_SECURE", mode="before")
     @classmethod
-    def validate_llm_base_url(cls, value: str) -> str:
-        normalized = value.rstrip("/")
-        if not normalized:
-            raise ValueError("LLM base URL must not be empty")
-        parsed = urlsplit(normalized)
-        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
-            raise ValueError("LLM base URL must use http:// or https:// with a valid host")
-        return normalized
+    def normalize_optional_cookie_secure(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
 
     @model_validator(mode="after")
     def validate_production_settings(self) -> "Settings":
@@ -159,6 +143,12 @@ class Settings(BaseSettings):
             except re.error as exc:
                 raise ValueError("CORS_ALLOW_ORIGIN_REGEX must be a valid regular expression") from exc
         return self
+
+    @property
+    def cookie_secure_effective(self) -> bool:
+        if self.COOKIE_SECURE is not None:
+            return self.COOKIE_SECURE
+        return self.ENV == "production"
 
     def cors_middleware_kwargs(self) -> dict[str, Any]:
         return resolve_cors_policy(self)

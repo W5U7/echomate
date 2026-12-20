@@ -15,17 +15,13 @@ from typing import Literal, TypeAlias
 
 MessageBatchSource: TypeAlias = Literal[
     "user_message",
-    "proactive_idle",
-    "screen_observation",
     "proactive_screen_observation",
     "system_nudge",
 ]
 MessageDisplayTarget: TypeAlias = Literal["chat", "live2d"]
-MessageTriggerType: TypeAlias = Literal["idle", "screen", "schedule", "manual"]
+MessageTriggerType: TypeAlias = Literal["screen", "schedule", "manual"]
 MessageTurnKind: TypeAlias = Literal["user", "proactive"]
 ProactiveMessageSource: TypeAlias = Literal[
-    "proactive_idle",
-    "screen_observation",
     "proactive_screen_observation",
     "system_nudge",
 ]
@@ -69,12 +65,7 @@ class ProactiveRuntimeContext:
     observation_id: str | None = None
     screen_summary: str | None = None
     screen_activity: str | None = None
-    screen_confidence: int | None = None
-    screen_change_level: Literal["initial", "unchanged", "minor", "major"] | None = None
     screen_change_summary: str | None = None
-    screen_reference_observation_id: str | None = None
-    screen_similar_streak: int = 0
-    screen_prior_similar_streak: int = 0
     suggested_topic: str | None = None
     constraints: tuple[str, ...] = ()
 

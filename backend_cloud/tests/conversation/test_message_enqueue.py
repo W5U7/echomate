@@ -111,12 +111,10 @@ def install_enqueue_dependencies(
         conversation_id: int,
         sender_type: MessageSenderType,
         content: str,
-        message_group_type: str,
     ) -> Message:
         assert conversation_id == conversation.id
         assert sender_type == MessageSenderType.USER
         assert content == "hello"
-        assert message_group_type == "raw_user"
         events.append("create_message")
         return user_message
 
@@ -133,7 +131,7 @@ def install_enqueue_dependencies(
         events.append("update_summary")
         real_update_summary(target, content)
 
-    monkeypatch.setattr(message_enqueue, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(message_enqueue, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(message_enqueue, "get_or_create_conversation", fake_get_or_create_conversation)
     monkeypatch.setattr(message_enqueue, "get_profile_by_character_id", fake_get_profile_by_character_id)
     monkeypatch.setattr(message_enqueue, "create_message", fake_create_message)
@@ -172,7 +170,6 @@ async def test_enqueue_user_message_preserves_effect_order_and_single_outer_comm
         conversation_id=conversation.id,
         sender_type=MessageSenderType.USER,
         content="hello",
-        message_group_type="raw_user",
         created_at=datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc),
     )
     cache = TrackingWindowCache(events)
@@ -205,8 +202,8 @@ async def test_enqueue_user_message_preserves_effect_order_and_single_outer_comm
         "resolve_window",
         "create_message",
         "update_summary",
-        "redis_enqueue",
         "commit",
+        "redis_enqueue",
         "reload",
     ]
     assert db.commit_count == 1
@@ -228,7 +225,7 @@ async def test_enqueue_user_message_preserves_effect_order_and_single_outer_comm
     assert result.request_id == command.request_id
 
 
-async def test_enqueue_user_message_rolls_back_created_conversation_when_redis_fails(
+async def test_enqueue_user_message_propagates_redis_failure_after_db_commit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events: list[str] = []
@@ -259,13 +256,13 @@ async def test_enqueue_user_message_rolls_back_created_conversation_when_redis_f
         )
 
     assert cache.attempted
-    assert db.commit_count == 0
-    assert db.rollback_count == 1
-    assert events[-2:] == ["redis_enqueue", "rollback"]
+    assert db.commit_count == 1
+    assert db.rollback_count == 0
+    assert events[-2:] == ["commit", "redis_enqueue"]
     assert "reload" not in events
 
 
-async def test_enqueue_user_message_rolls_back_when_commit_fails_after_redis_enqueue(
+async def test_enqueue_user_message_rolls_back_without_touching_redis_when_commit_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     events: list[str] = []
@@ -295,10 +292,11 @@ async def test_enqueue_user_message_rolls_back_when_commit_fails_after_redis_enq
             merge_window_resolver=make_merge_window_resolver(events),
         )
 
-    assert len(cache.enqueued) == 1
+    assert cache.attempted == []
+    assert cache.enqueued == []
     assert db.commit_count == 1
     assert db.rollback_count == 1
-    assert events[-3:] == ["redis_enqueue", "commit", "rollback"]
+    assert events[-2:] == ["commit", "rollback"]
     assert "reload" not in events
 
 
@@ -409,4 +407,4 @@ async def test_enqueue_user_message_does_not_rollback_when_reload_fails_after_co
     assert len(cache.enqueued) == 1
     assert db.commit_count == 1
     assert db.rollback_count == 0
-    assert events[-3:] == ["redis_enqueue", "commit", "reload"]
+    assert events[-3:] == ["commit", "redis_enqueue", "reload"]

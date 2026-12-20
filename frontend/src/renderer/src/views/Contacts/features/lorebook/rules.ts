@@ -41,7 +41,11 @@ export function buildLorebookPayload(form: LorebookForm, keysText: string): Lore
   if (!title) throw new Error('请填写标题')
   if (!content) throw new Error('请填写内容')
   if (form.trigger_type === 'keyword' && !keys.length) throw new Error('请填写关键词')
-  if (form.trigger_type === 'regex' && !regexPattern) throw new Error('请填写正则')
+  if (form.trigger_type === 'regex') {
+    if (!regexPattern) throw new Error('请填写正则')
+    const regexError = validateLorebookRegex(regexPattern)
+    if (regexError) throw new Error(regexError)
+  }
 
   return {
     title,
@@ -53,6 +57,59 @@ export function buildLorebookPayload(form: LorebookForm, keysText: string): Lore
     token_budget: clampInteger(form.token_budget, 1, 2000, 200),
     enabled: form.enabled
   }
+}
+
+const NESTED_QUANTIFIER_PATTERN = /\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*?{]/
+const REPEATED_WILDCARD_PATTERN = /(\.\*|\.\+){2,}/
+
+export function validateLorebookRegex(pattern: string): string {
+  const trimmed = pattern.trim()
+  if (!trimmed) return ''
+  try {
+    new RegExp(trimmed)
+  } catch {
+    return '正则表达式语法无效，请检查括号与转义字符'
+  }
+  if (NESTED_QUANTIFIER_PATTERN.test(trimmed) || REPEATED_WILDCARD_PATTERN.test(trimmed)) {
+    return '正则表达式存在嵌套量词或重复通配符风险，请简化表达式'
+  }
+  return ''
+}
+
+export function estimateLorebookTokens(content: string): number {
+  const trimmed = content.trim()
+  if (!trimmed) return 0
+  const cjkMatches = trimmed.match(/[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/g)
+  const cjkCount = cjkMatches ? cjkMatches.length : 0
+  const stripped = trimmed.replace(/[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/g, ' ')
+  const nonCjkTokens = stripped
+    .trim()
+    .split(/\s+/)
+    .filter((segment) => segment.length > 0).length
+  return Math.max(1, Math.ceil(cjkCount * 0.72 + nonCjkTokens * 1.3))
+}
+
+export function isLorebookFormDirty(
+  form: LorebookForm,
+  keysText: string,
+  baseEntry: LorebookEntry | null
+): boolean {
+  const baseline = createLorebookForm(baseEntry)
+  const baselineKeys = baseEntry ? normalizeLorebookKeys(baseEntry.keys.join(', ')) : []
+  const currentKeys = normalizeLorebookKeys(keysText)
+  if (
+    form.title !== baseline.title ||
+    form.content !== baseline.content ||
+    form.trigger_type !== baseline.trigger_type ||
+    form.regex_pattern !== baseline.regex_pattern ||
+    Number(form.priority) !== baseline.priority ||
+    Number(form.token_budget) !== baseline.token_budget ||
+    form.enabled !== baseline.enabled
+  ) {
+    return true
+  }
+  if (baselineKeys.length !== currentKeys.length) return true
+  return baselineKeys.some((key, index) => key !== currentKeys[index])
 }
 
 export function normalizeLorebookKeys(value: string): string[] {

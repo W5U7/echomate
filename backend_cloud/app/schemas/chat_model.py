@@ -6,10 +6,10 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.contracts.live2d import (
-    Live2DProactivePreflightStatus,
     Live2DProactiveQueueStatus,
     Live2DProactiveSource,
     Live2DProactiveTriggerType,
+    ProactiveFeedbackSignal,
 )
 
 
@@ -29,8 +29,6 @@ class MessageResponse(BaseModel):
     content: str
     emotion: str | None = None
     merge_history_id: int | None = None
-    turn_sequence: int | None = None
-    message_group_type: str
     created_at: datetime
 
 
@@ -53,17 +51,17 @@ class StrictChatRequest(BaseModel):
 
 class ConversationChatRequest(StrictChatRequest):
     message: str = Field(..., min_length=1, max_length=4000)
+    reply_to_proactive_message_id: int | None = Field(default=None, ge=1)
+    observation_id: str | None = Field(default=None, max_length=64)
 
 
 class Live2DProactiveMessageRequest(StrictChatRequest):
-    """正式触发主动消息的请求体，支持手动触发和截图 follow-up。"""
+    """正式触发主动消息的请求体，支持手动触发与定时文本陪伴。"""
 
     candidate_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
     topic: str | None = Field(default=None, max_length=240)
     trigger_type: Live2DProactiveTriggerType = "schedule"
     source: Live2DProactiveSource = "system_nudge"
-    observation_id: str | None = Field(default=None, max_length=128)
-    decision_ticket: str | None = Field(default=None, min_length=1, max_length=1024)
 
 
 class Live2DProactiveSignalRequest(StrictChatRequest):
@@ -72,10 +70,14 @@ class Live2DProactiveSignalRequest(StrictChatRequest):
     candidate_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
 
 
-class Live2DProactivePreflightRequest(StrictChatRequest):
-    """截图前预检请求体，ready 后前端才执行截图与视觉分析。"""
+class Live2DProactiveFeedbackRequest(StrictChatRequest):
+    """用户对桌宠主动气泡的显式或隐式反馈信号。"""
 
-    candidate_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    interaction_id: str = Field(..., min_length=1, max_length=64)
+    observation_id: str | None = Field(default=None, max_length=64)
+    signal_type: ProactiveFeedbackSignal
+    topic_tag: str | None = Field(default=None, max_length=64)
+    app_category: str | None = Field(default=None, max_length=64)
 
 
 class ConversationQueuedResponse(BaseModel):
@@ -96,10 +98,20 @@ class Live2DProactiveAttemptResponse(BaseModel):
     next_check_after_seconds: int | None = None
 
 
-class Live2DProactivePreflightResponse(BaseModel):
+class Live2DProactiveObserveAcceptedResponse(BaseModel):
+    status: Literal["accepted", "skipped_cooldown", "skipped_busy"] = "accepted"
     candidate_id: str
-    status: Live2DProactivePreflightStatus = "ready"
-    decision_ticket: str | None = None
+    observation_id: str | None = None
+    trace_id: str
     skip_reason: str | None = None
     retry_after_seconds: int | None = None
     next_check_after_seconds: int | None = None
+
+
+class Live2DProactiveFeedbackResponse(BaseModel):
+    interaction_id: str
+    signal_type: ProactiveFeedbackSignal
+    effective_interval_seconds: int
+    consecutive_ignores: int
+    daily_bubble_used: int
+    daily_bubble_budget: int

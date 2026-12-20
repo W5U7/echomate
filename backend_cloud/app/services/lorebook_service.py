@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.runtime import CharacterRuntimeState
 from app.core.errors import NotFoundError, ValidationError
-from app.crud.character import get_owned_character
+from app.crud.character import assert_character_owned
 from app.lorebook.matcher import LorebookMatcher
 from app.lorebook.repository import LorebookRepository
 from app.models.lorebook import LorebookEntry
@@ -29,7 +29,7 @@ async def list_lorebook_entries(
     repository: LorebookRepository | None = None,
 ) -> list[LorebookEntryResponse]:
     """校验角色归属后返回角色的 lorebook 条目列表。"""
-    await get_owned_character(db=db, user_id=int(current_user.id), character_id=character_id)
+    await assert_character_owned(db=db, user_id=int(current_user.id), character_id=character_id)
     rows = await (repository or LorebookRepository()).list_entries(
         db,
         character_id=character_id,
@@ -47,7 +47,7 @@ async def create_lorebook_entry(
     repository: LorebookRepository | None = None,
 ) -> LorebookEntryResponse:
     """校验角色归属后创建 lorebook 条目。"""
-    await get_owned_character(db=db, user_id=int(current_user.id), character_id=character_id)
+    await assert_character_owned(db=db, user_id=int(current_user.id), character_id=character_id)
     repo = repository or LorebookRepository()
     row = await repo.create_entry(
         db,
@@ -132,7 +132,7 @@ async def preview_lorebook_entries(
     matcher: LorebookMatcher | None = None,
 ) -> LorebookPreviewResponse:
     """用真实匹配器预览一段文本会触发哪些 Lorebook 条目。"""
-    await get_owned_character(db=db, user_id=int(current_user.id), character_id=character_id)
+    await assert_character_owned(db=db, user_id=int(current_user.id), character_id=character_id)
     state = CharacterRuntimeState(
         user_id=int(current_user.id),
         character_id=character_id,
@@ -170,7 +170,7 @@ async def _get_owned_lorebook_entry(
     row = await repository.get_entry_by_id(db, entry_id=entry_id)
     if row is None:
         raise NotFoundError("Lorebook entry not found", code="LOREBOOK_ENTRY_NOT_FOUND")
-    await get_owned_character(db=db, user_id=int(current_user.id), character_id=int(row.character_id))
+    await assert_character_owned(db=db, user_id=int(current_user.id), character_id=int(row.character_id))
     return row
 
 

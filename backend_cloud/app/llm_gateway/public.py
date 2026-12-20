@@ -1,67 +1,39 @@
-"""Stable public surface for the text LLM gateway."""
+"""Stable public surface for the LLM gateway."""
 
 from app.llm_gateway.contracts import (
-    JSONValue,
     LLMCallContext,
     LLMClient,
     LLMMessage,
-    LLMOptions,
-    LLMOutputMode,
-    LLMPurposePolicy,
-    LLMResponse,
-    LLMRole,
-    LLMUsage,
-    StructuredLLMResponse,
 )
 from app.llm_gateway.errors import (
     LLMAuthenticationError,
     LLMClientError,
     LLMConfigurationError,
-    LLMEmptyResponseError,
-    LLMIncompleteResponseError,
     LLMInvocationError,
-    LLMJSONDecodeError,
     LLMQuotaError,
     LLMRateLimitError,
     LLMResponseShapeError,
-    LLMRuntimeStateError,
-    LLMSchemaValidationError,
     LLMTimeoutError,
     LLMTransportError,
 )
 from app.llm_gateway.runtime import (
     LLMRuntime,
-    LLMRuntimeState,
     build_llm_runtime,
 )
 
 __all__ = [
-    "JSONValue",
     "LLMAuthenticationError",
     "LLMCallContext",
     "LLMClient",
     "LLMClientError",
     "LLMConfigurationError",
-    "LLMEmptyResponseError",
-    "LLMIncompleteResponseError",
     "LLMInvocationError",
-    "LLMJSONDecodeError",
     "LLMMessage",
-    "LLMOptions",
-    "LLMOutputMode",
-    "LLMPurposePolicy",
     "LLMQuotaError",
     "LLMRateLimitError",
-    "LLMResponse",
     "LLMResponseShapeError",
-    "LLMRole",
     "LLMRuntime",
-    "LLMRuntimeState",
-    "LLMRuntimeStateError",
-    "LLMSchemaValidationError",
     "LLMTimeoutError",
     "LLMTransportError",
-    "LLMUsage",
-    "StructuredLLMResponse",
     "build_llm_runtime",
 ]

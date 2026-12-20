@@ -1,0 +1,394 @@
+"""Tests for the unified lightweight in-memory Live2DProactiveTriggerExecutor."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from app.character_config.public import default_reply_strategy_for_persist
+from app.core.errors import ValidationError
+from app.live2d_proactive.application import proactive_trigger as trigger_module
+from app.live2d_proactive.application.proactive_trigger import Live2DProactiveTriggerExecutor
+from app.live2d_proactive.domain.policies import Live2DProactiveDecider
+
+
+class _FakeDb:
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        return None
+
+
+class _FakeProcessor:
+    def __init__(self, reply_text: str = "要不要稍微休息一下？", *, gate: asyncio.Event | None = None) -> None:
+        self.reply_text = reply_text
+        self.gate = gate
+        self.calls: list[object] = []
+
+    async def prepare_turn(self, batch: object, *, db: object) -> object:
+        _ = db
+        return {"batch": batch}
+
+    async def generate_turn(self, batch: object, *, prompt_assembly: object) -> object:
+        _ = prompt_assembly
+        self.calls.append(batch)
+        if self.gate is not None:
+            await self.gate.wait()
+        return SimpleNamespace(
+            user_id=batch.user_id,  # type: ignore[attr-defined]
+            character_id=batch.character_id,  # type: ignore[attr-defined]
+            conversation_id=batch.conversation_id,  # type: ignore[attr-defined]
+            merged_user_content=batch.merged_text,  # type: ignore[attr-defined]
+            full_reply_text=self.reply_text,
+            sanitized_reply_text=self.reply_text,
+            emotion="happy",
+            request_ids=batch.request_ids,  # type: ignore[attr-defined]
+            trace_id=batch.trace_id,  # type: ignore[attr-defined]
+            source=batch.source,  # type: ignore[attr-defined]
+            display_target=batch.display_target,  # type: ignore[attr-defined]
+            trigger_type=batch.trigger_type,  # type: ignore[attr-defined]
+            observation_id=None,
+            companion_mode=True,
+            turn_kind="proactive",
+            runtime_result=None,
+        )
+
+    async def save_prompt_report(self, batch: object, *, processed: object, db: object) -> None:
+        _ = batch, processed, db
+
+
+class _FakeSender:
+    def __init__(self) -> None:
+        self.persisted: list[dict[str, object]] = []
+        self.published: list[dict[str, object]] = []
+
+    async def persist_reply_plan(
+        self,
+        *,
+        db: object,
+        conversation: object,
+        plan: object,
+        source_user_message_ids: list[int],
+        idempotency_key: str,
+    ) -> tuple[int, list[object]]:
+        self.persisted.append(
+            {
+                "conversation": conversation,
+                "plan": plan,
+                "source_user_message_ids": source_user_message_ids,
+                "idempotency_key": idempotency_key,
+            }
+        )
+        return 88, [SimpleNamespace(id=101, content=plan.sanitized_reply_text)]  # type: ignore[attr-defined]
+
+    async def publish_reply_events(
+        self,
+        *,
+        plan: object,
+        merge_history_id: int,
+        assistant_messages: list[object],
+    ) -> None:
+        self.published.append(
+            {
+                "plan": plan,
+                "merge_history_id": merge_history_id,
+                "assistant_messages": assistant_messages,
+            }
+        )
+
+
+def _wire_harness(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    profile: SimpleNamespace,
+    recent_histories: list[SimpleNamespace] | None = None,
+) -> tuple[SimpleNamespace, object]:
+    conversation = SimpleNamespace(id=55, user_id=2, character_id=3, channel="live2d")
+
+    @asynccontextmanager
+    async def session_factory():
+        yield _FakeDb()
+
+    async def fake_owned(**_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(id=3, user_id=2)
+
+    async def fake_get_or_create_conv(**_kwargs: object) -> tuple[SimpleNamespace, bool]:
+        return conversation, False
+
+    async def fake_get_conv(**_kwargs: object) -> SimpleNamespace:
+        return conversation
+
+    async def fake_profile(**_kwargs: object) -> SimpleNamespace:
+        return profile
+
+    async def fake_recent(**_kwargs: object) -> list[SimpleNamespace]:
+        return list(recent_histories or [])
+
+    monkeypatch.setattr(trigger_module, "assert_character_owned", fake_owned)
+    monkeypatch.setattr(trigger_module, "get_or_create_conversation", fake_get_or_create_conv)
+    monkeypatch.setattr(trigger_module, "get_conversation_by_id", fake_get_conv)
+    monkeypatch.setattr(trigger_module, "get_profile_by_character_id", fake_profile)
+    monkeypatch.setattr(trigger_module, "list_completed_merge_histories_by_conversation", fake_recent)
+    return conversation, session_factory
+
+
+@pytest.mark.asyncio
+async def test_proactive_trigger_unified_cooldown_dedup_and_detached_delivery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    strategy = default_reply_strategy_for_persist()
+    strategy["live2d"]["proactive_frequency"] = {
+        "mode": "custom",
+        "interval_minutes": 10,
+        "probability": 100,
+    }
+    # Recent screen trigger 2 minutes ago blocks scheduled text proactive (unified cooldown!)
+    two_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+    profile = SimpleNamespace(
+        reply_strategy=strategy,
+        proactive_policy_state={"last_screen_triggered_at": two_min_ago},
+    )
+    _, session_factory = _wire_harness(monkeypatch, profile=profile)
+    processor = _FakeProcessor()
+    sender = _FakeSender()
+    executor = Live2DProactiveTriggerExecutor(
+        session_factory=session_factory,  # type: ignore[arg-type]
+        processor=processor,  # type: ignore[arg-type]
+        message_sender=sender,  # type: ignore[arg-type]
+    )
+
+    skipped = await executor.trigger(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-cool",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert skipped.status == "skipped"
+    assert skipped.skip_reason == "frequency_cooldown"
+    assert skipped.retry_after_seconds is not None and skipped.retry_after_seconds > 400
+    assert processor.calls == []
+
+    # Invalid candidate_id raises ValidationError
+    with pytest.raises(ValidationError) as exc_info:
+        await executor.trigger(
+            db=_FakeDb(),  # type: ignore[arg-type]
+            user_id=2,
+            character_id=3,
+            candidate_id="bad id with spaces!",
+            trigger_type="manual",
+            source="system_nudge",
+        )
+    assert exc_info.value.code == "LIVE2D_CANDIDATE_ID_INVALID"
+
+    # Once cooldown passes, scheduled trigger dispatches asynchronously and records last_text_triggered_at
+    profile.proactive_policy_state = {}
+    queued = await executor.trigger(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-ok-1",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert queued.status == "queued"
+    assert queued.task_id is not None
+
+    # Same candidate_id replays the same task_id without double dispatch
+    replayed = await executor.trigger(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-ok-1",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert replayed.status == "queued"
+    assert replayed.task_id == queued.task_id
+
+    await executor.wait_for_idle()
+    assert len(processor.calls) == 1
+    assert len(sender.persisted) == 1
+    assert len(sender.published) == 1
+    assert isinstance(profile.proactive_policy_state.get("last_text_triggered_at"), str)
+
+
+@pytest.mark.asyncio
+async def test_proactive_trigger_suppresses_duplicate_reply_and_handles_inflight_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    strategy = default_reply_strategy_for_persist()
+    strategy["live2d"]["proactive_frequency"] = {
+        "mode": "custom",
+        "interval_minutes": 10,
+        "probability": 100,
+    }
+    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
+    _, session_factory = _wire_harness(
+        monkeypatch,
+        profile=profile,
+        recent_histories=[SimpleNamespace(id=1, assistant_content="要不要稍微休息一下？")],
+    )
+    processor = _FakeProcessor(reply_text="要不要稍微休息一下？")
+    sender = _FakeSender()
+    executor = Live2DProactiveTriggerExecutor(
+        session_factory=session_factory,  # type: ignore[arg-type]
+        processor=processor,  # type: ignore[arg-type]
+        message_sender=sender,  # type: ignore[arg-type]
+        decider=Live2DProactiveDecider(),
+    )
+
+    queued = await executor.trigger(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-dup-reply",
+        trigger_type="manual",
+        source="system_nudge",
+    )
+    assert queued.status == "queued"
+    await executor.wait_for_idle()
+    assert len(processor.calls) == 1
+    assert sender.persisted == []
+    assert sender.published == []
+
+    # Inflight busy check + clean cancellation on shutdown
+    gate = asyncio.Event()
+    blocking_processor = _FakeProcessor(gate=gate)
+    executor2 = Live2DProactiveTriggerExecutor(
+        session_factory=session_factory,  # type: ignore[arg-type]
+        processor=blocking_processor,  # type: ignore[arg-type]
+        message_sender=sender,  # type: ignore[arg-type]
+    )
+    first = await executor2.trigger(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-block-1",
+        trigger_type="manual",
+        source="system_nudge",
+    )
+    assert first.status == "queued"
+    second = await executor2.trigger(
+        db=_FakeDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-block-2",
+        trigger_type="manual",
+        source="system_nudge",
+    )
+    assert second.status == "skipped"
+    assert second.skip_reason == "inflight_busy"
+
+    await executor2.shutdown()
+    assert not executor2._tasks
+    assert not executor2._inflight_owners
+
+
+@pytest.mark.asyncio
+async def test_proactive_trigger_commits_newly_created_conversation_and_locks_profile_on_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    strategy = default_reply_strategy_for_persist()
+    strategy["live2d"]["proactive_frequency"] = {
+        "mode": "custom",
+        "interval_minutes": 10,
+        "probability": 100,
+    }
+    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
+    conversation = SimpleNamespace(id=77, user_id=2, character_id=3, channel="live2d")
+
+    class _TrackingDb:
+        def __init__(self) -> None:
+            self.commits = 0
+            self.rollbacks = 0
+
+        async def commit(self) -> None:
+            self.commits += 1
+
+        async def rollback(self) -> None:
+            self.rollbacks += 1
+
+    req_db = _TrackingDb()
+    bg_dbs: list[_TrackingDb] = []
+    profile_for_update_flags: list[bool] = []
+    conv_create_calls = 0
+
+    @asynccontextmanager
+    async def session_factory():
+        bg_db = _TrackingDb()
+        bg_dbs.append(bg_db)
+        yield bg_db
+
+    async def fake_owned(**_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(id=3, user_id=2)
+
+    async def fake_get_or_create_conv(**_kwargs: object) -> tuple[SimpleNamespace, bool]:
+        nonlocal conv_create_calls
+        conv_create_calls += 1
+        return conversation, True
+
+    async def fake_get_conv(**_kwargs: object) -> SimpleNamespace:
+        return conversation
+
+    async def fake_profile(**kwargs: object) -> SimpleNamespace:
+        profile_for_update_flags.append(bool(kwargs.get("for_update", False)))
+        return profile
+
+    async def fake_recent(**_kwargs: object) -> list[SimpleNamespace]:
+        return []
+
+    monkeypatch.setattr(trigger_module, "assert_character_owned", fake_owned)
+    monkeypatch.setattr(trigger_module, "get_or_create_conversation", fake_get_or_create_conv)
+    monkeypatch.setattr(trigger_module, "get_conversation_by_id", fake_get_conv)
+    monkeypatch.setattr(trigger_module, "get_profile_by_character_id", fake_profile)
+    monkeypatch.setattr(trigger_module, "list_completed_merge_histories_by_conversation", fake_recent)
+
+    processor = _FakeProcessor()
+    sender = _FakeSender()
+    executor = Live2DProactiveTriggerExecutor(
+        session_factory=session_factory,  # type: ignore[arg-type]
+        processor=processor,  # type: ignore[arg-type]
+        message_sender=sender,  # type: ignore[arg-type]
+    )
+
+    # Skipped cooldown must NOT create a conversation or commit
+    profile.proactive_policy_state = {
+        "last_text_triggered_at": (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
+    }
+    skipped = await executor.trigger(
+        db=req_db,  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-skip-no-conv",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert skipped.status == "skipped"
+    assert conv_create_calls == 0
+    assert req_db.commits == 0
+
+    # Accepted schedule trigger commits newly created conversation before detached execution
+    profile.proactive_policy_state = {}
+    queued = await executor.trigger(
+        db=req_db,  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-commit-conv",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert queued.status == "queued"
+    assert conv_create_calls == 1
+    assert req_db.commits == 1
+
+    await executor.wait_for_idle()
+    assert True in profile_for_update_flags
+    assert any(db.commits >= 1 for db in bg_dbs)
+    assert isinstance(profile.proactive_policy_state.get("last_text_triggered_at"), str)

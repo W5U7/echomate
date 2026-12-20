@@ -57,7 +57,6 @@ def make_user(**overrides: object) -> SimpleNamespace:
     values = {
         "id": 1,
         "account": "alice",
-        "role_type": "user",
         "password_hash": "hashed",
         "password_reset_question": None,
         "password_reset_answer_hash": None,
@@ -99,8 +98,6 @@ async def test_issue_auth_session_persists_refresh_hash_and_sets_cookies(monkeyp
     assert db.refresh_count == 1
     assert session.user_id == user.id
     assert user.last_login_at is not None
-    assert session.user_agent == "pytest"
-    assert session.ip_address == "203.0.113.8"
     assert session.refresh_token_hash == hash_token(tokens.refresh_token)
     assert session.refresh_token_hash != tokens.refresh_token
 
@@ -135,9 +132,10 @@ async def test_refresh_auth_session_rotates_refresh_token_and_revokes_reuse(
         assert account == user.account
         return user
 
-    async def fake_get_session_by_sid(*, db, user_id, session_id):  # type: ignore[no-untyped-def]
+    async def fake_get_session_by_sid(*, db, user_id, session_id, for_update=False):  # type: ignore[no-untyped-def]
         assert user_id == user.id
         assert session_id == session.session_id
+        assert for_update is True
         return session
 
     monkeypatch.setattr(auth_service, "get_user_by_account", fake_get_user_by_account)
@@ -155,8 +153,6 @@ async def test_refresh_auth_session_rotates_refresh_token_and_revokes_reuse(
     assert session.refresh_jti != old_jti
     assert session.refresh_token_hash != old_hash
     assert session.refresh_token_hash == hash_token(rotated.refresh_token)
-    assert session.last_used_at is not None
-    assert session.ip_address == "198.51.100.10"
     assert db.refresh_count == 2
 
     with pytest.raises(UnauthorizedError) as exc_info:
@@ -521,3 +517,37 @@ async def test_cleanup_auth_sessions_if_due_throttles(monkeypatch: pytest.Monkey
     assert second == 0
     assert third == 4
     assert calls == [now, now + timedelta(hours=7)]
+
+
+@pytest.mark.asyncio
+async def test_auth_refresh_endpoint_clears_cookies_and_preserves_trace_id_on_app_error() -> None:
+    import httpx
+    import main as main_module
+    from app.db.database import get_async_db
+
+    async def override_db():
+        yield FakeDb()
+
+    main_module.app.dependency_overrides[get_async_db] = override_db
+    try:
+        transport = httpx.ASGITransport(app=main_module.app)
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://testserver",
+            cookies={"access_token": "stale-a", "refresh_token": "invalid-r"},
+        ) as client:
+            resp = await client.post(
+                "/api/auth/refresh",
+                headers={"X-Trace-Id": "trace-refresh-clear-01"},
+            )
+    finally:
+        main_module.app.dependency_overrides.pop(get_async_db, None)
+
+    assert resp.status_code == 401
+    body = resp.json()
+    assert body["success"] is False
+    assert body["meta"]["trace_id"] == "trace-refresh-clear-01"
+    assert resp.headers.get("x-trace-id") == "trace-refresh-clear-01"
+    set_cookies = resp.headers.get_list("set-cookie")
+    assert any("access_token=" in header and "max-age=0" in header.lower() for header in set_cookies)
+    assert any("refresh_token=" in header and "max-age=0" in header.lower() for header in set_cookies)

@@ -1,0 +1,484 @@
+"""Lightweight in-memory async proactive trigger executor for Live2D pet check-ins."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import OrderedDict
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from datetime import datetime, timezone
+import logging
+from uuid import uuid4
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.contracts.live2d import (
+    Live2DProactiveInteractionType,
+    Live2DProactiveSource,
+    Live2DProactiveTriggerType,
+)
+from app.contracts.message import (
+    InboundUserMessageCommand,
+    PendingMessageBatch,
+    ProactiveRuntimeContext,
+)
+from app.core.errors import NotFoundError
+from app.core.trace_ids import normalize_trace_id
+from app.crud.character import assert_character_owned, get_profile_by_character_id
+from app.crud.conversation import (
+    LIVE2D_CONVERSATION_CHANNEL,
+    get_conversation_by_id,
+    get_or_create_conversation,
+)
+from app.crud.merge_history import (
+    build_live2d_proactive_idempotency_key,
+    list_completed_merge_histories_by_conversation,
+)
+from app.db.database import AsyncSessionLocal
+from app.live2d_proactive.application.results import ProactiveMessageAttemptResult
+from app.live2d_proactive.application.runtime_config import resolve_live2d_proactive_frequency
+from app.live2d_proactive.domain.policies import (
+    Live2DProactiveDecider,
+    normalize_candidate_id,
+    resolve_next_check_after_seconds,
+)
+from app.live2d_proactive.domain.policy_state import (
+    normalize_policy_state,
+    record_text_dispatch,
+    resolve_latest_proactive_timestamp,
+)
+from app.live2d_proactive.domain.reply_guard import ProactiveReplyGuard
+from app.message.public import (
+    MessageProcessor,
+    MessageSender,
+    ReplyChunker,
+    resolve_chunk_timing,
+)
+
+
+logger = logging.getLogger(__name__)
+
+_MAX_CANDIDATE_CACHE_SIZE = 512
+_DEFAULT_MAX_CONCURRENCY = 4
+SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
+
+
+class Live2DProactiveTriggerExecutor:
+    """In-memory async trigger for timed/manual pet proactive messages.
+
+    Replaces the persistent PostgreSQL task queue + polling worker with a
+    lightweight detached `asyncio.create_task` flow and unified cooldown state.
+    """
+
+    def __init__(
+        self,
+        *,
+        session_factory: SessionFactory = AsyncSessionLocal,
+        processor: MessageProcessor | None = None,
+        message_sender: MessageSender | None = None,
+        decider: Live2DProactiveDecider | None = None,
+        reply_guard: ProactiveReplyGuard | None = None,
+        chunker: ReplyChunker | None = None,
+        max_concurrency: int = _DEFAULT_MAX_CONCURRENCY,
+    ) -> None:
+        self._session_factory = session_factory
+        self._processor = processor
+        self._message_sender = message_sender
+        self._decider = decider or Live2DProactiveDecider()
+        self._reply_guard = reply_guard or ProactiveReplyGuard()
+        self._chunker = chunker or ReplyChunker()
+        self._max_concurrency = max(1, int(max_concurrency))
+        self._semaphore: asyncio.Semaphore | None = None
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._inflight_owners: set[tuple[int, int]] = set()
+        self._candidate_tasks: OrderedDict[tuple[int, int, str], str] = OrderedDict()
+        self._last_triggered_at: dict[tuple[int, int], datetime] = {}
+
+    def configure(
+        self,
+        *,
+        processor: MessageProcessor | None = None,
+        message_sender: MessageSender | None = None,
+        session_factory: SessionFactory | None = None,
+    ) -> None:
+        if processor is not None:
+            self._processor = processor
+        if message_sender is not None:
+            self._message_sender = message_sender
+        if session_factory is not None:
+            self._session_factory = session_factory
+
+    def _get_semaphore(self) -> asyncio.Semaphore:
+        if self._semaphore is None:
+            self._semaphore = asyncio.Semaphore(self._max_concurrency)
+        return self._semaphore
+
+    async def shutdown(self) -> None:
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._tasks.clear()
+        self._inflight_owners.clear()
+        self._candidate_tasks.clear()
+        self._last_triggered_at.clear()
+        self._semaphore = None
+
+    async def wait_for_idle(self, *, timeout_seconds: float = 10.0) -> None:
+        tasks = list(self._tasks)
+        if not tasks:
+            return
+        await asyncio.wait_for(
+            asyncio.gather(*tasks, return_exceptions=True),
+            timeout=timeout_seconds,
+        )
+
+    async def trigger(
+        self,
+        *,
+        db: AsyncSession,
+        user_id: int,
+        character_id: int,
+        candidate_id: str | None = None,
+        topic: str | None = None,
+        trace_id: str | None = None,
+        trigger_type: Live2DProactiveTriggerType = "schedule",
+        source: Live2DProactiveSource = "system_nudge",
+    ) -> ProactiveMessageAttemptResult:
+        """Validate ownership/cooldown and dispatch background proactive reply generation."""
+        await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
+
+        effective_candidate_id = normalize_candidate_id(candidate_id)
+        dedup_key = (user_id, character_id, effective_candidate_id)
+        existing_task_id = self._candidate_tasks.get(dedup_key)
+        if existing_task_id is not None:
+            self._candidate_tasks.move_to_end(dedup_key)
+            return ProactiveMessageAttemptResult(task_id=existing_task_id, status="queued")
+
+        owner_key = (user_id, character_id)
+        if owner_key in self._inflight_owners:
+            return ProactiveMessageAttemptResult(
+                status="skipped",
+                skip_reason="inflight_busy",
+                retry_after_seconds=30,
+                next_check_after_seconds=30,
+            )
+
+        profile = await get_profile_by_character_id(db=db, character_id=character_id)
+        frequency_config = resolve_live2d_proactive_frequency(
+            profile.reply_strategy if profile is not None else None
+        )
+        now = datetime.now(timezone.utc)
+        policy_state = normalize_policy_state(
+            profile.proactive_policy_state if profile is not None else None,
+            base_interval_seconds=frequency_config.interval_seconds,
+            now=now,
+        )
+        last_proactive_at = resolve_latest_proactive_timestamp(
+            policy_state,
+            memory_last_at=self._last_triggered_at.get(owner_key),
+        )
+
+        decision = self._decider.decide(
+            trigger_type=trigger_type,
+            source=source,
+            frequency_config=frequency_config,
+            last_frequency_attempt_at=last_proactive_at,
+            now=now,
+        )
+        next_check_after_seconds = resolve_next_check_after_seconds(
+            decision=decision,
+            frequency_config=frequency_config,
+            trigger_type=trigger_type,
+            source=source,
+        )
+        if not decision.should_enqueue:
+            return ProactiveMessageAttemptResult(
+                status="skipped",
+                skip_reason=decision.reason,
+                retry_after_seconds=decision.retry_after_seconds,
+                next_check_after_seconds=next_check_after_seconds,
+            )
+
+        try:
+            conversation, created = await get_or_create_conversation(
+                db=db,
+                user_id=user_id,
+                character_id=character_id,
+                channel=LIVE2D_CONVERSATION_CHANNEL,
+            )
+            if created:
+                await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+
+        effective_trace_id = normalize_trace_id(trace_id)
+        task_id = uuid4().hex
+        batch = _build_proactive_batch(
+            user_id=user_id,
+            character_id=character_id,
+            conversation_id=int(conversation.id),
+            request_id=task_id,
+            trace_id=effective_trace_id,
+            trigger_type=trigger_type,
+            source=source,
+            requested_topic=topic,
+            now=now,
+        )
+
+        self._record_candidate(dedup_key, task_id)
+        if trigger_type == "schedule":
+            self._last_triggered_at[owner_key] = now
+
+        if self._processor is not None and self._message_sender is not None:
+            self._inflight_owners.add(owner_key)
+            bg_task = asyncio.create_task(
+                self._execute_detached(
+                    owner_key=owner_key,
+                    task_id=task_id,
+                    batch=batch,
+                    base_interval_seconds=frequency_config.interval_seconds,
+                )
+            )
+            self._tasks.add(bg_task)
+            bg_task.add_done_callback(lambda t: self._on_task_done(t, owner_key))
+
+        return ProactiveMessageAttemptResult(
+            task_id=task_id,
+            status="queued",
+            next_check_after_seconds=next_check_after_seconds,
+        )
+
+    def _record_candidate(self, key: tuple[int, int, str], task_id: str) -> None:
+        self._candidate_tasks[key] = task_id
+        self._candidate_tasks.move_to_end(key)
+        while len(self._candidate_tasks) > _MAX_CANDIDATE_CACHE_SIZE:
+            self._candidate_tasks.popitem(last=False)
+
+    def _on_task_done(self, task: asyncio.Task[None], owner_key: tuple[int, int]) -> None:
+        self._tasks.discard(task)
+        self._inflight_owners.discard(owner_key)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            logger.error(
+                "live2d proactive background task failed owner=%s",
+                owner_key,
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+
+    async def _execute_detached(
+        self,
+        *,
+        owner_key: tuple[int, int],
+        task_id: str,
+        batch: PendingMessageBatch,
+        base_interval_seconds: int,
+    ) -> None:
+        processor = self._processor
+        sender = self._message_sender
+        if processor is None or sender is None:
+            return
+        async with self._get_semaphore():
+            try:
+                await self._run_generation(
+                    task_id=task_id,
+                    batch=batch,
+                    processor=processor,
+                    sender=sender,
+                    base_interval_seconds=base_interval_seconds,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception(
+                    "live2d proactive generation failed owner=%s task_id=%s trace_id=%s",
+                    owner_key,
+                    task_id,
+                    batch.trace_id,
+                )
+
+    async def _run_generation(
+        self,
+        *,
+        task_id: str,
+        batch: PendingMessageBatch,
+        processor: MessageProcessor,
+        sender: MessageSender,
+        base_interval_seconds: int,
+    ) -> None:
+        # 1) Short read transaction: load strategy + assemble prompt
+        async with self._session_factory() as read_session:
+            profile = await get_profile_by_character_id(
+                db=read_session,
+                character_id=batch.character_id,
+            )
+            timing = resolve_chunk_timing(profile.reply_strategy if profile is not None else None)
+            prepared_prompt = await processor.prepare_turn(batch, db=read_session)
+
+        # 2) Async LLM generation (0 DB connections held)
+        processed = await processor.generate_turn(batch, prompt_assembly=prepared_prompt)
+        plan = self._chunker.build_plan(processed, timing=timing)
+        idempotency_key = build_live2d_proactive_idempotency_key(task_id=task_id)
+
+        # 3) Short write transaction: duplicate guard + policy timestamp + persist reply
+        async with self._session_factory() as write_session:
+            recent_histories = await list_completed_merge_histories_by_conversation(
+                db=write_session,
+                conversation_id=batch.conversation_id,
+                limit=10,
+            )
+            suppression = self._reply_guard.evaluate(
+                candidate_text=getattr(processed, "sanitized_reply_text", ""),
+                recent_replies=[
+                    (int(item.id), item.assistant_content)
+                    for item in recent_histories
+                    if item.id is not None and item.assistant_content.strip()
+                ],
+            )
+            if suppression.suppressed:
+                logger.info(
+                    "live2d proactive reply suppressed duplicate conversation_id=%s similarity=%.3f",
+                    batch.conversation_id,
+                    suppression.similarity,
+                )
+                return
+
+            await processor.save_prompt_report(batch, processed=processed, db=write_session)
+            conversation = await get_conversation_by_id(
+                db=write_session,
+                conversation_id=batch.conversation_id,
+            )
+            if conversation is None:
+                raise NotFoundError("Conversation not found", code="CONVERSATION_NOT_FOUND")
+
+            merge_history_id, assistant_messages = await sender.persist_reply_plan(
+                db=write_session,
+                conversation=conversation,
+                plan=plan,
+                source_user_message_ids=[],
+                idempotency_key=idempotency_key,
+            )
+
+            if batch.trigger_type == "schedule":
+                profile_write = await get_profile_by_character_id(
+                    db=write_session,
+                    character_id=batch.character_id,
+                    for_update=True,
+                )
+                if profile_write is not None:
+                    profile_write.proactive_policy_state = record_text_dispatch(
+                        profile_write.proactive_policy_state,
+                        base_interval_seconds=base_interval_seconds,
+                        now=datetime.now(timezone.utc),
+                    )
+                    await write_session.commit()
+
+        # 4) Async SSE delivery (0 DB connections held)
+        await sender.publish_reply_events(
+            plan=plan,
+            merge_history_id=merge_history_id,
+            assistant_messages=assistant_messages,
+        )
+
+
+def _build_proactive_batch(
+    *,
+    user_id: int,
+    character_id: int,
+    conversation_id: int,
+    request_id: str,
+    trace_id: str,
+    trigger_type: Live2DProactiveTriggerType,
+    source: Live2DProactiveSource,
+    requested_topic: str | None,
+    now: datetime,
+) -> PendingMessageBatch:
+    interaction_type: Live2DProactiveInteractionType = (
+        "manual_topic" if trigger_type == "manual" else "periodic_checkin"
+    )
+    instruction = (
+        "请围绕提供的可选话题，以当前角色身份发起一次简短互动。"
+        if interaction_type == "manual_topic"
+        else "请以当前角色身份发起一次自然、简短的桌宠陪伴互动。"
+    )
+    normalized_topic = requested_topic.strip()[:240] if isinstance(requested_topic, str) else ""
+    proactive_context = ProactiveRuntimeContext(
+        source=source,
+        trigger_type=trigger_type,
+        display_target="live2d",
+        companion_mode=True,
+        interaction_type=interaction_type,
+        observation_id=None,
+        suggested_topic=normalized_topic or None,
+        constraints=(
+            "自然、轻量、不打扰。",
+            "回复控制在 1 到 2 句。",
+            "不要提到系统、后台任务或 prompt。",
+        ),
+    )
+    command = InboundUserMessageCommand(
+        user_id=user_id,
+        character_id=character_id,
+        conversation_id=conversation_id,
+        user_message_id=None,
+        raw_text=instruction,
+        normalized_text=instruction,
+        request_id=request_id,
+        trace_id=trace_id,
+        received_at=now,
+    )
+    return PendingMessageBatch(
+        user_id=user_id,
+        character_id=character_id,
+        conversation_id=conversation_id,
+        request_ids=[request_id],
+        messages=[command],
+        merged_text=instruction,
+        window_started_at=now,
+        window_closed_at=now,
+        trace_id=trace_id,
+        source=source,
+        display_target="live2d",
+        trigger_type=trigger_type,
+        observation_id=None,
+        companion_mode=True,
+        proactive_context=proactive_context,
+        turn_kind="proactive",
+    )
+
+
+live2d_proactive_executor = Live2DProactiveTriggerExecutor()
+
+
+async def enqueue_live2d_proactive_message(
+    *,
+    db: AsyncSession,
+    user_id: int,
+    character_id: int,
+    candidate_id: str | None = None,
+    topic: str | None = None,
+    trace_id: str | None = None,
+    trigger_type: Live2DProactiveTriggerType = "schedule",
+    source: Live2DProactiveSource = "system_nudge",
+) -> ProactiveMessageAttemptResult:
+    return await live2d_proactive_executor.trigger(
+        db=db,
+        user_id=user_id,
+        character_id=character_id,
+        candidate_id=candidate_id,
+        topic=topic,
+        trace_id=trace_id,
+        trigger_type=trigger_type,
+        source=source,
+    )
+
+
+__all__ = [
+    "Live2DProactiveTriggerExecutor",
+    "enqueue_live2d_proactive_message",
+    "live2d_proactive_executor",
+]

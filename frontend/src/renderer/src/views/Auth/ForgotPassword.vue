@@ -6,17 +6,30 @@
     preview-time="Secure"
     preview-primary="先确认是你本人。"
     preview-secondary="答对密保后就能重设密码。"
+    preview-foot="账号安全验证"
     card-label="找回密码"
     eyebrow="找回密码"
     :heading="cardTitle"
-    :mode="modeText"
+    :step-current="stepNumber"
+    :step-total="step === 'done' ? undefined : 2"
+    :mode="step === 'done' ? '完成' : ''"
+    @step-click="handleStepDotClick"
   >
-    <form v-if="step === 'account'" class="auth-form" @submit.prevent="handleQuestionSubmit">
-      <label class="field">
-        <span>账号</span>
+    <form
+      v-if="step === 'account'"
+      key="account"
+      class="auth-form em-panel-enter"
+      @submit.prevent="handleQuestionSubmit"
+    >
+      <div class="field">
+        <div class="field-head">
+          <label for="forgot-account">账号</label>
+        </div>
         <div class="input-shell">
           <User class="field-icon" />
           <input
+            id="forgot-account"
+            ref="accountInputRef"
             v-model="form.account"
             type="text"
             placeholder="请输入注册账号"
@@ -24,12 +37,13 @@
             :disabled="loading"
           />
         </div>
-      </label>
+      </div>
 
-      <p v-if="errorMessage" class="error">{{ errorMessage }}</p>
+      <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
 
       <button class="submit-btn" type="submit" :disabled="loading">
-        {{ loading ? '查询中...' : '查看密保问题' }}
+        <span v-if="loading" class="btn-spinner" aria-hidden="true"></span>
+        <span>{{ loading ? '查询中...' : '查看密保问题' }}</span>
       </button>
 
       <div class="links">
@@ -40,37 +54,62 @@
       </div>
     </form>
 
-    <form v-else-if="step === 'reset'" class="auth-form" @submit.prevent="handleResetSubmit">
+    <form
+      v-else-if="step === 'reset'"
+      key="reset"
+      class="auth-form em-panel-enter"
+      @submit.prevent="handleResetSubmit"
+    >
       <div class="question-box">
         <span>密保问题</span>
         <strong>{{ passwordResetQuestion }}</strong>
       </div>
 
-      <label class="field">
-        <span>密保答案</span>
+      <div class="field">
+        <div class="field-head">
+          <label for="forgot-answer">密保答案</label>
+        </div>
         <div class="input-shell">
           <Lock class="field-icon" />
           <input
+            id="forgot-answer"
+            ref="answerInputRef"
             v-model="form.passwordResetAnswer"
-            type="password"
+            :type="showRecoveryAnswer ? 'text' : 'password'"
             placeholder="请输入密保答案"
             autocomplete="off"
             :disabled="loading"
           />
+          <button
+            type="button"
+            class="toggle-btn"
+            :aria-label="showRecoveryAnswer ? '隐藏密保答案' : '显示密保答案'"
+            :disabled="loading"
+            @click="showRecoveryAnswer = !showRecoveryAnswer"
+          >
+            <component :is="showRecoveryAnswer ? Hide : View" class="toggle-icon" />
+          </button>
         </div>
-      </label>
+      </div>
 
-      <label class="field">
-        <span>新密码</span>
-        <div class="input-shell">
+      <div class="field">
+        <div class="field-head">
+          <label for="forgot-new-password">新密码</label>
+        </div>
+        <div class="input-shell" :class="{ 'has-caps': capsLockOn }">
           <Lock class="field-icon" />
           <input
+            id="forgot-new-password"
             v-model="form.newPassword"
             :type="showPassword ? 'text' : 'password'"
             placeholder="至少 8 位，且不能为纯数字"
             autocomplete="new-password"
             :disabled="loading"
+            @keydown="handlePasswordKeyEvent"
+            @keyup="handlePasswordKeyEvent"
+            @blur="capsLockOn = false"
           />
+          <span v-if="capsLockOn" class="caps-pill">Caps</span>
           <button
             type="button"
             class="toggle-btn"
@@ -81,13 +120,16 @@
             <component :is="showPassword ? Hide : View" class="toggle-icon" />
           </button>
         </div>
-      </label>
+      </div>
 
-      <label class="field">
-        <span>确认新密码</span>
+      <div class="field">
+        <div class="field-head">
+          <label for="forgot-confirm-password">确认新密码</label>
+        </div>
         <div class="input-shell">
           <Lock class="field-icon" />
           <input
+            id="forgot-confirm-password"
             v-model="form.confirmPassword"
             :type="showPassword ? 'text' : 'password'"
             placeholder="请再次输入新密码"
@@ -95,28 +137,44 @@
             :disabled="loading"
           />
         </div>
-      </label>
+      </div>
 
-      <p v-if="errorMessage" class="error">{{ errorMessage }}</p>
+      <div v-if="showPasswordHints" class="pw-hints" aria-live="polite">
+        <span class="pw-hint-item" :class="{ ok: passwordHasMinLength }">
+          {{ passwordHasMinLength ? '✓' : '·' }} 至少 8 位
+        </span>
+        <span class="pw-hint-item" :class="{ ok: passwordNotNumericOnly }">
+          {{ passwordNotNumericOnly ? '✓' : '·' }} 非纯数字
+        </span>
+        <span
+          class="pw-hint-item"
+          :class="{ ok: passwordsMatch, warn: Boolean(form.confirmPassword) && !passwordsMatch }"
+        >
+          {{ passwordsMatch ? '✓' : '·' }} 两次一致
+        </span>
+      </div>
+
+      <p v-if="errorMessage" class="error" role="alert">{{ errorMessage }}</p>
 
       <button class="submit-btn" type="submit" :disabled="loading">
-        {{ loading ? '重置中...' : '重置密码' }}
+        <span v-if="loading" class="btn-spinner" aria-hidden="true"></span>
+        <span>{{ loading ? '重置中...' : '重置密码' }}</span>
       </button>
 
       <div class="links">
         <button type="button" class="link-btn" :disabled="loading" @click="backToAccountStep">
           换一个账号
         </button>
-        <span>|</span>
+        <span>·</span>
         <button type="button" class="link-btn" :disabled="loading" @click="goToLogin">
           返回登录
         </button>
       </div>
     </form>
 
-    <div v-else class="done-panel">
+    <div v-else key="done" class="done-panel em-panel-enter">
       <div class="done-mark">
-        <Lock class="done-icon" />
+        <Check class="done-icon" />
       </div>
       <strong>密码已重置</strong>
       <p>请使用新密码重新登录 EchoMate。</p>
@@ -126,15 +184,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { Hide, Lock, User, View } from '@element-plus/icons-vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Check, Hide, Lock, User, View } from '@element-plus/icons-vue'
 
 import AuthLayout from '@renderer/views/Auth/components/AuthLayout.vue'
 import { confirmPasswordReset, getPasswordResetQuestion } from '@renderer/services/authService'
 import { getErrorMessage } from '@renderer/utils'
+import { notifyPasswordResetDone } from '@renderer/utils/companionFeedback'
 import {
   ACCOUNT_PATTERN,
+  MIN_PASSWORD_LENGTH,
   passwordPolicyMessage,
   violatesPasswordPolicy
 } from '@renderer/utils/authPolicy'
@@ -142,15 +202,23 @@ import {
 type ResetStep = 'account' | 'reset' | 'done'
 
 const router = useRouter()
+const route = useRoute()
+
+const initialAccount = typeof route.query.account === 'string' ? route.query.account.trim() : ''
 
 const step = ref<ResetStep>('account')
 const loading = ref(false)
 const showPassword = ref(false)
+const showRecoveryAnswer = ref(false)
+const capsLockOn = ref(false)
 const errorMessage = ref('')
 const passwordResetQuestion = ref('')
 
+const accountInputRef = ref<HTMLInputElement | null>(null)
+const answerInputRef = ref<HTMLInputElement | null>(null)
+
 const form = reactive({
-  account: '',
+  account: initialAccount,
   passwordResetAnswer: '',
   newPassword: '',
   confirmPassword: ''
@@ -162,11 +230,56 @@ const cardTitle = computed(() => {
   return '完成'
 })
 
-const modeText = computed(() => {
-  if (step.value === 'account') return '1 / 2'
-  if (step.value === 'reset') return '2 / 2'
-  return '完成'
+const stepNumber = computed(() => {
+  if (step.value === 'account') return 1
+  if (step.value === 'reset') return 2
+  return undefined
 })
+
+const showPasswordHints = computed(
+  () => form.newPassword.length > 0 || form.confirmPassword.length > 0
+)
+const passwordHasMinLength = computed(() => form.newPassword.length >= MIN_PASSWORD_LENGTH)
+const passwordNotNumericOnly = computed(
+  () => form.newPassword.length > 0 && !/^\d+$/.test(form.newPassword)
+)
+const passwordsMatch = computed(
+  () => form.newPassword.length > 0 && form.newPassword === form.confirmPassword
+)
+
+watch(
+  () => [form.account, form.passwordResetAnswer, form.newPassword, form.confirmPassword],
+  () => {
+    if (errorMessage.value) errorMessage.value = ''
+  }
+)
+
+watch(step, () => {
+  void focusStepInput()
+})
+
+onMounted(() => {
+  void focusStepInput()
+})
+
+async function focusStepInput(): Promise<void> {
+  await nextTick()
+  if (step.value === 'account') {
+    accountInputRef.value?.focus()
+  } else if (step.value === 'reset') {
+    answerInputRef.value?.focus()
+  }
+}
+
+function handlePasswordKeyEvent(event: KeyboardEvent): void {
+  capsLockOn.value = event.getModifierState?.('CapsLock') ?? false
+}
+
+function handleStepDotClick(target: number): void {
+  if (target === 1 && step.value === 'reset') {
+    backToAccountStep()
+  }
+}
 
 async function handleQuestionSubmit(): Promise<void> {
   if (loading.value) return
@@ -218,6 +331,7 @@ async function handleResetSubmit(): Promise<void> {
       confirm_password: form.confirmPassword
     })
     step.value = 'done'
+    notifyPasswordResetDone()
   } catch (error) {
     errorMessage.value = getErrorMessage(error, '重置密码失败')
   } finally {
@@ -237,6 +351,14 @@ function backToAccountStep(): void {
 
 function goToLogin(): void {
   if (loading.value) return
-  router.push({ name: 'login' })
+  const query: Record<string, string> = {}
+  if (typeof route.query.redirect === 'string' && route.query.redirect) {
+    query.redirect = route.query.redirect
+  }
+  const account = form.account.trim()
+  if (account) {
+    query.account = account
+  }
+  void router.push({ name: 'login', query: Object.keys(query).length ? query : undefined })
 }
 </script>

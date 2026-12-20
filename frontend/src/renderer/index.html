@@ -6,7 +6,7 @@
     <!-- https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: %VITE_API_ORIGIN%; connect-src 'self' %VITE_API_ORIGIN% ws://localhost:* ws://127.0.0.1:*;"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; form-action 'self'; img-src 'self' data: blob: http: https: echomate-api:; connect-src 'self' http: https: echomate-api: ws://localhost:* ws://127.0.0.1:*;"
     />
   </head>
 

@@ -56,41 +56,52 @@ function select(value: UserGender): void {
 .gender-choice {
   display: grid;
   grid-template-columns: 1fr 1fr 1.35fr;
-  gap: 8px;
-  height: var(--field-control-height, 40px);
+  gap: 3px;
+  padding: 3px;
+  height: var(--field-control-height, 42px);
+  box-sizing: border-box;
+  border: 1px solid var(--em-border);
+  border-radius: 10px;
+  background: var(--em-panel-soft);
 }
 
 .gender-option {
   height: 100%;
-  border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: var(--em-panel, #ffffff);
-  color: var(--em-text-soft);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--em-muted);
   font: inherit;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease,
-    color 0.16s ease,
-    box-shadow 0.16s ease;
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
 }
 
-.gender-option:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--em-accent) 34%, var(--em-border));
+.gender-option:hover:not(:disabled):not([aria-checked='true']) {
+  background: color-mix(in srgb, var(--em-panel) 62%, transparent);
   color: var(--em-text);
 }
 
 .gender-option[aria-checked='true'] {
-  border-color: color-mix(in srgb, var(--em-accent) 55%, var(--em-border));
-  background: var(--em-accent-soft);
+  border-color: var(--em-segmented-active-border);
+  background: var(--em-segmented-active-bg);
   color: var(--em-accent-strong);
-  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.12);
+  font-weight: 700;
+  box-shadow: var(--em-segmented-active-shadow);
+}
+
+.gender-option:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 1px;
 }
 
 .gender-option:disabled {
-  opacity: 0.7;
+  opacity: 0.65;
   cursor: not-allowed;
 }
 </style>

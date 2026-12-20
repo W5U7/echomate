@@ -258,3 +258,97 @@ async def test_invalid_due_conversation_id_is_not_silently_removed(
         await redis_window_cache.pop_due_batches()
 
     assert await redis_window_cache._redis.zscore(due_key, "invalid-conversation-id") is not None
+
+
+@pytest.mark.asyncio
+async def test_enqueue_caps_sliding_deadline_at_max_wait_seconds(
+    redis_window_cache: RedisMessageWindowCache,
+) -> None:
+    from dataclasses import replace
+    from datetime import timedelta
+
+    redis_window_cache._max_wait_seconds = 15
+    first_at = datetime.now(timezone.utc) - timedelta(seconds=10)
+    first_cmd = replace(make_command("第一条"), received_at=first_at)
+    await redis_window_cache.enqueue(first_cmd, window_seconds=10)
+
+    second_cmd = make_command("第二条")
+    await redis_window_cache.enqueue(second_cmd, window_seconds=10)
+
+    metadata = await redis_window_cache._redis.hgetall(redis_window_cache._meta_key(100))
+    due_score = await redis_window_cache._redis.zscore(redis_window_cache._due_key(), "100")
+    assert due_score is not None
+    expected_cap = (first_at + timedelta(seconds=15)).timestamp()
+    assert abs(due_score - expected_cap) < 0.001
+    assert abs(datetime.fromisoformat(metadata["deadline_at"]).timestamp() - due_score) < 0.001
+
+
+@pytest.mark.asyncio
+async def test_enqueue_flushes_immediately_when_max_batch_messages_reached(
+    redis_window_cache: RedisMessageWindowCache,
+) -> None:
+    redis_window_cache._max_batch_messages = 3
+    await redis_window_cache.enqueue(make_command("一"), window_seconds=30)
+    await redis_window_cache.enqueue(make_command("二"), window_seconds=30)
+    assert await redis_window_cache.pop_due_batches() == []
+
+    await redis_window_cache.enqueue(make_command("三"), window_seconds=30)
+    batches = await redis_window_cache.pop_due_batches()
+
+    assert len(batches) == 1
+    assert batches[0].merged_text == "一\n二\n三"
+
+
+@pytest.mark.asyncio
+async def test_pop_due_batches_quarantines_poison_pill_without_blocking_healthy_batches(
+    redis_window_cache: RedisMessageWindowCache,
+) -> None:
+    due_key = redis_window_cache._due_key()
+    now = datetime.now(timezone.utc)
+    poison_cid = 100
+    await redis_window_cache._redis.rpush(redis_window_cache._window_key(poison_cid), "{broken")
+    await redis_window_cache._redis.hset(
+        redis_window_cache._meta_key(poison_cid),
+        mapping={
+            "user_id": "1",
+            "character_id": "10",
+            "conversation_id": str(poison_cid),
+            "first_message_at": now.isoformat(),
+            "last_message_at": now.isoformat(),
+            "deadline_at": now.isoformat(),
+            "trace_id": "trace-poison",
+            "retry_count": "0",
+        },
+    )
+    await redis_window_cache._redis.zadd(due_key, {str(poison_cid): now.timestamp() - 5})
+    await redis_window_cache.enqueue(make_command("健康消息", conversation_id=200), window_seconds=0)
+
+    batches = await redis_window_cache.pop_due_batches(quarantine_invalid=True)
+
+    assert len(batches) == 1
+    assert batches[0].conversation_id == 200
+    assert await redis_window_cache._redis.zscore(due_key, str(poison_cid)) is None
+    quarantine_items = await redis_window_cache._redis.lrange(
+        f"{redis_window_cache._prefix}:quarantine:{poison_cid}", 0, -1
+    )
+    assert len(quarantine_items) == 1
+    assert "{broken" in quarantine_items[0]
+
+
+@pytest.mark.asyncio
+async def test_enqueue_preserves_existing_retry_count_and_clear_window_drops_pending(
+    redis_window_cache: RedisMessageWindowCache,
+) -> None:
+    await redis_window_cache.enqueue(make_command("旧消息"), window_seconds=0)
+    batch = (await redis_window_cache.pop_due_batches())[0]
+    batch.retry_count = 2
+    await redis_window_cache.requeue_batch(batch, window_seconds=10)
+
+    await redis_window_cache.enqueue(make_command("补充消息"), window_seconds=0)
+    batches = await redis_window_cache.pop_due_batches()
+    assert len(batches) == 1
+    assert batches[0].retry_count == 2
+
+    await redis_window_cache.enqueue(make_command("清空前残留"), window_seconds=0)
+    await redis_window_cache.clear_conversation_window(100)
+    assert await redis_window_cache.pop_due_batches() == []

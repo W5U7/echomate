@@ -1,13 +1,10 @@
 node_modules
 dist
 out
+.env
+.env.*
+!.env.example
 .DS_Store
 .eslintcache
 .codex-tmp/
 *.log*
-src/renderer/public/Core/cubism4/live2dcubismcore.js
-src/renderer/public/Core/cubism4/live2dcubismcore.min.js
-src/renderer/public/Core/cubism4/live2dcubismcore.d.ts
-src/renderer/public/live2d/*/
-!src/renderer/public/live2d/README.md
-!src/renderer/public/live2d/manifest.example.json

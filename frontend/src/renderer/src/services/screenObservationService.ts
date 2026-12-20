@@ -1,64 +1,56 @@
 import { apiRequest } from '@renderer/services/util/api'
 import type {
-  ScreenObservationAnalysisResponse,
-  ScreenObservationCancelResponse,
-  ScreenObservationPrivacyCleanupResponse,
-  ScreenObservationResponse,
-  ScreenObservationUploadMetadata
+  Live2DProactiveFeedbackRequest,
+  Live2DProactiveFeedbackResponse,
+  Live2DProactiveObserveAcceptedResponse,
+  ScreenObservationObservePayload
 } from '@renderer/types/screenObservationContract'
 
-export async function uploadScreenObservationByCharacter(
+export const PROACTIVE_OBSERVE_TIMEOUT_MS = 60_000
+
+export async function observeScreenProactiveByCharacter(
   characterId: number,
-  file: File,
-  metadata: ScreenObservationUploadMetadata
-): Promise<ScreenObservationResponse> {
+  payload: ScreenObservationObservePayload
+): Promise<Live2DProactiveObserveAcceptedResponse> {
   const formData = new FormData()
-  formData.append('file', file)
-  formData.append('source_name', metadata.source_name)
-  formData.append('captured_at', metadata.captured_at)
-  formData.append('width', String(metadata.width))
-  formData.append('height', String(metadata.height))
-  if (metadata.capture_session_id) {
-    formData.append('capture_session_id', metadata.capture_session_id)
+  formData.append('current_image', payload.currentImage)
+  if (payload.anchorImage) {
+    formData.append('anchor_image', payload.anchorImage)
+  }
+  formData.append('candidate_id', payload.candidateId)
+  if (payload.captureSessionId) {
+    formData.append('capture_session_id', payload.captureSessionId)
+  }
+  formData.append('source_name', payload.sourceName)
+  if (payload.appName) {
+    formData.append('app_name', payload.appName)
+  }
+  formData.append('captured_at', payload.capturedAt)
+  formData.append('width', String(payload.width))
+  formData.append('height', String(payload.height))
+  if (payload.localDiff) {
+    formData.append('local_diff_json', JSON.stringify(payload.localDiff))
   }
 
-  return apiRequest<ScreenObservationResponse>(
-    `/aichat/conversations/by-character/${characterId}/screen-observations`,
+  return apiRequest<Live2DProactiveObserveAcceptedResponse>(
+    `/aichat/conversations/by-character/${characterId}/live2d/proactive-observe`,
     {
       method: 'POST',
-      body: formData
+      body: formData,
+      timeout: PROACTIVE_OBSERVE_TIMEOUT_MS
     }
   )
 }
 
-export async function analyzeScreenObservationByCharacter(
+export async function reportLive2DProactiveFeedbackByCharacter(
   characterId: number,
-  observationId: string
-): Promise<ScreenObservationAnalysisResponse> {
-  return apiRequest<ScreenObservationAnalysisResponse>(
-    `/aichat/conversations/by-character/${characterId}/screen-observations/${observationId}/analyze`,
+  payload: Live2DProactiveFeedbackRequest
+): Promise<Live2DProactiveFeedbackResponse> {
+  return apiRequest<Live2DProactiveFeedbackResponse>(
+    `/aichat/conversations/by-character/${characterId}/live2d/proactive-feedback`,
     {
       method: 'POST',
-      timeout: 45000
+      body: payload
     }
-  )
-}
-
-export async function cancelScreenObservationByCharacter(
-  characterId: number,
-  observationId: string
-): Promise<ScreenObservationCancelResponse> {
-  return apiRequest<ScreenObservationCancelResponse>(
-    `/aichat/conversations/by-character/${characterId}/screen-observations/${observationId}/cancel`,
-    { method: 'POST' }
-  )
-}
-
-export async function deleteScreenObservationImagesByCharacter(
-  characterId: number
-): Promise<ScreenObservationPrivacyCleanupResponse> {
-  return apiRequest<ScreenObservationPrivacyCleanupResponse>(
-    `/aichat/conversations/by-character/${characterId}/screen-observations/images`,
-    { method: 'DELETE' }
   )
 }

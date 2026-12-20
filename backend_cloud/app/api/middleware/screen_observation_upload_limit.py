@@ -10,16 +10,16 @@ from fastapi.responses import JSONResponse
 
 from app.api.response import error_response
 from app.core.trace_ids import normalize_trace_id
-from app.screen_observation.public import SCREEN_OBSERVATION_MAX_BYTES
 
 
-SCREEN_OBSERVATION_MULTIPART_OVERHEAD_BYTES = 64 * 1024
+SCREEN_OBSERVATION_MAX_PAYLOAD_BYTES = 6 * 1024 * 1024
+SCREEN_OBSERVATION_MULTIPART_OVERHEAD_BYTES = 128 * 1024
 SCREEN_OBSERVATION_MAX_REQUEST_BYTES = (
-    SCREEN_OBSERVATION_MAX_BYTES + SCREEN_OBSERVATION_MULTIPART_OVERHEAD_BYTES
+    SCREEN_OBSERVATION_MAX_PAYLOAD_BYTES + SCREEN_OBSERVATION_MULTIPART_OVERHEAD_BYTES
 )
 
 _UPLOAD_PATH = re.compile(
-    r"^/api/aichat/conversations/by-character/[^/]+/screen-observations/?$"
+    r"^/api/aichat/conversations/by-character/[^/]+/live2d/proactive-observe/?$"
 )
 
 ASGIScope: TypeAlias = dict[str, Any]
@@ -113,6 +113,11 @@ def _content_length(scope: ASGIScope) -> int | None:
 
 
 def _request_trace_id(scope: ASGIScope) -> str:
+    state = scope.get("state")
+    if isinstance(state, dict):
+        state_trace_id = state.get("trace_id")
+        if isinstance(state_trace_id, str) and state_trace_id.strip():
+            return normalize_trace_id(state_trace_id)
     for raw_name, raw_value in scope.get("headers", ()):  # type: ignore[misc]
         if raw_name.lower() == b"x-trace-id":
             return normalize_trace_id(raw_value.decode("ascii", errors="ignore"))

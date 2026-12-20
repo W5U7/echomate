@@ -125,7 +125,7 @@ def _cookie_params(*, max_age: int | None = None) -> CookieParams:
     """Build cookie settings."""
     return {
         "httponly": True,
-        "secure": settings.ENV == "production",
+        "secure": settings.cookie_secure_effective,
         "samesite": "lax",
         "path": "/",
         "max_age": max_age,
@@ -150,7 +150,7 @@ def clear_auth_session(response: Response) -> None:
     """Clear authentication cookies."""
     cookie_params = {
         "httponly": True,
-        "secure": settings.ENV == "production",
+        "secure": settings.cookie_secure_effective,
         "samesite": "lax",
         "path": "/",
     }

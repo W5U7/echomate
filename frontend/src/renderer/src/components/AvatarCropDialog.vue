@@ -31,6 +31,7 @@
               draggable="false"
               alt=""
               @load="handleImageLoad"
+              @error="handleImageError"
             />
             <div class="crop-grid"></div>
           </div>
@@ -52,14 +53,16 @@
         </div>
 
         <footer class="crop-actions">
-          <button class="secondary-btn" type="button" :disabled="busy" @click="close">取消</button>
+          <button class="secondary-btn" type="button" :disabled="isSubmitting" @click="close">
+            取消
+          </button>
           <button
             class="primary-btn"
             type="button"
-            :disabled="busy || !canConfirm"
+            :disabled="isSubmitting || !canConfirm"
             @click="confirmCrop"
           >
-            {{ busy ? '处理中...' : '使用头像' }}
+            {{ isSubmitting ? '处理中...' : '使用头像' }}
           </button>
         </footer>
       </section>
@@ -70,11 +73,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024
+
 interface Props {
   modelValue: boolean
   file?: File | null
   title?: string
   busy?: boolean
+  autoClose?: boolean
   outputSize?: number
 }
 
@@ -82,6 +88,7 @@ const props = withDefaults(defineProps<Props>(), {
   file: null,
   title: '裁剪头像',
   busy: false,
+  autoClose: true,
   outputSize: 512
 })
 
@@ -98,6 +105,7 @@ const naturalHeight = ref(0)
 const boxSize = ref(320)
 const baseScale = ref(1)
 const zoom = ref(1)
+const exporting = ref(false)
 const errorMessage = ref('')
 const offset = reactive({ x: 0, y: 0 })
 const dragState = reactive({
@@ -106,6 +114,8 @@ const dragState = reactive({
   lastX: 0,
   lastY: 0
 })
+
+const isSubmitting = computed(() => props.busy || exporting.value)
 
 const canConfirm = computed(() =>
   Boolean(props.file && imageRef.value && naturalWidth.value && naturalHeight.value)
@@ -132,17 +142,28 @@ watch(
   { immediate: true }
 )
 
+function handleWindowKeyDown(event: KeyboardEvent): void {
+  if (!props.modelValue) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    close()
+  }
+}
+
 watch(
   () => props.modelValue,
   async (visible) => {
     if (!visible) {
+      window.removeEventListener('keydown', handleWindowKeyDown)
       stopDragging()
       return
     }
+    window.addEventListener('keydown', handleWindowKeyDown)
     await nextTick()
     updateBoxSize()
     resetCrop()
-  }
+  },
+  { immediate: true }
 )
 
 watch(zoom, () => {
@@ -150,11 +171,12 @@ watch(zoom, () => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleWindowKeyDown)
   releasePreviewUrl()
 })
 
 function close(): void {
-  if (props.busy) return
+  if (isSubmitting.value) return
   emit('update:modelValue', false)
 }
 
@@ -162,7 +184,14 @@ function handleImageLoad(event: Event): void {
   const image = event.target as HTMLImageElement
   naturalWidth.value = image.naturalWidth
   naturalHeight.value = image.naturalHeight
+  errorMessage.value = ''
   resetCrop()
+}
+
+function handleImageError(): void {
+  naturalWidth.value = 0
+  naturalHeight.value = 0
+  errorMessage.value = '无法加载该图片，请选择有效的 PNG、JPG 或 WebP 图片'
 }
 
 function updateBoxSize(): void {
@@ -249,8 +278,9 @@ function handleWheel(event: WheelEvent): void {
 
 async function confirmCrop(): Promise<void> {
   const image = imageRef.value
-  if (!image || !props.file || !canConfirm.value) return
+  if (!image || !props.file || !canConfirm.value || isSubmitting.value) return
 
+  exporting.value = true
   errorMessage.value = ''
   try {
     const scale = baseScale.value * zoom.value
@@ -283,19 +313,35 @@ async function confirmCrop(): Promise<void> {
       props.outputSize,
       props.outputSize
     )
-    const mimeType = outputMimeType(props.file.type)
-    const blob = await canvasToBlob(canvas, mimeType)
+    let mimeType = outputMimeType(props.file.type)
+    let blob = await canvasToBlob(canvas, mimeType)
+    if (blob.size > MAX_AVATAR_BYTES && mimeType !== 'image/jpeg') {
+      mimeType = 'image/jpeg'
+      blob = await canvasToBlob(canvas, mimeType, 0.85)
+    }
+    if (blob.size > MAX_AVATAR_BYTES) {
+      errorMessage.value = '裁剪后的图片超过 2MB 上限，请更换较小图片'
+      return
+    }
     emit(
       'confirm',
       new File([blob], croppedFileName(props.file.name, mimeType), { type: mimeType })
     )
-    emit('update:modelValue', false)
+    if (props.autoClose) {
+      emit('update:modelValue', false)
+    }
   } catch {
     errorMessage.value = '裁剪失败，请重新选择图片'
+  } finally {
+    exporting.value = false
   }
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string): Promise<Blob> {
+function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality?: number
+): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => {
@@ -306,7 +352,7 @@ function canvasToBlob(canvas: HTMLCanvasElement, mimeType: string): Promise<Blob
         }
       },
       mimeType,
-      mimeType === 'image/jpeg' ? 0.92 : undefined
+      quality ?? (mimeType === 'image/jpeg' ? 0.92 : undefined)
     )
   })
 }
@@ -354,12 +400,13 @@ function clamp(value: number, min: number, max: number): number {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--em-radius-md);
   background:
     linear-gradient(120deg, rgba(82, 119, 255, 0.08), transparent 42%),
-    linear-gradient(300deg, rgba(255, 111, 174, 0.1), transparent 46%), rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(197, 208, 234, 0.92);
-  box-shadow: 0 22px 54px rgba(25, 36, 66, 0.22);
+    linear-gradient(300deg, rgba(255, 111, 174, 0.1), transparent 46%),
+    color-mix(in srgb, var(--em-panel) 96%, transparent);
+  border: 1px solid var(--em-border);
+  box-shadow: var(--em-shadow-lg);
 }
 
 .crop-header,
@@ -372,7 +419,7 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 .crop-header {
-  border-bottom: 1px solid rgba(197, 208, 234, 0.72);
+  border-bottom: 1px solid var(--em-border);
 }
 
 .crop-header h2 {
@@ -391,17 +438,22 @@ function clamp(value: number, min: number, max: number): number {
   width: 32px;
   height: 32px;
   border: 1px solid transparent;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.64);
-  color: var(--em-text-soft);
+  border-radius: var(--em-radius-sm);
+  background: transparent;
+  color: var(--em-muted);
   cursor: pointer;
   font-size: 22px;
   line-height: 1;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .close-btn:hover:not(:disabled) {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel-soft);
+  color: var(--em-text);
 }
 
 .crop-body {
@@ -410,7 +462,7 @@ function clamp(value: number, min: number, max: number): number {
   gap: 18px;
   padding: 18px;
   overflow: auto;
-  background: rgba(247, 247, 255, 0.5);
+  background: var(--em-panel-soft);
 }
 
 .crop-box {
@@ -418,13 +470,13 @@ function clamp(value: number, min: number, max: number): number {
   aspect-ratio: 1;
   position: relative;
   overflow: hidden;
-  border: 1px solid rgba(197, 208, 234, 0.92);
-  border-radius: 8px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-sm);
   background: linear-gradient(135deg, rgba(82, 119, 255, 0.18), rgba(255, 111, 174, 0.16)), #111827;
   cursor: grab;
   touch-action: none;
   user-select: none;
-  box-shadow: 0 16px 34px rgba(31, 38, 54, 0.12);
+  box-shadow: var(--em-shadow-sm);
 }
 
 .crop-box:active {
@@ -461,8 +513,8 @@ function clamp(value: number, min: number, max: number): number {
   align-content: start;
   gap: 12px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.86);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
   padding: 14px;
 }
 
@@ -489,9 +541,9 @@ function clamp(value: number, min: number, max: number): number {
 
 .crop-error {
   margin: 0;
-  border: 1px solid #f1c9c4;
-  border-radius: 8px;
-  background: #fff4f2;
+  border: 1px solid var(--em-danger-border);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-danger-soft);
   color: var(--em-danger);
   padding: 9px 10px;
   font-size: 12px;
@@ -500,8 +552,8 @@ function clamp(value: number, min: number, max: number): number {
 
 .crop-actions {
   justify-content: flex-end;
-  border-top: 1px solid rgba(197, 208, 234, 0.72);
-  background: rgba(255, 255, 255, 0.78);
+  border-top: 1px solid var(--em-border);
+  background: var(--em-panel);
 }
 
 .primary-btn,
@@ -531,7 +583,7 @@ function clamp(value: number, min: number, max: number): number {
 
 .secondary-btn {
   border-color: var(--em-border);
-  background: #ffffff;
+  background: var(--em-panel-soft);
   color: var(--em-text-soft);
 }
 

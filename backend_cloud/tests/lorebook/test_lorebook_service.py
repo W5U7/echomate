@@ -100,7 +100,7 @@ def owned_character_patch(monkeypatch: pytest.MonkeyPatch):
         calls.append({"user_id": user_id, "character_id": character_id})
         return SimpleNamespace(id=character_id, user_id=user_id)
 
-    monkeypatch.setattr(lorebook_service, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(lorebook_service, "assert_character_owned", fake_get_owned_character)
     return calls
 
 

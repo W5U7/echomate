@@ -2,27 +2,45 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC_CHANNELS,
   isChatStreamEventName,
+  isChatStreamStatus,
   isLive2DPetCharacterContext,
   isLive2DPetCommand,
+  isLive2DPetSyncSnapshot,
+  isMainWindowCloseBehavior,
   isMainWindowCloseDecision,
+  isMainWindowNavigatePayload,
   isMainWindowState,
   isPositiveInteger,
+  isProactiveContextAnchor,
+  isValidServerApiOrigin,
+  type AuthRefreshFinishPayload,
+  type CaptureAndDiffOptions,
   type EchoMatePreloadApi,
   type ChatStreamEventName,
+  type ChatStreamStatus,
   type IpcInvokeContract,
   type Live2DPetCharacterContext,
   type Live2DPetCommand,
   type Live2DPetDragPoint,
+  type Live2DPetSyncSnapshot,
   type MainToRendererEventContract,
+  type MainWindowCloseBehavior,
   type MainWindowCloseResponse,
+  type MainWindowNavigatePayload,
   type MainWindowState,
+  type ProactiveContextAnchor,
   type RendererToMainEventContract,
   type ScreenObservationCaptureSettingsInput
 } from '../shared/electronIpcContract'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+import { isRecord } from '../shared/guards'
+import {
+  isLive2DPetScaleMultiplier,
+  type Live2DPetScaleMultiplier
+} from '../shared/live2dModelContract'
+import {
+  isPetRendererPreferencesPatch,
+  type PetRendererPreferencesPatch
+} from '../shared/petRendererContract'
 
 function invokeMain<TChannel extends keyof IpcInvokeContract>(
   channel: TChannel,
@@ -55,6 +73,57 @@ function subscribeToMain<TChannel extends keyof MainToRendererEventContract>(
 // Custom APIs for renderer
 const api = {
   platform: process.platform,
+  auth: {
+    getGeneration: () => invokeMain(IPC_CHANNELS.auth.getGeneration),
+    beginRefresh: (seenGeneration: number) => {
+      if (
+        typeof seenGeneration !== 'number' ||
+        !Number.isInteger(seenGeneration) ||
+        seenGeneration < 0
+      ) {
+        throw new Error('INVALID_AUTH_REFRESH_GENERATION')
+      }
+      return invokeMain(IPC_CHANNELS.auth.beginRefresh, seenGeneration)
+    },
+    finishRefresh: (payload: AuthRefreshFinishPayload) => {
+      if (
+        !isRecord(payload) ||
+        !isPositiveInteger(payload.leaseId) ||
+        typeof payload.succeeded !== 'boolean' ||
+        (payload.expired !== undefined && typeof payload.expired !== 'boolean')
+      ) {
+        throw new Error('INVALID_AUTH_REFRESH_FINISH')
+      }
+      return invokeMain(IPC_CHANNELS.auth.finishRefresh, payload)
+    },
+    notifySessionEnded: () => invokeMain(IPC_CHANNELS.auth.notifySessionEnded),
+    onSessionEnded: (listener: () => void) =>
+      subscribeToMain(IPC_CHANNELS.auth.sessionEnded, () => {
+        listener()
+      })
+  },
+  serverConfig: {
+    getOrigin: () => invokeMain(IPC_CHANNELS.serverConfig.getOrigin),
+    setOrigin: (origin: string) => {
+      if (!isValidServerApiOrigin(origin)) {
+        throw new Error('INVALID_SERVER_API_ORIGIN')
+      }
+      return invokeMain(IPC_CHANNELS.serverConfig.setOrigin, origin)
+    },
+    resetOrigin: () => invokeMain(IPC_CHANNELS.serverConfig.resetOrigin),
+    testConnection: (origin: string) => {
+      if (typeof origin !== 'string') {
+        throw new Error('INVALID_SERVER_API_ORIGIN')
+      }
+      return invokeMain(IPC_CHANNELS.serverConfig.testConnection, origin)
+    },
+    onOriginChanged: (listener: (origin: string) => void) =>
+      subscribeToMain(IPC_CHANNELS.serverConfig.originChanged, (origin) => {
+        if (typeof origin === 'string') {
+          listener(origin)
+        }
+      })
+  },
   chatStream: {
     forward: (event: ChatStreamEventName, rawData: string) => {
       if (!isChatStreamEventName(event) || typeof rawData !== 'string') {
@@ -62,6 +131,13 @@ const api = {
       }
       sendToMain(IPC_CHANNELS.chatStream.event, event, rawData)
     },
+    reportStatus: (status: ChatStreamStatus) => {
+      if (!isChatStreamStatus(status)) {
+        throw new Error('INVALID_CHAT_STREAM_STATUS')
+      }
+      sendToMain(IPC_CHANNELS.chatStream.status, status)
+    },
+    getStatus: () => invokeMain(IPC_CHANNELS.chatStream.getStatus),
     onEvent: (listener: (event: ChatStreamEventName, rawData: string) => void) => {
       return subscribeToMain(IPC_CHANNELS.chatStream.event, (event, rawData) => {
         if (!isChatStreamEventName(event) || typeof rawData !== 'string') return
@@ -77,6 +153,13 @@ const api = {
     toggleMaximize: () => invokeMain(IPC_CHANNELS.mainWindow.toggleMaximize),
     close: () => invokeMain(IPC_CHANNELS.mainWindow.close),
     getState: () => invokeMain(IPC_CHANNELS.mainWindow.getState),
+    getCloseBehavior: () => invokeMain(IPC_CHANNELS.mainWindow.getCloseBehavior),
+    setCloseBehavior: (behavior: MainWindowCloseBehavior) => {
+      if (!isMainWindowCloseBehavior(behavior)) {
+        throw new Error('INVALID_MAIN_WINDOW_CLOSE_BEHAVIOR')
+      }
+      return invokeMain(IPC_CHANNELS.mainWindow.setCloseBehavior, behavior)
+    },
     ackCloseRequest: (requestId: number) => {
       if (!isPositiveInteger(requestId)) {
         throw new Error('INVALID_MAIN_WINDOW_CLOSE_REQUEST_ID')
@@ -110,6 +193,15 @@ const api = {
         }
         listener(payload)
       })
+    },
+    onNavigate: (listener: (payload: MainWindowNavigatePayload) => void) => {
+      return subscribeToMain(IPC_CHANNELS.mainWindow.navigate, (payload) => {
+        if (!isMainWindowNavigatePayload(payload)) {
+          console.error('[Main window preload] invalid navigate payload', payload)
+          return
+        }
+        listener(payload)
+      })
     }
   },
   live2dPet: {
@@ -122,9 +214,34 @@ const api = {
     toggle: () => invokeMain(IPC_CHANNELS.live2dPet.toggle),
     setIgnoreMouseEvents: (ignored: boolean) =>
       sendToMain(IPC_CHANNELS.live2dPet.setIgnoreMouseEvents, ignored),
-    getSettings: () => invokeMain(IPC_CHANNELS.live2dPet.getSettings),
-    getContext: () => invokeMain(IPC_CHANNELS.live2dPet.getContext),
+    setGravityEnabled: (enabled: boolean) => {
+      if (typeof enabled !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_GRAVITY_ENABLED')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.setGravityEnabled, enabled)
+    },
+    setScale: (scaleMultiplier: Live2DPetScaleMultiplier) => {
+      if (!isLive2DPetScaleMultiplier(scaleMultiplier)) {
+        throw new Error('INVALID_LIVE2D_PET_SCALE')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.setScale, scaleMultiplier)
+    },
+    setAlwaysOnTop: (alwaysOnTop: boolean) => {
+      if (typeof alwaysOnTop !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_ALWAYS_ON_TOP')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.setAlwaysOnTop, alwaysOnTop)
+    },
+    resetPosition: () => invokeMain(IPC_CHANNELS.live2dPet.resetPosition),
+    getSyncSnapshot: () => invokeMain(IPC_CHANNELS.live2dPet.getSyncSnapshot),
+    setRendererPreferences: (patch: PetRendererPreferencesPatch) => {
+      if (!isPetRendererPreferencesPatch(patch)) {
+        throw new Error('INVALID_PET_RENDERER_PREFERENCES')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.setRendererPreferences, patch)
+    },
     showContextMenu: () => sendToMain(IPC_CHANNELS.live2dPet.showContextMenu),
+    openChat: () => sendToMain(IPC_CHANNELS.live2dPet.openChat),
     startDrag: (point: Live2DPetDragPoint) => sendToMain(IPC_CHANNELS.live2dPet.dragStart, point),
     moveDrag: (point: Live2DPetDragPoint) => sendToMain(IPC_CHANNELS.live2dPet.dragMove, point),
     endDrag: () => sendToMain(IPC_CHANNELS.live2dPet.dragEnd),
@@ -142,15 +259,54 @@ const api = {
         }
         console.error('[Live2D pet preload] invalid command payload', command)
       })
+    },
+    openMainChat: (anchor: ProactiveContextAnchor) => {
+      if (!isProactiveContextAnchor(anchor)) {
+        throw new Error('INVALID_PROACTIVE_CONTEXT_ANCHOR')
+      }
+      sendToMain(IPC_CHANNELS.live2dPet.openMainChat, anchor)
+    },
+    onOpenMainChat: (listener: (anchor: ProactiveContextAnchor) => void) => {
+      return subscribeToMain(IPC_CHANNELS.live2dPet.openMainChat, (anchor) => {
+        if (isProactiveContextAnchor(anchor)) {
+          listener(anchor)
+          return
+        }
+        console.error('[Live2D pet preload] invalid openMainChat payload', anchor)
+      })
+    },
+    onStateSync: (listener: (snapshot: Live2DPetSyncSnapshot) => void) => {
+      return subscribeToMain(IPC_CHANNELS.live2dPet.stateSync, (snapshot) => {
+        if (isLive2DPetSyncSnapshot(snapshot)) {
+          listener(snapshot)
+          return
+        }
+        console.error('[Live2D pet preload] invalid state sync payload', snapshot)
+      })
     }
   },
   screenObservation: {
-    captureAllowedWindow: () => invokeMain(IPC_CHANNELS.screenObservation.captureAllowedWindow),
+    captureAndDiff: (options?: CaptureAndDiffOptions) =>
+      invokeMain(IPC_CHANNELS.screenObservation.captureAndDiff, options),
+    commitCapturedAnchor: (captureSessionId: string) => {
+      if (typeof captureSessionId !== 'string' || !captureSessionId.trim()) {
+        throw new Error('INVALID_CAPTURE_SESSION_ID')
+      }
+      return invokeMain(IPC_CHANNELS.screenObservation.commitAnchor, captureSessionId)
+    },
     listCaptureWindows: () => invokeMain(IPC_CHANNELS.screenObservation.listCaptureWindows),
     getCaptureSettings: () => invokeMain(IPC_CHANNELS.screenObservation.getCaptureSettings),
     setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) =>
       invokeMain(IPC_CHANNELS.screenObservation.setCaptureSettings, settings),
-    clearSessionGrants: () => invokeMain(IPC_CHANNELS.screenObservation.clearSessionGrants)
+    clearSessionGrants: () => invokeMain(IPC_CHANNELS.screenObservation.clearSessionGrants),
+    reportChatActivity: (timestampMs?: number) =>
+      sendToMain(IPC_CHANNELS.screenObservation.reportChatActivity, timestampMs),
+    setPaused: (paused: boolean) => {
+      if (typeof paused !== 'boolean') {
+        throw new Error('INVALID_SCREEN_OBSERVATION_PAUSED')
+      }
+      return invokeMain(IPC_CHANNELS.screenObservation.setPaused, paused)
+    }
   }
 } satisfies EchoMatePreloadApi
 

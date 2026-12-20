@@ -30,7 +30,6 @@ class ConversationHistoryItem:
     id: int
     sender_type: HistorySenderType
     content: str
-    message_group_type: str
     merge_history_id: int | None
     created_at: datetime
 

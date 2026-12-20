@@ -7,10 +7,13 @@ const BACKEND_READY_MAX_ATTEMPTS = 5
 export interface SystemReadyResponse {
   status: 'ready'
   service: 'backend_cloud'
-  debug_enabled: boolean
 }
 
 let backendReadyPromise: Promise<SystemReadyResponse> | null = null
+
+export function resetBackendReadyState(): void {
+  backendReadyPromise = null
+}
 
 export function ensureBackendReady(): Promise<SystemReadyResponse> {
   if (!backendReadyPromise) {

@@ -13,7 +13,6 @@ THIN_ROUTERS = (
     "login.py",
     "lorebook.py",
     "memory.py",
-    "screen_observations.py",
 )
 FORBIDDEN_IMPORT_PREFIXES = (
     "app.crud",

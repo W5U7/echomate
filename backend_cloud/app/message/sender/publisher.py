@@ -19,13 +19,15 @@ class SSEEventPublisher:
     成 SSE 文本。这样 worker 和 API 可以运行在不同进程里。
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, redis_client: Redis | None = None) -> None:
         """初始化 Redis Stream 连接和读取参数。"""
-        self._redis: Redis = redis_from_url(settings.REDIS_URL, decode_responses=True)
+        self._owns_redis = redis_client is None
+        self._redis: Redis = redis_client or redis_from_url(settings.REDIS_URL, decode_responses=True)
         self._prefix = "sse"
         self._stream_max_len = 1000
+        self._stream_ttl_seconds = 3600
         self._block_ms = 15000
-        self._read_count = 1
+        self._read_count = 32
 
     async def stream_events(
         self,
@@ -59,7 +61,7 @@ class SSEEventPublisher:
                     event = str(fields.get("event") or "message")
                     raw_data = fields.get("data")
                     try:
-                        data = self._decode_data(raw_data)
+                        validated_raw_json = self._validate_raw_json_object(raw_data)
                     except ValidationError as exc:
                         yield self._encode_sse(
                             "error",
@@ -71,12 +73,13 @@ class SSEEventPublisher:
                             event_id=message_id,
                         )
                         continue
-                    yield self._encode_sse(event, data, event_id=message_id)
+                    yield self._encode_sse_raw(event, validated_raw_json, event_id=message_id)
 
     async def publish(self, user_id: int, *, event: str, data: dict[str, object]) -> None:
-        """向指定用户的事件 stream 写入一条聊天事件。"""
+        """向指定用户的事件 stream 写入一条聊天事件，并刷新 stream TTL 避免僵尸 key 常驻。"""
+        stream_key = self._stream_key(user_id)
         await self._redis.xadd(
-            self._stream_key(user_id),
+            stream_key,
             fields={
                 "event": event,
                 "data": json.dumps(data, ensure_ascii=False),
@@ -85,10 +88,12 @@ class SSEEventPublisher:
             maxlen=self._stream_max_len,
             approximate=True,
         )
+        await self._redis.expire(stream_key, self._stream_ttl_seconds)
 
     async def shutdown(self) -> None:
-        """关闭 Redis 连接。"""
-        await self._redis.aclose()
+        """关闭自有 Redis 连接（共享连接由宿主统一释放）。"""
+        if self._owns_redis:
+            await self._redis.aclose()
 
     async def _latest_stream_id(self, stream_key: str) -> str:
         """读取 stream 最新 ID，作为新连接的起始游标。"""
@@ -115,8 +120,8 @@ class SSEEventPublisher:
         return stream_id
 
     @staticmethod
-    def _decode_data(raw_data: object) -> dict[str, object]:
-        """把 Redis Stream 中的 data 字段解析为 JSON 对象。"""
+    def _validate_raw_json_object(raw_data: object) -> str:
+        """校验 Redis Stream 中的 data 字段为合法 JSON 对象，直接透传原串避免二次序列化。"""
         if not isinstance(raw_data, str):
             raise ValidationError("SSE stream data field is missing", code="INVALID_SSE_EVENT_PAYLOAD")
         try:
@@ -125,17 +130,25 @@ class SSEEventPublisher:
             raise ValidationError("SSE stream data is invalid JSON", code="INVALID_SSE_EVENT_PAYLOAD") from exc
         if not isinstance(value, dict):
             raise ValidationError("SSE stream data must be a JSON object", code="INVALID_SSE_EVENT_PAYLOAD")
-        return value
+        return raw_data.replace("\r", " ").replace("\n", " ")
 
     @staticmethod
-    def _encode_sse(event: str, data: dict[str, object], *, event_id: str | None = None) -> str:
-        """把事件名和 JSON payload 编码成 text/event-stream 格式。"""
+    def _encode_sse_raw(event: str, raw_json: str, *, event_id: str | None = None) -> str:
         lines: list[str] = []
         if event_id:
             lines.append(f"id: {event_id}")
         lines.append(f"event: {event}")
-        lines.append(f"data: {json.dumps(data, ensure_ascii=False)}")
+        lines.append(f"data: {raw_json}")
         return "\n".join(lines) + "\n\n"
+
+    @staticmethod
+    def _encode_sse(event: str, data: dict[str, object], *, event_id: str | None = None) -> str:
+        """把事件名和 JSON payload 编码成 text/event-stream 格式。"""
+        return SSEEventPublisher._encode_sse_raw(
+            event,
+            json.dumps(data, ensure_ascii=False),
+            event_id=event_id,
+        )
 
     @staticmethod
     def _system_payload(

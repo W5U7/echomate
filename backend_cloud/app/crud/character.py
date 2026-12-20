@@ -99,19 +99,35 @@ async def create_character_entity(
     return character
 
 
+async def assert_character_owned(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    character_id: int,
+    for_update: bool = False,
+) -> int:
+    """轻量校验角色归属（仅查主键，不触发 selectinload(profile)），不存在时抛出 404。"""
+    stmt = select(Character.id).where(Character.id == character_id, Character.user_id == user_id)
+    if for_update:
+        stmt = stmt.with_for_update()
+    owned_id = (await db.execute(stmt)).scalar_one_or_none()
+    if owned_id is None:
+        raise NotFoundError("角色不存在", code="CHARACTER_NOT_FOUND")
+    return int(owned_id)
+
+
 async def get_owned_character(
     db: AsyncSession,
     *,
     user_id: int,
     character_id: int,
     for_update: bool = False,
+    include_profile: bool = True,
 ) -> Character:
     """按用户归属读取角色，不存在或不属于当前用户时抛出 404。"""
-    stmt = (
-        select(Character)
-        .options(selectinload(Character.profile))
-        .where(Character.id == character_id, Character.user_id == user_id)
-    )
+    stmt = select(Character).where(Character.id == character_id, Character.user_id == user_id)
+    if include_profile:
+        stmt = stmt.options(selectinload(Character.profile))
     if for_update:
         stmt = stmt.with_for_update()
     result = await db.execute(stmt)
@@ -156,9 +172,12 @@ async def get_profile_by_character_id(
     db: AsyncSession,
     *,
     character_id: int,
+    for_update: bool = False,
 ) -> CharacterProfile | None:
-    """按角色 ID 读取角色资料。"""
+    """按角色 ID 读取角色资料，可选加行级 FOR UPDATE 锁避免策略状态并发覆写。"""
     stmt = select(CharacterProfile).where(CharacterProfile.character_id == character_id)
+    if for_update:
+        stmt = stmt.with_for_update()
     result = await db.execute(stmt)
     return result.scalars().first()
 
@@ -209,11 +228,30 @@ def _apply_profile_update(profile: CharacterProfile, payload: CharacterProfileUp
     if "system_prompt" in fields:
         profile.system_prompt = payload.system_prompt
     if "reply_strategy" in fields:
-        profile.reply_strategy = _reply_strategy_for_persist(payload)
+        profile.reply_strategy = _reply_strategy_for_persist(
+            payload,
+            existing_reply_strategy=profile.reply_strategy,
+        )
 
 
-def _reply_strategy_for_persist(payload: CharacterProfileUpsertRequest | None) -> JSONObject:
-    """解析回复策略配置，缺失时使用默认持久化配置。"""
+def _reply_strategy_for_persist(
+    payload: CharacterProfileUpsertRequest | None,
+    *,
+    existing_reply_strategy: object = None,
+) -> JSONObject:
+    """解析回复策略配置，缺失时使用默认持久化配置，并在省略 quiet_hours 时保留原值。"""
     if payload is None or payload.reply_strategy is None:
         return default_reply_strategy_for_persist()
-    return normalize_reply_strategy_for_persist(payload.reply_strategy)
+    persisted = normalize_reply_strategy_for_persist(payload.reply_strategy)
+    if (
+        "quiet_hours" not in payload.reply_strategy.live2d.model_fields_set
+        and isinstance(existing_reply_strategy, dict)
+    ):
+        existing_live2d = existing_reply_strategy.get("live2d")
+        existing_quiet_hours = (
+            existing_live2d.get("quiet_hours") if isinstance(existing_live2d, dict) else None
+        )
+        persisted_live2d = persisted.get("live2d")
+        if isinstance(existing_quiet_hours, dict) and isinstance(persisted_live2d, dict):
+            persisted_live2d["quiet_hours"] = dict(existing_quiet_hours)
+    return persisted

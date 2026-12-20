@@ -1,0 +1,363 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifest'
+import type { PetBubbleAnchor, PetRenderState } from '@renderer/pet/rendererContract'
+import { isPointInHeadZone } from '@renderer/views/Live2DPet/composables/petPointerGestures'
+
+import { computePixelPetLayout } from './pixelPetHitMask'
+import { PixelPetRendererAdapter, applyIdleOverlayToPlan } from './PixelPetRendererAdapter'
+import { resolvePixelPetFramePlan } from './pixelPetAnimation'
+
+function createBaseState(overrides: Partial<PetRenderState> = {}): PetRenderState {
+  return {
+    variant: 'pet',
+    pixelStyle: 'cat',
+    emotion: 'calm',
+    activity: 'idle',
+    talkingSequence: 0,
+    microAction: null,
+    reactionSequence: 0,
+    characterKey: '1',
+    powerPaused: false,
+    ...overrides
+  }
+}
+
+describe('PixelPetRendererAdapter (Phase 3 integration)', () => {
+  let host: HTMLDivElement
+
+  beforeEach(() => {
+    host = document.createElement('div')
+    Object.defineProperty(host, 'clientWidth', { value: 360, configurable: true })
+    Object.defineProperty(host, 'clientHeight', { value: 520, configurable: true })
+    document.body.appendChild(host)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      imageSmoothingEnabled: false,
+      fillStyle: '#000000',
+      globalAlpha: 1,
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn()
+    } as unknown as CanvasRenderingContext2D)
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn(() => 1)
+    )
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  })
+
+  afterEach(() => {
+    host.remove()
+    vi.restoreAllMocks()
+  })
+
+  it('prevents pet_reaction companion emotion changes from triggering startled_wake during sleep', () => {
+    const adapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    const initial = createBaseState({ pixelStyle: 'cat', emotion: 'calm' })
+    adapter.mount(host, initial)
+
+    // Put cat into deep loaf nap
+    adapter.getStateMachine().triggerBehavior('cat_loaf_nap')
+    adapter.stepForTesting(50, 14)
+    expect(adapter.getCurrentIdleState()).toBe('cat_loaf_nap')
+
+    // SSE pet_reaction arrives with microAction='peek' AND emotion changing calm -> happy!
+    adapter.updateState({
+      ...initial,
+      emotion: 'happy',
+      microAction: 'peek',
+      reactionSequence: 1
+    })
+    const peekPlan = adapter.stepForTesting(100, 14)
+    expect(adapter.getCurrentIdleState()).toBe('cat_loaf_nap')
+    expect(peekPlan?.bodyFrame).toBe('sleep')
+    expect(peekPlan?.eyeStyle).toBe('glance-up')
+    expect(peekPlan?.anatomyState).toContain('ears-twitch')
+
+    // Reaction ends -> smoothly stays in low-power cat_loaf_nap without startling
+    adapter.updateState({
+      ...initial,
+      emotion: 'happy',
+      microAction: null,
+      reactionSequence: 1
+    })
+    adapter.stepForTesting(100, 14)
+    expect(adapter.getCurrentIdleState()).toBe('cat_loaf_nap')
+
+    // Non-reaction manual emotion change or chat activity DOES wake the pet normally
+    adapter.updateState({
+      ...initial,
+      emotion: 'sad',
+      microAction: null,
+      reactionSequence: 1
+    })
+    expect(adapter.getCurrentIdleState()).toBe('startled_wake')
+
+    adapter.unmount()
+  })
+
+  it('preserves active microAction reaction VFX during headpat/poke while suppressing ambient VFX and suspended offsets', () => {
+    // 1. With active microAction='cheer', headpat keeps happy_sparkle reaction badge but suppresses cheer -3px jump
+    const cheerBase = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0,
+      microAction: 'cheer'
+    })
+    expect(cheerBase.primaryVfx).toBe('happy_sparkle')
+    expect(cheerBase.primaryVfxIsReaction).toBe(true)
+    expect(cheerBase.bodyOffsetY).toBe(-3)
+
+    const adapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    adapter.mount(host, createBaseState({ pixelStyle: 'cat', emotion: 'calm' }))
+    adapter.handleInteraction({ type: 'headpat' })
+    const headpatOverlay = adapter.getStateMachine().tick({
+      dtMs: 40,
+      emotion: 'calm',
+      activity: 'idle'
+    })
+    const overlaid = applyIdleOverlayToPlan(cheerBase, headpatOverlay)
+    expect(overlaid.primaryVfx).toBe('happy_sparkle')
+    // Suspended cheer -3px jump must not leak onto headpat's +1px gentle squish
+    expect(overlaid.bodyOffsetY).toBe(1)
+
+    // 2. Without microAction, regular ambient happy_sparkle IS still suppressed during headpat
+    const ambientHappy = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'happy',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const overlaidAmbient = applyIdleOverlayToPlan(ambientHappy, headpatOverlay)
+    expect(overlaidAmbient.primaryVfx).toBeNull()
+
+    adapter.unmount()
+  })
+
+  it('instantiates a fresh FSM on pixelStyle switch and resets session affinity on same-style characterKey change', () => {
+    const adapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    const catChar1 = createBaseState({ pixelStyle: 'cat', characterKey: 'char-1' })
+    adapter.mount(host, catChar1)
+    const firstMachine = adapter.getStateMachine()
+
+    // Irritate cat char-1 into cat_ignore_turnaway
+    adapter.handleInteraction({ type: 'poke', comboCount: 2 })
+    adapter.stepForTesting(1450, 14)
+    expect(adapter.getCurrentIdleState()).toBe('cat_ignore_turnaway')
+    expect(adapter.getStateMachine().getAffinitySnapshot().annoyance).toBeGreaterThan(0.2)
+
+    // Switch to char-2 with SAME pixelStyle ('cat') -> same FSM instance, session affinity/anger cleared!
+    adapter.updateState({ ...catChar1, characterKey: 'char-2' })
+    expect(adapter.getStateMachine()).toBe(firstMachine)
+    expect(adapter.getCurrentIdleState()).toBe('base_aloof')
+    expect(adapter.getStateMachine().getAffinitySnapshot().annoyance).toBe(0)
+
+    // Switch pixelStyle to 'slime' -> brand-new FSM instance for slime!
+    adapter.updateState({ ...catChar1, pixelStyle: 'slime', characterKey: 'char-2' })
+    expect(adapter.getStateMachine()).not.toBe(firstMachine)
+    expect(adapter.getStateMachine().getStyle()).toBe('slime')
+    expect(adapter.getCurrentIdleState()).toBe('base_jiggle')
+
+    adapter.unmount()
+  })
+
+  it('forwards powerPaused > 5min into species gentle wake and preserves clock across visibilitychange', () => {
+    let fakeNow = 50_000
+    const adapter = new PixelPetRendererAdapter({
+      rng: () => 0.5,
+      now: () => fakeNow
+    })
+    const state = createBaseState({ pixelStyle: 'dog', powerPaused: false })
+    adapter.mount(host, state)
+
+    // System enters sleep/lock screen
+    adapter.updateState({ ...state, powerPaused: true })
+    expect(adapter.getStateMachine().isPowerPaused()).toBe(true)
+
+    // Wake after 6 minutes -> dog gently yawns awake
+    fakeNow += 6 * 60_000
+    adapter.updateState({ ...state, powerPaused: false })
+    expect(adapter.getStateMachine().isPowerPaused()).toBe(false)
+    expect(adapter.getCurrentIdleState()).toBe('yawn')
+
+    // Visibility hidden -> visible purges expired particles without resetting state
+    adapter.handleInteraction({ type: 'headpat' })
+    expect(adapter.getStateMachine().getParticles().length).toBeGreaterThan(0)
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    fakeNow += 20_000
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(adapter.getStateMachine().getParticles().length).toBe(0)
+    expect(adapter.getCurrentIdleState()).toBe('headpat_lean_in')
+
+    adapter.unmount()
+  })
+
+  it('applies inverse transform in hitTest and throttles dynamic getBubbleAnchor updates (>1px top row delta)', () => {
+    const adapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    const anchorUpdates: PetBubbleAnchor[] = []
+    adapter.setBubbleAnchorListener((anchor) => anchorUpdates.push(anchor))
+
+    adapter.mount(host, createBaseState({ pixelStyle: 'slime' }))
+    const layout = computePixelPetLayout(360, 520, 'pet')
+    const normalAnchor = adapter.getBubbleAnchor()
+    expect(normalAnchor.headTopPx).toBeGreaterThanOrEqual(56)
+    expect(normalAnchor.maxBubbleBottomPx).toBe(Math.max(48, normalAnchor.headTopPx - 8))
+    const initialCount = anchorUpdates.length
+    expect(initialCount).toBeGreaterThanOrEqual(1)
+
+    // Trigger slime_nap_puddle (sleep topRow=32, scaleY~0.72 -> transformed top row ~40, much lower than normal_0 row 20!)
+    adapter.getStateMachine().triggerBehavior('slime_nap_puddle')
+    adapter.stepForTesting(60, 14)
+    const puddleAnchor = adapter.getBubbleAnchor()
+    expect(puddleAnchor.headTopPx).toBeGreaterThan(normalAnchor.headTopPx + 40)
+    expect(puddleAnchor.maxBubbleBottomPx).toBe(Math.max(48, puddleAnchor.headTopPx - 8))
+    expect(anchorUpdates.length).toBeGreaterThan(initialCount)
+
+    // Inverse-transform hitTest: row 22 (upper part of normal_0 slime) is now empty air above melted puddle!
+    const centerX = layout.spriteLeftCss + 32 * layout.zoom
+    const oldUpperY = layout.spriteTopCss + 24 * layout.zoom
+    const meltedBodyY = layout.spriteTopCss + 50 * layout.zoom
+    expect(adapter.hitTest(centerX, oldUpperY)).toBe(false)
+    expect(adapter.hitTest(centerX, meltedBodyY)).toBe(true)
+
+    // Sub-pixel gentle ooze in puddle (topRow delta <= 1) does NOT spam anchor notifications
+    const countAfterPuddle = anchorUpdates.length
+    adapter.stepForTesting(60, 14)
+    expect(anchorUpdates.length).toBe(countAfterPuddle)
+
+    // Sanity check manifest intact
+    expect(getPixelPetManifest('slime').faceAnchor.crownY).toBe(20)
+    adapter.unmount()
+  })
+
+  it('aligns transformed getInteractiveBounds, clears stale microAction after timeout, isolates ambient VFX, and resets same-style sleeping switches cleanly', () => {
+    const adapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    const initial = createBaseState({ pixelStyle: 'slime', emotion: 'calm', characterKey: 'c1' })
+    adapter.mount(host, initial)
+
+    const normalBounds = adapter.getInteractiveBounds()
+    adapter.getStateMachine().triggerBehavior('slime_nap_puddle')
+    adapter.stepForTesting(60, 14)
+    const puddleBounds = adapter.getInteractiveBounds()
+    // Melted puddle (scaleY ~ 0.72) must shrink interactive bounds top downward to match rendered pixels!
+    expect(puddleBounds.top).toBeGreaterThan(normalBounds.top + 40)
+    const centerX = (puddleBounds.left + puddleBounds.right) / 2
+    // Point inside squished puddle's head/face zone hits head zone; point in empty air above puddle misses
+    expect(
+      isPointInHeadZone(
+        centerX,
+        puddleBounds.top + (puddleBounds.bottom - puddleBounds.top) * 0.5,
+        puddleBounds,
+        'slime'
+      )
+    ).toBe(true)
+    expect(isPointInHeadZone(centerX, normalBounds.top + 20, puddleBounds, 'slime')).toBe(false)
+
+    // 2. Stale microAction ('cheer') after MAX_MICRO_REACTION_MS timeout must NOT leak -3px jump onto base_*
+    adapter.updateState({
+      ...initial,
+      emotion: 'calm',
+      microAction: 'cheer',
+      reactionSequence: 1
+    })
+    expect(adapter.getCurrentIdleState()).toBe('micro_reaction')
+    const afterTimeoutPlan = adapter.stepForTesting(4100, 14)
+    expect(adapter.getCurrentIdleState()).toBe('base_jiggle')
+    expect(afterTimeoutPlan?.bodyOffsetY).toBe(0)
+    expect(afterTimeoutPlan?.primaryVfx).toBeNull()
+
+    // 3. Suspended 'cheer' during headpat keeps reaction VFX badge & resumes species micro_reaction once headpat ends
+    adapter.handleInteraction({ type: 'headpat' })
+    adapter.updateState({
+      ...initial,
+      emotion: 'calm',
+      microAction: 'cheer',
+      reactionSequence: 2
+    })
+    expect(adapter.getCurrentIdleState()).toBe('headpat_ripple')
+    const duringPat = adapter.stepForTesting(100, 14)
+    expect(duringPat?.primaryVfx).toBe('happy_sparkle')
+    expect(duringPat?.bodyOffsetY).toBe(1)
+    const afterPat = adapter.stepForTesting(1400, 14)
+    expect(adapter.getCurrentIdleState()).toBe('micro_reaction')
+    expect(afterPat?.primaryVfx).toBe('happy_sparkle')
+
+    // 4. Ambient emotion VFX ('sad_tear' + nod, 'happy_sparkle' + sigh) must NOT bypass suppressAmbientVfx during headpat
+    const sadNodBase = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'sad',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0,
+      microAction: 'nod'
+    })
+    expect(sadNodBase.primaryVfx).toBe('sad_tear')
+    expect(sadNodBase.primaryVfxIsReaction).toBeUndefined()
+
+    const happySighBase = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'happy',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0,
+      microAction: 'sigh'
+    })
+    expect(happySighBase.primaryVfx).toBe('happy_sparkle')
+    expect(happySighBase.primaryVfxIsReaction).toBeUndefined()
+
+    // 5. Same-style character switch from sleeping cat (reactionSequence=1 -> 0, emotion calm -> sad) resets cleanly to base without startled_wake!
+    const catAdapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    const catChar1 = createBaseState({
+      pixelStyle: 'cat',
+      emotion: 'calm',
+      characterKey: '10',
+      reactionSequence: 1
+    })
+    catAdapter.mount(host, catChar1)
+    catAdapter.getStateMachine().triggerBehavior('cat_loaf_nap')
+    catAdapter.stepForTesting(50, 14)
+    expect(catAdapter.getCurrentIdleState()).toBe('cat_loaf_nap')
+
+    catAdapter.updateState({
+      ...catChar1,
+      characterKey: '11',
+      emotion: 'sad',
+      microAction: null,
+      reactionSequence: 0
+    })
+    expect(catAdapter.getCurrentIdleState()).toBe('base_aloof')
+
+    // 6. reactionEnded accompanied by non-reaction emotion change wakes sleeping pet cleanly
+    catAdapter.getStateMachine().triggerBehavior('cat_loaf_nap')
+    catAdapter.updateState({
+      ...catChar1,
+      characterKey: '11',
+      emotion: 'happy',
+      microAction: 'peek',
+      reactionSequence: 2
+    })
+    expect(catAdapter.getCurrentIdleState()).toBe('cat_loaf_nap')
+    catAdapter.updateState({
+      ...catChar1,
+      characterKey: '11',
+      emotion: 'sad',
+      microAction: null,
+      reactionSequence: 2
+    })
+    expect(catAdapter.getCurrentIdleState()).toBe('startled_wake')
+
+    adapter.unmount()
+    catAdapter.unmount()
+  })
+})

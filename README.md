@@ -7,7 +7,8 @@ message, merges short bursts in Redis, a worker generates a full structured
 reply, and the client renders delayed slices over SSE.
 
 This public repository is a **self-hosted** project. You supply your own API
-keys. Live2D Cubism Core and official Live2D sample models are **not** included.
+keys. The desktop companion renders a built-in Canvas pixel pet (`cat`, `dog`,
+`slime`) with no proprietary third-party runtime required.
 
 ```text
 user message
@@ -23,29 +24,27 @@ user message
 
 Original source code is licensed under [Apache License 2.0](LICENSE).
 Copyright 2026 W5U7. Trademarks and brand icons are not licensed; third-party
-terms, brand asset boundaries, and Live2D notices are listed in
-[NOTICE](NOTICE).
+terms and brand asset boundaries are listed in [NOTICE](NOTICE).
 
 ## Repository layout
 
 ```text
 backend_cloud/   FastAPI + PostgreSQL + Redis + worker (see backend_cloud/README.md)
 frontend/        Electron + Vue + TypeScript desktop client (see frontend/README.md)
-docs/            Public setup documentation (Live2D runtime)
 ```
 
 - Backend guide: [backend_cloud/README.md](backend_cloud/README.md)
 - Frontend guide: [frontend/README.md](frontend/README.md)
-- Live2D setup: [docs/live2d-setup.md](docs/live2d-setup.md)
 
 ## What leaves your machine
 
-- Chat text is sent to DeepSeek (`https://api.deepseek.com/v1` by default, or
-  `DEEPSEEK_BASE_URL`) using `DEEPSEEK_API_KEY` (required for replies).
+- Chat text is sent to the OpenAI-compatible text model endpoint and API key
+  configured by the user in **设置 → 模型与密钥** (for example DeepSeek or
+  OpenAI).
 - Screen observation is **off** until you enable it. When enabled, window
-  screenshots go to this backend and to Alibaba Cloud DashScope
-  (`https://dashscope.aliyuncs.com/compatible-mode/v1` and `qwen3-vl-flash` by
-  default, or `QWEN_VL_BASE_URL` / `QWEN_VL_MODEL`) using `QWEN_VL_API_KEY`.
+  screenshots go to this backend and to the OpenAI-compatible multimodal vision
+  endpoint and API key configured by the user in **设置 → 模型与密钥** (for
+  example Alibaba Cloud DashScope Qwen-VL).
 - There is no third-party product analytics in this codebase.
 
 See [SECURITY.md](SECURITY.md) to report vulnerabilities privately.
@@ -56,14 +55,28 @@ See [SECURITY.md](SECURITY.md) to report vulnerabilities privately.
 - Node.js 24 (`>=24.0.0`), `pnpm` `10.18.3` (`>=10.0.0`)
 - Windows desktop builds/dev: `get-windows` currently provides a prebuilt
   native binding for **Windows x64** (`win32/x64`)
-- A DeepSeek API key for chat (`DEEPSEEK_API_KEY`)
-- Optional: Alibaba Cloud DashScope key for screen observation (`QWEN_VL_API_KEY`)
-- Optional: Cubism SDK for Web Core 4.x and your own `.model3.json` models
-  ([docs/live2d-setup.md](docs/live2d-setup.md))
+- An OpenAI-compatible chat model API key (e.g. DeepSeek), configured in the
+  app under **设置 → 模型与密钥**
+- Optional: a multimodal vision API key (e.g. Alibaba Cloud DashScope Qwen-VL)
+  for screen observation, also configured in **设置 → 模型与密钥**
 
 ## Local run
 
-### 1. Infrastructure
+### Option A: Docker Compose (recommended for self-hosting)
+
+Start PostgreSQL, Redis, migrations, API, and worker together from the repository root:
+
+```powershell
+Copy-Item .env.example .env
+# Edit .env and set a unique 32+ character SECRET_KEY (and POSTGRES_PASSWORD)
+docker compose up -d
+```
+
+The API will listen on `http://localhost:8000` (health check: `GET /api/system/ready`).
+
+### Option B: Manual local development
+
+#### 1. Infrastructure
 
 Start PostgreSQL and Redis on localhost. Copy the example environment file and
 generate a unique `SECRET_KEY`:
@@ -80,7 +93,6 @@ ENV=development
 SECRET_KEY=<32+ random chars, not the example placeholder>
 DATABASE_URL=postgresql+asyncpg://postgres:123456@127.0.0.1:5432/echomate
 REDIS_URL=redis://127.0.0.1:6379/0
-DEEPSEEK_API_KEY=<your key>
 ```
 
 `postgres:123456` is a **local development** example only.
@@ -90,12 +102,18 @@ Optional overrides in `backend_cloud/.env`:
 - `CORS_ALLOW_ORIGINS` / `CORS_ALLOW_ORIGIN_REGEX`: In `ENV=production`,
   wildcard CORS is disabled by default and wildcard `*` or catch-all regexes are
   rejected; configure explicit origins if cross-origin browser access is needed.
-- `DEEPSEEK_BASE_URL`, `DEEPSEEK_CHAT_MODEL`: Override the DeepSeek OpenAI-compatible
-  endpoint and chat model name.
-- `QWEN_VL_BASE_URL`, `QWEN_VL_MODEL`: Override the vision model endpoint and
-  model name used by screen observation analysis.
+- `COOKIE_SECURE`: Override cookie `Secure` flag (defaults to `true` in
+  `ENV=production`).
+- `LLM_ALLOW_PRIVATE_ENDPOINTS`: Allow connecting to localhost / LAN OpenAI-compatible
+  model services such as Ollama, LM Studio, or vLLM (defaults to `true`; set `false`
+  for public multi-tenant deployments).
+- `DEBUG_LLM_TRACE`: Emit structured JSON prompt/LLM trace logs on demand (defaults
+  to `false`).
 
-### 2. API
+After signing in to the desktop client, open **设置 → 模型与密钥** to configure
+and test your text chat model and (optionally) vision observation model API keys.
+
+#### 2. API
 
 ```powershell
 cd backend_cloud
@@ -107,7 +125,7 @@ In `ENV=development`, the API runs `alembic upgrade head` on startup. `test`
 and `production` must run migrations separately. See
 [backend_cloud/README.md](backend_cloud/README.md) for details.
 
-### 3. Worker
+#### 3. Worker
 
 A second process is required for chat replies, or user messages remain queued
 with no assistant response:
@@ -117,7 +135,7 @@ cd backend_cloud
 uv run python -m app.message.worker.runner
 ```
 
-### 4. Desktop client
+#### 4. Desktop client
 
 ```powershell
 cd frontend
@@ -125,13 +143,12 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Default API origin is `http://localhost:8000`. Override with `VITE_API_ORIGIN`
-at build time. See [frontend/README.md](frontend/README.md) for desktop client
+Default backend origin is `http://localhost:8000` and can be changed at runtime
+from the login screen (**切换后端服务器**) or **设置 → 桌面与应用** (desktop
+requests are proxied via Electron's `echomate-api://` protocol handler). For
+non-Electron browser preview, `VITE_API_ORIGIN` remains available as an optional
+fallback. See [frontend/README.md](frontend/README.md) for desktop client
 details, `ELECTRON_MIRROR`, and `get-windows` verification.
-
-Without Cubism Core or a model `manifest.json`, chat still works. The Live2D
-workbench shows an empty state until you follow
-[docs/live2d-setup.md](docs/live2d-setup.md).
 
 ## Tests and checks
 
@@ -162,20 +179,7 @@ pnpm build
 pnpm test:sandbox
 ```
 
-`pnpm test:sandbox` runs cleanly in degraded empty-state mode when Live2D Cubism
-Core or models are absent; pass `--require-live2d` to `electron tools/electron-sandbox-smoke.cjs`
-when verifying an installation with local Live2D assets.
-
-## Shipping a desktop installer
-
-Apache-2.0 covers this repository's original source code. A build that bundles
-Cubism Core is a Live2D derivative work. General users and small-scale
-enterprises (latest-year sales under 10 million yen) may be exempt from a
-separate Publication License; above that threshold, contact Live2D. See
-[docs/live2d-setup.md](docs/live2d-setup.md).
-
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-Do not commit `.env`, secrets, Cubism Core, official Live2D sample models, or
-unpublished artwork.
+Do not commit `.env`, secrets, or unpublished artwork.

@@ -116,3 +116,31 @@ def test_sanitize_removes_internal_fenced_blocks() -> None:
     )
 
     assert result == "Visible\n```python\nprint('visible code')\n```\nDone"
+
+
+def test_sanitize_preserves_code_fence_brackets_markdown_links_and_substantive_bracketed_text() -> None:
+    sanitizer = ReplySanitizer()
+
+    result = sanitizer.sanitize(
+        "\n".join(
+            [
+                "先看这个 [官方文档](https://example.com/docs) 吧",
+                "```python",
+                "items = [1, 2, 3]",
+                "first = items[0]",
+                "```",
+                "[好吧那我明天再提醒你记得早点休息]",
+            ]
+        )
+    )
+
+    assert result == "\n".join(
+        [
+            "先看这个 [官方文档](https://example.com/docs) 吧",
+            "```python",
+            "items = [1, 2, 3]",
+            "first = items[0]",
+            "```",
+            "好吧那我明天再提醒你记得早点休息",
+        ]
+    )

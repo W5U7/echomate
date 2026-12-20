@@ -7,7 +7,6 @@ from app.conversation.application._transaction import (
 from app.conversation.application.history import (
     clear_conversation_messages,
     get_conversation_messages,
-    get_or_create_character_conversation,
 )
 from app.conversation.application.message_enqueue import enqueue_user_message
 from app.conversation.application.results import (
@@ -24,6 +23,5 @@ __all__ = (
     "commit_or_rollback",
     "enqueue_user_message",
     "get_conversation_messages",
-    "get_or_create_character_conversation",
     "reload_conversation_or_raise",
 )

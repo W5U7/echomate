@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol, TypeAlias
+from typing import TypeAlias
 
 from app.llm_gateway.public import LLMClient
 
@@ -26,11 +26,3 @@ class SummaryInput:
 
 
 SummaryLLMInvoker: TypeAlias = LLMClient
-
-
-class SummaryRunnerPort(Protocol):
-    async def run(
-        self,
-        summary_input: SummaryInput,
-    ) -> SummaryJSONObject | None:
-        """Return the merged summary, or None when the model made no progress."""

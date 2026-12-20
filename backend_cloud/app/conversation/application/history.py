@@ -13,7 +13,7 @@ from app.conversation.application.results import (
     ConversationMessagesResult,
 )
 from app.conversation.contracts import ConversationDTO, MessageDTO
-from app.crud.character import get_owned_character
+from app.crud.character import assert_character_owned
 from app.crud.conversation import (
     DEFAULT_CONVERSATION_CHANNEL,
     clear_messages_and_merge_history_by_conversation,
@@ -32,7 +32,7 @@ async def get_or_create_character_conversation(
     channel: str = DEFAULT_CONVERSATION_CHANNEL,
 ) -> Conversation:
     """校验角色归属，并确保当前用户和角色之间存在会话。"""
-    await get_owned_character(db=db, user_id=user_id, character_id=character_id)
+    await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
     conversation, created = await get_or_create_conversation(
         db=db,
         user_id=user_id,
@@ -84,7 +84,7 @@ async def clear_conversation_messages(
     channel: str = DEFAULT_CONVERSATION_CHANNEL,
 ) -> ClearConversationMessagesResult:
     """清空当前角色会话里的消息和合并历史。"""
-    await get_owned_character(db=db, user_id=user_id, character_id=character_id)
+    await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
     conversation = await get_conversation_by_user_character(
         db=db,
         user_id=user_id,
@@ -104,7 +104,6 @@ async def clear_conversation_messages(
     )
     conversation.last_message_content = None
     conversation.last_message_at = None
-    conversation.context_compressed_at = None
     await commit_or_rollback(db)
     conversation = await reload_conversation_or_raise(db=db, conversation_id=conversation.id)
     return ClearConversationMessagesResult(

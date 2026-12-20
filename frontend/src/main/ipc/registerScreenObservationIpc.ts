@@ -1,19 +1,28 @@
 import {
   IPC_CHANNELS,
-  type CaptureAllowedWindowResult,
+  type CaptureAndDiffOptions,
+  type CaptureAndDiffResult,
   type CaptureWindowInfo,
   type ScreenObservationCaptureSettings,
   type ScreenObservationCaptureSettingsInput
 } from '../../shared/electronIpcContract'
-import { registerInvokeHandler, type IpcMainRegistrar, type MaybePromise } from './typedIpc'
+import {
+  registerInvokeHandler,
+  registerRendererEvent,
+  type IpcMainRegistrar,
+  type MaybePromise
+} from './typedIpc'
 import type { IpcAuthorizer } from './windowIpcCapabilities'
 
 export interface ScreenObservationIpcPort {
-  captureAllowedWindow(): MaybePromise<CaptureAllowedWindowResult>
+  captureAndDiff(options?: CaptureAndDiffOptions): MaybePromise<CaptureAndDiffResult>
+  commitCapturedAnchor(captureSessionId: string): MaybePromise<void>
   listCaptureWindows(): MaybePromise<CaptureWindowInfo[]>
   getCaptureSettings(): MaybePromise<ScreenObservationCaptureSettings>
   setCaptureSettings(settings: ScreenObservationCaptureSettingsInput): MaybePromise<void>
   clearSessionGrants(): MaybePromise<void>
+  reportChatActivity(timestampMs?: number): void
+  setPaused(paused: boolean): MaybePromise<boolean>
 }
 
 export function registerScreenObservationIpc(
@@ -24,8 +33,20 @@ export function registerScreenObservationIpc(
   registerInvokeHandler(
     ipcMain,
     authorizer,
-    IPC_CHANNELS.screenObservation.captureAllowedWindow,
-    () => guardRejection('captureAllowedWindow', () => port.captureAllowedWindow())
+    IPC_CHANNELS.screenObservation.captureAndDiff,
+    (_event, options) => guardRejection('captureAndDiff', () => port.captureAndDiff(options))
+  )
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.screenObservation.commitAnchor,
+    (_event, captureSessionId: unknown) =>
+      guardRejection('commitCapturedAnchor', () => {
+        if (typeof captureSessionId !== 'string' || !captureSessionId.trim()) {
+          throw new Error('INVALID_CAPTURE_SESSION_ID')
+        }
+        return port.commitCapturedAnchor(captureSessionId)
+      })
   )
   registerInvokeHandler(
     ipcMain,
@@ -51,6 +72,26 @@ export function registerScreenObservationIpc(
     authorizer,
     IPC_CHANNELS.screenObservation.clearSessionGrants,
     () => guardRejection('clearSessionGrants', () => port.clearSessionGrants())
+  )
+  registerRendererEvent(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.screenObservation.reportChatActivity,
+    (_event, timestampMs?: number) => {
+      port.reportChatActivity(timestampMs)
+    }
+  )
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.screenObservation.setPaused,
+    (_event, paused: unknown) =>
+      guardRejection('setPaused', () => {
+        if (typeof paused !== 'boolean') {
+          throw new Error('INVALID_SCREEN_OBSERVATION_PAUSED')
+        }
+        return port.setPaused(paused)
+      })
   )
 }
 

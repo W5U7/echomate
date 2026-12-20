@@ -1,12 +1,18 @@
+import type { MainWindowCloseBehavior } from '../../shared/electronIpcContract'
+import { isRecord } from '../../shared/guards'
 import {
   assertLive2DPetScaleMultiplier,
   type Live2DPetScaleMultiplier
 } from '../../shared/live2dModelContract'
+import {
+  isPetRendererPreferences,
+  type PetRendererPreferences
+} from '../../shared/petRendererContract'
 
 export const MAIN_WINDOW_SETTINGS_FILE_NAME = 'main-window-settings.json'
 export const LIVE2D_PET_WINDOW_STATE_FILE_NAME = 'live2d-pet-window.json'
 
-export type MainWindowCloseBehavior = 'ask' | 'minimize-to-tray' | 'quit'
+export type { MainWindowCloseBehavior }
 
 export type MainWindowSettings = {
   closeBehavior?: MainWindowCloseBehavior
@@ -22,7 +28,9 @@ export type PersistedWindowBounds = {
 export type Live2DPetWindowState = {
   bounds?: PersistedWindowBounds
   alwaysOnTop?: boolean
+  gravityEnabled?: boolean
   scaleMultiplier?: Live2DPetScaleMultiplier
+  rendererPreferences?: PetRendererPreferences
 }
 
 export function decodeMainWindowSettings(value: unknown): MainWindowSettings {
@@ -57,14 +65,16 @@ export function decodeLive2DPetWindowState(value: unknown): Live2DPetWindowState
   }
   assertExactKeys(
     value,
-    ['bounds', 'alwaysOnTop', 'scaleMultiplier'],
+    ['bounds', 'alwaysOnTop', 'gravityEnabled', 'scaleMultiplier', 'rendererPreferences'],
     'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS'
   )
 
   return {
     bounds: readPersistedWindowBounds(value.bounds),
     alwaysOnTop: readPersistedAlwaysOnTop(value.alwaysOnTop),
-    scaleMultiplier: readPersistedScaleMultiplier(value.scaleMultiplier)
+    gravityEnabled: readPersistedGravityEnabled(value.gravityEnabled),
+    scaleMultiplier: readPersistedScaleMultiplier(value.scaleMultiplier),
+    rendererPreferences: readPersistedRendererPreferences(value.rendererPreferences)
   }
 }
 
@@ -75,16 +85,20 @@ export function parseLive2DPetWindowState(json: string): Live2DPetWindowState {
 export function serializeLive2DPetWindowState(state: Live2DPetWindowState): string {
   assertExactKeys(
     state,
-    ['bounds', 'alwaysOnTop', 'scaleMultiplier'],
+    ['bounds', 'alwaysOnTop', 'gravityEnabled', 'scaleMultiplier', 'rendererPreferences'],
     'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS'
   )
   const bounds = state.bounds ? readPersistedWindowBounds(state.bounds) : undefined
+  const gravityEnabled = readPersistedGravityEnabled(state.gravityEnabled)
+  const rendererPreferences = readPersistedRendererPreferences(state.rendererPreferences)
 
   return JSON.stringify(
     {
       bounds,
       alwaysOnTop: state.alwaysOnTop,
-      scaleMultiplier: state.scaleMultiplier
+      gravityEnabled,
+      scaleMultiplier: state.scaleMultiplier,
+      rendererPreferences
     },
     null,
     2
@@ -110,6 +124,22 @@ function readPersistedAlwaysOnTop(value: unknown): boolean | undefined {
     throw new Error('INVALID_LIVE2D_PET_ALWAYS_ON_TOP')
   }
   return value
+}
+
+function readPersistedGravityEnabled(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') {
+    throw new Error('INVALID_LIVE2D_PET_GRAVITY_ENABLED')
+  }
+  return value
+}
+
+function readPersistedRendererPreferences(value: unknown): PetRendererPreferences | undefined {
+  if (value === undefined) return undefined
+  if (!isPetRendererPreferences(value)) {
+    throw new Error('INVALID_LIVE2D_PET_RENDERER_PREFERENCES')
+  }
+  return { ...value }
 }
 
 function readPersistedWindowBounds(value: unknown): PersistedWindowBounds | undefined {
@@ -139,10 +169,6 @@ function readPersistedWindowBounds(value: unknown): PersistedWindowBounds | unde
     width,
     height
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function assertExactKeys(

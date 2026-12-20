@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import logging
 from pathlib import Path
@@ -51,11 +52,9 @@ async def save_avatar_upload(
 
     safe_owner_type = _normalize_owner_type(owner_type)
     directory = get_upload_root() / "avatars" / safe_owner_type / str(owner_id)
-    directory.mkdir(parents=True, exist_ok=True)
-
     filename = f"{uuid4().hex}{extension}"
     target = directory / filename
-    target.write_bytes(content)
+    await asyncio.to_thread(_write_avatar_file, directory, target, content)
 
     storage_key = f"avatars/{safe_owner_type}/{owner_id}/{filename}"
     return StoredAvatar(
@@ -95,6 +94,11 @@ async def _read_limited_file(file: UploadFile, *, max_bytes: int) -> bytes:
     if len(content) > max_bytes:
         raise ValidationError(f"头像文件不能超过 {_format_file_size(max_bytes)}", code="AVATAR_TOO_LARGE")
     return content
+
+
+def _write_avatar_file(directory: Path, target: Path, content: bytes) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
 
 
 def _format_file_size(size: int) -> str:

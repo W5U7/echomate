@@ -60,9 +60,8 @@ class RuntimeStateResolver:
 
     @staticmethod
     def _build_retrieval_query(batch: PendingMessageBatch) -> str:
-        """用主动观察事实构造召回查询，避免拿系统任务文本命中记忆或世界书。"""
+        """用主动互动的建议话题构造召回查询，避免拿系统任务文本命中记忆或世界书。"""
         context = batch.proactive_context
-        if context is None:
+        if context is None or not isinstance(context.suggested_topic, str):
             return ""
-        parts = [context.screen_summary, context.screen_activity, context.suggested_topic]
-        return " ".join(part.strip() for part in parts if isinstance(part, str) and part.strip())
+        return context.suggested_topic.strip()

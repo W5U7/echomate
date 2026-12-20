@@ -1,4 +1,4 @@
-import { nextTick, type Ref } from 'vue'
+import { nextTick, ref, type Ref } from 'vue'
 
 export interface ChatViewportDependencies {
   afterRender?: () => Promise<void>
@@ -6,10 +6,13 @@ export interface ChatViewportDependencies {
 }
 
 export interface ChatViewport {
+  isAtBottom: Ref<boolean>
   invalidate: () => void
   isNearTop: (threshold?: number) => boolean
+  isNearBottom: (threshold?: number) => boolean
+  syncBottomState: (threshold?: number) => boolean
   restoreAfterPrepend: (previousScrollHeight: number, previousScrollTop: number) => Promise<void>
-  scrollToBottom: () => Promise<void>
+  scrollToBottom: (options?: { settle?: boolean }) => Promise<void>
 }
 
 export function useChatViewport(
@@ -18,6 +21,7 @@ export function useChatViewport(
 ): ChatViewport {
   const afterRender = dependencies.afterRender ?? nextTick
   const requestFrame = dependencies.requestFrame ?? requestAnimationFrame
+  const isAtBottom = ref(true)
   let scrollToBottomRequestId = 0
 
   function waitForFrame(): Promise<void> {
@@ -30,14 +34,16 @@ export function useChatViewport(
     const body = bodyRef.value
     if (!body) return
     body.scrollTop = body.scrollHeight
+    isAtBottom.value = true
   }
 
-  async function scrollToBottom(): Promise<void> {
+  async function scrollToBottom(options?: { settle?: boolean }): Promise<void> {
     const requestId = ++scrollToBottomRequestId
     await afterRender()
     await waitForFrame()
     if (requestId !== scrollToBottomRequestId) return
     scrollBodyToBottom()
+    if (options?.settle === false) return
     await waitForFrame()
     if (requestId !== scrollToBottomRequestId) return
     scrollBodyToBottom()
@@ -52,6 +58,7 @@ export function useChatViewport(
     const body = bodyRef.value
     if (!body) return
     body.scrollTop = body.scrollHeight - previousScrollHeight + previousScrollTop
+    syncBottomState()
   }
 
   function isNearTop(threshold = 24): boolean {
@@ -59,13 +66,29 @@ export function useChatViewport(
     return !!body && body.scrollTop <= threshold
   }
 
+  function isNearBottom(threshold = 100): boolean {
+    const body = bodyRef.value
+    if (!body) return true
+    const distanceFromBottom = body.scrollHeight - body.scrollTop - body.clientHeight
+    return distanceFromBottom <= threshold
+  }
+
+  function syncBottomState(threshold = 100): boolean {
+    const nearBottom = isNearBottom(threshold)
+    isAtBottom.value = nearBottom
+    return nearBottom
+  }
+
   function invalidate(): void {
     scrollToBottomRequestId += 1
   }
 
   return {
+    isAtBottom,
     invalidate,
     isNearTop,
+    isNearBottom,
+    syncBottomState,
     restoreAfterPrepend,
     scrollToBottom
   }

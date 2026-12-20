@@ -12,6 +12,13 @@ export interface Live2DProactiveScreenObservationConfig {
   enabled: boolean
 }
 
+export interface Live2DProactiveQuietHoursConfig {
+  enabled: boolean
+  start_hour: number
+  end_hour: number
+  timezone_offset_minutes: number
+}
+
 export interface ReplyMergeConfig {
   window_seconds: number
 }
@@ -26,6 +33,7 @@ export interface ReplyLive2DConfig {
   model_id: Live2DModelId
   proactive_frequency: Live2DProactiveFrequencyConfig
   proactive_screen_observation: Live2DProactiveScreenObservationConfig
+  quiet_hours?: Live2DProactiveQuietHoursConfig
 }
 
 export interface ReplyStrategyConfig {

@@ -22,11 +22,6 @@ export function isUserGender(value: string): value is UserGender {
   return USER_GENDER_OPTIONS.some((option) => option.value === value)
 }
 
-export function userGenderLabel(value: UserGender | null | undefined): string {
-  if (!value) return '-'
-  return USER_GENDER_OPTIONS.find((option) => option.value === value)?.label ?? '-'
-}
-
 export function birthdayFieldError(
   value: string,
   options: { required?: boolean; today?: Date } = {}
@@ -34,12 +29,21 @@ export function birthdayFieldError(
   const birthday = value.trim()
   if (!birthday) return options.required ? '请选择生日' : ''
 
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(birthday)) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthday)
+  if (!match) {
     return '请填写有效生日'
   }
 
-  const parsed = new Date(`${birthday}T00:00:00`)
-  if (Number.isNaN(parsed.getTime())) {
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const parsed = new Date(year, month - 1, day)
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day
+  ) {
     return '请填写有效生日'
   }
 
@@ -48,7 +52,7 @@ export function birthdayFieldError(
   if (parsed > todayStart) {
     return '生日不能是未来日期'
   }
-  if (parsed.getFullYear() < MIN_BIRTH_YEAR) {
+  if (year < MIN_BIRTH_YEAR) {
     return '请填写有效生日'
   }
   return ''

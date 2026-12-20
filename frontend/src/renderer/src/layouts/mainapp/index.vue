@@ -1,19 +1,31 @@
 <template>
-  <main class="main-wrapper" :class="{ 'dashboard-workspace': isDashboardRoute }">
+  <main class="main-wrapper" :class="{ 'full-bleed-workspace': isFullBleedWorkspace }">
     <router-view v-slot="{ Component, route: matchedRoute }">
-      <Transition name="content-page" mode="out-in">
-        <component :is="Component" :key="matchedRoute.fullPath" />
-      </Transition>
+      <KeepAlive include="DashboardView">
+        <component :is="Component" :key="resolveRouteViewKey(matchedRoute)" />
+      </KeepAlive>
     </router-view>
   </main>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, type RouteLocationNormalizedLoadedGeneric } from 'vue-router'
 
 const route = useRoute()
-const isDashboardRoute = computed(() => route.name === 'dashboard')
+const isFullBleedWorkspace = computed(
+  () => route.name === 'dashboard' || route.name === 'live2d-preview'
+)
+
+function resolveRouteViewKey(matchedRoute: RouteLocationNormalizedLoadedGeneric): string {
+  if (matchedRoute.name === 'dashboard') {
+    return 'dashboard'
+  }
+  if (matchedRoute.name === 'character-profile-create') {
+    return `character-profile:${String(matchedRoute.params.characterId ?? '')}`
+  }
+  return String(matchedRoute.name ?? matchedRoute.path)
+}
 </script>
 
 <style scoped>
@@ -24,14 +36,28 @@ const isDashboardRoute = computed(() => route.name === 'dashboard')
   min-height: 0;
   height: 100%;
   overflow-y: auto;
-  padding: calc(var(--app-titlebar-height) + 18px) 18px 18px;
+  scrollbar-gutter: stable;
+  padding: calc(var(--app-titlebar-height) + 16px) 24px 24px;
   box-sizing: border-box;
   position: relative;
   background: transparent;
 }
 
-.main-wrapper.dashboard-workspace {
+.main-wrapper.full-bleed-workspace {
   padding: 0;
   overflow: hidden;
+  scrollbar-gutter: auto;
+}
+
+@media (max-width: 620px) {
+  .main-wrapper:not(.full-bleed-workspace) {
+    padding: calc(var(--app-titlebar-height) + 12px) 16px 18px;
+  }
+}
+
+@media (max-width: 560px) {
+  .main-wrapper:not(.full-bleed-workspace) {
+    padding: calc(var(--app-titlebar-height) + 10px) 12px 14px;
+  }
 }
 </style>

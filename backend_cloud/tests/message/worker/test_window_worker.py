@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -9,7 +10,6 @@ import pytest
 
 from app.contracts.runtime import RuntimeReplyResult
 from app.llm_gateway.public import LLMTimeoutError
-from app.message.application.event_stream import MessageEventStream
 from app.contracts.message import (
     ChunkTimingConfig,
     InboundUserMessageCommand,
@@ -22,7 +22,7 @@ from app.message.sender import message_sender as message_sender_module
 from app.message.sender.message_sender import MessageSender
 from app.message.worker import window_worker as window_worker_module
 from app.message.worker.window_worker import MessageWindowWorker
-from app.models.enums import MergeHistoryStatus, MessageSenderType
+from app.models.enums import MessageSenderType
 from app.character_config.public import default_reply_strategy_for_persist
 
 
@@ -167,11 +167,15 @@ class FakeProcessor:
         self.seen_batches: list[PendingMessageBatch] = []
         self.fail_if_called = False
 
-    async def process(self, batch: PendingMessageBatch, *, db: object | None = None) -> object:
+    async def prepare_turn(self, batch: PendingMessageBatch, *, db: object) -> object:
         if self.fail_if_called:
             raise AssertionError("processor should not be called")
         assert db is WorkingSessionContext.session
         self.seen_batches.append(batch)
+        return object()
+
+    async def generate_turn(self, batch: PendingMessageBatch, *, prompt_assembly: object) -> object:
+        _ = prompt_assembly
         return SimpleNamespace(
             user_id=batch.user_id,
             character_id=batch.character_id,
@@ -184,6 +188,9 @@ class FakeProcessor:
             trace_id=batch.trace_id,
             runtime_result=None,
         )
+
+    async def save_prompt_report(self, batch: PendingMessageBatch, *, processed: object, db: object) -> None:
+        _ = batch, processed, db
 
 
 class FakeChunker:
@@ -218,7 +225,7 @@ class FakeSender:
         self.calls: list[dict[str, object]] = []
         self.existing_calls: list[dict[str, object]] = []
 
-    async def send_reply_plan(
+    async def persist_reply_plan(
         self,
         *,
         db: object,
@@ -235,6 +242,16 @@ class FakeSender:
             }
         )
         return 900, []
+
+    async def publish_reply_events(
+        self,
+        *,
+        plan: ReplyChunkPlan,
+        merge_history_id: int,
+        assistant_messages: list[object],
+        extra_event_fields: dict[str, object] | None = None,
+    ) -> None:
+        _ = plan, merge_history_id, assistant_messages, extra_event_fields
 
     async def send_existing_reply(
         self,
@@ -268,7 +285,7 @@ class FakeHistoryCompressor:
         self.compressed = compressed
         self.calls: list[dict[str, object]] = []
 
-    async def compress_if_needed(self, **kwargs: object) -> object:
+    async def compress_if_needed_with_short_transactions(self, **kwargs: object) -> object:
         self.calls.append(kwargs)
         return SimpleNamespace(compressed=self.compressed, compressed_turn_count=1 if self.compressed else 0)
 
@@ -562,7 +579,7 @@ async def test_process_due_batch_runs_processor_chunker_and_sender(
     assert sender.calls[0]["source_user_message_ids"] == [501]
     assert history_compressor.calls == [
         {
-            "db": WorkingSessionContext.session,
+            "session_factory": WorkingSessionContext,
             "conversation_id": batch.conversation_id,
             "character_id": batch.character_id,
             "user_id": batch.user_id,
@@ -591,9 +608,13 @@ async def test_process_due_batch_dispatches_memory_capture_after_reply_is_sent(
     )
 
     class RuntimeProcessor:
-        async def process(self, item: PendingMessageBatch, *, db: object | None = None) -> object:
+        async def prepare_turn(self, item: PendingMessageBatch, *, db: object) -> object:
             assert item is batch
             assert db is WorkingSessionContext.session
+            return object()
+
+        async def generate_turn(self, item: PendingMessageBatch, *, prompt_assembly: object) -> object:
+            _ = prompt_assembly
             return SimpleNamespace(
                 user_id=item.user_id,
                 character_id=item.character_id,
@@ -606,6 +627,9 @@ async def test_process_due_batch_dispatches_memory_capture_after_reply_is_sent(
                 trace_id=item.trace_id,
                 runtime_result=runtime_result,
             )
+
+        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object, db: object) -> None:
+            _ = item, processed, db
 
     async def fake_get_profile_by_character_id(**_: object) -> object:
         return SimpleNamespace(reply_strategy=make_reply_strategy_with_zero_chunk_delay())
@@ -729,7 +753,6 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
         id=900,
         source_assistant_message_ids=[],
         assistant_content="",
-        status=MergeHistoryStatus.PROCESSING,
     )
     assistant_messages: list[object] = []
     persisted = False
@@ -755,11 +778,16 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
     class CountingProcessor:
         fail_if_called = False
 
-        async def process(self, item: PendingMessageBatch, *, db: object | None = None) -> object:
+        async def prepare_turn(self, item: PendingMessageBatch, *, db: object) -> object:
+            _ = item, db
             nonlocal processor_calls
             if self.fail_if_called:
                 raise AssertionError("processor should not be called on retry")
             processor_calls += 1
+            return object()
+
+        async def generate_turn(self, item: PendingMessageBatch, *, prompt_assembly: object) -> object:
+            _ = prompt_assembly
             return SimpleNamespace(
                 user_id=item.user_id,
                 character_id=item.character_id,
@@ -772,6 +800,9 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
                 trace_id=item.trace_id,
                 runtime_result=None,
             )
+
+        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object, db: object) -> None:
+            _ = item, processed, db
 
     class FailsFirstChunkPublisher(FakePublisher):
         def __init__(self) -> None:
@@ -786,7 +817,8 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
 
     async def fake_get_completed_merge_history_by_source_user_message_ids(**kwargs: object) -> object | None:
         assert kwargs["conversation_id"] == batch.conversation_id
-        assert kwargs["source_user_message_ids"] == [501]
+        if "source_user_message_ids" in kwargs:
+            assert kwargs["source_user_message_ids"] == [501]
         return merge_history if persisted else None
 
     async def fake_get_profile_by_character_id(**_: object) -> object:
@@ -801,7 +833,6 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
         return 3
 
     async def fake_create_merge_history(**kwargs: object) -> object:
-        assert kwargs["status"] == MergeHistoryStatus.PROCESSING
         assert kwargs["source_user_message_ids"] == [501]
         return merge_history
 
@@ -814,8 +845,6 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
             content=kwargs["content"],
             emotion=kwargs["emotion"],
             merge_history_id=kwargs["merge_history_id"],
-            turn_sequence=kwargs["turn_sequence"],
-            message_group_type=kwargs["message_group_type"],
             created_at=datetime.now(timezone.utc),
         )
         assistant_messages.append(message)
@@ -839,7 +868,7 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
     )
     monkeypatch.setattr(
         message_sender_module,
-        "get_completed_merge_history_by_source_user_message_ids",
+        "get_completed_merge_history_by_idempotency_key",
         fake_get_completed_merge_history_by_source_user_message_ids,
     )
     monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_get_next_turn_index)
@@ -864,7 +893,6 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
 
     assert PersistingSessionContext.session.commit_count == 1
     assert persisted is True
-    assert merge_history.status == MergeHistoryStatus.COMPLETED
     assert len(assistant_messages) == 1
     assert processor_calls == 1
     assert len(cache.requeued) == 1
@@ -910,11 +938,11 @@ async def test_process_due_batch_requeues_without_publishing_terminal_error() ->
 @pytest.mark.asyncio
 async def test_process_due_batch_does_not_retry_llm_terminal_failure(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     batch = make_batch()
     cache = FakeWindowCache()
     publisher = FakePublisher()
-    created_dead_letters: list[dict[str, object]] = []
 
     async def fake_get_completed_merge_history_by_source_user_message_ids(**_: object) -> object | None:
         return None
@@ -922,17 +950,12 @@ async def test_process_due_batch_does_not_retry_llm_terminal_failure(
     async def fake_get_profile_by_character_id(**_: object) -> object:
         raise LLMTimeoutError("provider retries exhausted")
 
-    async def fake_create_message_dead_letter(**kwargs: object) -> object:
-        created_dead_letters.append(kwargs)
-        return SimpleNamespace(id=1000)
-
     monkeypatch.setattr(
         window_worker_module,
         "get_completed_merge_history_by_source_user_message_ids",
         fake_get_completed_merge_history_by_source_user_message_ids,
     )
     monkeypatch.setattr(window_worker_module, "get_profile_by_character_id", fake_get_profile_by_character_id)
-    monkeypatch.setattr(window_worker_module, "create_message_dead_letter", fake_create_message_dead_letter)
 
     CommitSessionContext.session = CommitSession()
     worker = make_message_window_worker(
@@ -941,30 +964,30 @@ async def test_process_due_batch_does_not_retry_llm_terminal_failure(
         session_factory=CommitSessionContext,
     )
 
-    await worker.process_due_batch(batch)
+    with caplog.at_level(logging.ERROR, logger=window_worker_module.__name__):
+        await worker.process_due_batch(batch)
     await worker.shutdown()
 
     assert cache.requeued == []
     assert batch.retry_count == 1
-    assert CommitSessionContext.session.commit_count == 1
-    assert len(created_dead_letters) == 1
-    dead_letter = created_dead_letters[0]
-    assert dead_letter["conversation_id"] == batch.conversation_id
-    assert dead_letter["retry_count"] == 1
-    assert dead_letter["error_message"] == "provider retries exhausted"
+    assert any(
+        "message batch permanently failed" in record.message
+        and "provider retries exhausted" in record.message
+        for record in caplog.records
+    )
     assert len(publisher.published) == 1
     assert publisher.published[0][1] == "error"
 
 
 @pytest.mark.asyncio
-async def test_process_due_batch_records_dead_letter_after_third_failure(
+async def test_process_due_batch_logs_terminal_failure_after_third_failure(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     batch = make_batch()
     batch.retry_count = 2
     cache = FakeWindowCache()
     publisher = FakePublisher()
-    created_dead_letters: list[dict[str, object]] = []
 
     async def fake_get_completed_merge_history_by_source_user_message_ids(**_: object) -> object | None:
         return None
@@ -972,17 +995,12 @@ async def test_process_due_batch_records_dead_letter_after_third_failure(
     async def fake_get_profile_by_character_id(**_: object) -> object:
         raise RuntimeError("processing failed")
 
-    async def fake_create_message_dead_letter(**kwargs: object) -> object:
-        created_dead_letters.append(kwargs)
-        return SimpleNamespace(id=1000)
-
     monkeypatch.setattr(
         window_worker_module,
         "get_completed_merge_history_by_source_user_message_ids",
         fake_get_completed_merge_history_by_source_user_message_ids,
     )
     monkeypatch.setattr(window_worker_module, "get_profile_by_character_id", fake_get_profile_by_character_id)
-    monkeypatch.setattr(window_worker_module, "create_message_dead_letter", fake_create_message_dead_letter)
 
     CommitSessionContext.session = CommitSession()
     worker = make_message_window_worker(
@@ -991,23 +1009,18 @@ async def test_process_due_batch_records_dead_letter_after_third_failure(
         session_factory=CommitSessionContext,
     )
 
-    await worker.process_due_batch(batch)
+    with caplog.at_level(logging.ERROR, logger=window_worker_module.__name__):
+        await worker.process_due_batch(batch)
     await worker.shutdown()
 
     assert cache.requeued == []
     assert batch.retry_count == 3
-    assert CommitSessionContext.session.commit_count == 1
-    assert len(created_dead_letters) == 1
-    dead_letter = created_dead_letters[0]
-    assert dead_letter["user_id"] == batch.user_id
-    assert dead_letter["character_id"] == batch.character_id
-    assert dead_letter["conversation_id"] == batch.conversation_id
-    assert dead_letter["request_ids"] == batch.request_ids
-    assert dead_letter["source_user_message_ids"] == [501]
-    assert dead_letter["merged_text"] == batch.merged_text
-    assert dead_letter["trace_id"] == batch.trace_id
-    assert dead_letter["retry_count"] == 3
-    assert dead_letter["error_message"] == "processing failed"
+    assert any(
+        "message batch permanently failed" in record.message
+        and "retry_count=3" in record.message
+        and "processing failed" in record.message
+        for record in caplog.records
+    )
     assert len(publisher.published) == 1
     assert publisher.published[0][1] == "error"
 
@@ -1032,20 +1045,8 @@ async def test_explicit_sender_keeps_external_publisher_and_lifecycle() -> None:
     assert sender_publisher.closed is False
 
 
-def test_constructor_rejects_mismatched_publisher_and_event_stream() -> None:
-    publisher = FakePublisher()
-    other_publisher = FakePublisher()
-    event_stream = MessageEventStream(other_publisher)  # type: ignore[arg-type]
-
-    with pytest.raises(ValueError, match="publisher must match event_stream.publisher"):
-        make_message_window_worker(
-            publisher=publisher,  # type: ignore[arg-type]
-            event_stream=event_stream,
-        )
-
-
 @pytest.mark.asyncio
-async def test_injected_initializer_and_event_stream_preserve_lifecycle_order() -> None:
+async def test_injected_initializer_and_publisher_preserve_lifecycle_order() -> None:
     events: list[str] = []
 
     class OrderedCache(FakeWindowCache):
@@ -1072,17 +1073,16 @@ async def test_injected_initializer_and_event_stream_preserve_lifecycle_order() 
 
     cache = OrderedCache()
     publisher = OrderedPublisher()
-    event_stream = MessageEventStream(publisher)  # type: ignore[arg-type]
     memory_capture_dispatcher = OrderedMemoryCaptureDispatcher()
     worker = make_message_window_worker(
         window_cache=cache,
-        event_stream=event_stream,
+        publisher=publisher,  # type: ignore[arg-type]
         memory_capture_dispatcher=memory_capture_dispatcher,  # type: ignore[arg-type]
         model_initializer=initialize_models,
     )
 
     await worker.startup()
-    await worker._event_stream.publish(1, event="probe", data={"ok": True})
+    await worker._publisher.publish(1, event="probe", data={"ok": True})
     await worker.shutdown()
 
     assert publisher.published == [(1, "probe", {"ok": True})]

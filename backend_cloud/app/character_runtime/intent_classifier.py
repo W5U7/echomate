@@ -21,7 +21,9 @@ class IntentClassifier:
                 if state.proactive_context is not None
                 else "periodic_checkin"
             )
-            needs_memory = interaction_type == "manual_topic" and bool(state.retrieval_query.strip())
+            needs_memory = interaction_type == "manual_topic" and bool(
+                state.retrieval_query.strip()
+            )
             return RuntimeIntent(
                 needs_memory=needs_memory,
                 needs_lorebook=True,

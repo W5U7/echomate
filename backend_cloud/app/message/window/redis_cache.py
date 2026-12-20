@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 
@@ -17,28 +18,82 @@ from app.contracts.message import (
 )
 
 
+DEFAULT_QUARANTINE_TTL_SECONDS = 7 * 24 * 3600
+DEFAULT_MAX_BATCH_MESSAGES = 10
+DEFAULT_MAX_WAIT_MULTIPLIER = 3
+DEFAULT_MAX_WAIT_CEILING_SECONDS = 120
+
+logger = logging.getLogger(__name__)
+
+
 ENQUEUE_WINDOW_SCRIPT = """
 local window_key = KEYS[1]
 local meta_key = KEYS[2]
 local due_key = KEYS[3]
+local cap_key = KEYS[4]
 
 local queued_count = redis.call('RPUSH', window_key, ARGV[1])
+local first_message_at = ARGV[5]
+local deadline_iso = ARGV[6]
+local deadline_score = tonumber(ARGV[8])
+local now_iso = ARGV[10]
+local now_score = tonumber(ARGV[11])
+local max_wait_seconds = tonumber(ARGV[12]) or 0
+local max_batch_messages = tonumber(ARGV[13]) or 0
+local max_deadline_at = ARGV[14]
+local max_deadline_ts = tonumber(ARGV[15]) or 0
+
+if queued_count == 1 then
+    if max_wait_seconds > 0 and max_deadline_ts > 0 then
+        redis.call('SET', cap_key, string.format('%.6f|%s', max_deadline_ts, max_deadline_at), 'EX', ARGV[9])
+    else
+        redis.call('DEL', cap_key)
+    end
+else
+    local existing_first = redis.call('HGET', meta_key, 'first_message_at')
+    if existing_first and existing_first ~= '' then
+        first_message_at = existing_first
+    end
+    if max_wait_seconds > 0 then
+        local raw_cap = redis.call('GET', cap_key)
+        if raw_cap then
+            local cap_ts_str, cap_iso = string.match(raw_cap, '^([^|]+)|(.+)$')
+            local cap_ts = tonumber(cap_ts_str)
+            if cap_ts and cap_iso and deadline_score > cap_ts then
+                deadline_score = cap_ts
+                deadline_iso = cap_iso
+            end
+            redis.call('EXPIRE', cap_key, ARGV[9])
+        end
+    end
+end
+
+if max_batch_messages > 0 and queued_count >= max_batch_messages then
+    if now_score and deadline_score > now_score then
+        deadline_score = now_score
+        deadline_iso = now_iso
+    end
+end
+
+local existing_retry_count = redis.call('HGET', meta_key, 'retry_count')
+if not existing_retry_count or existing_retry_count == '' then
+    existing_retry_count = '0'
+end
+
 redis.call(
     'HSET',
     meta_key,
     'user_id', ARGV[2],
     'character_id', ARGV[3],
     'conversation_id', ARGV[4],
+    'first_message_at', first_message_at,
     'last_message_at', ARGV[5],
-    'deadline_at', ARGV[6],
+    'deadline_at', deadline_iso,
     'trace_id', ARGV[7],
-    'retry_count', '0'
+    'retry_count', existing_retry_count
 )
-if queued_count == 1 then
-    redis.call('HSET', meta_key, 'first_message_at', ARGV[5])
-end
 redis.call('HINCRBY', meta_key, 'version', 1)
-redis.call('ZADD', due_key, ARGV[8], ARGV[4])
+redis.call('ZADD', due_key, string.format('%.6f', deadline_score), ARGV[4])
 redis.call('EXPIRE', window_key, ARGV[9])
 redis.call('EXPIRE', meta_key, ARGV[9])
 return queued_count
@@ -74,6 +129,7 @@ COMMIT_WINDOW_CLAIM_SCRIPT = """
 local window_key = KEYS[1]
 local meta_key = KEYS[2]
 local due_key = KEYS[3]
+local cap_key = KEYS[4]
 local conversation_id = ARGV[1]
 local expected_version = ARGV[2]
 local expected_count = tonumber(ARGV[3])
@@ -92,7 +148,7 @@ if redis.call('LLEN', window_key) ~= expected_count then
     return 0
 end
 
-redis.call('DEL', window_key, meta_key)
+redis.call('DEL', window_key, meta_key, cap_key)
 redis.call('ZREM', due_key, conversation_id)
 return 1
 """
@@ -227,11 +283,22 @@ class RedisMessageWindowCache(MessageWindowCache):
     一个 sorted set 记录窗口到期时间。worker 通过 due set 领取到期 batch。
     """
 
-    def __init__(self) -> None:
-        """初始化 Redis 连接、key 前缀和窗口 TTL。"""
+    def __init__(
+        self,
+        *,
+        max_wait_seconds: int | None = None,
+        max_batch_messages: int = DEFAULT_MAX_BATCH_MESSAGES,
+    ) -> None:
+        """初始化 Redis 连接、key 前缀、窗口 TTL 及有界防抖上限。"""
+        if max_wait_seconds is not None and max_wait_seconds < 0:
+            raise ValueError("max_wait_seconds must not be negative")
+        if max_batch_messages <= 0:
+            raise ValueError("max_batch_messages must be positive")
         self._redis: Redis = redis_from_url(settings.REDIS_URL, decode_responses=True)
         self._prefix = "mw"
         self._ttl_seconds = 3600
+        self._max_wait_seconds = max_wait_seconds
+        self._max_batch_messages = int(max_batch_messages)
 
     async def enqueue(
         self,
@@ -239,19 +306,28 @@ class RedisMessageWindowCache(MessageWindowCache):
         *,
         window_seconds: int,
     ) -> WindowEnqueueResult:
-        """把用户消息追加到 conversation 的合并窗口，并刷新窗口截止时间。"""
+        """把用户消息追加到 conversation 的合并窗口，并按有界防抖刷新截止时间。"""
         if command.conversation_id is None:
             raise ValidationError("conversation_id 不能为空", code="MISSING_CONVERSATION_ID")
 
         conversation_id = command.conversation_id
-        deadline_at = datetime.now(timezone.utc) + timedelta(seconds=max(0, window_seconds))
+        effective_window = max(0, window_seconds)
+        effective_max_wait = self._resolve_max_wait_seconds(effective_window)
+        now = datetime.now(timezone.utc)
+        deadline_at = now + timedelta(seconds=effective_window)
+        max_deadline_at = (
+            command.received_at + timedelta(seconds=effective_max_wait)
+            if effective_max_wait > 0
+            else deadline_at
+        )
         payload = self._serialize_command(command)
         queued_count = await self._redis.eval(
             ENQUEUE_WINDOW_SCRIPT,
-            3,
+            4,
             self._window_key(conversation_id),
             self._meta_key(conversation_id),
             self._due_key(),
+            self._cap_key(conversation_id),
             payload,
             str(command.user_id),
             str(command.character_id),
@@ -261,18 +337,41 @@ class RedisMessageWindowCache(MessageWindowCache):
             command.trace_id or "",
             str(deadline_at.timestamp()),
             str(self._ttl_seconds),
+            now.isoformat(),
+            str(now.timestamp()),
+            str(effective_max_wait),
+            str(self._max_batch_messages),
+            max_deadline_at.isoformat(),
+            str(max_deadline_at.timestamp()) if effective_max_wait > 0 else "0",
         )
 
         return WindowEnqueueResult(
             queued_count=int(queued_count),
-            window_seconds=max(0, window_seconds),
+            window_seconds=effective_window,
         )
 
-    async def pop_due_batches(self, *, limit: int = 20) -> list[PendingMessageBatch]:
+    def _resolve_max_wait_seconds(self, window_seconds: int) -> int:
+        if window_seconds <= 0:
+            return 0
+        if self._max_wait_seconds is not None:
+            return max(window_seconds, self._max_wait_seconds)
+        return max(
+            window_seconds,
+            min(DEFAULT_MAX_WAIT_CEILING_SECONDS, window_seconds * DEFAULT_MAX_WAIT_MULTIPLIER),
+        )
+
+    async def pop_due_batches(
+        self,
+        *,
+        limit: int = 20,
+        quarantine_invalid: bool = False,
+    ) -> list[PendingMessageBatch]:
         """领取已经到期的 conversation batch。
 
         每个候选先读取原子快照并在 Python 侧校验，再通过版本号 CAS 原子删除窗口。
         如果快照和提交之间有新消息入队，版本号会变化，本轮领取自动放弃，不会误删新消息。
+        当 quarantine_invalid=True（供后台 Worker 调用）时，损坏的毒丸条目会被转存至
+        隔离键后从 due 集合摘除，防止单条坏数据阻断其他会话或引起全局崩溃循环。
         """
         now_score = datetime.now(timezone.utc).timestamp()
         conversation_ids = await self._redis.zrangebyscore(
@@ -286,22 +385,83 @@ class RedisMessageWindowCache(MessageWindowCache):
 
         for conversation_id_raw in conversation_ids:
             try:
-                conversation_id = int(conversation_id_raw)
-            except (TypeError, ValueError) as exc:
-                raise ValidationError(
-                    "Redis message window conversation_id is invalid",
-                    code="INVALID_MESSAGE_WINDOW_META",
-                ) from exc
-            if conversation_id <= 0:
-                raise ValidationError(
-                    "Redis message window conversation_id must be positive",
-                    code="INVALID_MESSAGE_WINDOW_META",
+                try:
+                    conversation_id = int(conversation_id_raw)
+                except (TypeError, ValueError) as exc:
+                    raise ValidationError(
+                        "Redis message window conversation_id is invalid",
+                        code="INVALID_MESSAGE_WINDOW_META",
+                    ) from exc
+                if conversation_id <= 0:
+                    raise ValidationError(
+                        "Redis message window conversation_id must be positive",
+                        code="INVALID_MESSAGE_WINDOW_META",
+                    )
+                batch = await self._claim_batch(conversation_id, now_score=now_score)
+                if batch is not None:
+                    batches.append(batch)
+            except ValidationError as exc:
+                if not quarantine_invalid:
+                    raise
+                await self._quarantine_poison_entry(
+                    conversation_id_raw=str(conversation_id_raw),
+                    error=exc,
                 )
-            batch = await self._claim_batch(conversation_id, now_score=now_score)
-            if batch is not None:
-                batches.append(batch)
 
         return batches
+
+    async def clear_conversation_window(self, conversation_id: int) -> None:
+        """清空指定会话尚未出队的 Redis 合并窗口，避免清空历史后产生幽灵回复。"""
+        await self._redis.delete(
+            self._window_key(conversation_id),
+            self._meta_key(conversation_id),
+            self._cap_key(conversation_id),
+        )
+        await self._redis.zrem(self._due_key(), str(conversation_id))
+
+    async def _quarantine_poison_entry(
+        self,
+        *,
+        conversation_id_raw: str,
+        error: ValidationError,
+    ) -> None:
+        """隔离损坏的 Redis 窗口数据以保留取证快照，并从 mw:due 摘除防崩溃循环。"""
+        logger.error(
+            "Quarantining malformed Redis message window conversation_id=%s code=%s message=%s",
+            conversation_id_raw,
+            error.code,
+            error.message,
+        )
+        raw_commands: list[str] = []
+        raw_meta: dict[str, str] = {}
+        try:
+            parsed_id = int(conversation_id_raw)
+        except (TypeError, ValueError):
+            parsed_id = None
+
+        if parsed_id is not None and parsed_id > 0:
+            raw_commands = list(await self._redis.lrange(self._window_key(parsed_id), 0, -1))
+            raw_meta = dict(await self._redis.hgetall(self._meta_key(parsed_id)))
+            await self._redis.delete(
+                self._window_key(parsed_id),
+                self._meta_key(parsed_id),
+            )
+
+        quarantine_key = f"{self._prefix}:quarantine:{conversation_id_raw}"
+        quarantine_payload = json.dumps(
+            {
+                "conversation_id_raw": conversation_id_raw,
+                "error_code": error.code,
+                "error_message": error.message,
+                "quarantined_at": datetime.now(timezone.utc).isoformat(),
+                "commands": raw_commands,
+                "meta": raw_meta,
+            },
+            ensure_ascii=False,
+        )
+        await self._redis.rpush(quarantine_key, quarantine_payload)
+        await self._redis.expire(quarantine_key, DEFAULT_QUARANTINE_TTL_SECONDS)
+        await self._redis.zrem(self._due_key(), conversation_id_raw)
 
     async def requeue_batch(
         self,
@@ -405,10 +565,11 @@ class RedisMessageWindowCache(MessageWindowCache):
         """仅当窗口版本和消息数仍与快照一致时，原子删除并完成领取。"""
         committed = await self._redis.eval(
             COMMIT_WINDOW_CLAIM_SCRIPT,
-            3,
+            4,
             self._window_key(conversation_id),
             self._meta_key(conversation_id),
             self._due_key(),
+            self._cap_key(conversation_id),
             str(conversation_id),
             str(version),
             str(expected_count),
@@ -491,6 +652,10 @@ class RedisMessageWindowCache(MessageWindowCache):
     def _meta_key(self, conversation_id: int) -> str:
         """生成指定会话的窗口元数据 hash key。"""
         return f"{self._prefix}:meta:{conversation_id}"
+
+    def _cap_key(self, conversation_id: int) -> str:
+        """生成指定会话的最大防抖截止时间 cap key。"""
+        return f"{self._prefix}:cap:{conversation_id}"
 
     def _due_key(self) -> str:
         """生成所有到期窗口共用的 sorted set key。"""

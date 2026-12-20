@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
-from app.api.response import success_response
+from app.api.response import error_response, success_response
 from app.core.errors import AppError
 from app.core.security import clear_auth_session
 from app.db.database import get_async_db
@@ -22,6 +23,7 @@ from app.schemas.login_model import (
 )
 from app.schemas.common import ApiSuccessResponse
 from app.services.auth_service import (
+    AuthTokens,
     change_user_password,
     get_user_password_reset_question,
     issue_auth_session,
@@ -36,6 +38,34 @@ from app.services.auth_service import (
 
 
 router = APIRouter()
+
+AUTH_TRANSPORT_HEADER = "x-echomate-auth-transport"
+ACCESS_TOKEN_HEADER = "X-EchoMate-Access-Token"
+REFRESH_TOKEN_HEADER = "X-EchoMate-Refresh-Token"
+
+
+def _wants_bearer_transport(request: Request) -> bool:
+    return request.headers.get(AUTH_TRANSPORT_HEADER, "").strip().lower() == "bearer"
+
+
+def _attach_bearer_headers_if_requested(
+    request: Request,
+    response: Response,
+    tokens: AuthTokens,
+) -> None:
+    if not _wants_bearer_transport(request):
+        return
+    response.headers[ACCESS_TOKEN_HEADER] = tokens.access_token
+    response.headers[REFRESH_TOKEN_HEADER] = tokens.refresh_token
+    response.headers["Cache-Control"] = "no-store"
+
+
+def _extract_refresh_token(request: Request) -> str | None:
+    header_token = request.headers.get(REFRESH_TOKEN_HEADER, "").strip()
+    if header_token:
+        return header_token
+    cookie_token = request.cookies.get("refresh_token")
+    return cookie_token or None
 
 
 def _auth_session_response(user: User) -> AuthSessionResponse:
@@ -63,7 +93,15 @@ async def register_account(
         gender=register_data.gender,
         birthday=register_data.birthday,
     )
-    await issue_auth_session(db=db, response=response, user=user, request=request)
+    use_bearer = _wants_bearer_transport(request)
+    tokens = await issue_auth_session(
+        db=db,
+        response=response,
+        user=user,
+        request=request,
+        set_cookies=not use_bearer,
+    )
+    _attach_bearer_headers_if_requested(request, response, tokens)
     return success_response(_auth_session_response(user))
 
 
@@ -75,7 +113,15 @@ async def login_for_access_token(
     db: AsyncSession = Depends(get_async_db),
 ):
     user = await login_user(db=db, account=login_data.account, password=login_data.password)
-    await issue_auth_session(db=db, response=response, user=user, request=request)
+    use_bearer = _wants_bearer_transport(request)
+    tokens = await issue_auth_session(
+        db=db,
+        response=response,
+        user=user,
+        request=request,
+        set_cookies=not use_bearer,
+    )
+    _attach_bearer_headers_if_requested(request, response, tokens)
     return success_response(_auth_session_response(user))
 
 
@@ -104,6 +150,7 @@ async def read_password_reset_question(
 )
 async def confirm_password_reset(
     reset_data: PasswordResetConfirmRequest,
+    request: Request,
     response: Response,
     db: AsyncSession = Depends(get_async_db),
 ):
@@ -114,7 +161,8 @@ async def confirm_password_reset(
         new_password=reset_data.new_password,
         confirm_password=reset_data.confirm_password,
     )
-    clear_auth_session(response)
+    if not _wants_bearer_transport(request):
+        clear_auth_session(response)
     return success_response(AuthActionResponse(result="success").model_dump())
 
 
@@ -124,18 +172,31 @@ async def refresh_access_token(
     response: Response,
     db: AsyncSession = Depends(get_async_db),
 ):
+    use_bearer = _wants_bearer_transport(request)
     try:
-        refresh_token = request.cookies.get("refresh_token")
-        user, _ = await refresh_auth_session(
+        refresh_token = _extract_refresh_token(request)
+        user, tokens = await refresh_auth_session(
             db=db,
             response=response,
             refresh_token=refresh_token,
             request=request,
+            set_cookies=not use_bearer,
         )
-    except AppError:
-        clear_auth_session(response)
-        raise
+    except AppError as exc:
+        error_resp = JSONResponse(
+            status_code=exc.status_code,
+            content=error_response(
+                exc.message,
+                code=exc.code,
+                details=exc.details,
+                trace_id=getattr(request.state, "trace_id", None),
+            ),
+        )
+        if not use_bearer:
+            clear_auth_session(error_resp)
+        return error_resp
 
+    _attach_bearer_headers_if_requested(request, response, tokens)
     return success_response(_auth_session_response(user))
 
 
@@ -169,6 +230,7 @@ async def update_user_me(
 @router.post("/auth/change-password", response_model=ApiSuccessResponse[AuthActionResponse], summary="修改密码")
 async def change_password(
     password_data: ChangePasswordRequest,
+    request: Request,
     response: Response,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_async_db),
@@ -180,7 +242,8 @@ async def change_password(
         new_password=password_data.new_password,
         confirm_password=password_data.confirm_password,
     )
-    clear_auth_session(response)
+    if not _wants_bearer_transport(request):
+        clear_auth_session(response)
     return success_response(AuthActionResponse(result="success").model_dump())
 
 
@@ -210,6 +273,7 @@ async def logout(
     response: Response,
     db: AsyncSession = Depends(get_async_db),
 ):
-    await revoke_auth_session(db=db, refresh_token=request.cookies.get("refresh_token"))
-    clear_auth_session(response)
+    await revoke_auth_session(db=db, refresh_token=_extract_refresh_token(request))
+    if not _wants_bearer_transport(request):
+        clear_auth_session(response)
     return success_response(AuthActionResponse(result="success").model_dump())

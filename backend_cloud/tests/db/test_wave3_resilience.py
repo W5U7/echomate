@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from app.character_runtime import prompt_reporter as reporter_module
+from app.character_runtime.prompt_reporter import PromptReporter
+from app.core.errors import UnauthorizedError
+from app.db.database import engine
+from app.memory.capture_service import MemoryCaptureService
+from app.services.auth_service import authenticate_active_user_session
+
+
+def test_async_engine_configures_explicit_pool_guardrails() -> None:
+    pool = engine.sync_engine.pool
+    assert pool.size() == 10
+    assert pool._max_overflow == 20
+    assert pool._pre_ping is True
+    assert pool._recycle == 1800
+    assert pool._timeout == 30
+
+
+@pytest.mark.asyncio
+async def test_prompt_reporter_skips_logging_by_default_and_logs_when_debug_trace_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    result = SimpleNamespace(
+        prompt_report=SimpleNamespace(
+            trace_id="t1",
+            user_id=1,
+            character_id=2,
+            conversation_id=3,
+            model_name="m",
+            total_input_tokens=10,
+            recent_history_count=0,
+            included_blocks=[],
+            included_memory_refs=[],
+            included_lorebook_refs=[],
+            prompt_messages=[],
+        ),
+        raw_output_text="{}",
+        parsed_json={},
+        visible_text="hi",
+        response_type="structured",
+        response_metadata={},
+        additional_kwargs={},
+    )
+
+    monkeypatch.setattr(reporter_module.settings, "DEBUG_LLM_TRACE", False)
+    with caplog.at_level(logging.INFO, logger="echomate.llm_trace"):
+        await PromptReporter().save(result=result)  # type: ignore[arg-type]
+    assert caplog.records == []
+
+    monkeypatch.setattr(reporter_module.settings, "DEBUG_LLM_TRACE", True)
+    with caplog.at_level(logging.INFO, logger="echomate.llm_trace"):
+        await PromptReporter().save(result=result)  # type: ignore[arg-type]
+    assert len(caplog.records) == 1
+
+
+@pytest.mark.asyncio
+async def test_authenticate_active_user_session_validates_in_single_join_query() -> None:
+    user = SimpleNamespace(id=7, account="alice", status="active")
+    session = SimpleNamespace(
+        session_id="sid-1",
+        revoked_at=None,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+    )
+
+    class FakeDB:
+        def __init__(self, row: object) -> None:
+            self.row = row
+            self.statements: list[object] = []
+
+        async def execute(self, stmt: object) -> SimpleNamespace:
+            self.statements.append(stmt)
+            return SimpleNamespace(first=lambda: self.row)
+
+    ok_db = FakeDB((user, session))
+    authed = await authenticate_active_user_session(db=ok_db, account="alice", session_id="sid-1")  # type: ignore[arg-type]
+    assert authed is user
+    assert len(ok_db.statements) == 1
+    assert "LEFT OUTER JOIN user_sessions" in str(ok_db.statements[0])
+
+    revoked_db = FakeDB((user, SimpleNamespace(session_id="sid-1", revoked_at=datetime.now(timezone.utc), expires_at=session.expires_at)))
+    with pytest.raises(UnauthorizedError, match="登录会话已失效"):
+        await authenticate_active_user_session(db=revoked_db, account="alice", session_id="sid-1")  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_memory_capture_short_transactions_hold_zero_db_during_llm_extraction() -> None:
+    active_sessions = 0
+    sessions_open_during_llm: list[int] = []
+
+    class FakeSession:
+        async def commit(self) -> None:
+            pass
+
+        async def rollback(self) -> None:
+            pass
+
+    @asynccontextmanager
+    async def session_factory():
+        nonlocal active_sessions
+        active_sessions += 1
+        try:
+            yield FakeSession()
+        finally:
+            active_sessions -= 1
+
+    class FakeExtractor:
+        async def extract(self, **_kwargs: object) -> list[object]:
+            sessions_open_during_llm.append(active_sessions)
+            return []
+
+    service = MemoryCaptureService(llm_extractor=FakeExtractor())  # type: ignore[arg-type]
+    batch = SimpleNamespace(
+        turn_kind="user",
+        user_id=1,
+        character_id=2,
+        conversation_id=3,
+        merged_text="今天写完 Wave 3 了",
+        source_user_message_ids=[99],
+        trace_id="trace-mem",
+    )
+    runtime_result = SimpleNamespace(visible_text="太棒了")
+    result = await service.capture_turn_with_short_transactions(
+        session_factory=session_factory,  # type: ignore[arg-type]
+        batch=batch,  # type: ignore[arg-type]
+        runtime_result=runtime_result,  # type: ignore[arg-type]
+    )
+    assert result.created_records == []
+    assert sessions_open_during_llm == [0]
+    assert active_sessions == 0

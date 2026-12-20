@@ -15,20 +15,17 @@ export const LIVE2D_EMOTION_OPTIONS: Array<{ value: Live2DEmotion; label: string
   { value: 'disappointed', label: '失望' }
 ]
 
-interface Live2DPreviewStatus {
+interface PixelPreviewStatus {
   activity: Live2DActivity
-  expressionId: string | null
-  expressionLabel: string | null
-  modelName: string
+  emotion: Live2DEmotion
+  styleName: string
 }
 
-export function formatLive2DPreviewStatus(status: Live2DPreviewStatus): string {
-  const expressionLabel = status.expressionLabel || '无表情配置'
-  const expressionText = status.expressionId
-    ? `${status.expressionId} ${expressionLabel}`
-    : expressionLabel
-  if (status.activity === 'talking') return `说话中 · ${status.modelName} · ${expressionText}`
+export function formatPixelPreviewStatus(status: PixelPreviewStatus): string {
+  const emotion = LIVE2D_EMOTION_OPTIONS.find((option) => option.value === status.emotion)
+  const emotionLabel = emotion?.label || '平静'
+  if (status.activity === 'talking') return `说话中 · ${status.styleName} · ${emotionLabel}`
 
   const activity = LIVE2D_ACTIVITY_OPTIONS.find((option) => option.value === status.activity)
-  return `${activity?.label || '待机'} · ${status.modelName} · ${expressionText}`
+  return `${activity?.label || '待机'} · ${status.styleName} · ${emotionLabel}`
 }

@@ -51,9 +51,14 @@ def conversation_summary_doc_from_payload(payload: object) -> ConversationSummar
         return None
 
 
+MAX_SUMMARY_DATES = 8
+
+
 def merge_conversation_summary(
     existing: SummaryJSONObject | None,
     addition: ConversationSummaryDoc | None,
+    *,
+    max_dates: int = MAX_SUMMARY_DATES,
 ) -> SummaryJSONObject:
     if addition is None:
         return {}
@@ -66,12 +71,14 @@ def merge_conversation_summary(
     for item in addition.items:
         _merge_summary_event(by_date, item)
 
+    sorted_items = sorted(by_date.items())
+    if max_dates > 0 and len(sorted_items) > max_dates:
+        sorted_items = sorted_items[-max_dates:]
+
     merged = ConversationSummaryDoc(
-        items=[ConversationSummaryEvent(date=item_date, event=event) for item_date, event in sorted(by_date.items())]
+        items=[ConversationSummaryEvent(date=item_date, event=event) for item_date, event in sorted_items]
     )
     text = conversation_summary_doc_to_text(merged)
-    if not text:
-        return existing or {}
     return {"text": text, "json": merged.model_dump()}
 
 

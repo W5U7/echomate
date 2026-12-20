@@ -3,9 +3,18 @@ import type {
   CharacterChatListItem,
   CharacterCreatePayload,
   CharacterDeleteResponse,
+  CharacterItem,
   CharacterResponse,
   CharacterUpdatePayload
 } from '@renderer/types/characterServiceType'
+import { assertLive2DModelId, type Live2DModelId } from '@shared/live2dModelContract'
+
+export function resolveCharacterLive2DModelId(character: CharacterItem): Live2DModelId {
+  if (!character.profile) {
+    throw new Error(`CHARACTER_PROFILE_REQUIRED:${character.id}`)
+  }
+  return assertLive2DModelId(character.profile.reply_strategy.live2d.model_id)
+}
 
 export async function getCharacterList(): Promise<CharacterResponse[]> {
   return apiRequest<CharacterResponse[]>('/characters')

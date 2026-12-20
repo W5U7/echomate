@@ -153,6 +153,9 @@ jobs:
       - name: Typecheck and build
         run: pnpm run build
 
+      - name: Run Electron sandbox smoke test
+        run: pnpm run test:sandbox
+
       - name: Package unpacked app
         run: pnpm run build:unpack
 
@@ -249,10 +252,12 @@ jobs:
           allowed_exact = {
               "Apache-2.0",
               "Apache-2.0 OR BSD-2-Clause",
+              "Apache-2.0 OR BSD-3-Clause",
               "BSD",
               "BSD-2-Clause",
               "BSD-3-Clause",
               "MIT",
+              "MIT-0",
               "MIT-CMU",
               "MIT AND PSF-2.0",
               "PSF-2.0",

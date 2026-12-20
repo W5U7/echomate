@@ -1,4 +1,3 @@
-from dataclasses import asdict
 from datetime import date, datetime
 from typing import Literal
 
@@ -16,7 +15,6 @@ from app.core.auth_policy import (
 from app.models.enums import UserGender
 from app.user_persona.public import (
     WesternSunSign,
-    ZodiacElement,
     resolve_user_astro,
 )
 
@@ -165,12 +163,8 @@ class UpdateUserProfileRequest(StrictRequestModel):
 
 
 class UserAstroProfileResponse(BaseModel):
-    system: Literal["tropical_western"]
     sun_sign: WesternSunSign
     sun_sign_label: str
-    element: ZodiacElement
-    element_label: str
-    source: Literal["computed_from_birthday"]
 
 
 class UserMeResponse(BaseModel):
@@ -193,7 +187,10 @@ class UserMeResponse(BaseModel):
         snapshot = resolve_user_astro(self.birthday)
         if snapshot is None:
             return None
-        return UserAstroProfileResponse.model_validate(asdict(snapshot))
+        return UserAstroProfileResponse(
+            sun_sign=snapshot.sun_sign,
+            sun_sign_label=snapshot.sun_sign_label,
+        )
 
 
 class AuthSessionResponse(BaseModel):

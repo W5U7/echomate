@@ -8,6 +8,11 @@ import {
   type Live2DEmotion,
   type Live2DModelId
 } from '@shared/live2dModelContract'
+import {
+  DEFAULT_PET_RENDERER_PREFERENCES,
+  normalizePetRendererPreferences,
+  type PetRendererPreferences
+} from '@shared/petRendererContract'
 
 export type Live2DPetPhase = Live2DActivity
 
@@ -16,13 +21,25 @@ export interface Live2DPetState {
   modelId: Live2DModelId
   emotion: Live2DEmotion
   phase: Live2DPetPhase
+  talkingSequence: number
+  microAction: string | null
+  reactionSequence: number
+  rendererPreferences: PetRendererPreferences
 }
 
 export type Live2DPetStreamEvent =
   | { type: 'processing'; characterId: number }
   | { type: 'reply-chunk'; characterId: number; emotion?: Live2DEmotion | null }
   | { type: 'reply-done'; characterId: number; emotion?: Live2DEmotion | null }
+  | {
+      type: 'pet-reaction'
+      characterId: number
+      emotion: Live2DEmotion
+      microAction?: string | null
+    }
+  | { type: 'pet-reaction-end'; characterId: number }
   | { type: 'error'; characterId: number }
+  | { type: 'reset-phase'; characterId: number }
 
 export type Live2DPetEvent =
   | Live2DPetCommand
@@ -41,7 +58,11 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     characterId: null,
     modelId: DEFAULT_LIVE2D_MODEL_ID,
     emotion: 'calm',
-    phase: 'idle'
+    phase: 'idle',
+    talkingSequence: 0,
+    microAction: null,
+    reactionSequence: 0,
+    rendererPreferences: { ...DEFAULT_PET_RENDERER_PREFERENCES }
   })
 
   function dispatch(event: Live2DPetEvent): Live2DPetDispatchResult {
@@ -53,6 +74,9 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       mutableState.characterId = event.characterId
       mutableState.emotion = event.emotion
       mutableState.phase = 'idle'
+      mutableState.talkingSequence = 0
+      mutableState.microAction = null
+      mutableState.reactionSequence = 0
       return 'applied'
     }
 
@@ -60,6 +84,33 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       if (mutableState.characterId !== event.characterId) return 'ignored'
       mutableState.modelId = event.modelId
       return 'applied'
+    }
+
+    if (event.type === 'character-deleted') {
+      if (mutableState.characterId !== event.characterId) return 'ignored'
+      mutableState.characterId = null
+      mutableState.modelId = DEFAULT_LIVE2D_MODEL_ID
+      mutableState.emotion = 'calm'
+      mutableState.phase = 'idle'
+      mutableState.talkingSequence = 0
+      mutableState.microAction = null
+      mutableState.reactionSequence = 0
+      return 'applied'
+    }
+
+    if (event.type === 'set-renderer-preference') {
+      mutableState.rendererPreferences = normalizePetRendererPreferences(event.preferences)
+      return 'applied'
+    }
+
+    if (
+      event.type === 'set-gravity-enabled' ||
+      event.type === 'physics-event' ||
+      event.type === 'system-power-state' ||
+      event.type === 'trigger-manual-proactive' ||
+      event.type === 'toggle-quick-reply'
+    ) {
+      return 'ignored'
     }
 
     if (mutableState.characterId === null || mutableState.characterId !== event.characterId) {
@@ -71,23 +122,48 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       return 'applied'
     }
 
+    if (event.type === 'pet-reaction') {
+      mutableState.emotion = event.emotion
+      mutableState.microAction = event.microAction ?? 'nod'
+      mutableState.reactionSequence += 1
+      mutableState.phase = 'idle'
+      return 'applied'
+    }
+
+    if (event.type === 'pet-reaction-end') {
+      mutableState.microAction = null
+      mutableState.phase = 'idle'
+      return 'applied'
+    }
+
     if (event.type === 'processing') {
+      mutableState.microAction = null
       mutableState.phase = 'thinking'
       return 'applied'
     }
 
     if (event.type === 'reply-chunk') {
       applyEmotion(event.emotion)
+      mutableState.microAction = null
       mutableState.phase = 'talking'
+      mutableState.talkingSequence += 1
       return 'applied'
     }
 
     if (event.type === 'reply-done') {
       applyEmotion(event.emotion)
+      mutableState.microAction = null
       mutableState.phase = 'idle'
       return 'applied'
     }
 
+    if (event.type === 'reset-phase') {
+      mutableState.microAction = null
+      mutableState.phase = 'idle'
+      return 'applied'
+    }
+
+    mutableState.microAction = null
     mutableState.phase = 'error'
     return 'applied'
   }

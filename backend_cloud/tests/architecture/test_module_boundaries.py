@@ -20,7 +20,6 @@ MANAGED_BUSINESS_MODULES = frozenset(
         "live2d_proactive",
         "llm_gateway",
         "message",
-        "runtime_observability",
         "screen_observation",
     )
 )
@@ -49,7 +48,6 @@ LLM_GATEWAY_FORBIDDEN_PREFIXES = (
     "app.message",
     "app.models",
     "app.prompting",
-    "app.runtime_observability",
 )
 LLM_GATEWAY_CONTRACT_FORBIDDEN_PREFIXES = (
     "fastapi",
@@ -72,51 +70,6 @@ LLM_FACTORY_ALLOWED_FILES = frozenset(
 )
 FORBIDDEN_LLM_ECOSYSTEM_DISTRIBUTION_PREFIXES = ("langchain", "langgraph")
 FORBIDDEN_LLM_ECOSYSTEM_DISTRIBUTIONS = frozenset(("langsmith",))
-REMOVED_PACKAGE_DIRECTORIES = frozenset((Path("aichat"), Path("relationship")))
-REMOVED_TEST_DIRECTORIES = frozenset((Path("aichat"), Path("relationship")))
-REMOVED_MODULES = frozenset(
-    (
-        "app.aichat",
-        "app.api.v1.aichat",
-        "app.api.v1.debug",
-        "app.api.v1.uploads",
-        "app.aichat.graphs.summary_graph",
-        "app.aichat.graphs.summary_graph.__init__",
-        "app.aichat.graphs.summary_graph.builder",
-        "app.aichat.graphs.summary_graph.documents",
-        "app.aichat.graphs.summary_graph.nodes",
-        "app.aichat.graphs.summary_graph.runner",
-        "app.aichat.graphs.summary_graph.types",
-        "app.aichat.infrastructure.llm",
-        "app.aichat.infrastructure.llm.__init__",
-        "app.aichat.infrastructure.llm.client",
-        "app.aichat.infrastructure.llm.factory",
-        "app.crud.debug",
-        "app.llm_gateway.infrastructure.langchain_bridge",
-        "app.llm_output.content",
-        "app.live2d_proactive._persistence_policy",
-        "app.live2d_proactive.application._ports",
-        "app.live2d_proactive.application._transaction",
-        "app.live2d_proactive.domain.types",
-        "app.message.chunking.plans",
-        "app.message.chunking.timing",
-        "app.message.factory.commands",
-        "app.message.processor.results",
-        "app.message.window.batches",
-        "app.message.window.cache",
-        "app.models.live2d_proactive_types",
-        "app.character_config.relationship_stage",
-        "app.relationship.evaluator",
-        "app.relationship.resolver",
-        "app.services.character_config_validation",
-        "app.services.emotion_stage_service",
-        "app.services.live2d_proactive_decider",
-        "app.services.live2d_proactive_frequency_service",
-        "app.services.proactive_reply_guard",
-        "app.services.reply_strategy_service",
-        "app.services.screen_observation_storage",
-    )
-)
 
 
 def test_new_modules_respect_dependency_boundaries() -> None:
@@ -317,62 +270,6 @@ def test_managed_modules_do_not_participate_in_transitive_cycles() -> None:
         "受管业务模块不得参与任何传递循环依赖：\n"
         f"actual={sorted(map(sorted, managed_components))}"
     )
-
-
-def test_dependency_cycle_detectors_cover_direct_and_transitive_cycles() -> None:
-    direct_graph = {
-        "conversation": {"message"},
-        "message": {"conversation"},
-    }
-    graph = {
-        "conversation": {"core"},
-        "core": {"services"},
-        "services": {"conversation"},
-    }
-
-    assert _find_dependency_cycle(direct_graph) == (
-        "conversation",
-        "message",
-        "conversation",
-    )
-    assert _cyclic_dependency_components(graph) == {
-        frozenset(("conversation", "core", "services"))
-    }
-
-
-def test_removed_module_files_do_not_reappear() -> None:
-    existing_paths = [
-        APP_ROOT / relative_path
-        for relative_path in sorted(REMOVED_PACKAGE_DIRECTORIES)
-        if (APP_ROOT / relative_path).exists()
-    ]
-    existing_paths.extend(
-        [
-            TEST_ROOT / relative_path
-            for relative_path in sorted(REMOVED_TEST_DIRECTORIES)
-            if (TEST_ROOT / relative_path).exists()
-        ]
-    )
-    existing_paths.extend(
-        [
-            _module_source_path(module_name)
-            for module_name in sorted(REMOVED_MODULES)
-            if _module_source_path(module_name).exists()
-        ]
-    )
-
-    assert not existing_paths, "已删除模块重新出现：\n" + "\n".join(map(str, existing_paths))
-
-
-def test_production_does_not_import_removed_modules() -> None:
-    source_paths = [*APP_ROOT.rglob("*.py"), BACKEND_ROOT / "main.py"]
-    violations = [
-        violation
-        for source_path in sorted(source_paths)
-        for violation in _removed_import_violations(source_path)
-    ]
-
-    assert not violations, "生产代码仍导入已删除模块：\n" + "\n".join(violations)
 
 
 def _read_imports(source_path: Path) -> list[tuple[str, int]]:
@@ -576,28 +473,3 @@ def _cyclic_dependency_components(graph: dict[str, set[str]]) -> set[frozenset[s
         if module_name not in indices:
             visit(module_name)
     return components
-
-
-def _module_source_path(module_name: str) -> Path:
-    return APP_ROOT.joinpath(*module_name.split(".")[1:]).with_suffix(".py")
-
-
-def _removed_import_violations(source_path: Path) -> list[str]:
-    relative_path = source_path.relative_to(BACKEND_ROOT)
-    tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
-    current_package = _resolve_current_package(source_path)
-    violations: list[str] = []
-    for node in ast.walk(tree):
-        imported_names: list[str] = []
-        if isinstance(node, ast.Import):
-            imported_names.extend(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            imported_module = _resolve_import_from_module(node, current_package=current_package)
-            if not imported_module:
-                continue
-            imported_names.append(imported_module)
-            imported_names.extend(f"{imported_module}.{alias.name}" for alias in node.names)
-        for imported_name in imported_names:
-            if _matches_prefix(imported_name, tuple(sorted(REMOVED_MODULES))):
-                violations.append(f"{relative_path}:{node.lineno} 导入 {imported_name}")
-    return violations

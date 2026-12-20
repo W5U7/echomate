@@ -25,28 +25,50 @@ def _load_migration_module() -> ModuleType:
     return module
 
 
-def _operation_table_names(tree: ast.Module, operation_name: str) -> set[str]:
+def _function_operation_table_names(
+    tree: ast.Module,
+    function_name: str,
+    operation_name: str,
+) -> set[str]:
     names: set[str] = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef) or node.name != function_name:
             continue
-        if not isinstance(node.func.value, ast.Name) or node.func.value.id != "op":
-            continue
-        if node.func.attr != operation_name or not node.args:
-            continue
-        table_name = node.args[0]
-        if isinstance(table_name, ast.Constant) and isinstance(table_name.value, str):
-            names.add(table_name.value)
+        for child in ast.walk(node):
+            if not isinstance(child, ast.Call) or not isinstance(child.func, ast.Attribute):
+                continue
+            if not isinstance(child.func.value, ast.Name) or child.func.value.id != "op":
+                continue
+            if child.func.attr != operation_name or not child.args:
+                continue
+            table_name = child.args[0]
+            if isinstance(table_name, ast.Constant) and isinstance(table_name.value, str):
+                names.add(table_name.value)
     return names
 
 
 def test_001_is_the_complete_static_database_baseline() -> None:
     import_models()
     expected_tables = set(Base.metadata.tables)
-    tree = ast.parse(MIGRATION_PATH.read_text(encoding="utf-8"))
+    versions_dir = MIGRATION_PATH.parent
+    tree_001 = ast.parse(MIGRATION_PATH.read_text(encoding="utf-8"))
+    baseline_created = _function_operation_table_names(tree_001, "upgrade", "create_table")
+    baseline_dropped = _function_operation_table_names(tree_001, "downgrade", "drop_table")
+    assert baseline_created == baseline_dropped
 
-    assert _operation_table_names(tree, "create_table") == expected_tables
-    assert _operation_table_names(tree, "drop_table") == expected_tables
+    active_tables: set[str] = set()
+    for path in sorted(versions_dir.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        up_created = _function_operation_table_names(tree, "upgrade", "create_table")
+        up_dropped = _function_operation_table_names(tree, "upgrade", "drop_table")
+        down_created = _function_operation_table_names(tree, "downgrade", "create_table")
+        down_dropped = _function_operation_table_names(tree, "downgrade", "drop_table")
+        assert up_created == down_dropped, f"{path.name} downgrade must drop tables created in upgrade"
+        assert up_dropped == down_created, f"{path.name} downgrade must recreate tables dropped in upgrade"
+        active_tables |= up_created
+        active_tables -= up_dropped
+
+    assert active_tables == expected_tables
 
 
 def test_001_does_not_depend_on_runtime_models_or_create_all() -> None:

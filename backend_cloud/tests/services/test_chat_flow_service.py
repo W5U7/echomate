@@ -111,14 +111,13 @@ async def test_enqueue_user_message_generates_trace_id_when_missing() -> None:
         conversation_id=conversation.id,
         sender_type=MessageSenderType.USER,
         content="hello",
-        message_group_type="raw_user",
     )
     captured_trace_id: list[str] = []
 
+    from app.core.trace_ids import normalize_trace_id
+
     async def fake_enqueue_user_message(**kwargs: object) -> object:
-        normalizer = kwargs["trace_id_normalizer"]
-        assert callable(normalizer)
-        effective_trace_id = normalizer(kwargs["trace_id"])  # type: ignore[arg-type]
+        effective_trace_id = normalize_trace_id(kwargs["trace_id"])  # type: ignore[arg-type]
         captured_trace_id.append(effective_trace_id)
         return chat_flow_service_module.QueueMessageResult(
             conversation=ConversationDTO.from_source(conversation),
@@ -176,39 +175,6 @@ async def test_enqueue_live2d_proactive_message_propagates_module_error() -> Non
             character_id=10,
             topic=None,
             trace_id=None,
-        )
-    await service.shutdown()
-
-    assert db.commit_count == 0
-    assert db.rollback_count == 0
-    assert cache.closed is True
-    assert publisher.closed is True
-
-
-@pytest.mark.asyncio
-async def test_preflight_live2d_proactive_message_propagates_module_error() -> None:
-    db = FakeDb()
-    cache = FakeWindowCache()
-    publisher = FakePublisher()
-    user = User(id=1, account="test-user", password_hash="hash")
-
-    async def fail_preflight(**kwargs: object) -> object:
-        raise RuntimeError("preflight failed")
-
-    service = ChatFlowService(
-        proactive_use_cases=SimpleNamespace(
-            preflight_live2d_proactive_message=fail_preflight,
-        ),
-        window_cache=cache,  # type: ignore[arg-type]
-        publisher=publisher,
-    )
-
-    with pytest.raises(RuntimeError, match="preflight failed"):
-        await service.preflight_live2d_proactive_message(
-            db=db,  # type: ignore[arg-type]
-            current_user=user,
-            character_id=10,
-            candidate_id="candidate-existing",
         )
     await service.shutdown()
 

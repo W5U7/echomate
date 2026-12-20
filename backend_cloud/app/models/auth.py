@@ -20,13 +20,6 @@ class User(Base):
         comment="用户主键 ID",
     )
     account: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, comment="登录账号，唯一")
-    role_type: Mapped[str] = mapped_column(
-        String(32),
-        nullable=False,
-        default="user",
-        server_default=text("'user'"),
-        comment="用户角色类型",
-    )
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False, comment="密码哈希")
     password_reset_question: Mapped[str | None] = mapped_column(
         String(128),
@@ -107,7 +100,12 @@ class UserSession(Base):
         UniqueConstraint("session_id", name="uk_user_sessions_session_id"),
         UniqueConstraint("refresh_token_hash", name="uk_user_sessions_refresh_token_hash"),
         Index("idx_user_sessions_user_id", "user_id"),
-        Index("idx_user_sessions_refresh_jti", "refresh_jti"),
+        Index("idx_user_sessions_expires_at", "expires_at"),
+        Index(
+            "idx_user_sessions_revoked_at",
+            "revoked_at",
+            postgresql_where=text("revoked_at IS NOT NULL"),
+        ),
         {"comment": "用户登录会话表"},
     )
 
@@ -138,28 +136,10 @@ class UserSession(Base):
         nullable=False,
         comment="当前刷新令牌哈希",
     )
-    user_agent: Mapped[str | None] = mapped_column(
-        String(512),
-        nullable=True,
-        default=None,
-        comment="登录设备 User-Agent",
-    )
-    ip_address: Mapped[str | None] = mapped_column(
-        String(64),
-        nullable=True,
-        default=None,
-        comment="最近一次认证 IP",
-    )
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
         comment="刷新会话过期时间",
-    )
-    last_used_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-        default=None,
-        comment="最近一次刷新时间",
     )
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),

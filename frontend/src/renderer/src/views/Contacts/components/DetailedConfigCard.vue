@@ -53,28 +53,38 @@
     </div>
 
     <div class="form-section">
-      <h3>Live2D</h3>
+      <h3>桌宠外观与互动</h3>
 
       <div class="field">
-        <label>桌宠模型</label>
-        <select v-model="live2DModelIdModel" :disabled="live2DModelOptions.length === 0">
-          <option
-            v-if="
-              live2DModelId && !live2DModelOptions.some((option) => option.id === live2DModelId)
-            "
-            :value="live2DModelId"
+        <label>像素桌宠风格</label>
+        <div class="pixel-style-grid" role="radiogroup" aria-label="像素桌宠风格">
+          <button
+            v-for="option in pixelPetStyleOptions"
+            :key="option.style"
+            type="button"
+            role="radio"
+            class="pixel-style-card"
+            :class="{ active: activePixelStyle === option.style }"
+            :aria-checked="activePixelStyle === option.style"
+            @click="selectPixelStyle(option.style)"
           >
-            {{ live2DModelId }}（未安装）
-          </option>
-          <option v-if="live2DModelOptions.length === 0 && !live2DModelId" value="" disabled>
-            未安装模型
-          </option>
-          <option v-for="option in live2DModelOptions" :key="option.id" :value="option.id">
-            {{ option.label }}
-          </option>
-        </select>
-        <p v-if="live2DModelOptions.length === 0" class="field-hint">
-          尚未安装 Live2D 模型。请按 docs/live2d-setup.md 放入 Cubism Core 与 manifest.json。
+            <PixelPetThumbnail :size="44" :style-id="option.style" />
+            <span class="pixel-style-copy">
+              <span class="pixel-style-title">
+                <strong>{{ option.name }}</strong>
+                <span
+                  v-if="isDefaultSentinel && option.style === defaultPixelStyle"
+                  class="pixel-default-badge"
+                >
+                  默认
+                </span>
+              </span>
+              <small>{{ option.trait }}</small>
+            </span>
+          </button>
+        </div>
+        <p v-if="isDefaultSentinel" class="field-hint">
+          当前使用系统默认像素风格（未改动时将保持 default 配置，跟随桌宠工作台默认风格）。
         </p>
       </div>
 
@@ -113,6 +123,54 @@
             step="1"
           />
           <span>%</span>
+        </div>
+      </div>
+
+      <div class="screen-observation-card" :class="{ enabled: live2DQuietHoursEnabled }">
+        <div class="screen-observation-main">
+          <div class="screen-observation-copy">
+            <div class="screen-observation-title-row">
+              <strong>安静时段免打扰</strong>
+              <span class="status-badge">
+                {{ live2DQuietHoursEnabled ? '已开启' : '未开启' }}
+              </span>
+            </div>
+            <p>开启后，在设定的小时区间内自动暂停定时主动消息与屏幕观察打扰（支持跨夜）。</p>
+          </div>
+
+          <button
+            class="screen-observation-toggle"
+            :class="{ active: live2DQuietHoursEnabled }"
+            type="button"
+            role="switch"
+            :aria-checked="live2DQuietHoursEnabled"
+            :aria-label="live2DQuietHoursEnabled ? '关闭安静时段免打扰' : '开启安静时段免打扰'"
+            @click="live2DQuietHoursEnabledModel = !live2DQuietHoursEnabledModel"
+          >
+            <span class="toggle-track" aria-hidden="true">
+              <span class="toggle-thumb"></span>
+            </span>
+            <span>{{ live2DQuietHoursEnabled ? '开启' : '关闭' }}</span>
+          </button>
+        </div>
+
+        <div v-if="live2DQuietHoursEnabled" class="number-grid compact-number-grid">
+          <div class="field number-field">
+            <label>开始时间</label>
+            <select v-model.number="live2DQuietHoursStartHourModel">
+              <option v-for="hour in hourOptions" :key="`start-${hour}`" :value="hour">
+                {{ formatHour(hour) }}
+              </option>
+            </select>
+          </div>
+          <div class="field number-field">
+            <label>结束时间</label>
+            <select v-model.number="live2DQuietHoursEndHourModel">
+              <option v-for="hour in hourOptions" :key="`end-${hour}`" :value="hour">
+                {{ formatHour(hour) }}
+              </option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -164,16 +222,8 @@
           <div class="privacy-note-content">
             <span>
               截图仅用于 AI
-              屏幕内容与连续变化分析，不作其他用途。固定窗口模式会在目标位于后台时按主动消息频率截图，但不是实时录屏；目标最小化后若系统无法捕获，或已关闭、不可用时暂停。生产环境会在分析结束、失败或取消后自动删除原图；连续判断仅保留摘要与不可逆指纹。你也可以随时关闭观察，或立即清理此前保留的原图。
+              屏幕内容与连续变化分析，不作其他用途。固定窗口模式会在目标位于后台时按主动消息频率截图，但不是实时录屏；目标最小化后若系统无法捕获，或已关闭、不可用时暂停。图像全程在内存中流转分析、零磁盘落盘，连续判断仅保留轻量文本摘要，你可以随时关闭观察。
             </span>
-            <button
-              class="screen-observation-toggle privacy-cleanup-button"
-              type="button"
-              :disabled="privacyCleanupPending"
-              @click="handlePrivacyCleanup"
-            >
-              {{ privacyCleanupPending ? '清理中…' : '删除已保留原图' }}
-            </button>
           </div>
         </div>
       </div>
@@ -182,20 +232,35 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, ref } from 'vue'
+import { computed, h, onMounted, ref } from 'vue'
 import { Lock, Monitor } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import 'element-plus/es/components/message/style/css'
-import 'element-plus/es/components/message-box/style/css'
+import { confirmDialog } from '@renderer/utils/uiFeedback'
 
-import { LIVE2D_PROACTIVE_FREQUENCY_OPTIONS } from '@renderer/services/live2dProactiveFrequency'
-import { LIVE2D_MODEL_OPTIONS, type Live2DModelId } from '@renderer/services/live2dModelRegistry'
-import { deleteScreenObservationImagesByCharacter } from '@renderer/services/screenObservationService'
+import { PIXEL_PET_STYLE_OPTIONS } from '@renderer/assets/pixel-pets/pixelPetManifest'
+import PixelPetThumbnail from '@renderer/components/pet/PixelPetThumbnail.vue'
 import type { Live2DProactiveFrequencyMode } from '@renderer/types/characterServiceType'
+import { DEFAULT_LIVE2D_MODEL_ID, type Live2DModelId } from '@shared/live2dModelContract'
+import {
+  DEFAULT_PIXEL_PET_STYLE,
+  modelIdToPixelStyle,
+  pixelStyleToModelId,
+  type PixelPetStyle
+} from '@shared/petRendererContract'
 import ScreenObservationWindowPicker from './ScreenObservationWindowPicker.vue'
 
+const LIVE2D_PROACTIVE_FREQUENCY_OPTIONS: ReadonlyArray<{
+  mode: Live2DProactiveFrequencyMode
+  label: string
+  description: string
+}> = [
+  { mode: 'low', label: '低频', description: '每 60 分钟检查一次，80% 概率' },
+  { mode: 'medium', label: '中频', description: '每 30 分钟检查一次，80% 概率' },
+  { mode: 'high', label: '高频', description: '每 10 分钟检查一次，80% 概率' },
+  { mode: 'custom', label: '自定义', description: '自定义间隔和概率，最低 1 分钟' },
+  { mode: 'silent', label: '静默', description: '不自动主动说话' }
+]
+
 interface Props {
-  characterId: number
   personalityTraits: string
   speakingStyle: string
   systemPrompt: string
@@ -208,12 +273,15 @@ interface Props {
   live2DProactiveCustomIntervalMinutes: number
   live2DProactiveCustomProbability: number
   live2DProactiveScreenObservationEnabled: boolean
+  live2DQuietHoursEnabled: boolean
+  live2DQuietHoursStartHour: number
+  live2DQuietHoursEndHour: number
 }
 
 const props = defineProps<Props>()
-const privacyCleanupPending = ref(false)
-const live2DModelOptions = LIVE2D_MODEL_OPTIONS
+const pixelPetStyleOptions = PIXEL_PET_STYLE_OPTIONS
 const live2DProactiveFrequencyOptions = LIVE2D_PROACTIVE_FREQUENCY_OPTIONS
+const defaultPixelStyle = ref<PixelPetStyle>(DEFAULT_PIXEL_PET_STYLE)
 
 const emit = defineEmits<{
   (event: 'update:personalityTraits', value: string): void
@@ -228,6 +296,9 @@ const emit = defineEmits<{
   (event: 'update:live2DProactiveCustomIntervalMinutes', value: number): void
   (event: 'update:live2DProactiveCustomProbability', value: number): void
   (event: 'update:live2DProactiveScreenObservationEnabled', value: boolean): void
+  (event: 'update:live2DQuietHoursEnabled', value: boolean): void
+  (event: 'update:live2DQuietHoursStartHour', value: number): void
+  (event: 'update:live2DQuietHoursEndHour', value: number): void
 }>()
 
 const personalityTraitsModel = computed({
@@ -265,9 +336,23 @@ const mergeWindowSecondsModel = computed({
   set: (value: number) => emit('update:mergeWindowSeconds', value)
 })
 
-const live2DModelIdModel = computed({
-  get: () => props.live2DModelId,
-  set: (value: Live2DModelId) => emit('update:live2DModelId', value)
+const isDefaultSentinel = computed(() => props.live2DModelId === DEFAULT_LIVE2D_MODEL_ID)
+
+const activePixelStyle = computed<PixelPetStyle>(
+  () => modelIdToPixelStyle(props.live2DModelId) ?? defaultPixelStyle.value
+)
+
+function selectPixelStyle(style: PixelPetStyle): void {
+  emit('update:live2DModelId', pixelStyleToModelId(style))
+}
+
+onMounted(() => {
+  void window.api?.live2dPet
+    ?.getSyncSnapshot()
+    .then((snapshot) => {
+      defaultPixelStyle.value = snapshot.rendererPreferences.defaultPixelStyle
+    })
+    .catch(() => undefined)
 })
 
 const live2DProactiveFrequencyModeModel = computed({
@@ -285,6 +370,27 @@ const live2DProactiveCustomProbabilityModel = computed({
   set: (value: number) => emit('update:live2DProactiveCustomProbability', value)
 })
 
+const live2DQuietHoursEnabledModel = computed({
+  get: () => props.live2DQuietHoursEnabled,
+  set: (value: boolean) => emit('update:live2DQuietHoursEnabled', value)
+})
+
+const live2DQuietHoursStartHourModel = computed({
+  get: () => props.live2DQuietHoursStartHour,
+  set: (value: number) => emit('update:live2DQuietHoursStartHour', value)
+})
+
+const live2DQuietHoursEndHourModel = computed({
+  get: () => props.live2DQuietHoursEndHour,
+  set: (value: number) => emit('update:live2DQuietHoursEndHour', value)
+})
+
+const hourOptions = Array.from({ length: 24 }, (_, hour) => hour)
+
+function formatHour(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`
+}
+
 const activeFrequencyDescription = computed(() => {
   return (
     live2DProactiveFrequencyOptions.find(
@@ -300,7 +406,7 @@ async function toggleScreenObservation(): Promise<void> {
   }
 
   try {
-    await ElMessageBox.confirm(
+    await confirmDialog(
       h('div', { class: 'screen-observation-consent-content' }, [
         h(
           'p',
@@ -312,7 +418,7 @@ async function toggleScreenObservation(): Promise<void> {
         ),
         h(
           'p',
-          '生产环境会在每次分析结束、失败或取消后自动删除原图；后续连续判断使用已保存的摘要与不可逆指纹，不会再次发送旧原图。'
+          '图像全程在内存中流转分析，不会写入本地或服务端磁盘；后续连续判断仅保留轻量文本摘要，不会留存原始截图。'
         ),
         h('div', { class: 'screen-observation-consent-warning' }, [
           h('strong', '介意屏幕被截取时，请勿开启。'),
@@ -320,8 +426,8 @@ async function toggleScreenObservation(): Promise<void> {
         ]),
         h('ul', [
           h('li', '截图仅用于屏幕内容与连续变化分析，不会作为其他任何用途'),
-          h('li', '你可以随时关闭此开关暂停后续观察，也可以在本页立即删除此前保留的原图'),
-          h('li', '仅在明确启用的开发调试环境中，诊断负载和原图才会被保留供排查')
+          h('li', '你可以随时关闭此开关暂停后续观察'),
+          h('li', '服务端不落盘保存任何原始截图图像')
         ])
       ]),
       '开启屏幕观察？',
@@ -341,38 +447,6 @@ async function toggleScreenObservation(): Promise<void> {
   }
 
   emit('update:live2DProactiveScreenObservationEnabled', true)
-}
-
-async function handlePrivacyCleanup(): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      '将删除这位伙伴所有已完成屏幕观察所保留的原图。分析摘要会继续保留，是否继续？',
-      '删除屏幕观察原图',
-      {
-        confirmButtonText: '删除原图',
-        cancelButtonText: '取消',
-        type: 'warning'
-      }
-    )
-  } catch (error) {
-    if (error !== 'cancel' && error !== 'close') {
-      console.error('Failed to confirm screen observation image cleanup.', error)
-    }
-    return
-  }
-
-  privacyCleanupPending.value = true
-  try {
-    const result = await deleteScreenObservationImagesByCharacter(props.characterId)
-    ElMessage.success(
-      result.deleted_images > 0 ? `已删除 ${result.deleted_images} 张原图` : '没有需要删除的原图'
-    )
-  } catch (error) {
-    console.error('Failed to delete retained screen observation images.', error)
-    ElMessage.error('删除失败，请稍后重试')
-  } finally {
-    privacyCleanupPending.value = false
-  }
 }
 </script>
 
@@ -448,19 +522,41 @@ select,
 textarea {
   width: 100%;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   padding: 9px 12px;
-  font-size: 14px;
+  font-size: var(--em-font-base);
   outline: none;
   box-sizing: border-box;
   font-family: inherit;
-  background: #fff;
+  background: var(--em-panel);
+  color: var(--em-text);
+  transition:
+    border-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+input,
+select {
+  height: var(--em-control-h-lg);
+  padding: 0 12px;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--em-muted-2);
 }
 
 input:focus,
+select:focus,
 textarea:focus {
   border-color: var(--em-accent);
   box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.14);
+}
+
+:global(html[data-theme='dark']) input:focus,
+:global(html[data-theme='dark']) select:focus,
+:global(html[data-theme='dark']) textarea:focus {
+  box-shadow: 0 0 0 3px rgba(108, 142, 255, 0.22);
 }
 
 textarea {
@@ -502,23 +598,93 @@ textarea {
   line-height: 1.45;
 }
 
+.pixel-style-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pixel-style-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-md);
+  background: var(--em-panel);
+  color: var(--em-text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.pixel-style-card:hover {
+  border-color: var(--em-border-strong);
+  background: var(--em-panel-soft);
+}
+
+.pixel-style-card.active {
+  border-color: var(--em-accent);
+  background: var(--em-accent-soft);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--em-accent) 16%, transparent);
+}
+
+.pixel-style-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pixel-style-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pixel-style-title strong {
+  font-size: 13px;
+  color: var(--em-text);
+}
+
+.pixel-style-copy small {
+  font-size: 11px;
+  color: var(--em-muted);
+  line-height: 1.35;
+}
+
+.pixel-default-badge {
+  padding: 1px 6px;
+  border-radius: var(--em-radius-pill);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--em-accent-strong);
+  background: var(--em-accent-soft);
+}
+
 .screen-observation-card {
   display: grid;
   gap: 12px;
-  padding: 15px;
+  padding: 16px;
   border: 1px solid var(--em-border);
-  border-radius: 12px;
-  background: linear-gradient(135deg, rgba(248, 250, 255, 0.96), rgba(255, 255, 255, 0.98));
+  border-radius: var(--em-radius-md);
+  background: color-mix(in srgb, var(--em-panel-soft) 58%, var(--em-panel));
   transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease,
-    background 0.2s ease;
+    border-color var(--em-duration-normal) ease,
+    box-shadow var(--em-duration-normal) ease,
+    background var(--em-duration-normal) ease;
 }
 
 .screen-observation-card.enabled {
-  border-color: rgba(82, 119, 255, 0.42);
-  background: linear-gradient(135deg, rgba(82, 119, 255, 0.09), rgba(255, 255, 255, 0.98));
-  box-shadow: 0 8px 22px rgba(50, 77, 154, 0.08);
+  border-color: color-mix(in srgb, var(--em-accent) 44%, var(--em-border));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--em-accent-soft) 64%, var(--em-panel)),
+    var(--em-panel)
+  );
+  box-shadow: var(--em-shadow-card);
 }
 
 .screen-observation-main {
@@ -531,12 +697,12 @@ textarea {
 .screen-observation-icon {
   width: 40px;
   height: 40px;
-  border-radius: 11px;
+  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--em-accent-strong);
-  background: rgba(82, 119, 255, 0.12);
+  background: var(--em-accent-soft);
 }
 
 .screen-observation-icon svg {
@@ -569,61 +735,64 @@ textarea {
 
 .status-badge {
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: var(--em-radius-pill);
   color: var(--em-muted);
-  background: rgba(120, 130, 150, 0.11);
+  background: color-mix(in srgb, var(--em-panel-soft) 80%, var(--em-border));
   font-size: 11px;
   font-weight: 700;
 }
 
 .enabled .status-badge {
   color: var(--em-accent-strong);
-  background: rgba(82, 119, 255, 0.13);
+  background: var(--em-accent-soft);
 }
 
 .screen-observation-toggle {
   min-width: 84px;
-  border: 0;
-  border-radius: 999px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-pill);
   padding: 7px 10px 7px 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
   color: var(--em-text-soft);
-  background: rgba(120, 130, 150, 0.12);
+  background: var(--em-panel-soft);
   font: inherit;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
   transition:
-    color 0.2s ease,
-    background 0.2s ease,
-    transform 0.2s ease;
+    color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    border-color var(--em-duration-fast) ease,
+    transform var(--em-duration-fast) ease;
 }
 
 .screen-observation-toggle:hover {
-  background: rgba(120, 130, 150, 0.18);
+  border-color: var(--em-border-strong);
+  background: var(--em-panel);
   transform: translateY(-1px);
 }
 
 .screen-observation-toggle:focus-visible {
-  outline: 3px solid rgba(82, 119, 255, 0.22);
+  outline: 2px solid var(--em-accent);
   outline-offset: 2px;
 }
 
 .screen-observation-toggle.active {
-  color: #fff;
-  background: var(--em-accent-strong);
+  border-color: transparent;
+  color: #ffffff;
+  background: var(--em-accent-hover);
 }
 
 .toggle-track {
   position: relative;
   width: 27px;
   height: 16px;
-  border-radius: 999px;
-  background: rgba(95, 105, 125, 0.3);
-  transition: background 0.2s ease;
+  border-radius: var(--em-radius-pill);
+  background: var(--em-border-strong);
+  transition: background var(--em-duration-fast) ease;
 }
 
 .toggle-thumb {
@@ -633,9 +802,9 @@ textarea {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #fff;
+  background: #ffffff;
   box-shadow: 0 1px 3px rgba(30, 40, 65, 0.28);
-  transition: transform 0.2s ease;
+  transition: transform var(--em-duration-fast) ease;
 }
 
 .screen-observation-toggle.active .toggle-track {
@@ -648,13 +817,14 @@ textarea {
 
 .privacy-note {
   min-height: 32px;
-  border-radius: 8px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-sm);
   padding: 8px 10px;
   display: flex;
   align-items: flex-start;
   gap: 7px;
   color: var(--em-muted);
-  background: rgba(115, 126, 150, 0.08);
+  background: var(--em-panel-soft);
   font-size: 11px;
   line-height: 1.45;
 }
@@ -670,11 +840,6 @@ textarea {
 .privacy-note-content {
   display: grid;
   gap: 10px;
-}
-
-.privacy-cleanup-button {
-  color: var(--em-danger);
-  justify-self: start;
 }
 
 :global(.screen-observation-consent-dialog) {
@@ -694,17 +859,17 @@ textarea {
 }
 
 :global(.screen-observation-consent-warning) {
-  border: 1px solid rgba(230, 162, 60, 0.3);
-  border-radius: 10px;
+  border: 1px solid var(--em-warning-border);
+  border-radius: var(--em-radius-sm);
   padding: 10px 12px;
   display: grid;
   gap: 2px;
-  color: #8a5a12;
-  background: rgba(230, 162, 60, 0.1);
+  color: var(--em-warning);
+  background: var(--em-warning-soft);
 }
 
 :global(.screen-observation-consent-warning strong) {
-  color: #75480b;
+  color: var(--em-warning);
 }
 
 :global(.screen-observation-consent-content ul) {
@@ -718,7 +883,8 @@ textarea {
 
 @media (max-width: 960px) {
   .field-row,
-  .number-grid {
+  .number-grid,
+  .pixel-style-grid {
     grid-template-columns: 1fr;
   }
 
@@ -729,6 +895,23 @@ textarea {
   .screen-observation-toggle {
     grid-column: 1 / -1;
     justify-self: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  input,
+  select,
+  textarea,
+  .pixel-style-card,
+  .screen-observation-card,
+  .screen-observation-toggle,
+  .toggle-track,
+  .toggle-thumb {
+    transition: none;
+  }
+
+  .screen-observation-toggle:hover {
+    transform: none;
   }
 }
 </style>

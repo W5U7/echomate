@@ -15,7 +15,6 @@ body:
       options:
         - Backend (backend_cloud API / Worker)
         - Frontend (Electron / Vue desktop client)
-        - Live2D integration
         - Documentation / CI / Packaging
     validations:
       required: true

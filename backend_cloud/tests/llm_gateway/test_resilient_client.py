@@ -329,3 +329,139 @@ def test_contract_validation_rejects_invalid_retry_budget_and_empty_message() ->
         _policy(max_retries=4)
     with pytest.raises(ValueError, match="must not be empty"):
         LLMMessage(role="user", content=" ")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw_content",
+    (
+        '```json\n{"answer": "fenced"}\n```',
+        '<think>let me check</think>\n{"answer": "fenced",}',
+        'Here is the JSON:\n{"answer": "line1\nline2"}',
+    ),
+)
+async def test_structured_response_repairs_fenced_and_lightly_malformed_json(
+    raw_content: str,
+) -> None:
+    provider = FakeProvider([LLMResponse(content=raw_content, finish_reason="stop")])
+    client = ResilientLLMClient(
+        provider=provider,
+        default_policy=_policy(max_retries=0),
+    )
+
+    result = await client.complete_structured(
+        [LLMMessage(role="system", content="Return JSON")],
+        schema=AnswerPayload,
+        context=LLMCallContext(purpose="character_runtime"),
+    )
+
+    assert result.parsed.answer in {"fenced", "line1\nline2"}
+    assert result.metadata["json_repaired"] is True
+    assert len(provider.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_structured_response_retries_once_on_schema_error_with_feedback() -> None:
+    provider = FakeProvider(
+        [
+            LLMResponse(content='{"wrong": "field"}', finish_reason="stop"),
+            LLMResponse(content='{"answer": "fixed"}', finish_reason="stop"),
+        ]
+    )
+    policy = LLMPurposePolicy(
+        model="deepseek-v4-flash",
+        timeout_seconds=0.2,
+        max_retries=0,
+        default_max_output_tokens=2048,
+        structured_repair_retries=1,
+    )
+    client = ResilientLLMClient(provider=provider, default_policy=policy)
+
+    result = await client.complete_structured(
+        [
+            LLMMessage(role="system", content="Return JSON"),
+            LLMMessage(role="user", content="Answer me"),
+        ],
+        schema=AnswerPayload,
+        context=LLMCallContext(purpose="character_runtime"),
+    )
+
+    assert result.parsed == AnswerPayload(answer="fixed")
+    assert result.metadata["structured_repair_attempts"] == 1
+    assert len(provider.requests) == 2
+    assert provider.requests[0].max_output_tokens == 2048
+    assert [msg.role for msg in provider.requests[1].messages] == ["system", "user"]
+    assert "[格式修正要求]" in provider.requests[1].messages[-1].content
+    assert "answer" in provider.requests[1].messages[-1].content
+
+
+@pytest.mark.asyncio
+async def test_whitespace_only_response_records_length_detail_and_retries() -> None:
+    provider = FakeProvider(
+        [
+            LLMResponse(content="        ", finish_reason="stop"),
+        ]
+    )
+    client = ResilientLLMClient(provider=provider, default_policy=_policy(max_retries=0))
+
+    with pytest.raises(LLMEmptyResponseError) as captured:
+        await client.complete(
+            [LLMMessage(role="user", content="hello")],
+            context=LLMCallContext(purpose="character_runtime"),
+        )
+
+    assert captured.value.retryable is True
+    assert captured.value.details["whitespace_only_length"] == 8
+
+
+@pytest.mark.asyncio
+async def test_structured_repair_preserves_multimodal_parts_and_accumulates_usage() -> None:
+    from app.llm_gateway.contracts import LLMImagePart, LLMTextPart
+
+    provider = FakeProvider(
+        [
+            LLMResponse(
+                content='{"wrong": "field"}',
+                finish_reason="stop",
+                usage=LLMUsage(input_tokens=100, output_tokens=20, total_tokens=120),
+            ),
+            LLMResponse(
+                content='{"answer": "repaired"}',
+                finish_reason="stop",
+                usage=LLMUsage(input_tokens=150, output_tokens=30, total_tokens=180),
+            ),
+        ]
+    )
+    policy = LLMPurposePolicy(
+        model="qwen3-vl-flash",
+        timeout_seconds=0.2,
+        max_retries=0,
+        structured_repair_retries=1,
+    )
+    client = ResilientLLMClient(provider=provider, default_policy=policy)
+
+    result = await client.complete_structured(
+        [
+            LLMMessage(role="system", content="Return JSON"),
+            LLMMessage(
+                role="user",
+                content=(
+                    LLMTextPart(text="Analyze screenshot"),
+                    LLMImagePart(url="data:image/webp;base64,AAAA", detail="high"),
+                ),
+            ),
+        ],
+        schema=AnswerPayload,
+        context=LLMCallContext(purpose="screen_proactive_runtime"),
+    )
+
+    assert result.parsed == AnswerPayload(answer="repaired")
+    assert result.usage is not None
+    assert result.usage.input_tokens == 250
+    assert result.usage.output_tokens == 50
+    assert result.usage.total_tokens == 300
+    retried_user_content = provider.requests[1].messages[-1].content
+    assert isinstance(retried_user_content, tuple)
+    assert isinstance(retried_user_content[1], LLMImagePart)
+    assert isinstance(retried_user_content[2], LLMTextPart)
+    assert "[格式修正要求]" in retried_user_content[2].text

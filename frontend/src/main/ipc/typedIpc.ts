@@ -18,7 +18,9 @@ export interface IpcMainRegistrar {
   on(channel: string, listener: UntypedRendererEventListener): void
 }
 
-export type RendererEventTarget = Pick<WebContents, 'send'>
+export type RendererEventTarget = Pick<WebContents, 'send'> & {
+  isDestroyed?: () => boolean
+}
 
 export function registerInvokeHandler<TChannel extends keyof IpcInvokeContract>(
   ipcMain: IpcMainRegistrar,
@@ -42,8 +44,12 @@ export function registerRendererEvent<TChannel extends keyof RendererToMainEvent
   listener: (event: IpcMainEvent, ...args: RendererToMainEventContract[TChannel]['args']) => void
 ): void {
   ipcMain.on(channel, (event, ...args) => {
-    authorizer(event.sender, channel, event.senderFrame)
-    listener(event, ...(args as unknown as RendererToMainEventContract[TChannel]['args']))
+    try {
+      authorizer(event.sender, channel, event.senderFrame)
+      listener(event, ...(args as unknown as RendererToMainEventContract[TChannel]['args']))
+    } catch (error) {
+      console.warn(`[IPC] ignored renderer event on "${channel}"`, error)
+    }
   })
 }
 
@@ -52,5 +58,10 @@ export function sendToRenderer<TChannel extends keyof MainToRendererEventContrac
   channel: TChannel,
   ...args: MainToRendererEventContract[TChannel]['args']
 ): void {
-  target?.send(channel, ...args)
+  if (!target || target.isDestroyed?.()) return
+  try {
+    target.send(channel, ...args)
+  } catch (error) {
+    console.warn(`[IPC] failed to send event on "${channel}"`, error)
+  }
 }

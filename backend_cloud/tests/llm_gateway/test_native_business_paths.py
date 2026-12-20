@@ -10,6 +10,7 @@ import pytest
 from app.character_runtime.service import CharacterRuntimeService
 from app.contracts.message import InboundUserMessageCommand, PendingMessageBatch
 from app.llm_gateway import runtime as runtime_module
+from app.llm_gateway.contracts import LLMUserRouteDecision, LLMUserRouteOverride
 from app.llm_gateway.public import build_llm_runtime
 from app.memory.llm_extractor import MemoryLLMExtractor
 from app.memory.types import MemoryCandidateKind
@@ -119,8 +120,11 @@ async def test_native_runtime_serves_all_business_purposes_with_one_http_client(
     real_async_client = httpx.AsyncClient
     transport = httpx.MockTransport(handler)
 
-    def create_async_client(*, timeout: object) -> httpx.AsyncClient:
-        client = real_async_client(transport=transport, timeout=timeout)
+    def create_async_client(*, timeout: object, limits: object = None) -> httpx.AsyncClient:
+        kwargs: dict[str, object] = {"transport": transport, "timeout": timeout}
+        if limits is not None:
+            kwargs["limits"] = limits
+        client = real_async_client(**kwargs)  # type: ignore[arg-type]
         created_clients.append(client)
         return client
 
@@ -130,21 +134,46 @@ async def test_native_runtime_serves_all_business_purposes_with_one_http_client(
     monkeypatch.setattr(runtime_module.httpx, "AsyncClient", create_async_client)
     monkeypatch.setattr(runtime_module.httpx, "Client", fail_sync_client)
 
-    runtime = build_llm_runtime(
-        api_key="native-acceptance-key",
-        base_url="https://native.example/v1",
-        model="native-acceptance-model",
-        thinking_mode="disabled",
-    )
+    class _StaticUserHooks:
+        async def resolve_route(self, *, user_id: int, purpose: str) -> LLMUserRouteDecision:
+            _ = user_id, purpose
+            return LLMUserRouteDecision(
+                slot="text_primary",
+                override=LLMUserRouteOverride(
+                    slot="text_primary",
+                    provider_preset="deepseek",
+                    base_url="https://native.example/v1",
+                    model="native-acceptance-model",
+                    api_key="native-acceptance-key",
+                    compat_send_thinking=True,
+                    compat_json_object=True,
+                ),
+            )
+
+        async def validate_override_url(self, base_url: str) -> str:
+            return base_url.rstrip("/")
+
+        async def record_usage(self, **kwargs: object) -> None:
+            return None
+
+        async def record_slot_error(self, **kwargs: object) -> None:
+            return None
+
+    runtime = build_llm_runtime(user_hooks=_StaticUserHooks())
     await runtime.startup()
     try:
         assert len(created_clients) == 1
 
-        character_result = await CharacterRuntimeService(
-            llm_client=runtime.client
-        ).reply(_message_batch())
+        runtime_service = CharacterRuntimeService(llm_client=runtime.client)
+        batch = _message_batch()
+        prepared_prompt = await runtime_service.prepare_prompt(batch)
+        character_result = await runtime_service.complete_prepared_prompt(
+            batch,
+            prompt_assembly=prepared_prompt,
+        )
         memory_result = await MemoryLLMExtractor(llm_client=runtime.client).extract(
             user_text="I prefer quiet conversations.",
+            user_id=7,
         )
         summary_result = await SummaryRunner(llm=runtime.client).run(
             SummaryInput(
@@ -197,10 +226,9 @@ async def test_native_runtime_serves_all_business_purposes_with_one_http_client(
             body["response_format"] == {"type": "json_object"}
             for body in request_bodies
         )
-        assert all(
-            body["thinking"] == {"type": "disabled"}
-            for body in request_bodies
-        )
+        assert request_bodies[0]["thinking"] == {"type": "enabled"}
+        assert request_bodies[1]["thinking"] == {"type": "disabled"}
+        assert request_bodies[2]["thinking"] == {"type": "disabled"}
         assert all("JSON" in _system_prompt(body) for body in request_bodies)
 
         assert created_clients[0].is_closed is False

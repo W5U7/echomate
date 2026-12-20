@@ -1,20 +1,18 @@
-import { createRouter, createWebHistory } from 'vue-router'
-import Layout from '@renderer/layouts/index.vue'
+import { createRouter, createWebHashHistory } from 'vue-router'
 import { resolveSessionState } from '@renderer/services/authSessionState'
+import { clearAppBootError, setAppBootError } from '@renderer/services/bootErrorState'
 import { setSessionExpiredNavigator } from '@renderer/services/sessionCoordinator'
 import { ensureBackendReady } from '@renderer/services/startupService'
+import { getErrorMessage } from '@renderer/utils'
 import { loginRouteForRedirect } from '@renderer/utils/authRedirect'
-
-const appWindowMode = new URLSearchParams(window.location.search).get('window')
-const isStartupWindow = appWindowMode === 'startup'
-const isLive2DPetWindow = appWindowMode === 'live2d-pet'
+import { notifySessionExpired } from '@renderer/utils/companionFeedback'
 
 const router = createRouter({
-  history: createWebHistory(import.meta.env.BASE_URL),
+  history: createWebHashHistory(),
   routes: [
     {
       path: '/',
-      component: Layout,
+      component: () => import('@renderer/layouts/index.vue'),
       redirect: '/login',
       children: [
         {
@@ -45,7 +43,7 @@ const router = createRouter({
         {
           path: 'profile',
           name: 'profile-home',
-          component: () => import('@renderer/views/Profile/index.vue')
+          redirect: { name: 'profile-settings', query: { tab: 'profile' } }
         },
         {
           path: 'profile/settings',
@@ -79,32 +77,48 @@ const router = createRouter({
   ]
 })
 
-setSessionExpiredNavigator(async () => {
-  if (router.currentRoute.value.name !== 'login') {
-    await router.push(loginRouteForRedirect(router.currentRoute.value.fullPath))
+setSessionExpiredNavigator(async (reason) => {
+  const currentRoute = router.currentRoute.value
+  if (currentRoute.name !== 'login') {
+    if (reason === 'logout') {
+      await router.push({ name: 'login' })
+      return
+    }
+    const wasGuestRoute = currentRoute.matched.some((record) => record.meta.guestOnly)
+    await router.push(loginRouteForRedirect(currentRoute.fullPath))
+    if (!wasGuestRoute) {
+      notifySessionExpired()
+    }
   }
 })
 
 router.beforeEach(async (to) => {
-  if (isStartupWindow || isLive2DPetWindow) return true
+  try {
+    await ensureBackendReady()
+    const isGuestOnly = to.matched.some((record) => record.meta.guestOnly)
+    const sessionState = await resolveSessionState()
+    clearAppBootError()
 
-  await ensureBackendReady()
-
-  const isGuestOnly = to.matched.some((record) => record.meta.guestOnly)
-  const sessionState = await resolveSessionState()
-
-  if (isGuestOnly) {
-    if (sessionState === 'active') {
-      return { name: 'dashboard' }
+    if (isGuestOnly) {
+      if (sessionState === 'active') {
+        return { name: 'dashboard' }
+      }
+      return true
     }
-    return true
-  }
 
-  if (sessionState === 'active') {
-    return true
-  }
+    if (sessionState === 'active') {
+      return true
+    }
 
-  return loginRouteForRedirect(to.fullPath)
+    return loginRouteForRedirect(to.fullPath)
+  } catch (error) {
+    setAppBootError(getErrorMessage(error, '无法连接到后端服务，请检查服务是否已启动'))
+    return false
+  }
+})
+
+router.onError((error) => {
+  setAppBootError(getErrorMessage(error, '页面加载失败，请重试'))
 })
 
 export default router

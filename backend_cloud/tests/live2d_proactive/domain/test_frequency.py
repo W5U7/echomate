@@ -5,7 +5,7 @@ from typing import Literal
 from app.live2d_proactive.application.runtime_config import (
     resolve_live2d_proactive_frequency,
 )
-from app.live2d_proactive.domain.policies import PRESET_FREQUENCY_CONFIGS
+from app.contracts.live2d import PRESET_LIVE2D_PROACTIVE_FREQUENCY
 from app.character_config.public import default_reply_strategy_for_persist
 
 
@@ -13,7 +13,7 @@ FrequencyMode = Literal["silent", "low", "medium", "high", "custom"]
 
 
 def make_frequency(mode: FrequencyMode) -> dict[str, object]:
-    interval_minutes, probability = PRESET_FREQUENCY_CONFIGS[mode]
+    interval_minutes, probability = PRESET_LIVE2D_PROACTIVE_FREQUENCY[mode]
     return {
         "mode": mode,
         "interval_minutes": interval_minutes,

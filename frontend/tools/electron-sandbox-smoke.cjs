@@ -1,30 +1,69 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type, @typescript-eslint/no-require-imports */
 
 const assert = require('node:assert/strict')
-const { existsSync, readdirSync, readFileSync } = require('node:fs')
+const { readFileSync } = require('node:fs')
+const http = require('node:http')
 const { join } = require('node:path')
-const { app, BrowserWindow, desktopCapturer, ipcMain, screen } = require('electron')
+const zlib = require('node:zlib')
+const esbuild = require('esbuild')
+const {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  ipcMain,
+  net,
+  protocol,
+  screen,
+  session
+} = require('electron')
 
 const ROOT = join(__dirname, '..')
 const PRELOAD_PATH = join(ROOT, 'out', 'preload', 'index.js')
 const RENDERER_DIR = join(ROOT, 'out', 'renderer')
 const RENDERER_PATH = join(RENDERER_DIR, 'index.html')
-const CUBISM_CORE_PATH = join(RENDERER_DIR, 'Core', 'cubism4', 'live2dcubismcore.min.js')
-const LIVE2D_DIR = join(RENDERER_DIR, 'live2d')
-const REQUIRE_LIVE2D = process.argv.includes('--require-live2d')
 const TIMEOUT_MS = 60000
 
+function loadSharedContracts() {
+  const bundled = esbuild.buildSync({
+    stdin: {
+      contents: [
+        "export { IPC_CHANNELS } from './src/shared/electronIpcContract.ts'",
+        "export { DEFAULT_PET_RENDERER_PREFERENCES } from './src/shared/petRendererContract.ts'"
+      ].join('\n'),
+      resolveDir: ROOT,
+      loader: 'ts'
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    write: false
+  })
+  const mod = { exports: {} }
+  const runner = new Function('require', 'module', 'exports', bundled.outputFiles[0].text)
+  runner(require, mod, mod.exports)
+  return mod.exports
+}
+
+const { IPC_CHANNELS, DEFAULT_PET_RENDERER_PREFERENCES } = loadSharedContracts()
+
 const CHANNELS = {
-  completeStartup: 'main-window:complete-startup',
-  getMainWindowState: 'main-window:get-state',
-  getPetSettings: 'live2d-pet:get-settings',
-  getPetContext: 'live2d-pet:get-context',
-  captureAllowedWindow: 'screen-observation:capture-allowed-window',
-  clearScreenObservationGrants: 'screen-observation:clear-session-grants',
-  dragStart: 'live2d-pet:drag-start',
-  dragMove: 'live2d-pet:drag-move',
-  dragEnd: 'live2d-pet:drag-end',
-  command: 'live2d-pet:command'
+  getServerOrigin: IPC_CHANNELS.serverConfig.getOrigin,
+  chatStreamReportStatus: IPC_CHANNELS.chatStream.status,
+  chatStreamGetStatus: IPC_CHANNELS.chatStream.getStatus,
+  completeStartup: IPC_CHANNELS.mainWindow.completeStartup,
+  getMainWindowState: IPC_CHANNELS.mainWindow.getState,
+  getPetSyncSnapshot: IPC_CHANNELS.live2dPet.getSyncSnapshot,
+  setPetGravityEnabled: IPC_CHANNELS.live2dPet.setGravityEnabled,
+  setPetRendererPreferences: IPC_CHANNELS.live2dPet.setRendererPreferences,
+  captureAndDiff: IPC_CHANNELS.screenObservation.captureAndDiff,
+  clearScreenObservationGrants: IPC_CHANNELS.screenObservation.clearSessionGrants,
+  reportChatActivity: IPC_CHANNELS.screenObservation.reportChatActivity,
+  setScreenObservationPaused: IPC_CHANNELS.screenObservation.setPaused,
+  dragStart: IPC_CHANNELS.live2dPet.dragStart,
+  dragMove: IPC_CHANNELS.live2dPet.dragMove,
+  dragEnd: IPC_CHANNELS.live2dPet.dragEnd,
+  command: IPC_CHANNELS.live2dPet.command,
+  openMainChat: IPC_CHANNELS.live2dPet.openMainChat
 }
 
 const LIVE2D_CONTEXT = {
@@ -36,9 +75,11 @@ const LIVE2D_CONTEXT = {
 const LIVE2D_COMMAND = {
   type: 'select-character',
   characterId: 1,
-  modelId: 'example-char',
+  modelId: 'pixel-cat',
   emotion: 'happy'
 }
+
+const DEFAULT_RENDERER_PREFERENCES = { ...DEFAULT_PET_RENDERER_PREFERENCES }
 
 const windows = new Map()
 const senderIds = new Map()
@@ -47,8 +88,25 @@ const checks = []
 const skipped = []
 let dragState = null
 let live2dContext = { ...LIVE2D_CONTEXT }
+let rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
+let mainChatStreamStatus = 'closed'
+let screenObservationPaused = false
+let gravityEnabled = false
+let activeDesktopApiProtocolHandler = null
 
 app.enableSandbox()
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'echomate-api',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true
+    }
+  }
+])
 
 app
   .whenReady()
@@ -73,17 +131,6 @@ app
   })
 
 async function run() {
-  const live2dAssets = detectLive2DAssets()
-  if (
-    REQUIRE_LIVE2D &&
-    (!live2dAssets.hasCubismCore || live2dAssets.installedModelIds.length === 0)
-  ) {
-    throw new Error(
-      `--require-live2d requires both Core/cubism4/live2dcubismcore.min.js (present=${live2dAssets.hasCubismCore}) ` +
-        `and at least one out/renderer/live2d/<model-id>/manifest.json (found=${live2dAssets.installedModelIds.length})`
-    )
-  }
-
   assertSandboxCompatiblePreloadBundle()
   registerIpc()
 
@@ -96,24 +143,8 @@ async function run() {
   await verifyCrossWindowIpc()
   await verifyScreenCapture()
   await verifyDrag()
-  await verifyCubismAndPixi(live2dAssets)
-}
-
-function detectLive2DAssets() {
-  return {
-    hasCubismCore: existsSync(CUBISM_CORE_PATH),
-    installedModelIds: discoverInstalledModelIds(LIVE2D_DIR)
-  }
-}
-
-function discoverInstalledModelIds(live2dDir) {
-  if (!existsSync(live2dDir)) return []
-  return readdirSync(live2dDir, { withFileTypes: true })
-    .filter(
-      (entry) => entry.isDirectory() && existsSync(join(live2dDir, entry.name, 'manifest.json'))
-    )
-    .map((entry) => entry.name)
-    .sort()
+  await verifyPixelPetRenderer()
+  await verifyDesktopApiProtocol()
 }
 
 function assertSandboxCompatiblePreloadBundle() {
@@ -127,6 +158,17 @@ function assertSandboxCompatiblePreloadBundle() {
 }
 
 function registerIpc() {
+  protocol.handle('echomate-api', (request) => {
+    if (!activeDesktopApiProtocolHandler) {
+      return Response.error()
+    }
+    return activeDesktopApiProtocolHandler(request)
+  })
+  ipcMain.handle(CHANNELS.getServerOrigin, () => 'http://localhost:8000')
+  ipcMain.handle(CHANNELS.chatStreamGetStatus, () => mainChatStreamStatus)
+  ipcMain.on(CHANNELS.chatStreamReportStatus, (_event, status) => {
+    mainChatStreamStatus = typeof status === 'string' ? status : 'closed'
+  })
   ipcMain.handle(CHANNELS.completeStartup, (event) => {
     senderIds.set('startup', event.sender.id)
   })
@@ -134,16 +176,59 @@ function registerIpc() {
     senderIds.set('main', event.sender.id)
     return { maximized: false }
   })
-  ipcMain.handle(CHANNELS.getPetSettings, (event) => {
+  ipcMain.handle(CHANNELS.getPetSyncSnapshot, (event) => {
     senderIds.set('live2d-pet', event.sender.id)
-    return { visible: true, alwaysOnTop: true, scaleMultiplier: 1 }
+    return {
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled,
+      scaleMultiplier: 1,
+      context: { ...live2dContext },
+      rendererPreferences: { ...rendererPreferences },
+      screenObservationPaused
+    }
   })
-  ipcMain.handle(CHANNELS.getPetContext, () => ({ ...live2dContext }))
-  ipcMain.handle(CHANNELS.captureAllowedWindow, async (event) => {
-    senderIds.set('capture', event.sender.id)
-    return captureSmokeImage()
+  ipcMain.handle(CHANNELS.setPetGravityEnabled, (_event, enabled) => {
+    gravityEnabled = Boolean(enabled)
+    const petWindow = windows.get('live2d-pet')
+    if (petWindow && !petWindow.isDestroyed()) {
+      petWindow.webContents.send(CHANNELS.command, {
+        type: 'set-gravity-enabled',
+        enabled: gravityEnabled
+      })
+    }
+    return { visible: true, alwaysOnTop: true, gravityEnabled, scaleMultiplier: 1 }
+  })
+  ipcMain.handle(CHANNELS.setPetRendererPreferences, (_event, patch) => {
+    rendererPreferences = {
+      ...rendererPreferences,
+      ...patch
+    }
+    const petWindow = windows.get('live2d-pet')
+    if (petWindow && !petWindow.isDestroyed()) {
+      petWindow.webContents.send(CHANNELS.command, {
+        type: 'set-renderer-preference',
+        preferences: { ...rendererPreferences }
+      })
+    }
+    return { ...rendererPreferences }
+  })
+  ipcMain.handle(CHANNELS.captureAndDiff, async (event) => {
+    senderIds.set('capture-and-diff', event.sender.id)
+    return captureSmokeDiffFrame()
   })
   ipcMain.handle(CHANNELS.clearScreenObservationGrants, () => undefined)
+  ipcMain.on(CHANNELS.reportChatActivity, () => undefined)
+  ipcMain.handle(CHANNELS.setScreenObservationPaused, (_event, paused) => {
+    screenObservationPaused = Boolean(paused)
+    return screenObservationPaused
+  })
+  ipcMain.on(CHANNELS.openMainChat, (_event, anchor) => {
+    const mainWindow = windows.get('main')
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(CHANNELS.openMainChat, anchor)
+    }
+  })
 
   ipcMain.on(CHANNELS.command, (_event, command) => {
     if (command.type === 'select-character') {
@@ -151,6 +236,11 @@ function registerIpc() {
         characterId: command.characterId,
         modelId: command.modelId,
         emotion: command.emotion
+      }
+    } else if (command.type === 'set-renderer-preference') {
+      rendererPreferences = {
+        ...rendererPreferences,
+        ...command.preferences
       }
     } else if (live2dContext.characterId === command.characterId) {
       live2dContext = {
@@ -239,12 +329,47 @@ async function verifyPreloadAndWindowIpc() {
   const mainState = await mainWindow.webContents.executeJavaScript(
     'window.api.mainWindow.getState()'
   )
-  const petSettings = await petWindow.webContents.executeJavaScript(
-    'window.api.live2dPet.getSettings()'
+  const petSnapshot = await petWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.getSyncSnapshot()'
+  )
+  const updatedPrefs = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setRendererPreferences({ defaultPixelStyle: "dog" })'
+  )
+  const resetPrefs = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setRendererPreferences({ defaultPixelStyle: "cat" })'
   )
 
+  const enabledGravity = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setGravityEnabled(true)'
+  )
+  const disabledGravity = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setGravityEnabled(false)'
+  )
+
+  const serverOrigin = await mainWindow.webContents.executeJavaScript(
+    'window.api.serverConfig.getOrigin()'
+  )
+  assert.equal(serverOrigin, 'http://localhost:8000')
   assert.deepEqual(mainState, { maximized: false })
-  assert.deepEqual(petSettings, { visible: true, alwaysOnTop: true, scaleMultiplier: 1 })
+  assert.deepEqual(
+    {
+      visible: petSnapshot.visible,
+      alwaysOnTop: petSnapshot.alwaysOnTop,
+      gravityEnabled: petSnapshot.gravityEnabled,
+      scaleMultiplier: petSnapshot.scaleMultiplier
+    },
+    {
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      scaleMultiplier: 1
+    }
+  )
+  assert.equal(enabledGravity.gravityEnabled, true)
+  assert.equal(disabledGravity.gravityEnabled, false)
+  assert.deepEqual(petSnapshot.rendererPreferences, DEFAULT_RENDERER_PREFERENCES)
+  assert.equal(updatedPrefs.defaultPixelStyle, 'dog')
+  assert.equal(resetPrefs.defaultPixelStyle, 'cat')
   assert.equal(senderIds.get('startup'), startupWindow.webContents.id)
   assert.equal(senderIds.get('main'), mainWindow.webContents.id)
   assert.equal(senderIds.get('live2d-pet'), petWindow.webContents.id)
@@ -267,7 +392,10 @@ async function verifyCrossWindowIpc() {
     'window.__sandboxSmokeCommand',
     (value) => value && value.type === LIVE2D_COMMAND.type
   )
-  const context = await petWindow.webContents.executeJavaScript('window.api.live2dPet.getContext()')
+  const snapshot = await petWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.getSyncSnapshot()'
+  )
+  const context = snapshot.context
 
   assert.deepEqual(received, LIVE2D_COMMAND)
   assert.deepEqual(context, {
@@ -275,31 +403,67 @@ async function verifyCrossWindowIpc() {
     modelId: LIVE2D_COMMAND.modelId,
     emotion: LIVE2D_COMMAND.emotion
   })
+
+  await mainWindow.webContents.executeJavaScript('window.api.chatStream.reportStatus("open"); true')
+  const streamStatus = await petWindow.webContents.executeJavaScript(
+    'window.api.chatStream.getStatus()'
+  )
+  assert.equal(streamStatus, 'open')
+
+  const sampleAnchor = {
+    characterId: 1,
+    proactiveMessageId: 42,
+    observationId: 'obs_smoke_1',
+    interactionId: 'int_smoke_1',
+    bubbleText: '这段报错我刚好看到啦'
+  }
+  await mainWindow.webContents.executeJavaScript(
+    'window.__sandboxSmokeAnchor = null; window.api.live2dPet.onOpenMainChat(function (value) { window.__sandboxSmokeAnchor = value }); true'
+  )
+  await petWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.openMainChat(' + JSON.stringify(sampleAnchor) + '); true'
+  )
+  const receivedAnchor = await waitForRendererValue(
+    mainWindow,
+    'window.__sandboxSmokeAnchor',
+    (value) => value && value.observationId === sampleAnchor.observationId
+  )
+  assert.deepEqual(receivedAnchor, sampleAnchor)
   checks.push('multi-window-ipc-round-trip')
 }
 
 async function verifyScreenCapture() {
-  const mainWindow = windows.get('main')
-  const result = await mainWindow.webContents.executeJavaScript(
-    'window.api.screenObservation.captureAllowedWindow().then(function (value) {' +
+  const petWindow = windows.get('live2d-pet')
+  const diffResult = await petWindow.webContents.executeJavaScript(
+    'window.api.screenObservation.captureAndDiff().then(async function (value) {' +
+      ' if (value.kind !== "ready") return { kind: value.kind };' +
+      ' const copy = new Uint8Array(value.currentFrame.bytes.byteLength);' +
+      ' copy.set(value.currentFrame.bytes);' +
+      ' const bitmap = await createImageBitmap(new Blob([copy], { type: "image/png" }));' +
+      ' const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);' +
+      ' const ctx = canvas.getContext("2d");' +
+      ' ctx.drawImage(bitmap, 0, 0);' +
+      ' bitmap.close();' +
+      ' const webp = await canvas.convertToBlob({ type: "image/webp", quality: 0.85 });' +
       ' return {' +
       ' kind: value.kind,' +
-      ' dataUrlPrefix: value.dataUrl.slice(0, 22),' +
-      ' width: value.width,' +
-      ' height: value.height,' +
-      ' sourceName: value.sourceName,' +
-      ' capturedAt: value.capturedAt' +
-      ' }' +
+      ' pixelFormat: value.currentFrame.pixelFormat,' +
+      ' pngBytes: value.currentFrame.bytes.byteLength,' +
+      ' webpType: webp.type,' +
+      ' webpBytes: webp.size,' +
+      ' width: value.currentFrame.width,' +
+      ' height: value.currentFrame.height' +
+      ' };' +
       '})'
   )
-
-  assert.equal(result.kind, 'captured')
-  assert.equal(result.dataUrlPrefix, 'data:image/png;base64,')
-  assert.ok(result.width > 0)
-  assert.ok(result.height > 0)
-  assert.equal(typeof result.sourceName, 'string')
-  assert.ok(Number.isFinite(Date.parse(result.capturedAt)))
-  assert.equal(senderIds.get('capture'), mainWindow.webContents.id)
+  assert.equal(diffResult.kind, 'ready')
+  assert.equal(diffResult.pixelFormat, 'png')
+  assert.ok(diffResult.pngBytes > 0)
+  assert.equal(diffResult.webpType, 'image/webp')
+  assert.ok(diffResult.webpBytes > 0 && diffResult.webpBytes <= 350 * 1024)
+  assert.ok(diffResult.width > 0 && diffResult.width <= 1280)
+  assert.ok(diffResult.height > 0 && diffResult.height <= 720)
+  assert.equal(senderIds.get('capture-and-diff'), petWindow.webContents.id)
   checks.push('screen-capture-through-preload-ipc')
 }
 
@@ -322,7 +486,7 @@ async function verifyDrag() {
   checks.push('main-process-window-drag-ipc')
 }
 
-async function verifyCubismAndPixi({ hasCubismCore, installedModelIds }) {
+async function verifyPixelPetRenderer() {
   const petWindow = windows.get('live2d-pet')
   const pageErrors = []
   const onPageError = (error) => {
@@ -331,116 +495,408 @@ async function verifyCubismAndPixi({ hasCubismCore, installedModelIds }) {
   petWindow.webContents.on('pageerror', onPageError)
 
   try {
-    if (hasCubismCore && installedModelIds.length > 0) {
-      live2dContext = {
-        ...live2dContext,
-        modelId: installedModelIds[0]
-      }
-      await petWindow.loadFile(RENDERER_PATH, { query: { window: 'live2d-pet' } })
-
-      const runtime = await waitForRendererValue(
-        petWindow,
-        '(function () {' +
-          ' const stage = document.querySelector(".live2d-stage");' +
-          ' const canvas = document.querySelector(".live2d-canvas-host canvas");' +
-          ' const core = window.Live2DCubismCore;' +
-          ' const pixi = window.PIXI;' +
-          ' if (!stage || stage.classList.contains("loading") || !canvas || !core || !pixi) return null;' +
-          ' return {' +
-          ' coreVersion: core.Version.csmGetVersion(),' +
-          ' pixiVersion: pixi.VERSION,' +
-          ' canvasWidth: canvas.width,' +
-          ' canvasHeight: canvas.height' +
-          ' };' +
-          '})()',
-        (value) => value && value.canvasWidth > 0 && value.canvasHeight > 0
-      )
-
-      assert.equal(runtime.coreVersion >>> 24, 4)
-      assert.match(runtime.pixiVersion, /^6\.5\./)
-      assert.ok(runtime.canvasWidth > 0)
-      assert.ok(runtime.canvasHeight > 0)
-      assert.deepEqual(pageErrors, [])
-      checks.push('cubism4-pixi-production-renderer')
-      return
-    }
-
-    if (installedModelIds.length === 0) {
-      await petWindow.loadFile(RENDERER_PATH, { query: { window: 'live2d-pet' } })
-
-      const emptyState = await waitForRendererValue(
-        petWindow,
-        '(function () {' +
-          ' const datasetWindow = document.documentElement.dataset.window;' +
-          ' const page = document.querySelector(".live2d-pet-page");' +
-          ' const hitLayer = document.querySelector(".pet-hit-layer");' +
-          ' if (datasetWindow !== "live2d-pet" || !page || !hitLayer) return null;' +
-          ' return {' +
-          ' datasetWindow: datasetWindow,' +
-          ' hasPage: Boolean(page),' +
-          ' hasHitLayer: Boolean(hitLayer),' +
-          ' stageExists: document.querySelector(".live2d-stage") !== null,' +
-          ' canvasExists: document.querySelector(".live2d-canvas-host canvas") !== null,' +
-          ' cubismCoreType: typeof window.Live2DCubismCore' +
-          ' };' +
-          '})()',
-        (value) => Boolean(value)
-      )
-
-      assert.equal(emptyState.datasetWindow, 'live2d-pet')
-      assert.equal(emptyState.hasPage, true)
-      assert.equal(emptyState.hasHitLayer, true)
-      assert.equal(emptyState.stageExists, false)
-      assert.equal(emptyState.canvasExists, false)
-      assert.equal(emptyState.cubismCoreType, 'undefined')
-      assert.deepEqual(pageErrors, [])
-      checks.push('live2d-empty-state-degraded')
-      skipped.push('cubism4-pixi-production-renderer')
-      console.log(
-        '[smoke] skipped cubism4-pixi-production-renderer: Live2D Cubism Core or model manifests not installed'
-      )
-      return
-    }
-
-    live2dContext = {
-      ...live2dContext,
-      modelId: installedModelIds[0]
-    }
+    live2dContext = { ...LIVE2D_CONTEXT }
+    rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
     await petWindow.loadFile(RENDERER_PATH, { query: { window: 'live2d-pet' } })
 
-    const partialState = await waitForRendererValue(
+    const pixelRuntime = await waitForRendererValue(
       petWindow,
       '(function () {' +
         ' const datasetWindow = document.documentElement.dataset.window;' +
         ' const page = document.querySelector(".live2d-pet-page");' +
         ' const hitLayer = document.querySelector(".pet-hit-layer");' +
-        ' if (datasetWindow !== "live2d-pet" || !page || !hitLayer) return null;' +
-        ' return { datasetWindow: datasetWindow, hasPage: Boolean(page), hasHitLayer: Boolean(hitLayer) };' +
+        ' const stage = document.querySelector(".pixel-pet-stage");' +
+        ' const canvas = document.querySelector(".pixel-pet-stage canvas");' +
+        ' if (datasetWindow !== "live2d-pet" || !page || !hitLayer || !stage || !canvas) return null;' +
+        ' return {' +
+        ' datasetWindow: datasetWindow,' +
+        ' hasPage: Boolean(page),' +
+        ' hasHitLayer: Boolean(hitLayer),' +
+        ' canvasWidth: canvas.width,' +
+        ' canvasHeight: canvas.height' +
+        ' };' +
         '})()',
-      (value) => Boolean(value)
+      (value) => value && value.canvasWidth > 0 && value.canvasHeight > 0
     )
 
-    assert.equal(partialState.datasetWindow, 'live2d-pet')
-    assert.equal(partialState.hasPage, true)
-    assert.equal(partialState.hasHitLayer, true)
+    assert.equal(pixelRuntime.datasetWindow, 'live2d-pet')
+    assert.equal(pixelRuntime.hasPage, true)
+    assert.equal(pixelRuntime.hasHitLayer, true)
+    assert.ok(pixelRuntime.canvasWidth > 0)
+    assert.ok(pixelRuntime.canvasHeight > 0)
     assert.deepEqual(pageErrors, [])
-    checks.push('live2d-partial-assets-diagnostic')
-    skipped.push('cubism4-pixi-production-renderer')
-    console.log(
-      '[smoke] skipped cubism4-pixi-production-renderer: Live2D model manifests found (' +
-        installedModelIds.join(', ') +
-        '), but Core/cubism4/live2dcubismcore.min.js is missing'
-    )
+    checks.push('default-pixel-pet-production-renderer')
   } finally {
     petWindow.webContents.removeListener('pageerror', onPageError)
   }
 }
 
-async function captureSmokeImage() {
+function loadDesktopApiProtocolModules() {
+  const bundled = esbuild.buildSync({
+    stdin: {
+      contents: [
+        "export { DesktopApiProtocolHandler } from './src/main/network/desktopApiProtocol.ts'",
+        "export { ServerOriginSwitchCoordinator } from './src/main/network/serverOriginSwitchCoordinator.ts'",
+        "export { DesktopAuthTokenStore } from './src/main/auth/desktopAuthTokenStore.ts'"
+      ].join('\n'),
+      resolveDir: ROOT,
+      loader: 'ts'
+    },
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    write: false
+  })
+  const mod = { exports: {} }
+  const runner = new Function('require', 'module', 'exports', bundled.outputFiles[0].text)
+  runner(require, mod, mod.exports)
+  return mod.exports
+}
+
+async function verifyDesktopApiProtocol() {
+  const { DesktopApiProtocolHandler, ServerOriginSwitchCoordinator, DesktopAuthTokenStore } =
+    loadDesktopApiProtocolModules()
+  const petWindow = windows.get('live2d-pet')
+  const memoryFiles = new Map()
+  const tokenStore = new DesktopAuthTokenStore({
+    userDataRoot: '/sandbox-smoke-user-data',
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (plain) => Buffer.from('SMOKE_ENC:' + plain, 'utf8'),
+      decryptString: (buf) => buf.toString('utf8').slice('SMOKE_ENC:'.length)
+    },
+    fileSystem: {
+      exists: (filePath) => memoryFiles.has(filePath),
+      readText: (filePath) => memoryFiles.get(filePath),
+      writeText: (filePath, content) => memoryFiles.set(filePath, content),
+      remove: (filePath) => memoryFiles.delete(filePath)
+    }
+  })
+
+  let redirectedHostHit = false
+  let redirectedAuthHeader = null
+  const redirectTargetServer = http.createServer((req, res) => {
+    redirectedHostHit = true
+    redirectedAuthHeader = req.headers.authorization || null
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ leaked: true }))
+  })
+  await new Promise((resolve) => redirectTargetServer.listen(0, '127.0.0.1', resolve))
+  const redirectTargetOrigin = 'http://127.0.0.1:' + redirectTargetServer.address().port
+
+  let sseServerConnected = false
+  let sseServerClosed = false
+  let sawCookieHeaderOnBackend = false
+  let sawBearerOnMe = false
+  let sawMultipartUpload = false
+  let sawLogoutRevoke = false
+
+  const server = http.createServer((req, res) => {
+    if (req.headers.cookie) {
+      sawCookieHeaderOnBackend = true
+    }
+
+    if (req.method === 'POST' && req.url === '/api/auth/login') {
+      assert.equal(req.headers['x-echomate-auth-transport'], 'bearer')
+      req.resume()
+      req.on('end', () => {
+        res.writeHead(200, {
+          'Content-Type': 'application/json',
+          'X-EchoMate-Access-Token': 'smoke-access-1',
+          'X-EchoMate-Refresh-Token': 'smoke-refresh-1',
+          'Set-Cookie': 'echomate_smoke_cookie=must_not_persist; Path=/'
+        })
+        res.end(
+          JSON.stringify({
+            success: true,
+            message: 'ok',
+            data: { result: 'success', user: { id: 1, account: 'smoke' } },
+            meta: { trace_id: 'smoke-login' }
+          })
+        )
+      })
+      return
+    }
+
+    if (req.method === 'POST' && req.url === '/api/auth/refresh') {
+      req.resume()
+      req.on('end', () => {
+        setTimeout(() => {
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'X-EchoMate-Access-Token': 'smoke-access-stale-resurrect',
+            'X-EchoMate-Refresh-Token': 'smoke-refresh-stale-resurrect'
+          })
+          res.end(
+            JSON.stringify({ success: true, message: 'ok', data: {}, meta: { trace_id: null } })
+          )
+        }, 80)
+      })
+      return
+    }
+
+    if (req.method === 'POST' && req.url === '/api/auth/logout') {
+      assert.equal(req.headers['x-echomate-auth-transport'], 'bearer')
+      assert.equal(req.headers.authorization, 'Bearer smoke-access-1')
+      assert.equal(req.headers['x-echomate-refresh-token'], 'smoke-refresh-1')
+      sawLogoutRevoke = true
+      req.resume()
+      req.on('end', () => {
+        setTimeout(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(
+            JSON.stringify({ success: true, message: 'ok', data: {}, meta: { trace_id: null } })
+          )
+        }, 200)
+      })
+      return
+    }
+
+    if (req.method === 'GET' && req.url === '/api/me') {
+      sawBearerOnMe = req.headers.authorization === 'Bearer smoke-access-1'
+      const gzipped = zlib.gzipSync(
+        JSON.stringify({
+          success: true,
+          message: 'ok',
+          data: { id: 1, account: 'smoke' },
+          meta: { trace_id: 'smoke-me' }
+        })
+      )
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Content-Encoding': 'gzip',
+        'X-Trace-Id': 'smoke-me'
+      })
+      res.end(gzipped)
+      return
+    }
+
+    if (req.method === 'POST' && req.url === '/api/me/avatar') {
+      const contentType = req.headers['content-type'] || ''
+      const chunks = []
+      req.on('data', (chunk) => chunks.push(chunk))
+      req.on('end', () => {
+        const bodyText = Buffer.concat(chunks).toString('utf8')
+        sawMultipartUpload =
+          contentType.includes('multipart/form-data; boundary=') &&
+          bodyText.includes('smoke-avatar.png') &&
+          bodyText.includes('PNG_SMOKE_BYTES')
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            success: true,
+            message: 'ok',
+            data: { avatar_url: '/uploads/smoke.png' },
+            meta: { trace_id: 'smoke-avatar' }
+          })
+        )
+      })
+      return
+    }
+
+    if (req.method === 'DELETE' && req.url === '/api/me/avatar') {
+      res.writeHead(204)
+      res.end()
+      return
+    }
+
+    if (req.method === 'GET' && req.url === '/api/redirect-probe') {
+      res.writeHead(302, { Location: redirectTargetOrigin + '/steal' })
+      res.end()
+      return
+    }
+
+    if (req.method === 'GET' && req.url && req.url.startsWith('/api/download-probe')) {
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="smoke-usage.csv"'
+      })
+      res.end('date,tokens\n2026-01-01,42\n')
+      return
+    }
+
+    if (req.method === 'GET' && req.url && req.url.startsWith('/api/aichat/events/stream')) {
+      assert.equal(req.headers.authorization, 'Bearer smoke-access-1')
+      sseServerConnected = true
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache',
+        Connection: 'keep-alive'
+      })
+      res.write('id: 1-0\nevent: connected\ndata: {"ok":true}\n\n')
+      req.on('close', () => {
+        sseServerClosed = true
+      })
+      return
+    }
+
+    res.writeHead(404)
+    res.end('not found')
+  })
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  const backendOrigin = 'http://127.0.0.1:' + address.port
+  const secondBackendOrigin = 'http://127.0.0.1:19999'
+
+  let activeOrigin = backendOrigin
+  const protocolHandler = new DesktopApiProtocolHandler({
+    getActiveOrigin: () => activeOrigin,
+    tokenStore,
+    fetchImpl: (input, init) => net.fetch(input, init),
+    allowedRendererOrigins: ['null', 'file://']
+  })
+  activeDesktopApiProtocolHandler = (request) => protocolHandler.handleRequest(request)
+
+  try {
+    // Execute inside the real production file:// renderer (with its real CSP meta tag!)
+    const result = await petWindow.webContents.executeJavaScript(`(async () => {
+      const loginRes = await fetch('echomate-api://backend/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ account: 'smoke', password: 'Password123' }),
+        credentials: 'omit'
+      })
+      const leakedAccessHeader = loginRes.headers.get('x-echomate-access-token')
+      const leakedSetCookie = loginRes.headers.get('set-cookie')
+      const loginJson = await loginRes.json()
+
+      const meRes = await fetch('echomate-api://backend/api/me', { credentials: 'omit' })
+      const meTraceId = meRes.headers.get('x-trace-id')
+      const meJson = await meRes.json()
+
+      const formData = new FormData()
+      formData.append('file', new Blob(['PNG_SMOKE_BYTES'], { type: 'image/png' }), 'smoke-avatar.png')
+      const avatarRes = await fetch('echomate-api://backend/api/me/avatar', {
+        method: 'POST',
+        body: formData,
+        credentials: 'omit'
+      })
+      const avatarJson = await avatarRes.json()
+
+      const deleteRes = await fetch('echomate-api://backend/api/me/avatar', {
+        method: 'DELETE',
+        credentials: 'omit'
+      })
+
+      const redirectRes = await fetch('echomate-api://backend/api/redirect-probe', {
+        credentials: 'omit'
+      })
+      const redirectJson = await redirectRes.json()
+
+      const csvRes = await fetch('echomate-api://backend/api/download-probe', {
+        credentials: 'omit'
+      })
+      const csvDisposition = csvRes.headers.get('content-disposition')
+      const csvBlob = await csvRes.blob()
+      const csvText = await csvBlob.text()
+
+      const sseData = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('SSE_TIMEOUT')), 5000)
+        const es = new EventSource('echomate-api://backend/api/aichat/events/stream', {
+          withCredentials: false
+        })
+        es.addEventListener('connected', (event) => {
+          clearTimeout(timer)
+          const payload = event.data
+          es.close()
+          resolve(payload)
+        })
+        es.onerror = () => {
+          clearTimeout(timer)
+          es.close()
+          reject(new Error('SSE_ERROR'))
+        }
+      })
+
+      return {
+        loginOk: loginRes.ok && loginJson.success === true,
+        leakedAccessHeader,
+        leakedSetCookie,
+        meOk: meRes.ok && meJson.data && meJson.data.account === 'smoke',
+        meTraceId,
+        avatarOk: avatarRes.ok && avatarJson.success === true,
+        deleteStatus: deleteRes.status,
+        redirectStatus: redirectRes.status,
+        redirectErrorCode: redirectJson && redirectJson.error && redirectJson.error.code,
+        csvOk: csvRes.ok && csvText.includes('2026-01-01,42'),
+        csvDisposition,
+        sseData
+      }
+    })()`)
+
+    assert.equal(result.loginOk, true)
+    assert.equal(result.leakedAccessHeader, null)
+    assert.equal(result.leakedSetCookie, null)
+    assert.equal(result.meOk, true)
+    assert.equal(result.meTraceId, 'smoke-me')
+    assert.equal(result.avatarOk, true)
+    assert.equal(result.deleteStatus, 204)
+    assert.equal(result.redirectStatus, 502)
+    assert.equal(result.redirectErrorCode, 'UPSTREAM_REDIRECT_BLOCKED')
+    assert.equal(redirectedHostHit, false)
+    assert.equal(redirectedAuthHeader, null)
+    assert.equal(result.csvOk, true)
+    assert.equal(result.csvDisposition, 'attachment; filename="smoke-usage.csv"')
+    assert.equal(result.sseData, '{"ok":true}')
+    assert.equal(sawBearerOnMe, true)
+    assert.equal(sawMultipartUpload, true)
+    assert.equal(sawCookieHeaderOnBackend, false)
+    assert.equal(sseServerConnected, true)
+
+    await waitUntil(() => sseServerClosed === true && protocolHandler.getActiveStreamCount() === 0)
+
+    // Verify ServerOriginSwitchCoordinator against the real DesktopApiProtocolHandler:
+    // preserve NEW origin tokens, revoke OLD origin session, and prevent stale in-flight refresh resurrection.
+    tokenStore.setTokens(secondBackendOrigin, {
+      accessToken: 'server-b-acc',
+      refreshToken: 'server-b-ref'
+    })
+    const coordinator = new ServerOriginSwitchCoordinator({
+      getActiveOrigin: () => activeOrigin,
+      setActiveOrigin: (next) => {
+        activeOrigin = next
+      },
+      tokenStore,
+      revokeOriginSession: (origin, tokens) => protocolHandler.revokeOriginSession(origin, tokens),
+      onBeforeOriginSwitch: () => protocolHandler.beginOriginSwitch(),
+      onAfterOriginSwitch: () => protocolHandler.endOriginSwitch(),
+      onOriginSwitched: () => undefined
+    })
+
+    const inflightRefresh = protocolHandler.handleRequest(
+      new Request('echomate-api://backend/api/auth/refresh', { method: 'POST' })
+    )
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    const switchedOrigin = await coordinator.switchOrigin(
+      secondBackendOrigin,
+      () => secondBackendOrigin
+    )
+    await inflightRefresh
+
+    assert.equal(switchedOrigin, secondBackendOrigin)
+    assert.equal(sawLogoutRevoke, true)
+    assert.equal(tokenStore.getTokens(backendOrigin), null)
+    assert.deepEqual(tokenStore.getTokens(secondBackendOrigin), {
+      accessToken: 'server-b-acc',
+      refreshToken: 'server-b-ref'
+    })
+
+    const persistedCookies = await session.defaultSession.cookies.get({})
+    assert.equal(persistedCookies.length, 0)
+    checks.push('desktop-api-protocol-fetch-formdata-csv-sse-cancel-no-cookies')
+  } finally {
+    activeDesktopApiProtocolHandler = null
+    await new Promise((resolve) => server.close(resolve))
+    await new Promise((resolve) => redirectTargetServer.close(resolve))
+  }
+}
+
+async function captureSmokeDiffFrame() {
   const display = screen.getPrimaryDisplay()
   const width = Math.max(1, Math.round(display.size.width * display.scaleFactor))
   const height = Math.max(1, Math.round(display.size.height * display.scaleFactor))
-  const scale = Math.min(1, 1920 / width, 1080 / height)
+  const scale = Math.min(1, 1280 / width, 720 / height)
   const thumbnailSize = {
     width: Math.max(1, Math.round(width * scale)),
     height: Math.max(1, Math.round(height * scale))
@@ -452,16 +908,32 @@ async function captureSmokeImage() {
   })
   const source = sources.find((item) => item.display_id === String(display.id))
 
-  assert.ok(source, 'primary display capture source')
+  assert.ok(source, 'primary display capture-and-diff source')
   assert.equal(source.thumbnail.isEmpty(), false)
   const size = source.thumbnail.getSize()
+  const pngBuffer = source.thumbnail.toPNG()
   return {
-    kind: 'captured',
-    dataUrl: source.thumbnail.toDataURL(),
-    width: size.width,
-    height: size.height,
+    kind: 'ready',
+    captureSessionId: 'smoke-session',
     sourceName: source.name,
-    capturedAt: new Date().toISOString()
+    appName: 'SmokeScreen',
+    currentFrame: {
+      pixelFormat: 'png',
+      bytes: new Uint8Array(pngBuffer.buffer, pngBuffer.byteOffset, pngBuffer.byteLength),
+      width: size.width,
+      height: size.height,
+      capturedAt: new Date().toISOString()
+    },
+    anchorFrame: null,
+    diffMetrics: {
+      hashSimilarity: null,
+      changedPixelRatio: null,
+      maxBlockChangedRatio: null,
+      localChangeLevel: 'initial',
+      localSuppressedCount: 0,
+      contextSwitched: false,
+      dwellMs: 8000
+    }
   }
 }
 

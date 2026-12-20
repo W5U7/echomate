@@ -21,7 +21,7 @@ from app.core.trace_ids import normalize_trace_id
 logger = logging.getLogger(__name__)
 
 _SCREEN_OBSERVATION_UPLOAD_PATH = re.compile(
-    r"^/api/aichat/conversations/by-character/[^/]+/screen-observations/?$"
+    r"^/api/aichat/conversations/by-character/[^/]+/live2d/proactive-observe/?$"
 )
 
 ASGIScope: TypeAlias = dict[str, Any]

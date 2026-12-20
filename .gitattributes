@@ -8,7 +8,6 @@
 *.jpg binary
 *.jpeg binary
 *.webp binary
-*.moc3 binary
 *.woff2 binary
 *.ttf binary
 *.exe binary

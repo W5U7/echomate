@@ -1,8 +1,6 @@
-import { chatStreamManager } from '@renderer/services/chatStreamManager'
 import { getCharacterDetail } from '@renderer/services/characterService'
-import { resolveCharacterLive2DProactiveFrequencyConfig } from '@renderer/services/live2dProactiveFrequency'
-import { resolveCharacterLive2DProactiveScreenObservationConfig } from '@renderer/services/live2dProactiveScreenObservation'
 import { reportLive2DProactiveSignalByCharacter } from '@renderer/services/live2dProactiveService'
+import { ApiAuthenticationExpiredError, ApiServerError } from '@renderer/types/common'
 import type { Live2DProactiveAttemptResult } from '@renderer/types/live2dProactiveContract'
 import type {
   CharacterItem,
@@ -22,10 +20,10 @@ import {
   type ScreenObservationWorkflowRequest
 } from './screenObservationWorkflow'
 
-interface ProactiveSchedulerDependencies {
+export interface ProactiveSchedulerDependencies {
   getCharacterDetail: typeof getCharacterDetail
   getPetSettings: () => Promise<{ visible: boolean }>
-  ensureStreamConnected: () => Promise<void>
+  isStreamReady: () => Promise<boolean>
   reportSignal: typeof reportLive2DProactiveSignalByCharacter
   reportWithScreenObservation: (
     request: ScreenObservationWorkflowRequest
@@ -34,7 +32,6 @@ interface ProactiveSchedulerDependencies {
   resolveScreenObservationConfig: (
     character: CharacterItem
   ) => Live2DProactiveScreenObservationConfig
-  notifyScreenObservation?: () => void
   createCandidateId: () => string
 }
 
@@ -43,33 +40,56 @@ export interface Live2DProactiveScheduler {
   stop: () => void
   setCharacter: (characterId: number | null) => Promise<void>
   handleCharacterConfigChanged: (characterId: number) => void
+  setSystemPowerPaused: (paused: boolean) => void
+}
+
+function resolveCharacterLive2DProactiveFrequencyConfig(
+  character?: CharacterItem | null
+): Live2DProactiveFrequencyConfig {
+  if (!character?.profile) {
+    throw new Error('CHARACTER_PROFILE_REQUIRED')
+  }
+  return character.profile.reply_strategy.live2d.proactive_frequency
+}
+
+function resolveCharacterLive2DProactiveScreenObservationConfig(
+  character?: CharacterItem | null
+): Live2DProactiveScreenObservationConfig {
+  if (!character?.profile) {
+    throw new Error('CHARACTER_PROFILE_REQUIRED')
+  }
+  return character.profile.reply_strategy.live2d.proactive_screen_observation
+}
+
+function isTerminalSchedulerError(error: unknown): boolean {
+  if (error instanceof ApiAuthenticationExpiredError) return true
+  if (error instanceof ApiServerError && error.status === 404) return true
+  return false
 }
 
 export function createLive2DProactiveScheduler(
   dependencyOverrides: Partial<ProactiveSchedulerDependencies> = {}
 ): Live2DProactiveScheduler {
-  const screenWorkflow = createScreenObservationWorkflow({
-    ...(dependencyOverrides.notifyScreenObservation
-      ? { notifyCapture: dependencyOverrides.notifyScreenObservation }
-      : {})
-  })
+  const screenWorkflow = createScreenObservationWorkflow()
   const dependencies: ProactiveSchedulerDependencies = {
     getCharacterDetail,
-    getPetSettings: () => window.api.live2dPet.getSettings(),
-    ensureStreamConnected: () => chatStreamManager.ensureConnected(),
+    getPetSettings: () => window.api.live2dPet.getSyncSnapshot(),
+    isStreamReady: async () => (await window.api.chatStream.getStatus()) === 'open',
     reportSignal: reportLive2DProactiveSignalByCharacter,
-    reportWithScreenObservation: screenWorkflow.preflightAndTrigger,
+    reportWithScreenObservation: screenWorkflow.observeAndTrigger,
     resolveFrequencyConfig: resolveCharacterLive2DProactiveFrequencyConfig,
     resolveScreenObservationConfig: resolveCharacterLive2DProactiveScreenObservationConfig,
     createCandidateId: () => crypto.randomUUID(),
     ...dependencyOverrides
   }
   let disposed = true
+  let systemPowerPaused = false
   let generation = 0
   let currentCharacterId: number | null = null
   let activeCharacter: CharacterItem | null = null
+  let activeCharacterFetchedAtMs = 0
   let proactiveTimer: ReturnType<typeof setTimeout> | null = null
-  let sendingProactiveAttempt = false
+  let inFlightGeneration: number | null = null
 
   function start(): void {
     disposed = false
@@ -78,7 +98,20 @@ export function createLive2DProactiveScheduler(
   function stop(): void {
     disposed = true
     generation += 1
+    inFlightGeneration = null
     clearProactiveTimer()
+  }
+
+  function setSystemPowerPaused(paused: boolean): void {
+    if (systemPowerPaused === paused) return
+    systemPowerPaused = paused
+    if (paused) {
+      clearProactiveTimer()
+      return
+    }
+    if (!disposed && activeCharacter) {
+      scheduleProactiveAttempt(PET_PERIODIC_RECHECK_MS)
+    }
   }
 
   async function setCharacter(characterId: number | null): Promise<void> {
@@ -95,8 +128,16 @@ export function createLive2DProactiveScheduler(
       if (!isCurrent(loadGeneration, characterId)) return
 
       activeCharacter = detail
+      activeCharacterFetchedAtMs = Date.now()
       scheduleProactiveAttempt()
     } catch (error) {
+      if (isTerminalSchedulerError(error)) {
+        if (isCurrent(loadGeneration, characterId)) {
+          activeCharacter = null
+          clearProactiveTimer()
+        }
+        return
+      }
       console.error('failed to refresh active Live2D pet character', error)
       if (isCurrent(loadGeneration, characterId)) {
         scheduleCharacterRefresh(characterId, PET_PERIODIC_RECHECK_MS, loadGeneration)
@@ -111,7 +152,7 @@ export function createLive2DProactiveScheduler(
 
   function scheduleProactiveAttempt(delayMs?: number): void {
     clearProactiveTimer()
-    if (disposed) return
+    if (disposed || systemPowerPaused) return
 
     const character = activeCharacter
     if (!character) {
@@ -121,7 +162,6 @@ export function createLive2DProactiveScheduler(
 
     const intervalMs = resolveInterval(character)
     if (intervalMs === null) {
-      scheduleConfigRecheck()
       return
     }
 
@@ -142,13 +182,7 @@ export function createLive2DProactiveScheduler(
   function scheduleConfigRecheck(delayMs = PET_PERIODIC_RECHECK_MS): void {
     const characterId = currentCharacterId
     if (disposed || !characterId) return
-
-    const scheduledGeneration = generation
-    proactiveTimer = setTimeout(() => {
-      proactiveTimer = null
-      if (!isCurrent(scheduledGeneration, characterId)) return
-      void setCharacter(characterId)
-    }, delayMs)
+    scheduleCharacterRefresh(characterId, delayMs, generation)
   }
 
   function scheduleCharacterRefresh(
@@ -171,19 +205,19 @@ export function createLive2DProactiveScheduler(
       return
     }
 
-    const intervalMs = resolveInterval(character)
-    if (intervalMs === null) {
-      scheduleConfigRecheck()
+    const initialIntervalMs = resolveInterval(character)
+    if (initialIntervalMs === null) {
       return
     }
 
-    if (sendingProactiveAttempt) {
+    if (inFlightGeneration === signalGeneration) {
       scheduleProactiveAttempt(PET_PERIODIC_RECHECK_MS)
       return
     }
 
-    sendingProactiveAttempt = true
+    inFlightGeneration = signalGeneration
     let nextDelayMs: number | undefined
+    let stopScheduling = false
     try {
       const petSettings = await dependencies.getPetSettings()
       if (!isCurrent(signalGeneration, character.id)) return
@@ -192,15 +226,28 @@ export function createLive2DProactiveScheduler(
         return
       }
 
-      await dependencies.ensureStreamConnected()
+      // 仅复用主窗口共享 SSE，未就绪时延迟复检，不建立冗余 EventSource 也不浪费远程推理
+      const streamReady = await dependencies.isStreamReady()
       if (!isCurrent(signalGeneration, character.id)) return
+      if (!streamReady) {
+        nextDelayMs = PET_PERIODIC_RECHECK_MS
+        return
+      }
+
       const result = await sendProactiveAttempt(character, signalGeneration)
       if (!isCurrent(signalGeneration, character.id)) return
+
+      const latestCharacter = activeCharacter ?? character
+      const latestIntervalMs = resolveInterval(latestCharacter)
+      if (latestIntervalMs === null) {
+        stopScheduling = true
+        return
+      }
 
       nextDelayMs = resolveNextPetProactiveDelayMs(
         result,
         shouldWaitFullProactiveInterval(result),
-        intervalMs
+        latestIntervalMs
       )
     } catch (error) {
       if (
@@ -209,11 +256,18 @@ export function createLive2DProactiveScheduler(
       ) {
         return
       }
+      if (isTerminalSchedulerError(error)) {
+        activeCharacter = null
+        stopScheduling = true
+        return
+      }
       console.error('failed to report periodic Live2D proactive attempt', error)
       nextDelayMs = PET_PERIODIC_RECHECK_MS
     } finally {
-      sendingProactiveAttempt = false
-      if (isCurrent(signalGeneration, character.id)) {
+      if (inFlightGeneration === signalGeneration) {
+        inFlightGeneration = null
+      }
+      if (!stopScheduling && isCurrent(signalGeneration, character.id)) {
         scheduleProactiveAttempt(nextDelayMs)
       }
     }
@@ -224,9 +278,21 @@ export function createLive2DProactiveScheduler(
     signalGeneration: number
   ): Promise<Live2DProactiveAttemptResult> {
     const candidateId = dependencies.createCandidateId()
-    const latestCharacter = await dependencies.getCharacterDetail(character.id)
-    assertCurrent(signalGeneration, character.id)
-    activeCharacter = latestCharacter
+    const nowMs = Date.now()
+    let latestCharacter = activeCharacter ?? character
+    if (nowMs - activeCharacterFetchedAtMs >= 180_000) {
+      latestCharacter = await dependencies.getCharacterDetail(character.id)
+      assertCurrent(signalGeneration, character.id)
+      activeCharacter = latestCharacter
+      activeCharacterFetchedAtMs = Date.now()
+    }
+
+    if (resolveInterval(latestCharacter) === null) {
+      return {
+        status: 'skipped',
+        skip_reason: 'silent_mode'
+      }
+    }
 
     const screenConfig = dependencies.resolveScreenObservationConfig(latestCharacter)
     if (screenConfig.enabled) {
@@ -260,6 +326,7 @@ export function createLive2DProactiveScheduler(
     start,
     stop,
     setCharacter,
-    handleCharacterConfigChanged
+    handleCharacterConfigChanged,
+    setSystemPowerPaused
   }
 }

@@ -30,8 +30,6 @@ def serialize_message(message: Message) -> dict[str, object]:
         "content": message.content,
         "emotion": message.emotion,
         "merge_history_id": message.merge_history_id,
-        "turn_sequence": message.turn_sequence,
-        "message_group_type": message.message_group_type,
         "created_at": message.created_at.isoformat(),
     }
 
@@ -107,9 +105,10 @@ def build_reply_chunk_payload(
     trigger_type: str = DEFAULT_TRIGGER_TYPE,
     observation_id: str | None = None,
     companion_mode: bool = False,
+    extra_fields: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """构造单个回复分片的 SSE payload。"""
-    return {
+    payload: dict[str, object] = {
         "event_id": f"evt_{uuid4().hex}",
         "request_id": request_id,
         "request_ids": request_ids,
@@ -128,6 +127,9 @@ def build_reply_chunk_payload(
             companion_mode=companion_mode,
         ),
     }
+    if extra_fields:
+        payload.update(extra_fields)
+    return payload
 
 
 def build_reply_done_payload(
@@ -143,10 +145,11 @@ def build_reply_done_payload(
     trigger_type: str = DEFAULT_TRIGGER_TYPE,
     observation_id: str | None = None,
     companion_mode: bool = False,
+    extra_fields: dict[str, object] | None = None,
 ) -> dict[str, object]:
     """构造一轮回复全部分片发送完成后的 SSE payload。"""
     serialized_messages = [serialize_message(item) for item in assistant_messages]
-    return {
+    payload: dict[str, object] = {
         "event_id": f"evt_{uuid4().hex}",
         "request_id": request_id,
         "request_ids": request_ids,
@@ -163,6 +166,38 @@ def build_reply_done_payload(
             observation_id=observation_id,
             companion_mode=companion_mode,
         ),
+    }
+    if extra_fields:
+        payload.update(extra_fields)
+    return payload
+
+
+def build_pet_reaction_payload(
+    *,
+    character_id: int,
+    interaction_id: str,
+    observation_id: str | None,
+    emotion: str,
+    micro_action: str,
+    duration_ms: int = 2400,
+    trace_id: str | None = None,
+    source: str = "proactive_screen_observation",
+) -> dict[str, object]:
+    """构造 react_only 无气泡微表情动作 SSE payload。"""
+    return {
+        "event_id": f"evt_{uuid4().hex}",
+        "ts": _now_iso(),
+        "character_id": character_id,
+        "display_target": "live2d",
+        "source": source,
+        "trigger_type": "screen",
+        "interaction_id": interaction_id,
+        "observation_id": observation_id,
+        "trace_id": trace_id,
+        "emotion": emotion,
+        "micro_action": micro_action,
+        "duration_ms": duration_ms,
+        "companion_mode": True,
     }
 
 

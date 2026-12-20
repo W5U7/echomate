@@ -1,4 +1,6 @@
 import type { WebContents } from 'electron'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import type { RendererLoaderOptions } from './rendererLoader'
 
@@ -10,20 +12,40 @@ export interface RendererSecurityPolicy {
 }
 
 export function createRendererSecurityPolicy(
-  options: Pick<RendererLoaderOptions, 'isDevelopment' | 'rendererUrl'>
+  options: Pick<RendererLoaderOptions, 'isDevelopment' | 'rendererUrl'> & { dirname?: string }
 ): RendererSecurityPolicy {
   const developmentOrigin =
     options.isDevelopment && options.rendererUrl ? parseUrl(options.rendererUrl)?.origin : undefined
+  const trustedProductionPathname =
+    !developmentOrigin && options.dirname
+      ? normalizeFilePathname(
+          pathToFileURL(join(options.dirname, '../renderer/index.html')).pathname
+        )
+      : undefined
 
   return {
     isTrustedFrameUrl: (url) => {
       const parsed = parseUrl(url)
-      return developmentOrigin ? parsed?.origin === developmentOrigin : parsed?.protocol === 'file:'
+      if (!parsed) return false
+      if (developmentOrigin) return parsed.origin === developmentOrigin
+      if (parsed.protocol !== 'file:') return false
+      if (!trustedProductionPathname) return true
+      return normalizeFilePathname(parsed.pathname) === trustedProductionPathname
     },
     isAllowedNavigationUrl: (url) => {
       return !!developmentOrigin && parseUrl(url)?.origin === developmentOrigin
     }
   }
+}
+
+function normalizeFilePathname(pathname: string): string {
+  let decoded = pathname
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    decoded = pathname
+  }
+  return process.platform === 'win32' ? decoded.toLowerCase() : decoded
 }
 
 export function installWindowSecurityPolicy(

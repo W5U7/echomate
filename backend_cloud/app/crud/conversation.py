@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import Conversation, MergeHistory, Message
 from app.models.enums import ConversationChannel, MessageSenderType
+from app.models.memory import ConversationSummary
 
 
 DEFAULT_CONVERSATION_CHANNEL = ConversationChannel.CHAT.value
@@ -34,6 +35,27 @@ async def get_conversation_by_id(
     """按会话 ID 读取会话。"""
     stmt = select(Conversation).where(Conversation.id == conversation_id)
     result = await db.execute(stmt)
+    if result is None:
+        return None
+    return result.scalars().first()
+
+
+async def lock_conversation_for_update(
+    db: AsyncSession,
+    *,
+    conversation_id: int,
+) -> Conversation | None:
+    """对单条会话加行锁，串行化同一会话内的 turn_index 分配与落库。"""
+    if not callable(getattr(db, "execute", None)):
+        return None
+    stmt = (
+        select(Conversation)
+        .where(Conversation.id == conversation_id)
+        .with_for_update()
+    )
+    result = await db.execute(stmt)
+    if result is None:
+        return None
     return result.scalars().first()
 
 
@@ -52,6 +74,8 @@ async def get_conversation_by_user_character(
         Conversation.channel == normalized_channel,
     )
     result = await db.execute(stmt)
+    if result is None:
+        return None
     return result.scalars().first()
 
 
@@ -137,12 +161,15 @@ async def clear_messages_and_merge_history_by_conversation(
     *,
     conversation_id: int,
 ) -> tuple[int, int]:
-    """清空指定会话的消息和合并历史，并返回删除数量。"""
+    """清空指定会话的消息、合并历史与会话摘要，并返回删除数量。"""
     message_result = await db.execute(
         delete(Message).where(Message.conversation_id == conversation_id)
     )
     merge_history_result = await db.execute(
         delete(MergeHistory).where(MergeHistory.conversation_id == conversation_id)
+    )
+    await db.execute(
+        delete(ConversationSummary).where(ConversationSummary.conversation_id == conversation_id)
     )
     return int(message_result.rowcount or 0), int(merge_history_result.rowcount or 0)
 
@@ -173,18 +200,14 @@ async def create_message(
     content: str,
     emotion: str | None = None,
     merge_history_id: int | None = None,
-    turn_sequence: int | None = None,
-    message_group_type: str = "default",
 ) -> Message:
-    """创建一条会话消息，支持关联 merge history 和分片序号。"""
+    """创建一条会话消息，支持关联 merge history。"""
     message = Message(
         conversation_id=conversation_id,
         sender_type=sender_type,
         content=content,
         emotion=emotion,
         merge_history_id=merge_history_id,
-        turn_sequence=turn_sequence,
-        message_group_type=message_group_type,
     )
     db.add(message)
     await db.flush()

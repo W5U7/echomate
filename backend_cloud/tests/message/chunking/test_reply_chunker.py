@@ -68,3 +68,44 @@ def test_reply_chunker_ignores_empty_chunks() -> None:
 
     assert plan.chunk_list == []
     assert plan.chunk_count == 0
+
+
+def test_reply_chunker_preserves_fenced_code_blocks_links_urls_decimals_and_numbered_lists() -> None:
+    text = (
+        "请参考 [官方文档](https://example.com/a.b/docs) 或访问 https://api.example.com/v1.2。\n"
+        "版本是 3.14，调用 `foo.bar()` 即可。\n"
+        "1. 第一步看日志\n"
+        "```python\n"
+        "def greet():\n"
+        "    print('hi. world')\n"
+        "```\n"
+        "好了！"
+    )
+    plan = ReplyChunker().build_plan(make_processed(text), timing=make_timing())
+
+    assert plan.chunk_list == [
+        "请参考 [官方文档](https://example.com/a.b/docs) 或访问 https://api.example.com/v1.2。",
+        "版本是 3.14，调用 `foo.bar()` 即可。",
+        "1. 第一步看日志",
+        "```python\ndef greet():\n    print('hi. world')\n```",
+        "好了！",
+    ]
+
+
+def test_reply_chunker_splits_cleanly_after_bare_urls_and_single_line_inline_triple_backticks() -> None:
+    text = (
+        "先看看这个文档https://example.com/guide?a=1&b=2。然后再试试运行！\n"
+        "Visit https://example.com/docs. Then reload the page.\n"
+        "```inline_code``` 是一段行内代码。\n"
+        "第二句正常回复！"
+    )
+    plan = ReplyChunker().build_plan(make_processed(text), timing=make_timing())
+
+    assert plan.chunk_list == [
+        "先看看这个文档https://example.com/guide?a=1&b=2。",
+        "然后再试试运行！",
+        "Visit https://example.com/docs.",
+        "Then reload the page.",
+        "```inline_code``` 是一段行内代码。",
+        "第二句正常回复！",
+    ]

@@ -13,7 +13,7 @@ from app.message.processor.history_summary import (
 )
 from app.message.processor.history_summary.documents import conversation_summary_doc_from_blob
 from app.core.errors import ValidationError
-from app.llm_gateway.public import LLMCallContext, LLMMessage, StructuredLLMResponse
+from app.llm_gateway.contracts import LLMCallContext, LLMMessage, StructuredLLMResponse
 
 
 class FakeSummaryLLM:
@@ -250,7 +250,7 @@ async def test_summary_runner_ignores_existing_summary_without_json() -> None:
     assert items[0]["date"] == "2026-05-06"
 
 @pytest.mark.asyncio
-async def test_summary_runner_treats_valid_empty_summary_as_no_progress() -> None:
+async def test_summary_runner_returns_empty_structured_doc_for_valid_empty_summary() -> None:
     llm = FakeSummaryLLM({"history_conversation_summary": '{"items": []}'})
 
     output = await SummaryRunner(llm=llm).run(
@@ -261,8 +261,44 @@ async def test_summary_runner_treats_valid_empty_summary_as_no_progress() -> Non
         )
     )
 
-    assert output is None
+    assert output == {"text": "", "json": {"items": []}}
     assert Counter(_call_purposes(llm)) == Counter(["history_conversation_summary"])
+
+
+@pytest.mark.asyncio
+async def test_summary_runner_caps_dates_to_newest_eight_and_omits_duplicate_text_in_prompt() -> None:
+    existing_items = [
+        {"date": f"2026-05-{day:02d}", "event": f"第 {day} 天的事件"}
+        for day in range(1, 10)
+    ]
+    llm = FakeSummaryLLM(
+        {
+            "history_conversation_summary": {
+                "items": [{"date": "2026-05-10", "event": "第 10 天的最新事件"}]
+            }
+        }
+    )
+
+    output = await SummaryRunner(llm=llm).run(
+        SummaryInput(
+            conversation_summary={
+                "text": "\n".join(f"[{item['date']}]：{item['event']}" for item in existing_items),
+                "json": {"items": existing_items},
+            },
+            histories=[],
+            metadata={},
+        )
+    )
+
+    assert output is not None
+    dates = [item["date"] for item in output["json"]["items"]]
+    assert len(dates) == 8
+    assert dates[0] == "2026-05-03"
+    assert dates[-1] == "2026-05-10"
+    user_prompt = llm.calls[0]["messages"][1].content
+    assert isinstance(user_prompt, str)
+    assert '"text"' not in user_prompt
+    assert '"items"' in user_prompt
 
 
 @pytest.mark.asyncio

@@ -18,14 +18,15 @@ Tech stack:
 
 - Account registration, login, refresh token rotation, password reset, logout, and user profile/avatar management
 - Character creation, listing, configuration updates, avatar uploads, and Lorebook trigger rules
-- Long-term memory snapshots, status updates, and relationship event management
+- Long-term character memory CRUD (create, edit, pin/unpin, delete) and rolling conversation summaries
 - Conversation and message persistence (`chat` and `live2d` channels)
 - Redis message merge window and atomic CAS claiming
 - Separate `MessageWindowWorker` consuming due merge windows
-- Durable `ProactiveWorker` (running inside API lifespan) consuming PostgreSQL `live2d_proactive_tasks`
-- Screen observation upload, visual similarity filtering, and vision model analysis
+- Lightweight in-memory async proactive trigger executor (`Live2DProactiveTriggerExecutor`) sharing unified cooldown state (`proactive_policy_state`) with screen observation
+- Screen observation in-memory validation, vision model analysis, and proactive observe orchestration
+- Per-user BYOK LLM slot configuration (`/api/settings/llm*`) and lightweight token usage summary (`/api/usage/summary`)
 - Redis Streams SSE event bridge (`/api/aichat/events/stream`)
-- Runtime observability and debug endpoints (blocked when `ENV=production`)
+- Structured JSON LLM trace logging gated by local `DEBUG_LLM_TRACE=true` switch
 
 ## Runtime Architecture
 
@@ -34,7 +35,7 @@ The backend runs as two cooperating processes:
 ```text
 API process
   uvicorn main:app
-  FastAPI + ChatFlowService + ProactiveWorker
+  FastAPI + ChatFlowService + Live2DProactiveTriggerExecutor + ProactiveObserveExecutor
 
 Worker process
   python -m app.message.worker.runner
@@ -45,12 +46,12 @@ Data flow between API and Worker via PostgreSQL and Redis:
 
 ```text
 API
-  -> PostgreSQL: persist raw_user message
+  -> PostgreSQL: persist user message
   -> Redis: enqueue into message merge window
 
 MessageWindowWorker
   -> Redis: claim due merge window via version CAS
-  -> PostgreSQL: persist merge_history + assistant_chunk messages
+  -> PostgreSQL: persist merge_history + assistant messages
   -> Redis Stream: publish SSE events
 
 API SSE endpoint
@@ -58,9 +59,7 @@ API SSE endpoint
   -> StreamingResponse to client
 ```
 
-Proactive Live2D tasks use PostgreSQL `live2d_proactive_tasks` as a durable
-queue. `ProactiveWorker` claims tasks via `FOR UPDATE SKIP LOCKED` with lease
-fencing and stale-lease recovery, keeping execution serial per `(user_id, character_id)`.
+Proactive text triggers (`Live2DProactiveTriggerExecutor`) and screen-observation triggers (`ProactiveObserveExecutor`) both run as lightweight detached in-memory async tasks inside the API process, sharing per-character `proactive_policy_state` cooldown timestamps and AIMD backoff.
 
 ## Directory Structure
 
@@ -76,24 +75,20 @@ backend_cloud/
     core/                   Settings, security/JWT/cookies, storage paths, errors, trace IDs
     crud/                   Database persistence helpers
     db/                     SQLAlchemy async engine/session and migration check helpers
-    live2d_proactive/       Proactive task queue, preflight, worker, and delivery policies
-    llm_gateway/            LLM contracts, resilient retrying client, runtime, DeepSeek provider
+    live2d_proactive/       Lightweight in-memory proactive trigger executor, policy state, and delivery policies
+    llm_gateway/            LLM contracts, resilient retrying client, BYOK runtime, DeepSeek & VL providers
     llm_output/             Structured LLM output schemas
+    llm_settings/           Encrypted per-user LLM slot configs, endpoint probing, and usage summary
     lorebook/               Lorebook matching and preview engine
-    memory/                 Memory extraction, capture dispatcher, and snapshot service
+    memory/                 Unified character memory extraction, retrieval, and CRUD repository
     message/                Message merge window, processor, chunker, sender, and worker (see app/message/README.md)
     models/                 SQLAlchemy ORM models and enums (see app/models/README.md)
     prompting/              Prompt assembly and prompt report generation
-    runtime_observability/  Prompt/LLM raw output debug persistence
     schemas/                Pydantic request/response schemas
-    screen_observation/     Image similarity hashing, fingerprints, and observation domain logic
-    services/               Application services (auth, chat flow, screen observation analyzer, etc.)
+    screen_observation/     In-memory image safety validation and L1 working memory
+    services/               Application services (auth, chat flow, VLM-First screen observe executor, etc.)
     user_persona/           Account-level derived persona helpers (western zodiac / four elements)
-  docs/
-    2_COMMUNITY_CHARACTER_ARCHITECTURE.md
   tests/                    Pytest unit, integration, architecture, and contract suites (see tests/README.md)
-  tools/
-    screen_observation_calibration.py
   .env.example
   alembic.ini
   main.py                   FastAPI entrypoint
@@ -117,31 +112,27 @@ ENV=development
 SECRET_KEY=<replace with 32+ random characters, not the .env.example placeholder>
 DATABASE_URL=postgresql+asyncpg://postgres:123456@127.0.0.1:5432/echomate
 REDIS_URL=redis://127.0.0.1:6379/0
-DEEPSEEK_API_KEY=
-QWEN_VL_API_KEY=
 ```
 
-Optional CORS and LLM overrides (unknown environment keys are rejected because
+Optional HTTP/CORS overrides (unknown environment keys are rejected because
 `Settings` uses `extra="forbid"`):
 
 - `CORS_ALLOW_ORIGINS`: Comma-separated list or JSON array of allowed origins
   (e.g. `https://app.example.com,https://admin.example.com`).
 - `CORS_ALLOW_ORIGIN_REGEX`: Optional regex pattern for allowed origins.
-- `DEEPSEEK_BASE_URL`: Defaults to `https://api.deepseek.com/v1`.
-- `DEEPSEEK_CHAT_MODEL`: Defaults to `deepseek-v4-flash`.
-- `QWEN_VL_BASE_URL`: Defaults to `https://dashscope.aliyuncs.com/compatible-mode/v1`.
-- `QWEN_VL_MODEL`: Defaults to `qwen3-vl-flash`.
+- `COOKIE_SECURE`: Optional boolean override for cookie `Secure` attribute.
+- `DEBUG_LLM_TRACE`: Optional boolean (default `false`); when `true`, emits structured JSON prompt & LLM trace logs to logger `echomate.llm_trace`.
+- `LLM_ALLOW_PRIVATE_ENDPOINTS`: Optional boolean (default `true`); controls whether custom LLM base URLs may target localhost / private LAN endpoints (e.g. Ollama, LM Studio, LAN vLLM). Cloud metadata endpoints are always blocked.
 
 Security notes:
 
-- `DEEPSEEK_API_KEY` is required for chat replies in the API/worker.
-  `QWEN_VL_API_KEY` is only needed when screen observation vision analysis is
-  enabled.
+- Model endpoints and API keys are configured per user in **设置 → 模型与密钥**
+  and encrypted at rest via AES-256-GCM derived from `SECRET_KEY`.
 - `postgres:123456` is for **local development** only.
 - In `ENV=production`, `Settings` rejects the `.env.example` placeholder
   `SECRET_KEY`, disables wildcard CORS by default (`allow_origins=[]`,
-  `allow_origin_regex=None`), rejects `*` or catch-all regex patterns
-  (`.*`, `.+`, `^.*$`, `^.+$`), and blocks all `/api/debug/*` routes.
+  `allow_origin_regex=None`), and rejects `*` or catch-all regex patterns
+  (`.*`, `.+`, `^.*$`, `^.+$`).
 - In `ENV=development` and `ENV=test`, if neither `CORS_ALLOW_ORIGINS` nor
   `CORS_ALLOW_ORIGIN_REGEX` is set, CORS defaults to `allow_origin_regex=r".*"`
   with credentials for local Electron and browser clients.
@@ -187,8 +178,7 @@ On startup, the API lifespan runs:
   `test`/`production`
 - `llm_runtime.startup()`
 - `chat_flow_service.startup()` (Redis connection)
-- `proactive_worker.startup()` (claims durable proactive tasks and recovers
-  expired leases)
+- `live2d_proactive_executor.configure(...)` & `proactive_observe_executor.configure(...)` (in-memory proactive trigger & screen observation wiring)
 
 ### Database Migration & Startup Policy
 
@@ -290,49 +280,41 @@ POST   /api/aichat/conversations/by-character/{character_id}/messages
 DELETE /api/aichat/conversations/by-character/{character_id}/messages
 GET    /api/aichat/events/stream
 POST   /api/aichat/conversations/by-character/{character_id}/live2d/proactive
-POST   /api/aichat/conversations/by-character/{character_id}/live2d/proactive-preflight
+POST   /api/aichat/conversations/by-character/{character_id}/live2d/proactive-observe
+POST   /api/aichat/conversations/by-character/{character_id}/live2d/proactive-feedback
 POST   /api/aichat/conversations/by-character/{character_id}/live2d/proactive-signals
-POST   /api/aichat/conversations/by-character/{character_id}/screen-observations
-POST   /api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/analyze
-POST   /api/aichat/conversations/by-character/{character_id}/screen-observations/{observation_id}/cancel
-DELETE /api/aichat/conversations/by-character/{character_id}/screen-observations/images
 ```
 
 Long-Term Memory:
 
 ```text
 GET    /api/memory/characters/{character_id}
-POST   /api/memory/{memory_type}/{memory_id}/status
-PATCH  /api/memory/relationship_events/{event_id}
-DELETE /api/memory/relationship_events/{event_id}
+POST   /api/memory/characters/{character_id}
+PATCH  /api/memory/{memory_id}
+DELETE /api/memory/{memory_id}
 ```
 
-Debug & Observability (`ENV != production` only):
+LLM Settings & Usage Summary:
 
 ```text
-GET    /api/debug/characters/{character_id}/prompt-reports
-GET    /api/debug/prompts/{trace_id}
-GET    /api/debug/llm-outputs/{trace_id}
-GET    /api/debug/characters/{character_id}/live2d-proactive-tasks
-GET    /api/debug/characters/{character_id}/live2d-proactive-tasks/{task_id}
-GET    /api/debug/characters/{character_id}/screen-observations
-GET    /api/debug/screen-observations/{observation_id}
-GET    /api/debug/screen-observations/{observation_id}/image
-DELETE /api/debug/screen-observations/{observation_id}/image
-POST   /api/debug/screen-observations/images/delete
+GET    /api/settings/llm
+PUT    /api/settings/llm/slots/{slot}
+POST   /api/settings/llm/slots/{slot}/test
+DELETE /api/settings/llm/slots/{slot}
+GET    /api/usage/summary
 ```
 
 ## Chat Data Flow
 
 1. **User message enqueue**: `POST /api/aichat/conversations/by-character/{character_id}/messages`
    -> `ChatFlowService.enqueue_user_message` -> `InboundMessageFactory` ->
-   PostgreSQL `raw_user` message -> `RedisMessageWindowCache.enqueue` -> HTTP `202 queued`.
+   PostgreSQL user message -> `RedisMessageWindowCache.enqueue` -> HTTP `202 queued`.
 2. **Worker processing**: `MessageWindowWorker.poll_once` ->
    `RedisMessageWindowCache.pop_due_batches` -> `MessageProcessor` ->
    `CharacterRuntimeService` -> `PromptAssembler` -> `ResilientLLMClient` ->
    `ReplySanitizer` -> `ReplyChunker` -> `MessageSender`.
 3. **Persistence & SSE dispatch**: `MessageSender` publishes `processing`,
-   writes `merge_history` and `assistant_chunk` rows, publishes delayed
+   writes `merge_history` and assistant `messages` rows, publishes delayed
    `reply_chunk` events, and publishes `reply_done` to `sse:stream:user:{user_id}`.
 4. **Client SSE consumption**: `GET /api/aichat/events/stream` reads from Redis
    Streams (`XREAD`) and emits `connected`, `heartbeat`, `processing`,
@@ -366,4 +348,4 @@ uv run pytest tests/contracts -q
 - Message merge-window runtime state lives in Redis; durable conversation and proactive state lives in PostgreSQL.
 - `MessageSender` only handles persistence and event publication; it never generates reply content.
 - `SSEEventPublisher` only bridges events to Redis Streams without business validation.
-- See [app/message/README.md](app/message/README.md), [app/models/README.md](app/models/README.md), [tests/README.md](tests/README.md), and [docs/2_COMMUNITY_CHARACTER_ARCHITECTURE.md](docs/2_COMMUNITY_CHARACTER_ARCHITECTURE.md) for module-level details.
+- See [app/message/README.md](app/message/README.md), [app/models/README.md](app/models/README.md), and [tests/README.md](tests/README.md) for module-level details.

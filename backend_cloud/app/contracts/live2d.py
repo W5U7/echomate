@@ -7,20 +7,23 @@ from typing import Annotated, Final, Literal, TypeAlias
 from pydantic import StringConstraints
 
 
-Live2DProactiveTriggerType: TypeAlias = Literal["screen", "schedule", "manual"]
-Live2DProactiveSource: TypeAlias = Literal[
-    "proactive_screen_observation",
-    "system_nudge",
-]
+Live2DProactiveTriggerType: TypeAlias = Literal["schedule", "manual"]
+Live2DProactiveSource: TypeAlias = Literal["system_nudge"]
 Live2DProactiveInteractionType: TypeAlias = Literal[
     "periodic_checkin",
     "screen_comment",
     "manual_topic",
 ]
 Live2DProactiveQueueStatus: TypeAlias = Literal["queued", "skipped"]
-Live2DProactivePreflightStatus: TypeAlias = Literal[
-    "ready",
-    "skipped",
+ProactiveFeedbackSignal: TypeAlias = Literal[
+    "bubble_reply",
+    "bubble_positive",
+    "manual_observe",
+    "bubble_ignored",
+    "bubble_dismiss",
+    "observation_paused",
+    "app_blocked",
+    "pet_hidden_after_bubble",
 ]
 Live2DProactiveFrequencyMode: TypeAlias = Literal[
     "silent",
@@ -60,8 +63,23 @@ def default_live2d_proactive_frequency_for_persist() -> dict[str, object]:
     }
 
 
+DEFAULT_QUIET_HOURS_ENABLED: Final[bool] = False
+DEFAULT_QUIET_HOURS_START_HOUR: Final[int] = 23
+DEFAULT_QUIET_HOURS_END_HOUR: Final[int] = 8
+DEFAULT_QUIET_HOURS_TIMEZONE_OFFSET_MINUTES: Final[int] = 480
+
+
 def default_live2d_proactive_screen_observation_for_persist() -> dict[str, object]:
     return {"enabled": False}
+
+
+def default_live2d_proactive_quiet_hours_for_persist() -> dict[str, object]:
+    return {
+        "enabled": DEFAULT_QUIET_HOURS_ENABLED,
+        "start_hour": DEFAULT_QUIET_HOURS_START_HOUR,
+        "end_hour": DEFAULT_QUIET_HOURS_END_HOUR,
+        "timezone_offset_minutes": DEFAULT_QUIET_HOURS_TIMEZONE_OFFSET_MINUTES,
+    }
 
 
 __all__ = [
@@ -69,15 +87,20 @@ __all__ = [
     "DEFAULT_CUSTOM_PROBABILITY",
     "DEFAULT_FREQUENCY_MODE",
     "DEFAULT_LIVE2D_MODEL_ID",
+    "DEFAULT_QUIET_HOURS_ENABLED",
+    "DEFAULT_QUIET_HOURS_END_HOUR",
+    "DEFAULT_QUIET_HOURS_START_HOUR",
+    "DEFAULT_QUIET_HOURS_TIMEZONE_OFFSET_MINUTES",
     "LIVE2D_MODEL_ID_PATTERN",
     "Live2DModelId",
     "Live2DProactiveFrequencyMode",
     "Live2DProactiveInteractionType",
-    "Live2DProactivePreflightStatus",
     "Live2DProactiveQueueStatus",
     "Live2DProactiveSource",
     "Live2DProactiveTriggerType",
     "PRESET_LIVE2D_PROACTIVE_FREQUENCY",
+    "ProactiveFeedbackSignal",
     "default_live2d_proactive_frequency_for_persist",
+    "default_live2d_proactive_quiet_hours_for_persist",
     "default_live2d_proactive_screen_observation_for_persist",
 ]

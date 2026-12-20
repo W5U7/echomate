@@ -1,11 +1,6 @@
-export type ChatEventSource =
-  | 'user_message'
-  | 'proactive_idle'
-  | 'screen_observation'
-  | 'proactive_screen_observation'
-  | 'system_nudge'
+export type ChatEventSource = 'user_message' | 'proactive_screen_observation' | 'system_nudge'
 export type ChatDisplayTarget = 'chat' | 'live2d'
-export type ChatTriggerType = 'manual' | 'idle' | 'screen' | 'schedule'
+export type ChatTriggerType = 'manual' | 'screen' | 'schedule'
 
 export interface ChatDeliveryMetadata {
   source?: ChatEventSource

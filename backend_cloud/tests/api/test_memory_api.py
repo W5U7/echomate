@@ -7,9 +7,7 @@ import pytest
 
 from app.api.v1 import memory
 from app.api.v1.router import api_router
-from app.core.errors import ForbiddenError, ValidationError
-from app.memory.inspection import normalize_memory_type
-from app.models.enums import MemoryRecordStatus
+from app.core.errors import ForbiddenError, NotFoundError, ValidationError
 from app.services import memory_service
 
 
@@ -17,7 +15,6 @@ class FakeDb:
     def __init__(self, *, fail_commit: bool = False) -> None:
         self.committed = False
         self.rolled_back = False
-        self.refreshed: object | None = None
         self.fail_commit = fail_commit
 
     async def commit(self) -> None:
@@ -28,409 +25,289 @@ class FakeDb:
     async def rollback(self) -> None:
         self.rolled_back = True
 
-    async def refresh(self, record: object) -> None:
-        self.refreshed = record
-
 
 class FakeMemoryRepository:
     def __init__(self, record_user_id: int = 2) -> None:
         created_at = datetime(2026, 5, 26, 12, 0, tzinfo=timezone.utc)
-        self.fact = SimpleNamespace(
-            id=11,
-            user_id=record_user_id,
-            character_id=3,
-            fact_type="preference",
-            content="用户喜欢黑咖啡",
-            normalized_value=None,
-            source_message_ids=[501],
-            confidence=80,
-            salience=75,
-            status=MemoryRecordStatus.CANDIDATE,
-            expires_at=None,
-            created_at=created_at,
-            updated_at=created_at,
-        )
-        self.event = SimpleNamespace(
-            id=21,
-            user_id=record_user_id,
-            character_id=3,
-            conversation_id=None,
-            event_type="important_share",
-            content="用户分享了重要进展",
-            event_date=None,
-            source_message_ids=[502],
-            title=None,
-            confirmed=False,
-            confirmed_at=None,
-            impact_scope=None,
-            topic_tags=None,
-            confidence=80,
-            salience=70,
-            status=MemoryRecordStatus.CANDIDATE,
-            created_at=created_at,
-            updated_at=created_at,
-        )
-        self.deleted_events: list[object] = []
+        self.memories = [
+            SimpleNamespace(
+                id=11,
+                user_id=record_user_id,
+                character_id=3,
+                conversation_id=100,
+                category="profile",
+                content="用户喜欢黑咖啡",
+                pinned=True,
+                locked_by_user=False,
+                salience=75,
+                created_at=created_at,
+                updated_at=created_at,
+            ),
+            SimpleNamespace(
+                id=21,
+                user_id=record_user_id,
+                character_id=3,
+                conversation_id=100,
+                category="event",
+                content="用户分享了重要进展",
+                pinned=False,
+                locked_by_user=False,
+                salience=70,
+                created_at=created_at,
+                updated_at=created_at,
+            ),
+        ]
+        self.deleted: list[object] = []
 
-    async def get_conversation_summary(self, db, *, conversation_id):  # type: ignore[no-untyped-def]
+    async def list_character_memories(
+        self,
+        db,
+        *,
+        user_id: int,
+        character_id: int,
+        limit: int = 100,
+        category: str | None = None,
+    ):  # type: ignore[no-untyped-def]
+        _ = db
+        rows = [
+            m
+            for m in self.memories
+            if m.user_id == user_id
+            and m.character_id == character_id
+            and (category is None or m.category == category)
+        ]
+        return rows[:limit]
+
+    async def get_character_memory_by_id(self, db, *, memory_id: int):  # type: ignore[no-untyped-def]
+        _ = db
+        return next((m for m in self.memories if m.id == memory_id), None)
+
+    async def create_character_memory(self, db, **kwargs):  # type: ignore[no-untyped-def]
+        _ = db
+        now = datetime(2026, 5, 26, 13, 0, tzinfo=timezone.utc)
+        row = SimpleNamespace(id=31, created_at=now, updated_at=now, **kwargs)
+        self.memories.append(row)
+        return row
+
+    async def update_character_memory(
+        self,
+        db,
+        *,
+        memory,
+        content=None,
+        category=None,
+        pinned=None,
+        locked_by_user=None,
+        salience=None,
+    ):  # type: ignore[no-untyped-def]
+        _ = db
+        if content is not None:
+            memory.content = content
+        if category is not None:
+            memory.category = category
+        if pinned is not None:
+            memory.pinned = pinned
+        if locked_by_user is not None:
+            memory.locked_by_user = locked_by_user
+        if salience is not None:
+            memory.salience = salience
+        return memory
+
+    async def delete_character_memory(self, db, *, memory):  # type: ignore[no-untyped-def]
+        _ = db
+        self.deleted.append(memory)
+        self.memories = [m for m in self.memories if m.id != memory.id]
+
+    async def get_conversation_summary(self, db, *, conversation_id: int):  # type: ignore[no-untyped-def]
+        _ = db
         return SimpleNamespace(
             id=20,
             conversation_id=conversation_id,
             user_id=2,
             character_id=3,
-            summary_text="用户正在测试冰冰记忆。",
-            open_threads=[],
-            last_message_id=None,
-            covered_message_ids=[],
+            summary_text="用户正在测试记忆功能。",
             token_estimate=12,
             created_at=None,
             updated_at=None,
         )
 
-    async def list_user_profile_facts_by_status(self, db, *, user_id, character_id, status, limit=50):  # type: ignore[no-untyped-def]
-        if status == self.fact.status:
-            return [self.fact]
-        return []
-
-    async def list_relationship_events_by_status(self, db, *, user_id, character_id, status, limit=50):  # type: ignore[no-untyped-def]
-        return []
-
-    async def list_explicit_notes_by_status(self, db, *, user_id, character_id, status, limit=50):  # type: ignore[no-untyped-def]
-        return []
-
-    async def get_user_profile_fact_by_id(self, db, *, fact_id):  # type: ignore[no-untyped-def]
-        return self.fact if fact_id == self.fact.id else None
-
-    async def get_relationship_event_by_id(self, db, *, event_id):  # type: ignore[no-untyped-def]
-        return self.event if event_id == self.event.id else None
-
-    async def update_relationship_event(  # type: ignore[no-untyped-def]
-        self,
-        db,
-        *,
-        event,
-        updates,
-    ):
-        for field, value in updates.items():
-            setattr(event, field, value)
-        return event
-
-    async def delete_relationship_event(self, db, *, event):  # type: ignore[no-untyped-def]
-        self.deleted_events.append(event)
-
-    async def get_explicit_note_by_id(self, db, *, note_id):  # type: ignore[no-untyped-def]
-        return None
-
-    async def set_user_profile_fact_status(self, db, *, fact, status):  # type: ignore[no-untyped-def]
-        fact.status = status
-        return fact
-
-    async def set_relationship_event_status(self, db, *, event, status):  # type: ignore[no-untyped-def]
-        event.status = status
-        return event
-
-
-class FakeResponseModel:
-    def __init__(self, payload: dict[str, object]) -> None:
-        self.payload = payload
-
-    def model_dump(self, **_: object) -> dict[str, object]:
-        return self.payload
-
 
 def test_memory_router_registered() -> None:
     paths = {route.path for route in api_router.routes}
-
     assert "/memory/characters/{character_id}" in paths
-    assert "/memory/{memory_type}/{memory_id}/status" in paths
-    assert "/memory/relationship_events/{event_id}" in paths
+    assert "/memory/{memory_id}" in paths
+    assert "/memory/{memory_type}/{memory_id}/status" not in paths
+    assert "/memory/relationship_events/{event_id}" not in paths
+    assert "/memory/user_profile_facts/{fact_id}" not in paths
+    assert "/memory/explicit_notes/{note_id}" not in paths
 
 
 @pytest.mark.asyncio
-async def test_memory_routes_only_delegate_and_serialize(
+async def test_memory_service_crud_and_ownership_guards(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls: list[dict[str, object]] = []
+    async def fake_owned(**_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(id=3, user_id=2)
 
-    async def fake_snapshot(**kwargs: object) -> FakeResponseModel:
-        calls.append(kwargs)
-        return FakeResponseModel({"user_id": 2, "character_id": 3})
+    async def fake_conv(**_kwargs: object) -> SimpleNamespace:
+        return SimpleNamespace(id=100)
 
-    async def fake_update(**kwargs: object) -> FakeResponseModel:
-        calls.append(kwargs)
-        return FakeResponseModel({"memory_type": "user_profile_fact", "record": {"id": 11}})
+    monkeypatch.setattr(memory_service, "assert_character_owned", fake_owned)
+    monkeypatch.setattr(memory_service, "get_conversation_by_user_character", fake_conv)
 
-    async def fake_edit(**kwargs: object) -> FakeResponseModel:
-        calls.append(kwargs)
-        return FakeResponseModel({"event": {"id": 21, "title": "一起备考"}})
+    repo = FakeMemoryRepository(record_user_id=2)
+    db = FakeDb()
 
-    async def fake_delete(**kwargs: object) -> FakeResponseModel:
-        calls.append(kwargs)
-        return FakeResponseModel({"result": "deleted", "event_id": 21})
+    # 1. List snapshot (memories + independent conversation_summary)
+    snapshot = await memory_service.get_character_memory_snapshot(
+        db=db,  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        repository=repo,  # type: ignore[arg-type]
+    )
+    assert len(snapshot.memories) == 2
+    assert snapshot.memories[0].pinned is True
+    assert snapshot.conversation_summary is not None
+    assert snapshot.conversation_summary.summary_text == "用户正在测试记忆功能。"
+
+    # 2. Create manual memory
+    created = await memory_service.create_character_memory(
+        db=db,  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        category="note",
+        content="下周三记得交报告",
+        pinned=True,
+        repository=repo,  # type: ignore[arg-type]
+    )
+    assert created.memory.category == "note"
+    assert created.memory.pinned is True
+    assert db.committed is True
+
+    # 3. Update content + pin sets locked_by_user=True
+    updated = await memory_service.update_character_memory(
+        db=db,  # type: ignore[arg-type]
+        user_id=2,
+        memory_id=21,
+        updates={"content": "用户完成了关键里程碑", "pinned": True},
+        repository=repo,  # type: ignore[arg-type]
+    )
+    assert updated.memory.content == "用户完成了关键里程碑"
+    assert updated.memory.pinned is True
+    assert next(m for m in repo.memories if m.id == 21).locked_by_user is True
+
+    # 4. Empty update rejected
+    with pytest.raises(ValidationError) as exc_empty:
+        await memory_service.update_character_memory(
+            db=db,  # type: ignore[arg-type]
+            user_id=2,
+            memory_id=21,
+            updates={},
+            repository=repo,  # type: ignore[arg-type]
+        )
+    assert exc_empty.value.code == "EMPTY_MEMORY_UPDATE"
+
+    # 5. Cross-user edit/delete forbidden
+    with pytest.raises(ForbiddenError) as exc_forbidden:
+        await memory_service.delete_character_memory(
+            db=db,  # type: ignore[arg-type]
+            user_id=999,
+            memory_id=21,
+            repository=repo,  # type: ignore[arg-type]
+        )
+    assert exc_forbidden.value.code == "MEMORY_RECORD_FORBIDDEN"
+
+    # 6. Delete owned memory
+    deleted = await memory_service.delete_character_memory(
+        db=db,  # type: ignore[arg-type]
+        user_id=2,
+        memory_id=21,
+        repository=repo,  # type: ignore[arg-type]
+    )
+    assert deleted.result == "deleted"
+    assert deleted.memory_id == 21
+
+    # 7. Missing record -> NotFoundError
+    with pytest.raises(NotFoundError):
+        await memory_service.delete_character_memory(
+            db=db,  # type: ignore[arg-type]
+            user_id=2,
+            memory_id=9999,
+            repository=repo,  # type: ignore[arg-type]
+        )
+
+    # 8. Explicit null update values are rejected by both schema and service without mutating locked_by_user
+    import pydantic
+
+    with pytest.raises(pydantic.ValidationError):
+        memory.CharacterMemoryUpdateRequest.model_validate({"content": None})
+    with pytest.raises(pydantic.ValidationError):
+        memory.CharacterMemoryUpdateRequest.model_validate({"pinned": None})
+    with pytest.raises(pydantic.ValidationError):
+        memory.CharacterMemoryUpdateRequest.model_validate({"category": None})
+
+    target_before = next(m for m in repo.memories if m.id == 11)
+    assert target_before.locked_by_user is False
+    with pytest.raises(ValidationError) as exc_null:
+        await memory_service.update_character_memory(
+            db=db,  # type: ignore[arg-type]
+            user_id=2,
+            memory_id=11,
+            updates={"content": None},
+            repository=repo,  # type: ignore[arg-type]
+        )
+    assert exc_null.value.code == "INVALID_MEMORY_UPDATE"
+    assert target_before.locked_by_user is False
+
+
+@pytest.mark.asyncio
+async def test_memory_routes_delegate_to_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    class _FakeResp:
+        def __init__(self, data: dict[str, object]) -> None:
+            self._data = data
+
+        def model_dump(self, **_: object) -> dict[str, object]:
+            return self._data
+
+    async def fake_snapshot(**kw: object) -> _FakeResp:
+        calls.append(("snapshot", kw))
+        return _FakeResp({"user_id": 2, "character_id": 3, "memories": []})
+
+    async def fake_create(**kw: object) -> _FakeResp:
+        calls.append(("create", kw))
+        return _FakeResp({"memory": {"id": 31, "category": "note", "content": "hi"}})
+
+    async def fake_update(**kw: object) -> _FakeResp:
+        calls.append(("update", kw))
+        return _FakeResp({"memory": {"id": 31, "pinned": True}})
+
+    async def fake_delete(**kw: object) -> _FakeResp:
+        calls.append(("delete", kw))
+        return _FakeResp({"result": "deleted", "memory_id": 31})
 
     monkeypatch.setattr(memory.memory_service, "get_character_memory_snapshot", fake_snapshot)
-    monkeypatch.setattr(memory.memory_service, "update_memory_status", fake_update)
-    monkeypatch.setattr(memory.memory_service, "update_relationship_event", fake_edit)
-    monkeypatch.setattr(memory.memory_service, "delete_relationship_event", fake_delete)
-    db = FakeDb()
-    current_user = SimpleNamespace(id=2)
+    monkeypatch.setattr(memory.memory_service, "create_character_memory", fake_create)
+    monkeypatch.setattr(memory.memory_service, "update_character_memory", fake_update)
+    monkeypatch.setattr(memory.memory_service, "delete_character_memory", fake_delete)
 
-    snapshot_response = await memory.get_character_memory_snapshot(
+    db = FakeDb()
+    user = SimpleNamespace(id=2)
+    await memory.get_character_memory_snapshot(character_id=3, limit=50, category="profile", db=db, current_user=user)  # type: ignore[arg-type]
+    await memory.create_character_memory(
         character_id=3,
-        limit=25,
+        payload=memory.CharacterMemoryCreateRequest(category="note", content="记住这个", pinned=True),
         db=db,  # type: ignore[arg-type]
-        current_user=current_user,  # type: ignore[arg-type]
+        current_user=user,  # type: ignore[arg-type]
     )
-    update_response = await memory.update_memory_status(
-        memory_type="user_profile_fact",
-        memory_id=11,
-        payload=memory.MemoryStatusUpdateRequest(status=MemoryRecordStatus.ACTIVE),
+    await memory.update_character_memory(
+        memory_id=31,
+        payload=memory.CharacterMemoryUpdateRequest(pinned=False),
         db=db,  # type: ignore[arg-type]
-        current_user=current_user,  # type: ignore[arg-type]
+        current_user=user,  # type: ignore[arg-type]
     )
-    edit_response = await memory.edit_relationship_event(
-        event_id=21,
-        payload=memory.RelationshipEventEditRequest(title="一起备考", content="用户分享了重要进展"),
-        db=db,  # type: ignore[arg-type]
-        current_user=current_user,  # type: ignore[arg-type]
-    )
-    delete_response = await memory.delete_relationship_event(
-        event_id=21,
-        db=db,  # type: ignore[arg-type]
-        current_user=current_user,  # type: ignore[arg-type]
-    )
+    await memory.delete_character_memory(memory_id=31, db=db, current_user=user)  # type: ignore[arg-type]
 
-    assert calls[0] == {
-        "db": db,
-        "user_id": 2,
-        "character_id": 3,
-        "limit": 25,
-    }
-    assert calls[1] == {
-        "db": db,
-        "user_id": 2,
-        "memory_type": "user_profile_fact",
-        "memory_id": 11,
-        "status": MemoryRecordStatus.ACTIVE,
-    }
-    assert calls[2] == {
-        "db": db,
-        "user_id": 2,
-        "event_id": 21,
-        "updates": {"title": "一起备考", "content": "用户分享了重要进展"},
-    }
-    assert calls[3] == {
-        "db": db,
-        "user_id": 2,
-        "event_id": 21,
-    }
-    assert snapshot_response["data"]["character_id"] == 3  # type: ignore[index]
-    assert update_response["data"]["memory_type"] == "user_profile_fact"  # type: ignore[index]
-    assert edit_response["data"]["event"]["title"] == "一起备考"  # type: ignore[index]
-    assert delete_response["data"]["result"] == "deleted"  # type: ignore[index]
-
-
-def test_normalize_memory_type_rejects_aliases() -> None:
-    assert normalize_memory_type("user_profile_fact") == "user_profile_fact"
-
-    with pytest.raises(ValidationError):
-        normalize_memory_type("user_profile_facts")
-
-    with pytest.raises(ValidationError):
-        normalize_memory_type("user-profile-fact")
-
-
-def test_relationship_event_edit_request_tracks_clearable_fields() -> None:
-    payload = memory.RelationshipEventEditRequest(
-        title=None,
-        impact_scope=None,
-        topic_tags=[" 学习 ", "学习"],
-    )
-
-    assert payload.model_dump(exclude_unset=True) == {
-        "title": None,
-        "impact_scope": None,
-        "topic_tags": ["学习"],
-    }
-
-    with pytest.raises(ValueError):
-        memory.RelationshipEventEditRequest()
-    with pytest.raises(ValueError):
-        memory.RelationshipEventEditRequest(content=None)
-
-
-@pytest.mark.asyncio
-async def test_get_character_memory_snapshot_uses_current_user(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[int, int]] = []
-    repository = FakeMemoryRepository()
-
-    async def fake_get_owned_character(*, db, user_id, character_id):  # type: ignore[no-untyped-def]
-        calls.append((user_id, character_id))
-        return SimpleNamespace(id=character_id, user_id=user_id)
-
-    async def fake_get_conversation_by_user_character(*, db, user_id, character_id):  # type: ignore[no-untyped-def]
-        return SimpleNamespace(id=4, user_id=user_id, character_id=character_id)
-
-    monkeypatch.setattr(memory_service, "get_owned_character", fake_get_owned_character)
-    monkeypatch.setattr(memory_service, "get_conversation_by_user_character", fake_get_conversation_by_user_character)
-
-    response = await memory_service.get_character_memory_snapshot(
-        character_id=3,
-        user_id=2,
-        repository=repository,  # type: ignore[arg-type]
-        db=FakeDb(),  # type: ignore[arg-type]
-    )
-
-    assert calls == [(2, 3)]
-    assert response.user_id == 2
-    assert response.conversation_summary is not None
-    assert response.conversation_summary.summary_text == "用户正在测试冰冰记忆。"
-    assert response.user_profile_facts.candidate[0].content == "用户喜欢黑咖啡"
-
-
-@pytest.mark.asyncio
-async def test_update_memory_status_blocks_other_users_memory(monkeypatch: pytest.MonkeyPatch) -> None:
-    db = FakeDb()
-    repository = FakeMemoryRepository(record_user_id=9)
-
-    with pytest.raises(ForbiddenError):
-        await memory_service.update_memory_status(
-            memory_type="user_profile_fact",
-            memory_id=11,
-            status=MemoryRecordStatus.ACTIVE,
-            user_id=2,
-            repository=repository,  # type: ignore[arg-type]
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert db.committed is False
-
-
-@pytest.mark.asyncio
-async def test_update_memory_status_commits_owned_memory(monkeypatch: pytest.MonkeyPatch) -> None:
-    db = FakeDb()
-    repository = FakeMemoryRepository(record_user_id=2)
-
-    response = await memory_service.update_memory_status(
-        memory_type="user_profile_fact",
-        memory_id=11,
-        status=MemoryRecordStatus.ACTIVE,
-        user_id=2,
-        repository=repository,  # type: ignore[arg-type]
-        db=db,  # type: ignore[arg-type]
-    )
-
-    assert db.committed is True
-    assert db.refreshed is repository.fact
-    assert repository.fact.status == MemoryRecordStatus.ACTIVE
-    assert response.record.status == MemoryRecordStatus.ACTIVE
-
-
-@pytest.mark.asyncio
-async def test_update_memory_status_rolls_back_on_commit_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    db = FakeDb(fail_commit=True)
-    repository = FakeMemoryRepository(record_user_id=2)
-
-    with pytest.raises(RuntimeError, match="commit failed"):
-        await memory_service.update_memory_status(
-            memory_type="user_profile_fact",
-            memory_id=11,
-            status=MemoryRecordStatus.ACTIVE,
-            user_id=2,
-            repository=repository,  # type: ignore[arg-type]
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert db.rolled_back is True
-
-
-@pytest.mark.asyncio
-async def test_update_relationship_event_edits_owned_event(monkeypatch: pytest.MonkeyPatch) -> None:
-    db = FakeDb()
-    repository = FakeMemoryRepository(record_user_id=2)
-
-    response = await memory_service.update_relationship_event(
-        event_id=21,
-        user_id=2,
-        updates={
-            "title": "一起备考",
-            "content": "用户分享了重要进展",
-            "topic_tags": ["考试"],
-        },
-        repository=repository,  # type: ignore[arg-type]
-        db=db,  # type: ignore[arg-type]
-    )
-
-    assert db.committed is True
-    assert repository.event.title == "一起备考"
-    assert repository.event.content == "用户分享了重要进展"
-    assert repository.event.topic_tags == ["考试"]
-    assert response.event.title == "一起备考"
-
-
-@pytest.mark.asyncio
-async def test_update_relationship_event_blocks_other_users_memory(monkeypatch: pytest.MonkeyPatch) -> None:
-    db = FakeDb()
-    repository = FakeMemoryRepository(record_user_id=9)
-
-    with pytest.raises(ForbiddenError):
-        await memory_service.update_relationship_event(
-            event_id=21,
-            user_id=2,
-            updates={"title": "新标题"},
-            repository=repository,  # type: ignore[arg-type]
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert db.committed is False
-
-
-@pytest.mark.asyncio
-async def test_delete_relationship_event_deletes_owned_event() -> None:
-    db = FakeDb()
-    repository = FakeMemoryRepository(record_user_id=2)
-
-    response = await memory_service.delete_relationship_event(
-        event_id=21,
-        user_id=2,
-        repository=repository,  # type: ignore[arg-type]
-        db=db,  # type: ignore[arg-type]
-    )
-
-    assert repository.deleted_events == [repository.event]
-    assert db.committed is True
-    assert response.result == "deleted"
-    assert response.event_id == 21
-
-
-@pytest.mark.asyncio
-async def test_delete_relationship_event_blocks_other_users_memory() -> None:
-    db = FakeDb()
-    repository = FakeMemoryRepository(record_user_id=9)
-
-    with pytest.raises(ForbiddenError):
-        await memory_service.delete_relationship_event(
-            event_id=21,
-            user_id=2,
-            repository=repository,  # type: ignore[arg-type]
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert repository.deleted_events == []
-    assert db.committed is False
-
-
-@pytest.mark.asyncio
-async def test_delete_relationship_event_rolls_back_on_commit_error() -> None:
-    db = FakeDb(fail_commit=True)
-    repository = FakeMemoryRepository(record_user_id=2)
-
-    with pytest.raises(RuntimeError, match="commit failed"):
-        await memory_service.delete_relationship_event(
-            event_id=21,
-            user_id=2,
-            repository=repository,  # type: ignore[arg-type]
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert db.rolled_back is True
+    assert [name for name, _ in calls] == ["snapshot", "create", "update", "delete"]
+    assert all(kw["user_id"] == 2 for _, kw in calls)

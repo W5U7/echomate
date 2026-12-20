@@ -1,17 +1,28 @@
 from __future__ import annotations
 
+from dataclasses import replace
+import logging
 import re
 from typing import NoReturn
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.contracts.runtime import CharacterRuntimeState
+from app.contracts.runtime import CharacterRuntimeState, TriggeredLorebookEntry
 from app.core.errors import ValidationError
 from app.lorebook.repository import LorebookRepository
-from app.contracts.runtime import TriggeredLorebookEntry
 from app.models.lorebook import LorebookEntry
+from app.prompting.token_counter import estimate_text_tokens
+
+
+logger = logging.getLogger(__name__)
 
 LOREBOOK_TRIGGER_TYPES = {"keyword", "regex", "always"}
+DEFAULT_LOREBOOK_MAX_TOTAL_TOKENS = 2000
+MAX_LOREBOOK_REGEX_LENGTH = 256
+# 拦截典型的灾难性回溯（嵌套量词，如 (a+)+ / (.*)* / ([a-z]+){2,}）
+_NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*[+*}\?]\)[\s]*[+*{]")
+
+
 class LorebookMatcher:
     """按当前角色消息匹配可注入 Prompt 的 lorebook 条目。"""
 
@@ -21,11 +32,15 @@ class LorebookMatcher:
         repository: LorebookRepository | None = None,
         max_candidates: int = 100,
         max_entries: int = 6,
+        max_total_tokens: int = DEFAULT_LOREBOOK_MAX_TOTAL_TOKENS,
+        strict: bool = False,
     ) -> None:
-        """初始化 lorebook 仓储依赖和候选/命中数量上限。"""
+        """初始化 lorebook 仓储依赖、候选/命中数量上限、全局预算及容错模式。"""
         self._repository = repository or LorebookRepository()
         self._max_candidates = max(1, int(max_candidates))
         self._max_entries = max(1, int(max_entries))
+        self._max_total_tokens = max(1, int(max_total_tokens))
+        self._strict = bool(strict)
 
     async def match(
         self,
@@ -33,16 +48,51 @@ class LorebookMatcher:
         *,
         state: CharacterRuntimeState,
     ) -> list[TriggeredLorebookEntry]:
-        """读取启用的 lorebook 条目，并按当前用户消息筛选命中项。"""
+        """读取启用的 lorebook 条目，单条容错筛选，并按优先级在全局 token 预算内贪心装填。"""
         rows = await self._repository.list_enabled_entries(
             db,
             character_id=state.character_id,
             limit=self._max_candidates,
         )
         query = state.retrieval_query or state.current_user_message or ""
-        matched = [entry for row in rows if (entry := self._match_row(row, query=query)) is not None]
+        matched: list[TriggeredLorebookEntry] = []
+        for row in rows:
+            try:
+                entry = self._match_row(row, query=query)
+            except ValidationError as exc:
+                if self._strict:
+                    raise
+                logger.warning(
+                    "Skipping invalid lorebook entry entry_id=%s code=%s: %s",
+                    getattr(row, "id", None),
+                    exc.code,
+                    exc.message,
+                )
+                continue
+            if entry is not None:
+                matched.append(entry)
+
         matched.sort(key=lambda item: (item.priority, len(item.matched_keys), item.entry_id), reverse=True)
-        return matched[: self._max_entries]
+        return self._select_within_budget(matched)
+
+    def _select_within_budget(
+        self,
+        entries: list[TriggeredLorebookEntry],
+    ) -> list[TriggeredLorebookEntry]:
+        """按优先级贪心装填，确保总命中条数与估算总 token 不超过全局预算上限。"""
+        selected: list[TriggeredLorebookEntry] = []
+        remaining_tokens = self._max_total_tokens
+        for entry in entries:
+            if len(selected) >= self._max_entries or remaining_tokens <= 0:
+                break
+            entry_cost = min(entry.token_budget, max(1, estimate_text_tokens(entry.content)))
+            if entry_cost <= remaining_tokens:
+                selected.append(entry)
+                remaining_tokens -= entry_cost
+            elif not selected:
+                selected.append(replace(entry, token_budget=remaining_tokens))
+                remaining_tokens = 0
+        return selected
 
     def _match_row(self, row: LorebookEntry, *, query: str) -> TriggeredLorebookEntry | None:
         """校验单条 lorebook 记录，并在触发条件命中时转换为运行时条目。"""
@@ -159,10 +209,12 @@ def _normalize_trigger_type(value: object, *, entry_id: object) -> str:
 
 
 def _require_regex_pattern(value: object, *, entry_id: object) -> str:
-    """校验正则触发条目必须配置正则表达式。"""
+    """校验正则触发条目必须配置安全、有界的正则表达式（防止 ReDoS）。"""
     pattern = _strip_text(value, field_name="regex_pattern", entry_id=entry_id) if value is not None else ""
     if not pattern:
         _raise_invalid(field_name="regex_pattern", code="LOREBOOK_REGEX_PATTERN_REQUIRED", entry_id=entry_id)
+    if len(pattern) > MAX_LOREBOOK_REGEX_LENGTH or _NESTED_QUANTIFIER_RE.search(pattern):
+        _raise_invalid(field_name="regex_pattern", code="LOREBOOK_REGEX_PATTERN_INVALID", entry_id=entry_id)
     return pattern
 
 

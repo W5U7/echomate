@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.character_runtime.prompt_reporter import PromptReporter
 from app.character_runtime.service import CharacterRuntimeService
-from app.contracts.runtime import CharacterReplyContext, ConversationHistoryItem
+from app.contracts.runtime import CharacterReplyContext, ConversationHistoryItem, RuntimeReplyResult
 from app.contracts.message import PendingMessageBatch, ProcessedReplyResult
 from app.llm_gateway.public import LLMResponseShapeError
 from app.message.processor.context_resolver import CharacterContextResolver
 from app.message.processor.history_resolver import ConversationHistoryResolver
 from app.message.processor.reply_sanitizer import ReplySanitizer
+
+if TYPE_CHECKING:
+    from app.prompting.assembler import PromptAssemblyResult
 
 
 @dataclass(slots=True)
@@ -46,29 +50,59 @@ class MessageProcessor:
         self._context_resolver = context_resolver or CharacterContextResolver()
         self._history_resolver = history_resolver or ConversationHistoryResolver()
 
-    async def process(
+    async def prepare_turn(
         self,
         batch: PendingMessageBatch,
         *,
         db: AsyncSession,
-    ) -> ProcessedReplyResult:
-        """处理一个合并后的用户输入 batch，产出回复发送层需要的结果。"""
+    ) -> PromptAssemblyResult:
+        """短事务读取阶段：读取角色配置/历史并组装 Prompt（允许调用方在 LLM 前释放 DB 连接）。"""
         runtime_context = await self._build_runtime_context(batch=batch, db=db)
-        runtime_result = await self._runtime_service.reply(
+        return await self._runtime_service.prepare_prompt(
             batch,
             character_context=runtime_context.character_context,
             history_messages=runtime_context.history_messages,
             db=db,
         )
-        visible_reply_text = self._reply_sanitizer.sanitize(runtime_result.visible_text)
-        if not visible_reply_text.strip():
-            raise LLMResponseShapeError("LLM visible reply is empty after sanitization")
+
+    async def generate_turn(
+        self,
+        batch: PendingMessageBatch,
+        *,
+        prompt_assembly: PromptAssemblyResult,
+    ) -> ProcessedReplyResult:
+        """纯异步 LLM 生成与可见文本洗净阶段（不持有数据库连接）。"""
+        runtime_result = await self._runtime_service.complete_prepared_prompt(
+            batch,
+            prompt_assembly=prompt_assembly,
+        )
+        return self._build_processed_result(batch=batch, runtime_result=runtime_result)
+
+    async def save_prompt_report(
+        self,
+        batch: PendingMessageBatch,
+        *,
+        processed: ProcessedReplyResult,
+        db: AsyncSession,
+    ) -> None:
+        """短事务落库阶段：写入调试用 prompt report（生产默认关闭）。"""
+        if processed.runtime_result is None:
+            return
         await self._prompt_reporter.save(
             db=db,
-            result=runtime_result,
+            result=processed.runtime_result,
             input_message_id=self._first_source_user_message_id(batch),
         )
 
+    def _build_processed_result(
+        self,
+        *,
+        batch: PendingMessageBatch,
+        runtime_result: RuntimeReplyResult,
+    ) -> ProcessedReplyResult:
+        visible_reply_text = self._reply_sanitizer.sanitize(runtime_result.visible_text)
+        if not visible_reply_text.strip():
+            raise LLMResponseShapeError("LLM visible reply is empty after sanitization")
         return ProcessedReplyResult(
             user_id=batch.user_id,
             character_id=batch.character_id,

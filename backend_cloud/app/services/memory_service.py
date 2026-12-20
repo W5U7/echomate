@@ -1,26 +1,21 @@
+"""长期记忆查询与统一管理应用服务（character_memories + 独立 conversation_summaries）。"""
+
 from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import ForbiddenError, NotFoundError
-from app.crud.character import get_owned_character
-from app.crud.conversation import get_conversation_by_user_character
-from app.memory.inspection import (
-    build_memory_snapshot,
-    get_memory_record,
-    normalize_memory_type,
-    serialize_memory_record,
-    serialize_relationship_event,
-    set_memory_status,
-)
+from app.core.errors import ForbiddenError, NotFoundError, ValidationError
+from app.crud.character import assert_character_owned
+from app.crud.conversation import DEFAULT_CONVERSATION_CHANNEL, get_conversation_by_user_character
 from app.memory.repository import MemoryRepository
-from app.models.enums import MemoryRecordStatus
-from app.models.memory import RelationshipEvent
+from app.memory.types import MemoryCategory
+from app.models.memory import CharacterMemory, ConversationSummary
 from app.schemas.memory_model import (
+    CharacterMemoryDeleteResponse,
+    CharacterMemoryItem,
+    CharacterMemoryResponse,
     CharacterMemorySnapshotResponse,
-    MemoryStatusUpdateResponse,
-    RelationshipEventDeleteResponse,
-    RelationshipEventResponse,
+    ConversationSummaryItem,
 )
 
 
@@ -30,152 +25,176 @@ async def get_character_memory_snapshot(
     user_id: int,
     character_id: int,
     limit: int = 100,
+    category: MemoryCategory | None = None,
     repository: MemoryRepository | None = None,
 ) -> CharacterMemorySnapshotResponse:
-    """Build the complete memory snapshot after ownership validation."""
-    await get_owned_character(db=db, user_id=user_id, character_id=character_id)
+    """校验角色归属后返回该角色的统一长期记忆列表及当前会话滚动摘要。"""
+    await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
     repo = repository or MemoryRepository()
+    rows = await repo.list_character_memories(
+        db,
+        user_id=user_id,
+        character_id=character_id,
+        limit=limit,
+        category=category,
+    )
     conversation = await get_conversation_by_user_character(
         db=db,
         user_id=user_id,
         character_id=character_id,
+        channel=DEFAULT_CONVERSATION_CHANNEL,
     )
-    summary = None
+    summary: ConversationSummary | None = None
     if conversation is not None:
         summary = await repo.get_conversation_summary(
             db,
             conversation_id=conversation.id,
         )
-
-    snapshot = await build_memory_snapshot(
-        db=db,
-        repository=repo,
+    return CharacterMemorySnapshotResponse(
         user_id=user_id,
         character_id=character_id,
         conversation_id=conversation.id if conversation is not None else None,
-        conversation_summary=summary,
-        limit=limit,
+        memories=[_serialize_memory(row) for row in rows],
+        conversation_summary=_serialize_summary(summary) if summary is not None else None,
     )
-    return CharacterMemorySnapshotResponse.model_validate(snapshot)
 
 
-async def update_memory_status(
+async def create_character_memory(
     *,
     db: AsyncSession,
     user_id: int,
-    memory_type: str,
-    memory_id: int,
-    status: MemoryRecordStatus,
+    character_id: int,
+    category: MemoryCategory,
+    content: str,
+    pinned: bool = False,
     repository: MemoryRepository | None = None,
-) -> MemoryStatusUpdateResponse:
-    """Validate ownership and persist one memory record status transition."""
+) -> CharacterMemoryResponse:
+    """为用户指定角色手动新增一条长期记忆。"""
+    await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
     repo = repository or MemoryRepository()
-    normalized_type = normalize_memory_type(memory_type)
-    record = await get_memory_record(
+    conversation = await get_conversation_by_user_character(
         db=db,
-        repository=repo,
-        memory_type=normalized_type,
-        memory_id=memory_id,
+        user_id=user_id,
+        character_id=character_id,
+        channel=DEFAULT_CONVERSATION_CHANNEL,
     )
-    if record is None:
-        raise NotFoundError("Memory record not found", code="MEMORY_RECORD_NOT_FOUND")
-    if int(record.user_id) != user_id:
-        raise ForbiddenError(
-            "Cannot access another user's memory",
-            code="MEMORY_USER_FORBIDDEN",
-        )
-
-    updated = await set_memory_status(
-        db=db,
-        repository=repo,
-        memory_type=normalized_type,
-        record=record,
-        status=status,
-    )
-    await db.refresh(updated)
-    record_payload = serialize_memory_record(normalized_type, updated)
     try:
+        record = await repo.create_character_memory(
+            db,
+            user_id=user_id,
+            character_id=character_id,
+            conversation_id=conversation.id if conversation is not None else None,
+            category=category,
+            content=content,
+            pinned=pinned,
+            locked_by_user=True,
+            salience=80 if pinned else 70,
+        )
         await db.commit()
     except Exception:
         await db.rollback()
         raise
-    return MemoryStatusUpdateResponse.model_validate(
-        {
-            "memory_type": normalized_type,
-            "record": record_payload,
-        }
-    )
+    return CharacterMemoryResponse(memory=_serialize_memory(record))
 
 
-async def update_relationship_event(
+async def update_character_memory(
     *,
     db: AsyncSession,
     user_id: int,
-    event_id: int,
+    memory_id: int,
     updates: dict[str, object],
     repository: MemoryRepository | None = None,
-) -> RelationshipEventResponse:
-    """校验归属并编辑关系事件的可编辑字段。"""
+) -> CharacterMemoryResponse:
+    """编辑当前用户拥有的单条记忆（支持修改内容、分类与置顶状态）。"""
+    if not updates:
+        raise ValidationError("至少提供一个待更新字段", code="EMPTY_MEMORY_UPDATE")
+    if any(value is None for value in updates.values()):
+        raise ValidationError("更新字段不能为 null", code="INVALID_MEMORY_UPDATE")
     repo = repository or MemoryRepository()
-    event = await _get_owned_relationship_event(db, repo, user_id=user_id, event_id=event_id)
-
-    updated = await repo.update_relationship_event(
-        db,
-        event=event,
-        updates=updates,
-    )
-    await db.refresh(updated)
+    record = await _get_owned_memory(db, repo, user_id=user_id, memory_id=memory_id)
+    has_content_update = updates.get("content") is not None
     try:
+        updated = await repo.update_character_memory(
+            db,
+            memory=record,
+            content=updates.get("content") if has_content_update else None,  # type: ignore[arg-type]
+            category=updates.get("category") if "category" in updates else None,  # type: ignore[arg-type]
+            pinned=updates.get("pinned") if "pinned" in updates else None,  # type: ignore[arg-type]
+            locked_by_user=True if has_content_update else None,
+        )
         await db.commit()
     except Exception:
         await db.rollback()
         raise
-    return RelationshipEventResponse.model_validate(
-        {"event": serialize_relationship_event(updated)}
-    )
+    return CharacterMemoryResponse(memory=_serialize_memory(updated))
 
 
-async def delete_relationship_event(
+async def delete_character_memory(
     *,
     db: AsyncSession,
     user_id: int,
-    event_id: int,
+    memory_id: int,
     repository: MemoryRepository | None = None,
-) -> RelationshipEventDeleteResponse:
-    """校验归属并永久删除关系事件。"""
+) -> CharacterMemoryDeleteResponse:
+    """永久删除当前用户拥有的单条长期记忆。"""
     repo = repository or MemoryRepository()
-    event = await _get_owned_relationship_event(db, repo, user_id=user_id, event_id=event_id)
-
-    await repo.delete_relationship_event(db, event=event)
+    record = await _get_owned_memory(db, repo, user_id=user_id, memory_id=memory_id)
     try:
+        await repo.delete_character_memory(db, memory=record)
         await db.commit()
     except Exception:
         await db.rollback()
         raise
-    return RelationshipEventDeleteResponse(result="deleted", event_id=event_id)
+    return CharacterMemoryDeleteResponse(result="deleted", memory_id=memory_id)
 
 
-async def _get_owned_relationship_event(
+async def _get_owned_memory(
     db: AsyncSession,
     repository: MemoryRepository,
     *,
     user_id: int,
-    event_id: int,
-) -> RelationshipEvent:
-    event = await repository.get_relationship_event_by_id(db, event_id=event_id)
-    if event is None:
-        raise NotFoundError("Relationship event not found", code="RELATIONSHIP_EVENT_NOT_FOUND")
-    if int(event.user_id) != user_id:
-        raise ForbiddenError(
-            "Cannot access another user's relationship event",
-            code="MEMORY_USER_FORBIDDEN",
-        )
-    return event
+    memory_id: int,
+) -> CharacterMemory:
+    record = await repository.get_character_memory_by_id(db, memory_id=memory_id)
+    if record is None:
+        raise NotFoundError("记忆记录不存在", code="MEMORY_RECORD_NOT_FOUND")
+    if int(record.user_id) != int(user_id):
+        raise ForbiddenError("无权操作该记忆记录", code="MEMORY_RECORD_FORBIDDEN")
+    return record
+
+
+def _serialize_memory(record: CharacterMemory) -> CharacterMemoryItem:
+    category = record.category if record.category in {"profile", "event", "note"} else "profile"
+    return CharacterMemoryItem(
+        id=int(record.id),
+        user_id=int(record.user_id),
+        character_id=int(record.character_id),
+        conversation_id=int(record.conversation_id) if record.conversation_id is not None else None,
+        category=category,  # type: ignore[arg-type]
+        content=record.content,
+        pinned=bool(record.pinned),
+        salience=int(record.salience or 60),
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+def _serialize_summary(record: ConversationSummary) -> ConversationSummaryItem:
+    return ConversationSummaryItem(
+        id=int(record.id),
+        conversation_id=int(record.conversation_id),
+        user_id=int(record.user_id),
+        character_id=int(record.character_id),
+        summary_text=record.summary_text,
+        token_estimate=int(record.token_estimate or 0),
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
 
 
 __all__ = [
+    "create_character_memory",
+    "delete_character_memory",
     "get_character_memory_snapshot",
-    "update_memory_status",
-    "delete_relationship_event",
-    "update_relationship_event",
+    "update_character_memory",
 ]

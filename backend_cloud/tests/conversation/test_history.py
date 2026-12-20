@@ -26,8 +26,6 @@ def make_message(message_id: int) -> SimpleNamespace:
         content=f"message-{message_id}",
         emotion=None,
         merge_history_id=None,
-        turn_sequence=None,
-        message_group_type="raw_user",
         created_at=datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc),
     )
 
@@ -82,7 +80,7 @@ async def test_get_or_create_conversation_commits_and_reloads_new_record(
         events.append("reload")
         return reloaded
 
-    monkeypatch.setattr(history, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(history, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(history, "get_or_create_conversation", fake_get_or_create_conversation)
     monkeypatch.setattr(transaction, "get_conversation_by_id", fake_get_conversation_by_id)
 
@@ -115,7 +113,7 @@ async def test_get_or_create_conversation_rolls_back_when_commit_fails(
     async def fail_reload(**_: object) -> Conversation:
         raise AssertionError("reload must not run after a failed commit")
 
-    monkeypatch.setattr(history, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(history, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(history, "get_or_create_conversation", fake_get_or_create_conversation)
     monkeypatch.setattr(transaction, "get_conversation_by_id", fail_reload)
 
@@ -145,7 +143,7 @@ async def test_get_or_create_conversation_raises_when_committed_record_cannot_re
     async def fake_get_conversation_by_id(**_: object) -> None:
         return None
 
-    monkeypatch.setattr(history, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(history, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(history, "get_or_create_conversation", fake_get_or_create_conversation)
     monkeypatch.setattr(transaction, "get_conversation_by_id", fake_get_conversation_by_id)
 
@@ -204,7 +202,7 @@ async def test_get_conversation_messages_preserves_pagination_cursor(
         events.append("list_messages")
         return messages, has_more
 
-    monkeypatch.setattr(history, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(history, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(history, "get_or_create_conversation", fake_get_or_create_conversation)
     monkeypatch.setattr(history, "list_messages_by_conversation", fake_list_messages_by_conversation)
 
@@ -245,7 +243,7 @@ async def test_clear_conversation_messages_returns_zero_without_commit_when_miss
     async def fail_clear(**_: object) -> tuple[int, int]:
         raise AssertionError("missing conversation must not be cleared")
 
-    monkeypatch.setattr(history, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(history, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(history, "get_conversation_by_user_character", fake_get_conversation_by_user_character)
     monkeypatch.setattr(history, "clear_messages_and_merge_history_by_conversation", fail_clear)
 
@@ -276,7 +274,6 @@ async def test_clear_conversation_messages_resets_summary_fields_and_reloads(
         channel="chat",
         last_message_content="old message",
         last_message_at=now,
-        context_compressed_at=now,
     )
 
     async def fake_get_owned_character(*, db: object, user_id: int, character_id: int) -> object:
@@ -299,7 +296,7 @@ async def test_clear_conversation_messages_resets_summary_fields_and_reloads(
         events.append("reload")
         return conversation
 
-    monkeypatch.setattr(history, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(history, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(history, "get_conversation_by_user_character", fake_get_conversation_by_user_character)
     monkeypatch.setattr(history, "clear_messages_and_merge_history_by_conversation", fake_clear)
     monkeypatch.setattr(transaction, "get_conversation_by_id", fake_get_conversation_by_id)
@@ -316,7 +313,6 @@ async def test_clear_conversation_messages_resets_summary_fields_and_reloads(
     assert result.deleted_merge_history_count == 2
     assert conversation.last_message_content is None
     assert conversation.last_message_at is None
-    assert conversation.context_compressed_at is None
     assert events == ["owner", "find_conversation", "clear", "commit", "reload"]
 
 
@@ -348,7 +344,7 @@ async def test_clear_conversation_messages_rolls_back_when_commit_fails(
         events.append("clear")
         return 4, 2
 
-    monkeypatch.setattr(history, "get_owned_character", fake_get_owned_character)
+    monkeypatch.setattr(history, "assert_character_owned", fake_get_owned_character)
     monkeypatch.setattr(history, "get_conversation_by_user_character", fake_get_conversation_by_user_character)
     monkeypatch.setattr(history, "clear_messages_and_merge_history_by_conversation", fake_clear)
 

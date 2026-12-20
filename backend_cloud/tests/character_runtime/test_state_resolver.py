@@ -46,7 +46,6 @@ def test_runtime_state_resolver_maps_batch_and_character_context() -> None:
             id=1,
             sender_type="user",
             content="previous message",
-            message_group_type="merged_user",
             merge_history_id=1,
             created_at=created_at,
         )
@@ -76,14 +75,11 @@ def test_runtime_state_resolver_maps_batch_and_character_context() -> None:
 def test_runtime_state_resolver_maps_proactive_context() -> None:
     batch = make_batch()
     proactive_context = ProactiveRuntimeContext(
-        source="proactive_screen_observation",
-        trigger_type="screen",
+        source="system_nudge",
+        trigger_type="manual",
         display_target="live2d",
         companion_mode=True,
-        observation_id="obs-1",
-        screen_summary="The user is reading an error.",
-        screen_activity="coding",
-        screen_confidence=82,
+        interaction_type="manual_topic",
         suggested_topic="The TypeScript error.",
         constraints=("Keep the reply short.",),
     )
@@ -96,4 +92,4 @@ def test_runtime_state_resolver_maps_proactive_context() -> None:
     assert state.turn_kind == "proactive"
     assert state.current_user_message == ""
     assert state.runtime_instruction == "hello"
-    assert state.retrieval_query == "The user is reading an error. coding The TypeScript error."
+    assert state.retrieval_query == "The TypeScript error."

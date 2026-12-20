@@ -3,6 +3,7 @@ import {
   isPositiveInteger,
   type MainWindowCloseDecision
 } from '../../shared/electronIpcContract'
+import { isRecord } from '../../shared/guards'
 import type { MainWindowCloseBehavior } from '../persistence/windowStateContract'
 
 export const MAIN_WINDOW_CLOSE_RENDERER_FALLBACK_MS = 1500
@@ -74,6 +75,10 @@ export class MainWindowCloseCoordinator {
     this.dialogOpen = true
     try {
       const result = await this.requestDecision()
+      if (result.decision === 'cancel') {
+        return
+      }
+
       if (result.remember) {
         this.dependencies.settings.setCloseBehavior(result.decision)
       }
@@ -84,6 +89,8 @@ export class MainWindowCloseCoordinator {
       }
 
       this.dependencies.hideToTray()
+    } catch (error) {
+      console.warn('[Main window close] failed to resolve close dialog', error)
     } finally {
       this.dialogOpen = false
     }
@@ -125,9 +132,17 @@ export class MainWindowCloseCoordinator {
     return { accepted: true }
   }
 
+  cancelPendingRequest(): void {
+    if (!this.pendingRequest) return
+    this.pendingRequest.resolve({ decision: 'cancel', remember: false })
+  }
+
   private requestDecision(): Promise<MainWindowCloseDialogResult> {
     if (!this.dependencies.renderer.isAvailable()) {
-      return this.dependencies.showNativeDialog()
+      return this.dependencies.showNativeDialog().catch(() => ({
+        decision: 'cancel',
+        remember: false
+      }))
     }
 
     const requestId = this.nextRequestId++
@@ -135,7 +150,10 @@ export class MainWindowCloseCoordinator {
       const fallbackTimeout = this.dependencies.timer.setTimeout(() => {
         if (this.pendingRequest?.requestId !== requestId) return
         this.pendingRequest = null
-        void this.dependencies.showNativeDialog().then(resolve)
+        void this.dependencies
+          .showNativeDialog()
+          .then(resolve)
+          .catch(() => resolve({ decision: 'cancel', remember: false }))
       }, MAIN_WINDOW_CLOSE_RENDERER_FALLBACK_MS)
 
       this.pendingRequest = {
@@ -153,8 +171,4 @@ export class MainWindowCloseCoordinator {
       this.dependencies.renderer.sendCloseRequest(requestId)
     })
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

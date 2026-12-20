@@ -1,16 +1,27 @@
 <template>
   <Transition name="close-dialog-fade">
-    <div v-if="visible" class="close-dialog-layer">
+    <div v-if="visible" class="close-dialog-layer" @click.self="confirm('cancel')">
       <section
-        ref="dialogRef"
         class="close-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="close-dialog-title"
         tabindex="-1"
+        @keydown.esc.prevent="confirm('cancel')"
       >
-        <div class="dialog-mark" aria-hidden="true">
-          <SwitchButton />
+        <div class="dialog-header-row">
+          <div class="dialog-mark" aria-hidden="true">
+            <SwitchButton />
+          </div>
+          <button
+            class="dialog-dismiss-btn"
+            type="button"
+            aria-label="取消关闭"
+            title="取消 (Esc)"
+            @click="confirm('cancel')"
+          >
+            <Close />
+          </button>
         </div>
 
         <div class="dialog-copy">
@@ -18,7 +29,7 @@
           <h2 id="close-dialog-title">让 EchoMate 继续待命吗？</h2>
           <p>
             最小化到托盘后，EchoMate
-            会继续在后台运行。你可以随时从系统托盘恢复窗口，或在托盘菜单中退出应用。
+            会继续在后台运行。你可以随时从系统托盘恢复窗口，或在「桌面与应用」设置中修改关闭行为。
           </p>
         </div>
 
@@ -28,7 +39,13 @@
         </label>
 
         <div class="dialog-actions">
-          <button class="tray-button" type="button" @click="confirm('minimize-to-tray')">
+          <button class="cancel-button" type="button" @click="confirm('cancel')">取消</button>
+          <button
+            ref="primaryButtonRef"
+            class="tray-button"
+            type="button"
+            @click="confirm('minimize-to-tray')"
+          >
             <Minus class="button-icon" />
             <span>最小化到托盘</span>
           </button>
@@ -43,7 +60,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Close, Minus, SwitchButton } from '@element-plus/icons-vue'
 import type { MainWindowCloseDecision } from '@shared/electronIpcContract'
 
@@ -57,23 +74,39 @@ const emit = defineEmits<{
 }>()
 
 const rememberChoice = ref(false)
-const dialogRef = ref<HTMLElement | null>(null)
+const primaryButtonRef = ref<HTMLButtonElement | null>(null)
+
+function handleWindowKeyDown(event: KeyboardEvent): void {
+  if (!props.visible) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    confirm('cancel')
+  }
+}
 
 watch(
   () => props.visible,
   (nextVisible) => {
-    if (!nextVisible) return
-    rememberChoice.value = false
-    void nextTick(() => {
-      dialogRef.value?.focus()
-    })
+    if (nextVisible) {
+      rememberChoice.value = false
+      window.addEventListener('keydown', handleWindowKeyDown)
+      void nextTick(() => {
+        primaryButtonRef.value?.focus()
+      })
+    } else {
+      window.removeEventListener('keydown', handleWindowKeyDown)
+    }
   }
 )
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleWindowKeyDown)
+})
 
 function confirm(decision: MainWindowCloseDecision): void {
   emit('confirm', {
     decision,
-    remember: rememberChoice.value
+    remember: decision === 'cancel' ? false : rememberChoice.value
   })
   emit('update:visible', false)
 }
@@ -83,7 +116,7 @@ function confirm(decision: MainWindowCloseDecision): void {
 .close-dialog-layer {
   position: absolute;
   inset: 0;
-  z-index: 180;
+  z-index: 2600;
   display: grid;
   place-items: center;
   padding: 24px;
@@ -95,16 +128,49 @@ function confirm(decision: MainWindowCloseDecision): void {
 }
 
 .close-dialog {
-  width: min(460px, 100%);
+  width: min(480px, 100%);
   display: grid;
   gap: 18px;
   padding: 26px;
-  border: 1px solid rgba(197, 208, 234, 0.86);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--em-border);
+  border-radius: 12px;
+  background: var(--em-panel);
   box-shadow: 0 24px 70px rgba(24, 31, 49, 0.26);
   box-sizing: border-box;
   outline: none;
+}
+
+.dialog-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dialog-dismiss-btn {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--em-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.dialog-dismiss-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.dialog-dismiss-btn:hover {
+  background: var(--em-panel-soft);
+  color: var(--em-text);
 }
 
 .dialog-mark {
@@ -115,7 +181,8 @@ function confirm(decision: MainWindowCloseDecision): void {
   justify-content: center;
   border-radius: 8px;
   color: var(--em-accent-strong);
-  background: linear-gradient(135deg, rgba(82, 119, 255, 0.14), rgba(255, 111, 174, 0.12)), #ffffff;
+  background:
+    linear-gradient(135deg, rgba(82, 119, 255, 0.14), rgba(255, 111, 174, 0.12)), var(--em-panel);
   border: 1px solid rgba(82, 119, 255, 0.2);
 }
 
@@ -172,7 +239,7 @@ function confirm(decision: MainWindowCloseDecision): void {
 
 .dialog-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: auto 1fr 1fr;
   gap: 10px;
 }
 
@@ -195,6 +262,23 @@ function confirm(decision: MainWindowCloseDecision): void {
     border-color 0.16s ease,
     color 0.16s ease,
     transform 0.16s ease;
+}
+
+.dialog-actions button:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
+}
+
+.cancel-button {
+  color: var(--em-text-soft);
+  border-color: var(--em-border-strong);
+  background: var(--em-panel);
+}
+
+.cancel-button:hover {
+  background: var(--em-panel-soft);
+  border-color: var(--em-accent);
+  color: var(--em-accent-strong);
 }
 
 .button-icon {

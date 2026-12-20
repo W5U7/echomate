@@ -9,9 +9,18 @@ import {
 } from '../live2dPetState'
 import { BUBBLE_AUTO_HIDE_MS, type Live2DPetBubbleController } from './useLive2DPetBubble'
 
+export const PET_THINKING_WATCHDOG_MS = 45_000
+
 type BubbleController = Pick<
   Live2DPetBubbleController,
-  'show' | 'startReply' | 'appendChunk' | 'hasReplyText' | 'finishReply' | 'scheduleHide'
+  | 'show'
+  | 'setMetadata'
+  | 'startReply'
+  | 'appendChunk'
+  | 'hasReplyText'
+  | 'finishReply'
+  | 'scheduleHide'
+  | 'reset'
 >
 
 interface StreamDeliveryDependencies {
@@ -21,7 +30,12 @@ interface StreamDeliveryDependencies {
 interface UseLive2DPetStreamDeliveryOptions {
   bubble: BubbleController
   dependencies?: Partial<StreamDeliveryDependencies>
+  thinkingWatchdogMs?: number
+  errorResetDelayMs?: number
 }
+
+const DEFAULT_REACTION_DURATION_MS = 2400
+const MIN_REACTION_DURATION_MS = 400
 
 const defaultDependencies: StreamDeliveryDependencies = {
   dispatch: dispatchLive2DPetEvent
@@ -29,43 +43,111 @@ const defaultDependencies: StreamDeliveryDependencies = {
 
 export interface Live2DPetStreamDeliveryController {
   handleEvent: (event: ChatStreamEvent) => Live2DPetDispatchResult | null
+  dispose: () => void
 }
 
 export function useLive2DPetStreamDelivery(
   options: UseLive2DPetStreamDeliveryOptions
 ): Live2DPetStreamDeliveryController {
   const dependencies = { ...defaultDependencies, ...options.dependencies }
+  const thinkingWatchdogMs = options.thinkingWatchdogMs ?? PET_THINKING_WATCHDOG_MS
+  const errorResetDelayMs = options.errorResetDelayMs ?? BUBBLE_AUTO_HIDE_MS
+  let reactionTimer: ReturnType<typeof setTimeout> | null = null
+  let thinkingWatchdogTimer: ReturnType<typeof setTimeout> | null = null
+  let errorResetTimer: ReturnType<typeof setTimeout> | null = null
+
+  function clearReactionTimer(): void {
+    if (!reactionTimer) return
+    clearTimeout(reactionTimer)
+    reactionTimer = null
+  }
+
+  function clearThinkingWatchdog(): void {
+    if (!thinkingWatchdogTimer) return
+    clearTimeout(thinkingWatchdogTimer)
+    thinkingWatchdogTimer = null
+  }
+
+  function clearErrorResetTimer(): void {
+    if (!errorResetTimer) return
+    clearTimeout(errorResetTimer)
+    errorResetTimer = null
+  }
+
+  function scheduleThinkingWatchdog(characterId: number, resetBubble: boolean): void {
+    clearThinkingWatchdog()
+    thinkingWatchdogTimer = setTimeout(() => {
+      thinkingWatchdogTimer = null
+      dependencies.dispatch({ type: 'reset-phase', characterId })
+      if (resetBubble && !options.bubble.hasReplyText()) {
+        options.bubble.reset()
+      }
+    }, thinkingWatchdogMs)
+  }
+
+  function scheduleErrorReset(characterId: number): void {
+    clearErrorResetTimer()
+    errorResetTimer = setTimeout(() => {
+      errorResetTimer = null
+      dependencies.dispatch({ type: 'reset-phase', characterId })
+    }, errorResetDelayMs)
+  }
 
   function handleEvent(event: ChatStreamEvent): Live2DPetDispatchResult | null {
     if (event.event === 'connected' || event.event === 'heartbeat') return null
 
     if (event.event === 'processing') {
       const payload = event.data
+      if (isScreenObservationEvent(payload)) {
+        return 'ignored'
+      }
+      clearReactionTimer()
+      clearErrorResetTimer()
       const result = dependencies.dispatch({
         type: 'processing',
         characterId: payload.character_id
       })
-      if (result === 'applied' && shouldRenderInLive2D(payload)) {
-        options.bubble.startReply()
+      const forLive2D = shouldRenderInLive2D(payload)
+      if (result === 'applied') {
+        if (forLive2D) {
+          options.bubble.startReply()
+        }
+        scheduleThinkingWatchdog(payload.character_id, forLive2D)
       }
       return result
     }
 
     if (event.event === 'reply_chunk') {
       const payload = event.data
+      clearReactionTimer()
+      clearThinkingWatchdog()
+      clearErrorResetTimer()
       const result = dependencies.dispatch({
         type: 'reply-chunk',
         characterId: payload.character_id,
         emotion: payload.emotion
       })
       if (result === 'applied' && shouldRenderInLive2D(payload)) {
-        options.bubble.appendChunk(payload.chunk_text)
+        const isFirstChunk = !options.bubble.hasReplyText()
+        if (isFirstChunk) {
+          options.bubble.setMetadata(null)
+        }
+        const compactValue =
+          payload.compact_text !== undefined
+            ? payload.compact_text
+            : isFirstChunk
+              ? null
+              : undefined
+        options.bubble.appendChunk(payload.chunk_text, compactValue)
       }
       return result
     }
 
     if (event.event === 'reply_done') {
       const payload = event.data
+      clearReactionTimer()
+      clearThinkingWatchdog()
+      clearErrorResetTimer()
       const result = dependencies.dispatch({
         type: 'reply-done',
         characterId: payload.character_id,
@@ -74,33 +156,100 @@ export function useLive2DPetStreamDelivery(
       if (result !== 'applied' || !shouldRenderInLive2D(payload)) return result
 
       const lastAssistant = payload.assistant_messages.at(-1)
-      if (!options.bubble.hasReplyText() && lastAssistant?.content) {
-        options.bubble.show(lastAssistant.content)
+      const bubbleText = (payload.bubble_text || lastAssistant?.content || '').trim()
+      const compactText = payload.compact_text?.trim() || null
+      const proactiveMessageId = payload.assistant_message_ids.at(-1) ?? lastAssistant?.id ?? null
+
+      if (
+        payload.interaction_id ||
+        payload.observation_id ||
+        payload.source === 'proactive_screen_observation'
+      ) {
+        options.bubble.setMetadata({
+          characterId: payload.character_id,
+          interactionId: payload.interaction_id ?? null,
+          observationId: payload.observation_id ?? null,
+          proactiveMessageId,
+          bubbleText,
+          compactText,
+          topicTag: payload.topic_tag ?? null,
+          appCategory: payload.app_category ?? null
+        })
+      }
+
+      if (bubbleText && (!options.bubble.hasReplyText() || Boolean(payload.bubble_text))) {
+        options.bubble.show(bubbleText, 'normal', 0, compactText)
       }
       options.bubble.finishReply()
       options.bubble.scheduleHide(BUBBLE_AUTO_HIDE_MS)
       return result
     }
 
+    if (event.event === 'pet_reaction') {
+      const payload = event.data
+      if (!shouldRenderInLive2D(payload)) return null
+      clearReactionTimer()
+      clearThinkingWatchdog()
+      clearErrorResetTimer()
+      const result = dependencies.dispatch({
+        type: 'pet-reaction',
+        characterId: payload.character_id,
+        emotion: payload.emotion,
+        microAction: payload.micro_action
+      })
+      if (result === 'applied') {
+        const durationMs = Math.max(
+          MIN_REACTION_DURATION_MS,
+          payload.duration_ms || DEFAULT_REACTION_DURATION_MS
+        )
+        reactionTimer = setTimeout(() => {
+          reactionTimer = null
+          dependencies.dispatch({
+            type: 'pet-reaction-end',
+            characterId: payload.character_id
+          })
+        }, durationMs)
+      }
+      return result
+    }
+
     const payload = event.data
     if (!isValidCharacterId(payload.character_id)) return null
+    clearThinkingWatchdog()
 
+    if (!shouldRenderInLive2D(payload)) {
+      dependencies.dispatch({ type: 'reset-phase', characterId: payload.character_id })
+      return 'ignored'
+    }
+
+    clearReactionTimer()
     const result = dependencies.dispatch({
       type: 'error',
       characterId: payload.character_id
     })
-    if (result !== 'applied' || !shouldRenderInLive2D(payload)) return result
+    if (result !== 'applied') return result
 
-    options.bubble.show(payload.message, 'error', BUBBLE_AUTO_HIDE_MS)
+    options.bubble.show(payload.message, 'error', errorResetDelayMs)
     options.bubble.finishReply()
+    scheduleErrorReset(payload.character_id)
     return result
   }
 
-  return { handleEvent }
+  function dispose(): void {
+    clearReactionTimer()
+    clearThinkingWatchdog()
+    clearErrorResetTimer()
+  }
+
+  return { handleEvent, dispose }
 }
 
 export function shouldRenderInLive2D(payload: ChatDeliveryMetadata): boolean {
   return payload.display_target === 'live2d'
+}
+
+function isScreenObservationEvent(payload: ChatDeliveryMetadata): boolean {
+  return payload.source === 'proactive_screen_observation' || payload.trigger_type === 'screen'
 }
 
 function resolveLastAssistantEmotion(payload: ChatReplyDoneEventData): Live2DEmotion | null {

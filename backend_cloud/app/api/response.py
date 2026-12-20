@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextvars import ContextVar, Token
-from typing import Generic, Literal, TypeAlias, TypeVar, TypedDict
+from typing import Generic, Literal, TypeVar, TypedDict
 
 T = TypeVar("T")
 _response_trace_id: ContextVar[str | None] = ContextVar("response_trace_id", default=None)
@@ -61,7 +61,7 @@ def error_response(
             "details": details,
         },
         "meta": {
-            "trace_id": trace_id,
+            "trace_id": trace_id if trace_id is not None else _response_trace_id.get(),
         },
     }
 

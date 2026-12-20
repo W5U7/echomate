@@ -31,13 +31,14 @@ We will acknowledge the report and say whether we consider it a vulnerability.
 
 When you self-host:
 
-- Chat text is sent to DeepSeek (`https://api.deepseek.com/v1` by default, or
-  the configured `DEEPSEEK_BASE_URL`) using `DEEPSEEK_API_KEY`.
+- Chat text is sent to the OpenAI-compatible text model endpoint configured by
+  the user in **设置 → 模型与密钥**.
 - If you enable screen observation, window screenshots are uploaded to this
-  backend and then sent to Alibaba Cloud DashScope (`qwen3-vl-flash` at
-  `https://dashscope.aliyuncs.com/compatible-mode/v1` by default, or the
-  configured `QWEN_VL_BASE_URL` / `QWEN_VL_MODEL`) using `QWEN_VL_API_KEY`.
-  Screen observation is off by default.
+  backend and then sent to the OpenAI-compatible multimodal vision endpoint
+  configured by the user in **设置 → 模型与密钥**. Screen observation is off by
+  default.
+- User API keys are encrypted at rest with AES-256-GCM derived from `SECRET_KEY`
+  and are never returned in plaintext after saving.
 - There is no third-party product analytics in this codebase.
 
 Keep API keys and `SECRET_KEY` out of git. Copy `backend_cloud/.env.example`

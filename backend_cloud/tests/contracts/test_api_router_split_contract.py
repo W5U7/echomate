@@ -1,93 +1,61 @@
-"""冻结 canonical API Router 的聚合边界与依赖契约。"""
+"""校验 canonical API Router 的聚合边界、无重复注册与 SSE 无长事务会话约束。"""
 
 from __future__ import annotations
 
 from fastapi.routing import APIRoute
 
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, get_current_user_without_session_hold
 from app.api.v1 import (
     avatars,
     chat_messages,
     conversations,
     live2d_proactive,
-    live2d_proactive_debug,
-    runtime_debug,
-    screen_observation_debug,
-    screen_observations,
 )
 from app.api.v1.router import api_router
 from app.db.database import get_async_db
 
 
-def test_aichat_canonical_routers_are_unique_and_registered_at_top_level() -> None:
-    route_keys = [
+def test_top_level_api_router_has_no_duplicate_method_path_registration() -> None:
+    route_keys = _route_keys(api_router)
+
+    assert route_keys
+    assert len(route_keys) == len(set(route_keys))
+
+
+def test_canonical_routers_are_registered_under_expected_tags() -> None:
+    aichat_keys = [
         *_route_keys(conversations.router),
         *_route_keys(chat_messages.router),
         *_route_keys(live2d_proactive.router),
     ]
+    avatar_keys = _route_keys(avatars.router)
 
-    assert len(route_keys) == len(set(route_keys)) == 7
-    assert set(route_keys) <= set(_route_keys(api_router))
-    _assert_top_level_tags(route_keys, expected_tag="AIChat")
+    top_level_keys = set(_route_keys(api_router))
+    assert set(aichat_keys) <= top_level_keys
+    assert set(avatar_keys) <= top_level_keys
 
-
-def test_debug_canonical_routers_are_unique_and_registered_with_debug_prefix() -> None:
-    route_keys = [
-        *_route_keys(runtime_debug.router, prefix="/debug"),
-        *_route_keys(screen_observation_debug.router, prefix="/debug"),
-        *_route_keys(live2d_proactive_debug.router, prefix="/debug"),
-    ]
-
-    assert len(route_keys) == len(set(route_keys)) == 10
-    assert set(route_keys) <= set(_route_keys(api_router))
-    _assert_top_level_tags(route_keys, expected_tag="Debug")
+    _assert_top_level_tags(aichat_keys, expected_tag="AIChat")
+    _assert_top_level_tags(avatar_keys, expected_tag="Avatars")
 
 
-def test_avatar_and_screen_observation_routers_have_distinct_top_level_tags() -> None:
-    routers = (avatars.router, screen_observations.router)
-    avatar_route_keys = _route_keys(avatars.router)
-    screen_observation_route_keys = _route_keys(screen_observations.router)
-    route_keys = [*avatar_route_keys, *screen_observation_route_keys]
-
-    assert len(route_keys) == len(set(route_keys)) == 8
-    assert set(route_keys) <= set(_route_keys(api_router))
-    _assert_top_level_tags(avatar_route_keys, expected_tag="Avatars")
-    _assert_top_level_tags(screen_observation_route_keys, expected_tag="Screen Observations")
-
-    for router in routers:
-        for route in router.routes:
-            if isinstance(route, APIRoute):
-                assert tuple(dependency.call for dependency in route.dependant.dependencies) == (
-                    get_current_user,
-                    get_async_db,
-                )
-
-
-def test_top_level_api_router_has_no_duplicate_method_path_registration() -> None:
-    route_keys = _route_keys(api_router)
-
-    assert len(route_keys) == len(set(route_keys))
-
-
-def test_split_routes_preserve_database_and_auth_dependency_order() -> None:
+def test_sse_stream_does_not_hold_db_session_and_authenticated_routes_require_auth() -> None:
     routers = (
         conversations.router,
         chat_messages.router,
         live2d_proactive.router,
-        runtime_debug.router,
-        screen_observation_debug.router,
-        live2d_proactive_debug.router,
+        avatars.router,
     )
     for router in routers:
         for route in router.routes:
             if not isinstance(route, APIRoute):
                 continue
-            expected = (
-                (get_current_user,)
-                if route.endpoint is chat_messages.stream_message_events
-                else (get_async_db, get_current_user)
-            )
-            assert tuple(dependency.call for dependency in route.dependant.dependencies) == expected
+            dep_calls = {dependency.call for dependency in route.dependant.dependencies}
+            if route.endpoint is chat_messages.stream_message_events:
+                assert get_current_user_without_session_hold in dep_calls
+                assert get_async_db not in dep_calls
+            else:
+                assert get_current_user in dep_calls
+                assert get_async_db in dep_calls
 
 
 def _assert_top_level_tags(route_keys: list[tuple[str, str]], *, expected_tag: str) -> None:

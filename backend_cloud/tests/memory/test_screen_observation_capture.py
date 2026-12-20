@@ -7,7 +7,6 @@ from app.memory.screen_observation_capture import (
     SCREEN_OBSERVATION_EVENT_TYPE,
     build_daily_screen_digest_capture_key,
     build_screen_observation_capture_text,
-    is_screen_observation_memory_batch,
     prepare_screen_observation_candidates,
     screen_observation_digest_day,
 )
@@ -52,19 +51,6 @@ def _batch(
     )
 
 
-def test_screen_observation_batch_is_detected_from_source() -> None:
-    assert is_screen_observation_memory_batch(_batch()) is True
-    idle = _batch(
-        source="proactive_idle",
-        trigger_type="idle",
-        interaction_type="periodic_checkin",
-        screen_summary=None,
-        screen_activity=None,
-        screen_change_summary=None,
-    )
-    assert is_screen_observation_memory_batch(idle) is False
-
-
 def test_screen_observation_capture_text_uses_facts_not_task_instruction() -> None:
     text = build_screen_observation_capture_text(_batch())
     assert text is not None
@@ -77,8 +63,8 @@ def test_screen_observation_capture_text_uses_facts_not_task_instruction() -> No
 def test_screen_observation_capture_text_empty_without_facts() -> None:
     text = build_screen_observation_capture_text(
         _batch(
-            source="proactive_idle",
-            trigger_type="idle",
+            source="system_nudge",
+            trigger_type="schedule",
             interaction_type="periodic_checkin",
             screen_summary=None,
             screen_activity=None,

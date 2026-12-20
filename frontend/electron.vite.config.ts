@@ -5,20 +5,48 @@ import { loadEnv } from 'vite'
 
 const DEFAULT_API_ORIGIN = 'http://localhost:8000'
 
-export default defineConfig(({ mode }) => {
-  const apiOrigin = resolveApiOrigin(loadEnv(mode, process.cwd()).VITE_API_ORIGIN)
+export default defineConfig(({ command, mode }) => {
+  const configuredOrigin =
+    command === 'build' ? process.env.VITE_API_ORIGIN : loadEnv(mode, process.cwd()).VITE_API_ORIGIN
+  const apiOrigin = resolveApiOrigin(configuredOrigin)
 
   return {
-    main: {},
+    main: {
+      define: {
+        'process.env.ECHOMATE_DEFAULT_API_ORIGIN': JSON.stringify(apiOrigin)
+      }
+    },
     preload: {},
     renderer: {
       define: {
-        'import.meta.env.VITE_API_ORIGIN': JSON.stringify(apiOrigin)
+        'import.meta.env.VITE_API_ORIGIN': JSON.stringify(apiOrigin),
+        __VUE_OPTIONS_API__: false,
+        __VUE_PROD_DEVTOOLS__: false
       },
       resolve: {
         alias: {
           '@renderer': resolve('src/renderer/src'),
           '@shared': resolve('src/shared')
+        }
+      },
+      build: {
+        minify: 'esbuild',
+        cssMinify: true,
+        rollupOptions: {
+          output: {
+            manualChunks(id: string): string | undefined {
+              const normalized = id.replace(/\\/g, '/')
+              if (!normalized.includes('/node_modules/')) return undefined
+              if (
+                normalized.includes('/node_modules/vue/') ||
+                normalized.includes('/node_modules/@vue/') ||
+                normalized.includes('/node_modules/vue-router/')
+              ) {
+                return 'vue-vendor'
+              }
+              return undefined
+            }
+          }
         }
       },
       plugins: [vue()]

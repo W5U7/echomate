@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.dependencies import get_current_user
+from app.api.dependencies import get_current_user, get_current_user_without_session_hold
 from app.api.response import success_response
 from app.db.database import get_async_db
 from app.models.auth import User
@@ -48,6 +48,8 @@ async def send_message_by_character(
         character_id=character_id,
         raw_text=payload.message,
         trace_id=_request_trace_id(request),
+        reply_to_proactive_message_id=payload.reply_to_proactive_message_id,
+        observation_id=payload.observation_id,
     )
     response_payload = {
         "conversation": ConversationResponse.model_validate(
@@ -74,7 +76,7 @@ async def send_message_by_character(
 async def stream_message_events(
     request: Request,
     last_event_id: str | None = Query(None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_without_session_hold),
 ):
     """打开当前用户的全局聊天 SSE 流。
 

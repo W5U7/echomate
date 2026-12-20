@@ -1,6 +1,11 @@
 <template>
   <div v-if="enabled" class="window-picker">
-    <button class="window-picker-summary" type="button" @click="togglePicker">
+    <button
+      class="window-picker-summary"
+      type="button"
+      :aria-expanded="expanded"
+      @click="togglePicker"
+    >
       <span class="window-picker-label">可观察窗口范围</span>
       <span class="window-picker-value">{{ summaryText }}</span>
       <span class="window-picker-caret">{{ expanded ? '收起' : '配置' }}</span>
@@ -177,13 +182,13 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessageBox } from 'element-plus'
-import { computed, ref } from 'vue'
+import { confirmDialog } from '@renderer/utils/uiFeedback'
+import { computed, ref, watch } from 'vue'
 
 import type {
   CaptureWindowInfo,
   ScreenObservationCaptureMode,
-  ScreenObservationCaptureSettings,
+  ScreenObservationCaptureSettingsInput,
   ScreenObservationForegroundScope
 } from '@shared/electronIpcContract'
 
@@ -191,10 +196,11 @@ interface Props {
   enabled: boolean
 }
 
-defineProps<Props>()
+const props = defineProps<Props>()
 
 const expanded = ref(false)
 const loaded = ref(false)
+const settingsLoaded = ref(false)
 const mode = ref<ScreenObservationCaptureMode | null>(null)
 const foregroundScope = ref<ScreenObservationForegroundScope>('all')
 const allowlist = ref<string[]>([])
@@ -237,27 +243,55 @@ function togglePicker(): void {
   }
 }
 
-async function loadSettings(): Promise<void> {
-  loadingWindows.value = true
-  loadError.value = ''
+async function loadCaptureSettingsOnly(): Promise<void> {
   try {
-    const [settings, availableWindows] = await Promise.all([
-      window.api.screenObservation.getCaptureSettings(),
-      window.api.screenObservation.listCaptureWindows()
-    ])
+    const settings = await window.api.screenObservation.getCaptureSettings()
     mode.value = settings.mode
     foregroundScope.value = settings.foregroundScope
     allowlist.value = [...settings.allowlist]
     pinnedSourceId.value = settings.pinnedSourceId
-    windows.value = availableWindows
-    loaded.value = true
+    settingsLoaded.value = true
   } catch (error) {
-    loaded.value = false
     loadError.value = error instanceof Error ? error.message : '加载窗口设置失败'
+  }
+}
+
+async function loadSettings(): Promise<void> {
+  loadingWindows.value = true
+  loadError.value = ''
+  try {
+    await loadCaptureSettingsOnly()
+    const needsWindowList = mode.value === 'pinned_window' || foregroundScope.value === 'allowlist'
+    if (!needsWindowList) {
+      loaded.value = settingsLoaded.value
+      return
+    }
+    try {
+      windows.value = await window.api.screenObservation.listCaptureWindows()
+      loaded.value = settingsLoaded.value
+    } catch (error) {
+      loaded.value = false
+      loadError.value = error instanceof Error ? error.message : '枚举窗口失败'
+    }
   } finally {
     loadingWindows.value = false
   }
 }
+
+watch(
+  () => props.enabled,
+  (isEnabled) => {
+    if (isEnabled) {
+      void loadCaptureSettingsOnly()
+      return
+    }
+    expanded.value = false
+    loaded.value = false
+    saved.value = false
+    saveError.value = ''
+  },
+  { immediate: true }
+)
 
 async function loadWindows(): Promise<void> {
   loadingWindows.value = true
@@ -325,7 +359,7 @@ async function clearPinnedWindow(): Promise<void> {
 
 async function confirmPinnedMode(): Promise<boolean> {
   try {
-    await ElMessageBox.confirm(
+    await confirmDialog(
       '切到其他应用后，EchoMate 仍会按主动消息频率截取你固定的目标窗口。这不是实时录屏；目标窗口最小化后若系统无法捕获，或已关闭、不可用时会暂停观察。',
       '启用固定窗口观察？',
       {
@@ -345,9 +379,9 @@ async function confirmPinnedMode(): Promise<boolean> {
   }
 }
 
-type SettingsOverrides = Partial<ScreenObservationCaptureSettings>
+type SettingsOverrides = Partial<ScreenObservationCaptureSettingsInput>
 
-function buildSettings(overrides: SettingsOverrides = {}): ScreenObservationCaptureSettings {
+function buildSettings(overrides: SettingsOverrides = {}): ScreenObservationCaptureSettingsInput {
   return {
     mode: overrides.mode ?? mode.value ?? 'follow_foreground',
     foregroundScope: overrides.foregroundScope ?? foregroundScope.value,
@@ -357,7 +391,7 @@ function buildSettings(overrides: SettingsOverrides = {}): ScreenObservationCapt
   }
 }
 
-async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<boolean> {
+async function persist(nextSettings: ScreenObservationCaptureSettingsInput): Promise<boolean> {
   saving.value = true
   saved.value = false
   saveError.value = ''
@@ -390,37 +424,46 @@ async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<
 .window-picker-summary {
   width: 100%;
   border: 1px solid var(--em-border);
-  border-radius: 9px;
-  padding: 9px 11px;
+  border-radius: var(--em-radius-sm);
+  padding: 10px 12px;
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 10px;
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--em-panel);
   color: var(--em-text-soft);
   font: inherit;
   cursor: pointer;
   text-align: left;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
 }
 
 .window-picker-summary:hover {
-  border-color: rgba(82, 119, 255, 0.36);
+  border-color: color-mix(in srgb, var(--em-accent) 42%, var(--em-border));
+  background: var(--em-panel-soft);
+}
+
+.window-picker-summary:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .window-picker-label {
   color: var(--em-text-soft);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
 }
 
 .window-picker-value {
   color: var(--em-text);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
 }
 
 .window-picker-caret {
   color: var(--em-accent-strong);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
 }
 
@@ -428,9 +471,9 @@ async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<
   display: grid;
   gap: 10px;
   border: 1px solid var(--em-border);
-  border-radius: 10px;
-  padding: 11px;
-  background: rgba(248, 250, 255, 0.8);
+  border-radius: var(--em-radius-md);
+  padding: 12px;
+  background: var(--em-panel-soft);
 }
 
 .mode-row {
@@ -444,15 +487,29 @@ async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<
   align-items: flex-start;
   gap: 8px;
   border: 1px solid var(--em-border);
-  border-radius: 9px;
-  padding: 9px 10px;
-  background: #fff;
+  border-radius: var(--em-radius-sm);
+  padding: 10px 11px;
+  background: var(--em-panel);
   cursor: pointer;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease,
+    box-shadow var(--em-duration-fast) ease;
+}
+
+.mode-option:hover {
+  border-color: color-mix(in srgb, var(--em-accent) 38%, var(--em-border));
 }
 
 .mode-option.active {
-  border-color: rgba(82, 119, 255, 0.42);
-  box-shadow: 0 0 0 3px rgba(82, 119, 255, 0.1);
+  border-color: color-mix(in srgb, var(--em-accent) 52%, var(--em-border));
+  background: color-mix(in srgb, var(--em-accent-soft) 55%, var(--em-panel));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--em-accent) 12%, transparent);
+}
+
+.mode-option:has(input:focus-visible) {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .mode-option input {
@@ -467,7 +524,7 @@ async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<
 
 .mode-copy strong {
   color: var(--em-text);
-  font-size: 13px;
+  font-size: var(--em-font-sm);
 }
 
 .mode-copy small {
@@ -483,7 +540,7 @@ async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<
 
 .scope-heading {
   color: var(--em-text-soft);
-  font-size: 12px;
+  font-size: var(--em-font-xs);
   font-weight: 700;
 }
 
@@ -498,15 +555,27 @@ async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<
   align-items: flex-start;
   gap: 8px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
-  padding: 8px 9px;
-  background: rgba(255, 255, 255, 0.82);
+  border-radius: var(--em-radius-sm);
+  padding: 9px 10px;
+  background: var(--em-panel);
   cursor: pointer;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
+}
+
+.scope-option:hover {
+  border-color: color-mix(in srgb, var(--em-accent) 38%, var(--em-border));
 }
 
 .scope-option.active {
-  border-color: rgba(82, 119, 255, 0.36);
-  background: rgba(82, 119, 255, 0.06);
+  border-color: color-mix(in srgb, var(--em-accent) 48%, var(--em-border));
+  background: var(--em-accent-soft);
+}
+
+.scope-option:has(input:focus-visible) {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .scope-option input {
@@ -538,17 +607,17 @@ async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<
 .pinned-disclosure {
   display: grid;
   gap: 3px;
-  border: 1px solid rgba(224, 146, 62, 0.32);
-  border-radius: 8px;
+  border: 1px solid var(--em-warning-border);
+  border-radius: var(--em-radius-sm);
   padding: 9px 10px;
-  background: rgba(255, 246, 232, 0.82);
+  background: var(--em-warning-soft);
   color: var(--em-text-soft);
   font-size: 11px;
   line-height: 1.5;
 }
 
 .pinned-disclosure strong {
-  color: #9b5a17;
+  color: var(--em-warning);
   font-size: 12px;
 }
 
@@ -584,14 +653,28 @@ async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<
 
 .mini-btn {
   border: 1px solid var(--em-border);
-  border-radius: 7px;
-  background: #fff;
+  border-radius: var(--em-radius-xs);
+  background: var(--em-panel);
   color: var(--em-accent-strong);
-  padding: 4px 9px;
+  height: 28px;
+  padding: 0 10px;
   font: inherit;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--em-font-xs);
+  font-weight: 600;
   cursor: pointer;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
+}
+
+.mini-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--em-accent) 42%, var(--em-border));
+  background: var(--em-accent-soft);
+}
+
+.mini-btn:focus-visible {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 2px;
 }
 
 .mini-btn:disabled {
@@ -622,7 +705,7 @@ async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<
 }
 
 .allowlist-state.saved {
-  color: #2e9e5b;
+  color: var(--em-success);
 }
 
 .allowlist-list {
@@ -641,10 +724,23 @@ async function persist(nextSettings: ScreenObservationCaptureSettings): Promise<
   align-items: center;
   gap: 9px;
   border: 1px solid var(--em-border);
-  border-radius: 8px;
+  border-radius: var(--em-radius-sm);
   padding: 6px 9px;
-  background: #fff;
+  background: var(--em-panel);
   cursor: pointer;
+  transition:
+    border-color var(--em-duration-fast) ease,
+    background-color var(--em-duration-fast) ease;
+}
+
+.window-row:hover {
+  border-color: color-mix(in srgb, var(--em-accent) 36%, var(--em-border));
+  background: var(--em-panel-soft);
+}
+
+.window-row:has(input:focus-visible) {
+  outline: 2px solid var(--em-accent);
+  outline-offset: 1px;
 }
 
 .window-row input {

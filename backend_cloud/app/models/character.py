@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TypeAlias
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, Text, func
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -99,6 +99,13 @@ class CharacterProfile(Base):
         MutableDict.as_mutable(JSONB),
         nullable=False,
         comment="回复策略配置",
+    )
+    proactive_policy_state: Mapped[JSONObject] = mapped_column(
+        MutableDict.as_mutable(JSONB),
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+        comment="桌宠主动策略状态（AIMD退避/话题亲和度/每日预算）",
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

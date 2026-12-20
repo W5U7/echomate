@@ -63,12 +63,6 @@ async def test_conversation_history_resolver_returns_merge_history_turns(
         "tell me more",
         "sure",
     ]
-    assert [item.message_group_type for item in history] == [
-        "merged_user",
-        "assistant_full",
-        "merged_user",
-        "assistant_full",
-    ]
     assert [item.merge_history_id for item in history] == [900, 900, 901, 901]
     assert [item.created_at for item in history] == [created_at, created_at, created_at, created_at]
 
