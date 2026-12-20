@@ -105,23 +105,10 @@
               spellcheck="false"
               :class="{ invalid: Boolean(formErrors.model) }"
               :disabled="slotBusy"
-              :placeholder="defaultModelPlaceholder(slotView.slot)"
+              placeholder="请输入对应服务商的模型名称（Model ID）"
               @input="onDraftFieldMutated"
               @blur="runClientValidation(slotView)"
             />
-            <div v-if="suggestedModels(slotView.slot).length" class="model-chips">
-              <button
-                v-for="modelName in suggestedModels(slotView.slot)"
-                :key="modelName"
-                type="button"
-                class="model-chip"
-                :class="{ active: draft.model.trim() === modelName }"
-                :disabled="slotBusy"
-                @click="applySuggestedModel(modelName)"
-              >
-                {{ modelName }}
-              </button>
-            </div>
             <small v-if="formErrors.model" class="field-hint error">
               {{ formErrors.model }}
             </small>
@@ -526,10 +513,6 @@ function replaceSlotInOverview(updated: LlmSlotConfigView): void {
   }
 }
 
-function defaultModelPlaceholder(slot: LlmSlotKey): string {
-  return getPresetsForSlot(slot)[0]?.defaultModels[0] || '请输入模型名称'
-}
-
 function focusRefElement(target: HTMLInputElement[] | HTMLInputElement | null): void {
   const el = Array.isArray(target) ? target[0] : target
   el?.focus()
@@ -564,7 +547,7 @@ async function openCreateSlot(slotView: LlmSlotConfigView): Promise<void> {
   const defaultPreset = presets[0]
   draft.provider_preset = defaultPreset.value
   draft.base_url = defaultPreset.defaultBaseUrl
-  draft.model = defaultPreset.defaultModels[0] || ''
+  draft.model = ''
   draft.api_key = ''
   draft.compat_send_thinking =
     slotView.slot === 'text_primary' ? defaultPreset.defaultSendThinking : false
@@ -594,7 +577,7 @@ async function openEditSlot(slotView: LlmSlotConfigView): Promise<void> {
   const defaultPreset = getPresetsForSlot(slotView.slot)[0]
   draft.provider_preset = slotView.provider_preset || defaultPreset.value
   draft.base_url = slotView.base_url || defaultPreset.defaultBaseUrl
-  draft.model = slotView.model || defaultPreset.defaultModels[0] || ''
+  draft.model = slotView.model || ''
   draft.api_key = ''
   draft.compat_send_thinking = slotView.compat_send_thinking
   draft.compat_json_object = slotView.compat_json_object
@@ -624,9 +607,6 @@ function handlePresetChange(slot: LlmSlotKey): void {
   if (preset.defaultBaseUrl) {
     draft.base_url = preset.defaultBaseUrl
   }
-  if (preset.defaultModels.length) {
-    draft.model = preset.defaultModels[0]
-  }
   if (slot === 'text_primary') {
     draft.compat_send_thinking = preset.defaultSendThinking
     if (preset.value === 'openai_compat') {
@@ -638,15 +618,6 @@ function handlePresetChange(slot: LlmSlotKey): void {
 
 function activePresetHint(slot: LlmSlotKey): string {
   return getPresetOption(slot, draft.provider_preset)?.hint || ''
-}
-
-function suggestedModels(slot: LlmSlotKey): readonly string[] {
-  return getPresetOption(slot, draft.provider_preset)?.defaultModels || []
-}
-
-function applySuggestedModel(modelName: string): void {
-  draft.model = modelName
-  onDraftFieldMutated()
 }
 
 function onDraftFieldMutated(): void {
@@ -1250,30 +1221,6 @@ onBeforeUnmount(() => {
   height: 16px;
 }
 
-.model-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.model-chip {
-  height: 26px;
-  padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid var(--em-border);
-  background: var(--em-panel);
-  color: var(--em-muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.model-chip:hover:not(:disabled),
-.model-chip.active {
-  border-color: rgba(82, 119, 255, 0.4);
-  background: var(--em-accent-soft);
-  color: var(--em-accent-strong);
-}
-
 .field-hint {
   color: var(--em-muted);
   font-size: 12px;
@@ -1458,7 +1405,6 @@ onBeforeUnmount(() => {
 .primary-button:focus-visible,
 .secondary-button:focus-visible,
 .danger-ghost-button:focus-visible,
-.model-chip:focus-visible,
 .compat-toggle-head:focus-visible {
   outline: 2px solid var(--em-accent);
   outline-offset: 2px;

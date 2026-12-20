@@ -4,7 +4,6 @@ export interface ProviderPresetOption {
   value: LlmProviderPreset
   label: string
   defaultBaseUrl: string
-  defaultModels: readonly string[]
   defaultSendThinking: boolean
   hint: string
 }
@@ -14,7 +13,6 @@ export const TEXT_PROVIDER_PRESETS: readonly ProviderPresetOption[] = [
     value: 'deepseek',
     label: 'DeepSeek 官方',
     defaultBaseUrl: 'https://api.deepseek.com/v1',
-    defaultModels: ['deepseek-v4-flash', 'deepseek-chat', 'deepseek-reasoner'],
     defaultSendThinking: true,
     hint: '原生支持思考模式（thinking）与提示词缓存命中统计。'
   },
@@ -22,7 +20,6 @@ export const TEXT_PROVIDER_PRESETS: readonly ProviderPresetOption[] = [
     value: 'openai_compat',
     label: 'OpenAI / 通用兼容接口',
     defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModels: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o'],
     defaultSendThinking: false,
     hint: '已切换至标准 OpenAI 协议，默认不发送 DeepSeek 私有 thinking 扩展字段。'
   },
@@ -30,7 +27,6 @@ export const TEXT_PROVIDER_PRESETS: readonly ProviderPresetOption[] = [
     value: 'dashscope',
     label: '阿里云百炼 DashScope',
     defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    defaultModels: ['qwen-plus', 'qwen-turbo', 'qwen-max'],
     defaultSendThinking: false,
     hint: '使用阿里云百炼 OpenAI 兼容接口（compatible-mode/v1）。'
   },
@@ -38,7 +34,6 @@ export const TEXT_PROVIDER_PRESETS: readonly ProviderPresetOption[] = [
     value: 'custom',
     label: '自定义网关 / 本地推理',
     defaultBaseUrl: '',
-    defaultModels: [],
     defaultSendThinking: false,
     hint: '支持兼容 OpenAI Chat Completions 协议的自建网关与本机推理（如 Ollama / LM Studio / vLLM）。'
   }
@@ -49,7 +44,6 @@ export const VISION_PROVIDER_PRESETS: readonly ProviderPresetOption[] = [
     value: 'dashscope',
     label: '阿里云百炼 DashScope (Qwen-VL)',
     defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    defaultModels: ['qwen3-vl-flash', 'qwen-vl-plus', 'qwen-vl-max'],
     defaultSendThinking: false,
     hint: '推荐视觉多模态接口，支持桌面屏幕观察截图理解。'
   },
@@ -57,7 +51,6 @@ export const VISION_PROVIDER_PRESETS: readonly ProviderPresetOption[] = [
     value: 'openai_compat',
     label: 'OpenAI / 通用多模态兼容接口',
     defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModels: ['gpt-4o-mini', 'gpt-4o'],
     defaultSendThinking: false,
     hint: '需确保所选模型支持 image_url 多模态输入。'
   },
@@ -65,7 +58,6 @@ export const VISION_PROVIDER_PRESETS: readonly ProviderPresetOption[] = [
     value: 'custom',
     label: '自定义视觉网关 / 本地推理',
     defaultBaseUrl: '',
-    defaultModels: [],
     defaultSendThinking: false,
     hint: '填写支持 image_url 输入的 OpenAI 兼容接口地址。'
   }

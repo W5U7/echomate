@@ -18,7 +18,7 @@ const mockOverview: LlmSettingsOverview = {
       has_custom_key: true,
       provider_preset: 'deepseek',
       base_url: 'https://api.deepseek.com/v1',
-      model: 'deepseek-v4-flash',
+      model: 'deepseek-chat',
       masked_key: 'sk-••••••a8f2',
       compat_send_thinking: true,
       compat_json_object: true,
@@ -105,10 +105,15 @@ describe('AiConfigSettingsPanel', () => {
     const wrapper = mount(AiConfigSettingsPanel)
     await flushPromises()
 
-    // Open vision slot create form
+    // Open vision slot create form (no prefilled/suggested model chips)
     const openBtn = wrapper.findAll('button').find((b) => b.text().includes('配置视觉模型 Key'))
     expect(openBtn).toBeTruthy()
     await openBtn!.trigger('click')
+    expect(wrapper.find('.model-chips').exists()).toBe(false)
+
+    const modelInput = wrapper.find('#model-vision_observation')
+    expect((modelInput.element as HTMLInputElement).value).toBe('')
+    await modelInput.setValue('qwen3-vl-flash')
 
     const keyInput = wrapper.find('input[type="password"]')
     await keyInput.setValue(sampleSecret)

@@ -21,7 +21,7 @@ describe('ai-config validation', () => {
       {
         provider_preset: 'deepseek',
         base_url: 'https://api.deepseek.com/v1',
-        model: 'deepseek-v4-flash',
+        model: 'deepseek-chat',
         api_key: '',
         compat_send_thinking: true,
         compat_json_object: true
@@ -93,7 +93,7 @@ describe('ai-config validation', () => {
       {
         provider_preset: 'deepseek',
         base_url: 'https://proxy.example.com/v1/chat/completions',
-        model: 'deepseek-v4-flash',
+        model: 'deepseek-chat',
         api_key: 'proxy-gateway-token-99',
         compat_send_thinking: true,
         compat_json_object: true

@@ -78,7 +78,13 @@ async def lifespan(app: FastAPI):
         yield
 
 
-app = FastAPI(title="Chat", lifespan=lifespan)
+def _api_docs_kwargs(env: str) -> dict[str, str | None]:
+    if env == "production":
+        return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+    return {"docs_url": "/docs", "redoc_url": "/redoc", "openapi_url": "/openapi.json"}
+
+
+app = FastAPI(title="Chat", lifespan=lifespan, **_api_docs_kwargs(settings.ENV))
 
 app.add_middleware(ScreenObservationUploadBodyLimitMiddleware)
 app.add_middleware(UnhandledHttpExceptionMiddleware)

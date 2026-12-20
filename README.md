@@ -62,7 +62,21 @@ See [SECURITY.md](SECURITY.md) to report vulnerabilities privately.
 
 ## Local run
 
-### 1. Infrastructure
+### Option A: Docker Compose (recommended for self-hosting)
+
+Start PostgreSQL, Redis, migrations, API, and worker together from the repository root:
+
+```powershell
+Copy-Item .env.example .env
+# Edit .env and set a unique 32+ character SECRET_KEY (and POSTGRES_PASSWORD)
+docker compose up -d
+```
+
+The API will listen on `http://localhost:8000` (health check: `GET /api/system/ready`).
+
+### Option B: Manual local development
+
+#### 1. Infrastructure
 
 Start PostgreSQL and Redis on localhost. Copy the example environment file and
 generate a unique `SECRET_KEY`:
@@ -90,11 +104,16 @@ Optional overrides in `backend_cloud/.env`:
   rejected; configure explicit origins if cross-origin browser access is needed.
 - `COOKIE_SECURE`: Override cookie `Secure` flag (defaults to `true` in
   `ENV=production`).
+- `LLM_ALLOW_PRIVATE_ENDPOINTS`: Allow connecting to localhost / LAN OpenAI-compatible
+  model services such as Ollama, LM Studio, or vLLM (defaults to `true`; set `false`
+  for public multi-tenant deployments).
+- `DEBUG_LLM_TRACE`: Emit structured JSON prompt/LLM trace logs on demand (defaults
+  to `false`).
 
 After signing in to the desktop client, open **设置 → 模型与密钥** to configure
 and test your text chat model and (optionally) vision observation model API keys.
 
-### 2. API
+#### 2. API
 
 ```powershell
 cd backend_cloud
@@ -106,7 +125,7 @@ In `ENV=development`, the API runs `alembic upgrade head` on startup. `test`
 and `production` must run migrations separately. See
 [backend_cloud/README.md](backend_cloud/README.md) for details.
 
-### 3. Worker
+#### 3. Worker
 
 A second process is required for chat replies, or user messages remain queued
 with no assistant response:
@@ -116,7 +135,7 @@ cd backend_cloud
 uv run python -m app.message.worker.runner
 ```
 
-### 4. Desktop client
+#### 4. Desktop client
 
 ```powershell
 cd frontend
@@ -124,8 +143,11 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Default API origin is `http://localhost:8000`. Override with `VITE_API_ORIGIN`
-at build time. See [frontend/README.md](frontend/README.md) for desktop client
+Default backend origin is `http://localhost:8000` and can be changed at runtime
+from the login screen (**切换后端服务器**) or **设置 → 桌面与应用** (desktop
+requests are proxied via Electron's `echomate-api://` protocol handler). For
+non-Electron browser preview, `VITE_API_ORIGIN` remains available as an optional
+fallback. See [frontend/README.md](frontend/README.md) for desktop client
 details, `ELECTRON_MIRROR`, and `get-windows` verification.
 
 ## Tests and checks

@@ -143,3 +143,17 @@ async def test_api_lifespan_owns_llm_runtime_and_closes_it_after_worker(
         "runtime:shutdown",
         "db:dispose",
     ]
+
+
+def test_api_docs_disabled_in_production_and_enabled_in_dev_test() -> None:
+    assert main_module._api_docs_kwargs("production") == {
+        "docs_url": None,
+        "redoc_url": None,
+        "openapi_url": None,
+    }
+    assert main_module._api_docs_kwargs("development") == {
+        "docs_url": "/docs",
+        "redoc_url": "/redoc",
+        "openapi_url": "/openapi.json",
+    }
+    assert main_module._api_docs_kwargs("test")["docs_url"] == "/docs"
