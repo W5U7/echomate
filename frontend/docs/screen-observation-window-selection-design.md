@@ -160,9 +160,6 @@ Persisted schema in `screenObservationSettingsRepository.ts`:
 
 - Defaults: `{ mode: 'follow_foreground', foregroundScope: 'all' }` with
   runtime `allowlist: []` and `pinnedSourceId: null`.
-- Legacy `active_window` values migrate to `follow_foreground + all`, and legacy
-  `allowed_windows` values migrate to `follow_foreground + allowlist` (never
-  auto-migrating to background `pinned_window`).
 - Corrupted or unrecognized config values fall back to defaults.
 
 ## 6. Edge-Case & Degradation Matrix

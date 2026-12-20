@@ -153,6 +153,9 @@ jobs:
       - name: Typecheck and build
         run: pnpm run build
 
+      - name: Run Electron sandbox smoke test
+        run: pnpm run test:sandbox
+
       - name: Package unpacked app
         run: pnpm run build:unpack
 

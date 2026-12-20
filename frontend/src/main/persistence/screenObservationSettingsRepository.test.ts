@@ -29,8 +29,8 @@ function createMemoryFs(initial: Record<string, string> = {}): {
   return { fs, files }
 }
 
-describe('ScreenObservationSettingsRepository (v2 -> v3 migration & session isolation)', () => {
-  it('migrates persisted v2 settings cleanly to v3 defaults while keeping privacy denylist', () => {
+describe('ScreenObservationSettingsRepository (defaults, persistence & session isolation)', () => {
+  it('fills default privacy policy fields when partial v3 settings are persisted', () => {
     const { fs, files } = createMemoryFs()
     const repo = new ScreenObservationSettingsRepository({
       userDataRoot: '/userData',
@@ -38,7 +38,11 @@ describe('ScreenObservationSettingsRepository (v2 -> v3 migration & session isol
     })
     files.set(
       repo.filePath,
-      JSON.stringify({ version: 2, mode: 'follow_foreground', foregroundScope: 'allowlist' })
+      JSON.stringify({
+        version: SCREEN_OBSERVATION_SETTINGS_SCHEMA_VERSION,
+        mode: 'follow_foreground',
+        foregroundScope: 'allowlist'
+      })
     )
 
     const loaded = repo.read()

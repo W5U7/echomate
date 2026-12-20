@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Literal, TypeAlias
@@ -77,15 +76,13 @@ def canonicalize_image(
         raise ScreenObservationImageError("type_mismatch")
 
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(BytesIO(content)) as opened:
-                return _validate_pillow_image(
-                    opened,
-                    expected_content_type=detected_content_type,
-                    expected_width=expected_width,
-                    expected_height=expected_height,
-                )
+        with Image.open(BytesIO(content)) as opened:
+            return _validate_pillow_image(
+                opened,
+                expected_content_type=detected_content_type,
+                expected_width=expected_width,
+                expected_height=expected_height,
+            )
     except ScreenObservationImageError:
         raise
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
@@ -102,40 +99,38 @@ def _validate_pillow_image(
     expected_height: int | None,
 ) -> CanonicalImageInfo:
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            pillow_content_type = _PILLOW_FORMAT_CONTENT_TYPES.get(str(opened.format or "").upper())
-            if expected_content_type is not None and pillow_content_type != expected_content_type:
-                raise ScreenObservationImageError("type_mismatch")
-            if expected_content_type is None and opened.format is not None and pillow_content_type is None:
-                raise ScreenObservationImageError("type_mismatch")
+        pillow_content_type = _PILLOW_FORMAT_CONTENT_TYPES.get(str(opened.format or "").upper())
+        if expected_content_type is not None and pillow_content_type != expected_content_type:
+            raise ScreenObservationImageError("type_mismatch")
+        if expected_content_type is None and opened.format is not None and pillow_content_type is None:
+            raise ScreenObservationImageError("type_mismatch")
 
-            frame_count = getattr(opened, "n_frames", 1)
-            if (
-                isinstance(frame_count, bool)
-                or not isinstance(frame_count, int)
-                or frame_count != 1
-                or bool(getattr(opened, "is_animated", False))
-            ):
-                raise ScreenObservationImageError("multiframe_unsupported")
+        frame_count = getattr(opened, "n_frames", 1)
+        if (
+            isinstance(frame_count, bool)
+            or not isinstance(frame_count, int)
+            or frame_count != 1
+            or bool(getattr(opened, "is_animated", False))
+        ):
+            raise ScreenObservationImageError("multiframe_unsupported")
 
-            width, height = opened.size
-            _validate_image_dimensions(width, height)
-            opened.load()
+        width, height = opened.size
+        _validate_image_dimensions(width, height)
+        opened.load()
 
-            exif = opened.getexif()
-            orientation = exif.get(_EXIF_ORIENTATION_TAG) if exif else None
-            if orientation in _EXIF_TRANSPOSE_DIMENSIONS:
-                width, height = height, width
+        exif = opened.getexif()
+        orientation = exif.get(_EXIF_ORIENTATION_TAG) if exif else None
+        if orientation in _EXIF_TRANSPOSE_DIMENSIONS:
+            width, height = height, width
 
-            _validate_image_dimensions(width, height)
-            if (
-                (expected_width is not None and width != expected_width)
-                or (expected_height is not None and height != expected_height)
-            ):
-                raise ScreenObservationImageError("dimension_mismatch")
+        _validate_image_dimensions(width, height)
+        if (
+            (expected_width is not None and width != expected_width)
+            or (expected_height is not None and height != expected_height)
+        ):
+            raise ScreenObservationImageError("dimension_mismatch")
 
-            return CanonicalImageInfo(width=width, height=height)
+        return CanonicalImageInfo(width=width, height=height)
     except ScreenObservationImageError:
         raise
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):

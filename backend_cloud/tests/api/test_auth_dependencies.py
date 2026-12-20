@@ -21,7 +21,6 @@ def make_user(**overrides: object) -> SimpleNamespace:
     values = {
         "id": 1,
         "account": "alice",
-        "role_type": "user",
         "status": UserStatus.ACTIVE,
     }
     values.update(overrides)

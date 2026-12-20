@@ -6,7 +6,6 @@ import {
 } from '../../shared/live2dModelContract'
 import {
   isPetRendererPreferences,
-  isPixelPetStyle,
   type PetRendererPreferences
 } from '../../shared/petRendererContract'
 
@@ -137,24 +136,10 @@ function readPersistedGravityEnabled(value: unknown): boolean | undefined {
 
 function readPersistedRendererPreferences(value: unknown): PetRendererPreferences | undefined {
   if (value === undefined) return undefined
-  if (isPetRendererPreferences(value)) {
-    return { ...value }
-  }
-  if (!isRecord(value)) {
+  if (!isPetRendererPreferences(value)) {
     throw new Error('INVALID_LIVE2D_PET_RENDERER_PREFERENCES')
   }
-  if (
-    !isPixelPetStyle(value.defaultPixelStyle) ||
-    (value.pixelStyleOverride !== undefined &&
-      value.pixelStyleOverride !== null &&
-      !isPixelPetStyle(value.pixelStyleOverride))
-  ) {
-    throw new Error('INVALID_LIVE2D_PET_RENDERER_PREFERENCES')
-  }
-  return {
-    defaultPixelStyle: value.defaultPixelStyle,
-    pixelStyleOverride: value.pixelStyleOverride ?? null
-  }
+  return { ...value }
 }
 
 function readPersistedWindowBounds(value: unknown): PersistedWindowBounds | undefined {

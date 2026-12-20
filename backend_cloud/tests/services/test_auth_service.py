@@ -57,7 +57,6 @@ def make_user(**overrides: object) -> SimpleNamespace:
     values = {
         "id": 1,
         "account": "alice",
-        "role_type": "user",
         "password_hash": "hashed",
         "password_reset_question": None,
         "password_reset_answer_hash": None,

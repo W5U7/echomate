@@ -87,7 +87,8 @@
               v-else-if="draft.provider_preset === 'custom' && !overview.allow_private_endpoints"
               class="field-hint"
             >
-              当前云端模式不允许访问 localhost 或内网 IP；本地/自托管后端可放行本机模型服务。
+              当前部署已通过 LLM_ALLOW_PRIVATE_ENDPOINTS=false
+              关闭内网地址访问；自托管部署默认放行本机模型服务。
             </small>
           </label>
 

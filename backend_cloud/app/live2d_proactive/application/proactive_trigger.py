@@ -121,6 +121,9 @@ class Live2DProactiveTriggerExecutor:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
         self._inflight_owners.clear()
+        self._candidate_tasks.clear()
+        self._last_triggered_at.clear()
+        self._semaphore = None
 
     async def wait_for_idle(self, *, timeout_seconds: float = 10.0) -> None:
         tasks = list(self._tasks)

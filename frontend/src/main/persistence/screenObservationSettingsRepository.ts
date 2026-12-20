@@ -223,32 +223,6 @@ export function decodeScreenObservationCaptureSettings(
       dwellThresholdMs
     }
   }
-  if (value.mode === 'allowed_windows') {
-    return {
-      mode: 'follow_foreground',
-      foregroundScope: 'allowlist',
-      pinnedSourceId: null,
-      allowlist,
-      allowlistRules,
-      denylistPatterns,
-      pinnedAppHint,
-      idlePauseSeconds,
-      dwellThresholdMs
-    }
-  }
-  if (value.mode === 'active_window') {
-    return {
-      mode: 'follow_foreground',
-      foregroundScope: 'all',
-      pinnedSourceId: null,
-      allowlist,
-      allowlistRules,
-      denylistPatterns,
-      pinnedAppHint,
-      idlePauseSeconds,
-      dwellThresholdMs
-    }
-  }
 
   return {
     ...base,

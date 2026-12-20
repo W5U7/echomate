@@ -7,7 +7,7 @@ import {
 } from './windowStateContract'
 
 describe('windowStateContract', () => {
-  it('decodes legacy live2d-pet-window.json without rendererPreferences', () => {
+  it('decodes live2d-pet-window.json without optional rendererPreferences', () => {
     const parsed = parseLive2DPetWindowState(
       JSON.stringify({
         bounds: { x: 120, y: 240, width: 360, height: 520 },
@@ -25,30 +25,20 @@ describe('windowStateContract', () => {
     })
   })
 
-  it('silently ignores unknown legacy keys in persisted rendererPreferences without losing state', () => {
-    const parsed = parseLive2DPetWindowState(
-      JSON.stringify({
-        alwaysOnTop: true,
-        scaleMultiplier: 1.2,
-        rendererPreferences: {
-          rendererMode: 'live2d',
-          defaultPixelStyle: 'dog',
-          pixelStyleOverride: null,
-          preferredLive2DModelId: 'haru'
-        }
-      })
-    )
-
-    expect(parsed).toEqual({
-      bounds: undefined,
-      alwaysOnTop: true,
-      gravityEnabled: undefined,
-      scaleMultiplier: 1.2,
-      rendererPreferences: {
-        defaultPixelStyle: 'dog',
-        pixelStyleOverride: null
-      }
-    })
+  it('rejects unknown fields in persisted rendererPreferences', () => {
+    expect(() =>
+      parseLive2DPetWindowState(
+        JSON.stringify({
+          alwaysOnTop: true,
+          scaleMultiplier: 1.2,
+          rendererPreferences: {
+            unknownField: 'stale',
+            defaultPixelStyle: 'dog',
+            pixelStyleOverride: null
+          }
+        })
+      )
+    ).toThrow('INVALID_LIVE2D_PET_RENDERER_PREFERENCES')
   })
 
   it('round-trips live2d pet window state with gravityEnabled and rendererPreferences', () => {

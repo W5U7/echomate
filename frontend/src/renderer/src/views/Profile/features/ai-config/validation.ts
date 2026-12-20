@@ -40,7 +40,7 @@ export const TEXT_PROVIDER_PRESETS: readonly ProviderPresetOption[] = [
     defaultBaseUrl: '',
     defaultModels: [],
     defaultSendThinking: false,
-    hint: '支持兼容 OpenAI Chat Completions 协议的自建网关；localhost 仅在本地/自托管后端模式放行。'
+    hint: '支持兼容 OpenAI Chat Completions 协议的自建网关与本机推理（如 Ollama / LM Studio / vLLM）。'
   }
 ]
 

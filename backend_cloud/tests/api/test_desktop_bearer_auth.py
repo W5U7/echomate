@@ -306,7 +306,6 @@ async def test_auth_service_issue_and_refresh_omit_cookies_when_set_cookies_fals
     user = SimpleNamespace(
         id=42,
         account="desktop_tester",
-        role_type="user",
         status=UserStatus.ACTIVE,
         last_login_at=None,
     )

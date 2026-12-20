@@ -51,6 +51,7 @@ def test_frontend_ci_runs_tests_lint_build_and_windows_packaging() -> None:
     assert any("verify-get-windows-binding.cjs" in cmd for cmd in windows_runs)
     assert any("pnpm run test" in cmd for cmd in windows_runs)
     assert any("pnpm run build" in cmd for cmd in windows_runs)
+    assert any("pnpm run test:sandbox" in cmd for cmd in windows_runs)
     assert any("pnpm run build:unpack" in cmd for cmd in windows_runs)
 
 

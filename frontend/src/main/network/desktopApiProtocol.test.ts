@@ -195,13 +195,13 @@ describe('DesktopApiProtocolHandler', () => {
         )
       }
 
-      if (input.includes('/api/usage/export?preset=7d')) {
+      if (input.includes('/api/export/sample.csv')) {
         expect(headers.get('Authorization')).toBe('Bearer access-v1')
         return new Response('col1,col2\n1,2\n', {
           status: 200,
           headers: {
             'Content-Type': 'text/csv; charset=utf-8',
-            'Content-Disposition': 'attachment; filename="usage-7d.csv"'
+            'Content-Disposition': 'attachment; filename="sample.csv"'
           }
         })
       }
@@ -304,13 +304,13 @@ describe('DesktopApiProtocolHandler', () => {
 
     // 5. CSV export exposes Content-Disposition header and raw CSV body
     const csvRes = await handler.handleRequest(
-      new Request(`${DESKTOP_API_PROTOCOL_ORIGIN}/api/usage/export?preset=7d`, {
+      new Request(`${DESKTOP_API_PROTOCOL_ORIGIN}/api/export/sample.csv`, {
         method: 'GET',
         headers: { Origin: 'null' }
       })
     )
     expect(csvRes.status).toBe(200)
-    expect(csvRes.headers.get('content-disposition')).toBe('attachment; filename="usage-7d.csv"')
+    expect(csvRes.headers.get('content-disposition')).toBe('attachment; filename="sample.csv"')
     expect(csvRes.headers.get('access-control-expose-headers')).toContain('Content-Disposition')
     expect(await csvRes.text()).toBe('col1,col2\n1,2\n')
 

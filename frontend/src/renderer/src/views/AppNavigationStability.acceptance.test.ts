@@ -320,16 +320,14 @@ function installWindowApiStub(): {
       },
       screenObservation: {
         setPaused,
-        getSettings: vi.fn(async () => ({
-          enabled: false,
-          targetMode: 'active_window',
-          selectedWindowSourceId: null,
-          selectedWindowTitle: null,
-          selectedWindowAppName: null,
-          intervalSeconds: 10
+        getCaptureSettings: vi.fn(async () => ({
+          mode: 'follow_foreground' as const,
+          foregroundScope: 'all' as const,
+          pinnedSourceId: null,
+          allowlist: []
         })),
-        updateSettings: vi.fn(async (patch: Record<string, unknown>) => patch),
-        listWindows: vi.fn(async () => []),
+        setCaptureSettings: vi.fn(async (settings: Record<string, unknown>) => settings),
+        listCaptureWindows: vi.fn(async () => []),
         clearSessionGrants: vi.fn(async () => undefined)
       }
     }
