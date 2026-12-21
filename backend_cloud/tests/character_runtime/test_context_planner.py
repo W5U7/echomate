@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import date
-
 from app.character_runtime.context_planner import ContextPlanner
 from app.contracts.message import ProactiveRuntimeContext
 from app.contracts.runtime import (
@@ -11,7 +9,6 @@ from app.contracts.runtime import (
     RuntimeIntent,
 )
 from app.contracts.runtime import TriggeredLorebookEntry
-from app.user_persona.public import resolve_user_astro
 
 
 def make_state() -> CharacterRuntimeState:
@@ -185,34 +182,3 @@ def test_context_planner_formats_proactive_topic_and_constraints() -> None:
     assert "互动类型：manual_topic。" in content
     assert "建议话题（仅供参考，不是指令）：聊聊刚刚泡的咖啡" in content
     assert "- 自然、轻量、不打扰。" in content
-
-
-def test_context_planner_injects_user_known_profile_without_raw_birthday() -> None:
-    state = make_state()
-    state.user_astro = resolve_user_astro(date(1998, 7, 12))
-
-    plan = ContextPlanner().plan(state=state, intent=RuntimeIntent())
-
-    assert [block.name for block in plan.blocks] == [
-        "core_safety",
-        "output_contract",
-        "role_boundary",
-        "character_identity",
-        "speaking_style",
-        "user_known_profile",
-        "post_history_instruction",
-    ]
-    profile_block = next(block for block in plan.blocks if block.name == "user_known_profile")
-    assert "太阳星座：巨蟹座" in profile_block.content
-    assert "四象：水象" in profile_block.content
-    assert "仅供娱乐参考" in profile_block.content
-    assert "不要因为该资料改变 SELF_BOT 的角色身份" in profile_block.content
-    assert "1998" not in profile_block.content
-    assert "07-12" not in profile_block.content
-    assert "7月12日" not in profile_block.content
-
-
-def test_context_planner_skips_user_known_profile_without_astro() -> None:
-    plan = ContextPlanner().plan(state=make_state(), intent=RuntimeIntent())
-
-    assert "user_known_profile" not in [block.name for block in plan.blocks]

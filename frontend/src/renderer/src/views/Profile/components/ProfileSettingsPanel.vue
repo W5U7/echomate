@@ -61,13 +61,7 @@
       </div>
 
       <div class="field">
-        <div class="field-label-row">
-          <span>生日</span>
-          <span v-if="astro" class="zodiac-pill">
-            <WesternZodiacGlyph class="zodiac-glyph" :sign="astro.sun_sign" />
-            <span>{{ astro.sun_sign_label }}</span>
-          </span>
-        </div>
+        <span>生日</span>
         <BirthdayFields
           :model-value="birthday"
           @update:model-value="emit('update:birthday', $event)"
@@ -124,13 +118,10 @@ import { Check } from '@element-plus/icons-vue'
 import AvatarImage from '@renderer/components/AvatarImage.vue'
 import BirthdayFields from '@renderer/components/BirthdayFields.vue'
 import GenderChoice from '@renderer/components/GenderChoice.vue'
-import type { UserAstroProfile, UserGender } from '@renderer/types/authServiceType'
-
-import WesternZodiacGlyph from './WesternZodiacGlyph.vue'
+import type { UserGender } from '@renderer/types/authServiceType'
 
 interface Props {
   account?: string
-  astro?: UserAstroProfile | null
   createdAt?: string | null
   lastLoginAt?: string | null
   nickname: string
@@ -146,7 +137,6 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   account: '',
-  astro: null,
   createdAt: null,
   lastLoginAt: null,
   birthdayIncomplete: false,
@@ -232,36 +222,10 @@ function formatCompactDate(value?: string | null): string {
   gap: 7px;
 }
 
-.field > span,
-.field-label-row > span:first-child {
+.field > span {
   color: var(--em-text-soft);
   font-size: var(--em-font-sm);
   font-weight: 600;
-}
-
-.field-label-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.zodiac-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: var(--em-radius-pill);
-  background: var(--em-accent-soft);
-  color: var(--em-accent-strong);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-
-.zodiac-glyph {
-  width: 11px;
-  height: 11px;
-  flex-shrink: 0;
 }
 
 .field > input {

@@ -36,7 +36,6 @@
               <ProfileSettingsPanel
                 v-if="activeTab === 'profile'"
                 :account="user.account"
-                :astro="user.astro"
                 :created-at="user.created_at"
                 :last-login-at="user.last_login_at"
                 :nickname="profileForm.nickname"

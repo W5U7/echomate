@@ -13,7 +13,6 @@ from app.contracts.prompting import PromptBlock
 from app.contracts.prompting import LorebookReference, MemoryReference
 from app.prompting.templates import OUTPUT_CONTRACT_PROMPT
 from app.prompting.token_counter import estimate_text_tokens, trim_text_to_estimated_tokens
-from app.user_persona.public import UserAstroSnapshot
 
 
 DEFAULT_LOREBOOK_TOTAL_TOKEN_BUDGET = 2000
@@ -135,14 +134,6 @@ class ContextPlanner:
         if state.speaking_style:
             blocks.append(PromptBlock(name="speaking_style", content=state.speaking_style.strip()))
 
-        if state.user_astro is not None:
-            blocks.append(
-                PromptBlock(
-                    name="user_known_profile",
-                    content=self._format_user_known_profile(state.user_astro),
-                )
-            )
-
         if state.proactive_context is not None:
             # 动态主动上下文置于历史之后，保证 messages[0] 静态系统前缀稳定命中 KV 缓存。
             blocks.append(
@@ -202,25 +193,6 @@ class ContextPlanner:
                 )
             )
         return blocks
-
-    @staticmethod
-    def _format_user_known_profile(snapshot: UserAstroSnapshot) -> str:
-        """把账号级星座快照写成独立背景块，不注入完整生日。"""
-        return "\n".join(
-            [
-                "【用户已知资料】",
-                f"太阳星座：{snapshot.sun_sign_label}",
-                f"四象：{snapshot.element_label}",
-                "来源：由用户生日按西方热带黄道固定日期表推算，仅供娱乐参考。",
-                "",
-                "使用方式：",
-                "- 只可作为话题或语气的轻参考",
-                "- 不要说成命运、性格诊断或心理测评",
-                "- 用户没有主动提起时，不要展开星座理论",
-                "- 不要因为该资料改变 SELF_BOT 的角色身份",
-                "- 不要复述完整生日或出生年份",
-            ]
-        )
 
     @staticmethod
     def _format_proactive_context(context: ProactiveRuntimeContext) -> str:

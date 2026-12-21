@@ -12,10 +12,6 @@ const mockUser = {
   nickname: 'EchoMate',
   gender: null,
   birthday: '2000-02-17',
-  astro: {
-    sun_sign: 'aquarius' as const,
-    sun_sign_label: '水瓶座'
-  },
   avatar_url: null,
   created_at: '2026-12-16T15:33:35Z',
   updated_at: '2026-12-18T14:21:31Z',
@@ -482,7 +478,6 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
     expect(popover.classes()).toContain('visible')
     expect(popover.find('.account-header').text()).toContain('EchoMate')
     expect(popover.find('.account-header').text()).toContain('@echomate_tester')
-    expect(popover.find('.account-header').text()).toContain('水瓶座')
 
     const menuItems = popover.findAll('.dropdown-item').map((n) => n.text())
     expect(menuItems).toEqual(['个人资料', '用量统计', '退出登录'])

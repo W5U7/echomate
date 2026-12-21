@@ -100,11 +100,9 @@ class FakeContextResolver:
         self,
         *,
         db: object,
-        user_id: int,
         character_id: int,
-        conversation_id: int | None = None,
     ) -> CharacterReplyContext:
-        _ = db, user_id, conversation_id
+        _ = db, character_id
         return CharacterReplyContext(
             system_prompt="system prompt",
             personality_traits="calm",

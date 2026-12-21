@@ -14,7 +14,6 @@ from app.schemas.login_model import (
     UpdateUserProfileRequest,
     UserMeResponse,
 )
-from app.user_persona.public import WesternSunSign
 
 
 def test_update_user_profile_normalizes_empty_nickname_to_null() -> None:
@@ -39,6 +38,19 @@ def test_register_request_normalizes_security_question_and_answer() -> None:
     assert payload.password_reset_answer == "haru"
     assert payload.gender == UserGender.FEMALE
     assert payload.birthday == date(1998, 7, 12)
+
+
+def test_register_request_allows_omitting_gender_and_birthday() -> None:
+    payload = RegisterRequest(
+        account="alice",
+        password="new-password",
+        confirm_password="new-password",
+        password_reset_question="你的第一只桌宠叫什么？",
+        password_reset_answer="haru",
+    )
+
+    assert payload.gender is None
+    assert payload.birthday is None
 
 
 def test_register_request_rejects_future_birthday() -> None:
@@ -103,33 +115,8 @@ def test_user_me_response_excludes_internal_account_state() -> None:
         "nickname": "Alice",
         "gender": UserGender.FEMALE,
         "birthday": date(1998, 7, 12),
-        "astro": {
-            "sun_sign": WesternSunSign.CANCER,
-            "sun_sign_label": "巨蟹座",
-        },
         "avatar_url": None,
         "last_login_at": None,
         "created_at": now,
         "updated_at": now,
     }
-
-
-def test_user_me_response_omits_astro_without_birthday() -> None:
-    now = datetime(2026, 7, 4, 12, 0, tzinfo=timezone.utc)
-    user = SimpleNamespace(
-        id=1,
-        account="alice",
-        nickname="Alice",
-        gender=UserGender.FEMALE,
-        birthday=None,
-        avatar_url=None,
-        status=UserStatus.ACTIVE,
-        last_login_at=None,
-        created_at=now,
-        updated_at=now,
-    )
-
-    payload = UserMeResponse.model_validate(user).model_dump()
-
-    assert payload["birthday"] is None
-    assert payload["astro"] is None

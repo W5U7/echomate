@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 
@@ -21,7 +21,6 @@ from app.contracts.message import (
 )
 from app.prompting.assembler import PromptAssembler
 from app.llm_gateway.contracts import LLMMessage
-from app.user_persona.public import resolve_user_astro
 
 
 def make_batch() -> PendingMessageBatch:
@@ -197,28 +196,6 @@ def test_prompt_assembler_includes_proactive_context_block() -> None:
     assert [item["role"] for item in result.report.prompt_messages] == ["system", "system"]
     assert "[当前消息][CONTACT_USER -> SELF_BOT]" not in "\n".join(str(item.content) for item in result.messages)
     assert "不是 CONTACT_USER 的消息" in result.messages[-1].content
-
-
-def test_prompt_assembler_includes_user_known_profile_block() -> None:
-    batch = make_batch()
-    context = make_context()
-    context.user_astro = resolve_user_astro(date(1998, 7, 12))
-    state = RuntimeStateResolver().resolve(batch=batch, character_context=context)
-    context_plan = ContextPlanner().plan(state=state, intent=RuntimeIntent())
-    result = PromptAssembler().assemble(context_plan=context_plan)
-
-    assert "user_known_profile" in [block.name for block in result.report.included_blocks]
-    assert "太阳星座：巨蟹座" in result.messages[0].content
-    assert "四象：水象" in result.messages[0].content
-    assert "1998-07-12" not in result.messages[0].content
-    assert [block.name for block in result.report.included_blocks][:6] == [
-        "core_safety",
-        "output_contract",
-        "role_boundary",
-        "character_identity",
-        "speaking_style",
-        "user_known_profile",
-    ]
 
 
 def test_prompt_assembler_keeps_static_system_prefix_invariant_for_kv_cache() -> None:

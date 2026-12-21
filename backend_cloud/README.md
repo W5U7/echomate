@@ -87,7 +87,6 @@ backend_cloud/
     schemas/                Pydantic request/response schemas
     screen_observation/     In-memory image safety validation and L1 working memory
     services/               Application services (auth, chat flow, VLM-First screen observe executor, etc.)
-    user_persona/           Account-level derived persona helpers (western zodiac / four elements)
   tests/                    Pytest unit, integration, and contract suites (see tests/README.md)
   .env.example
   alembic.ini

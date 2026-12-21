@@ -39,7 +39,6 @@ tests/
   screen_observation/      In-memory image safety and working memory tests
   services/                Application service tests
   support/                 Shared test doubles and fixtures
-  user_persona/            Account persona derivation tests
 ```
 
 ## Running Tests

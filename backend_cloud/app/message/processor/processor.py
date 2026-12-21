@@ -50,7 +50,6 @@ class MessageProcessor:
         """短事务读取阶段：读取角色配置/历史并组装 Prompt（允许调用方在 LLM 前释放 DB 连接）。"""
         character_context = await self._context_resolver.resolve(
             db=db,
-            user_id=batch.user_id,
             character_id=batch.character_id,
         )
         history_messages = await self._history_resolver.resolve(

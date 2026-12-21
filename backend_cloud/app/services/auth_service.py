@@ -78,9 +78,9 @@ def _validate_registration_input(
     password_reset_question: str,
     password_reset_answer: str,
     nickname: str | None,
-    gender: UserGender,
-    birthday: date,
-) -> tuple[str, str, str, str, UserGender, date]:
+    gender: UserGender | None = None,
+    birthday: date | None = None,
+) -> tuple[str, str, str, str, UserGender | None, date | None]:
     normalized_account = account.strip()
     if not normalized_account:
         raise ValidationError(
@@ -113,9 +113,10 @@ def _validate_registration_input(
     if not normalized_reset_answer:
         raise ValidationError("密保答案不能为空", code="PASSWORD_RESET_ANSWER_REQUIRED")
 
-    birthday_error = birthday_policy_message(birthday)
-    if birthday_error:
-        raise ValidationError(birthday_error, code="INVALID_BIRTHDAY")
+    if birthday is not None:
+        birthday_error = birthday_policy_message(birthday)
+        if birthday_error:
+            raise ValidationError(birthday_error, code="INVALID_BIRTHDAY")
 
     normalized_nickname = nickname.strip() if nickname else normalized_account
     return (
@@ -137,8 +138,8 @@ async def register_user(
     password_reset_question: str,
     password_reset_answer: str,
     nickname: str | None,
-    gender: UserGender,
-    birthday: date,
+    gender: UserGender | None = None,
+    birthday: date | None = None,
 ) -> User:
     (
         normalized_account,

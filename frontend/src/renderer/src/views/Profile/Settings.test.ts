@@ -16,7 +16,6 @@ const mockUser = {
   nickname: 'Echo',
   gender: null,
   birthday: null,
-  astro: null,
   avatar_url: null,
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-12-18T00:00:00Z',

@@ -168,12 +168,12 @@
           </div>
 
           <div class="field">
-            <span>性别</span>
-            <GenderChoice v-model="form.gender" :disabled="loading" />
+            <span>性别（可选）</span>
+            <GenderChoice v-model="form.gender" clearable :disabled="loading" />
           </div>
 
           <div class="field">
-            <span>生日</span>
+            <span>生日（可选）</span>
             <BirthdayFields
               v-model="form.birthday"
               :disabled="loading"
@@ -294,7 +294,8 @@ watch(
     form.passwordResetAnswer,
     form.nickname,
     form.gender,
-    form.birthday
+    form.birthday,
+    birthdayIncomplete.value
   ],
   () => {
     if (errorMessage.value) errorMessage.value = ''
@@ -342,7 +343,7 @@ async function handleFormSubmit(): Promise<void> {
   if (loading.value) return
 
   if (step.value === 'profile' && birthdayIncomplete.value) {
-    errorMessage.value = '请完整选择生日的年、月、日'
+    errorMessage.value = '请完整选择生日的年、月、日，或将三项全部留空'
     return
   }
 
@@ -360,10 +361,6 @@ async function handleFormSubmit(): Promise<void> {
   }
 
   const payload = toRegisterPayload(form)
-  if (!payload) {
-    errorMessage.value = '请选择性别'
-    return
-  }
 
   loading.value = true
   try {

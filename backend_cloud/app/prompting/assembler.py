@@ -36,7 +36,6 @@ MESSAGE_ENVELOPE_OVERHEAD_TOKENS = 4
 DEFAULT_BLOCK_TOKEN_BUDGETS: dict[str, int] = {
     "character_identity": 3000,
     "speaking_style": 1000,
-    "user_known_profile": 400,
     "proactive_context": 1200,
     "relevant_user_facts": 1600,
     "triggered_lorebook_entries": 2000,

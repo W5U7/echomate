@@ -102,12 +102,8 @@
             />
             <div class="account-copy">
               <strong class="account-name">{{ accountDisplayName }}</strong>
-              <div v-if="accountHandle || accountAstro" class="account-sub">
-                <span v-if="accountHandle" class="account-handle">{{ accountHandle }}</span>
-                <span v-if="accountAstro" class="account-zodiac">
-                  <WesternZodiacGlyph class="zodiac-icon" :sign="accountAstro.sun_sign" />
-                  <span>{{ accountAstro.sun_sign_label }}</span>
-                </span>
+              <div v-if="accountHandle" class="account-sub">
+                <span class="account-handle">{{ accountHandle }}</span>
               </div>
             </div>
           </div>
@@ -173,7 +169,6 @@ import { expireSession } from '@renderer/services/sessionCoordinator'
 import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import { getErrorMessage } from '@renderer/utils'
 import { confirmLogout, notifyFarewell } from '@renderer/utils/companionFeedback'
-import WesternZodiacGlyph from '@renderer/views/Profile/components/WesternZodiacGlyph.vue'
 import type { SettingsTab } from '@renderer/views/Profile/components/SettingsSidebar.vue'
 
 const route = useRoute()
@@ -197,7 +192,6 @@ const accountHandle = computed(() => {
   if (!account || account === accountDisplayName.value) return null
   return `@${account}`
 })
-const accountAstro = computed(() => currentUser.value?.astro ?? null)
 
 const loggingOut = ref(false)
 const togglingObservation = ref(false)
@@ -546,20 +540,6 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 110px;
-}
-
-.account-zodiac {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--em-accent-strong);
-  font-weight: 600;
-}
-
-.zodiac-icon {
-  width: 11px;
-  height: 11px;
-  flex-shrink: 0;
 }
 
 .dropdown-item {

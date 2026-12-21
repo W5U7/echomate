@@ -13,13 +13,6 @@ async def get_user_by_account(db: AsyncSession, account: str) -> User | None:
     return result.scalars().first()
 
 
-async def get_user_birthday_by_id(db: AsyncSession, user_id: int) -> date | None:
-    """读取账号生日，供运行时推导星座；用户不存在或未填时返回 None。"""
-    stmt = select(User.birthday).where(User.id == user_id)
-    result = await db.execute(stmt)
-    return result.scalar_one_or_none()
-
-
 async def create_user(
     db: AsyncSession,
     *,
@@ -28,8 +21,8 @@ async def create_user(
     password_reset_question: str,
     password_reset_answer_hash: str,
     nickname: str,
-    gender: UserGender,
-    birthday: date,
+    gender: UserGender | None = None,
+    birthday: date | None = None,
 ) -> User:
     user = User(
         account=account,
