@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { CharacterItem } from '@renderer/types/characterServiceType'
+import { ApiAuthenticationExpiredError, ApiServerError } from '@renderer/types/common'
 
 import { createLive2DProactiveScheduler } from './proactiveScheduler'
 
-function createCharacter(id: number): CharacterItem {
+function createCharacter(id: number, profile: CharacterItem['profile'] = null): CharacterItem {
   return {
     id,
     user_id: 1,
@@ -13,8 +14,35 @@ function createCharacter(id: number): CharacterItem {
     short_description: '桌宠测试角色',
     created_at: '2026-05-24T00:00:00Z',
     updated_at: '2026-05-24T00:00:00Z',
-    profile: null
+    profile
   }
+}
+
+function createProfiledCharacter(id: number): CharacterItem {
+  return createCharacter(id, {
+    id: 1,
+    character_id: id,
+    personality_traits: null,
+    speaking_style: null,
+    system_prompt: null,
+    created_at: '2026-12-16T00:00:00Z',
+    updated_at: '2026-12-16T00:00:00Z',
+    reply_strategy: {
+      merge: { window_seconds: 5 },
+      chunk_timing: { seconds_per_char: 0.1, min_delay_seconds: 0.2, max_delay_seconds: 2 },
+      live2d: {
+        model_id: 'default',
+        proactive_frequency: {
+          mode: 'custom',
+          interval_minutes: 1,
+          probability: 100
+        },
+        proactive_screen_observation: {
+          enabled: false
+        }
+      }
+    }
+  })
 }
 
 describe('createLive2DProactiveScheduler', () => {
@@ -111,6 +139,62 @@ describe('createLive2DProactiveScheduler', () => {
     expect(reportWithScreenObservation).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(60_000)
     expect(reportWithScreenObservation).toHaveBeenCalledTimes(3)
+    scheduler.stop()
+  })
+
+  it('stops permanently on 404 character deletion without 60s infinite retry polling', async () => {
+    const getCharacterDetail = vi.fn(async () => {
+      throw new ApiServerError('伙伴不存在', {
+        code: 'CHARACTER_NOT_FOUND',
+        details: null,
+        traceId: null,
+        status: 404
+      })
+    })
+
+    const scheduler = createLive2DProactiveScheduler({
+      getCharacterDetail,
+      getPetSettings: vi.fn(async () => ({ visible: true })),
+      isStreamReady: vi.fn(async () => true),
+      reportSignal: vi.fn()
+    })
+
+    scheduler.start()
+    await scheduler.setCharacter(7)
+    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
+    scheduler.stop()
+  })
+
+  it('stops permanently on 401 session expiry without polling or redundant character refetch', async () => {
+    const getCharacterDetail = vi.fn().mockResolvedValueOnce(createProfiledCharacter(7))
+    const reportSignal = vi.fn().mockRejectedValueOnce(
+      new ApiAuthenticationExpiredError('expired', {
+        code: 'TOKEN_EXPIRED',
+        details: null,
+        traceId: null,
+        status: 401
+      })
+    )
+
+    const scheduler = createLive2DProactiveScheduler({
+      getCharacterDetail,
+      getPetSettings: vi.fn(async () => ({ visible: true })),
+      isStreamReady: vi.fn(async () => true),
+      reportSignal
+    })
+
+    scheduler.start()
+    await scheduler.setCharacter(7)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
+    expect(reportSignal).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
+    expect(reportSignal).toHaveBeenCalledTimes(1)
     scheduler.stop()
   })
 })

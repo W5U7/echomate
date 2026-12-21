@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -44,7 +44,7 @@ vi.mock('@renderer/services/chatStreamManager', () => ({
 
 import ChatPanel from './ChatPanel.vue'
 
-function makeCharacterWithoutProfile(id: number, name: string): CharacterItem {
+function makeCharacter(id: number, name: string, withProfile: boolean): CharacterItem {
   return {
     id,
     user_id: 1,
@@ -53,41 +53,30 @@ function makeCharacterWithoutProfile(id: number, name: string): CharacterItem {
     short_description: '尚未配置资料的角色',
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
-    profile: null
-  }
-}
-
-function makeCharacterWithProfile(id: number, name: string): CharacterItem {
-  return {
-    ...makeCharacterWithoutProfile(id, name),
-    profile: {
-      id: id * 10,
-      character_id: id,
-      personality_traits: '温柔',
-      speaking_style: '自然',
-      system_prompt: '你是桌宠',
-      reply_strategy: {
-        merge: { window_seconds: 10 },
-        chunk_timing: {
-          seconds_per_char: 0.3,
-          min_delay_seconds: 0.2,
-          max_delay_seconds: 4.0
-        },
-        live2d: {
-          model_id: 'pixel-cat',
-          proactive_frequency: {
-            mode: 'medium',
-            interval_minutes: 30,
-            probability: 80
+    profile: withProfile
+      ? {
+          id: id * 10,
+          character_id: id,
+          personality_traits: '温柔',
+          speaking_style: '自然',
+          system_prompt: '你是桌宠',
+          reply_strategy: {
+            merge: { window_seconds: 10 },
+            chunk_timing: {
+              seconds_per_char: 0.3,
+              min_delay_seconds: 0.2,
+              max_delay_seconds: 4.0
+            },
+            live2d: {
+              model_id: 'pixel-cat',
+              proactive_frequency: { mode: 'medium', interval_minutes: 30, probability: 80 },
+              proactive_screen_observation: { enabled: false }
+            }
           },
-          proactive_screen_observation: {
-            enabled: false
-          }
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z'
         }
-      },
-      created_at: '2026-01-01T00:00:00Z',
-      updated_at: '2026-01-01T00:00:00Z'
-    }
+      : null
   }
 }
 
@@ -116,6 +105,23 @@ function makeMessagesResponse(characterId: number, content: string): Conversatio
   }
 }
 
+async function mountChatPanel(activeCharacter: CharacterItem): Promise<VueWrapper> {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', name: 'dashboard', component: { template: '<div />' } }]
+  })
+  await router.push('/')
+  await router.isReady()
+
+  return mount(ChatPanel, {
+    props: { activeCharacter, hasCharacters: true },
+    global: {
+      plugins: [router],
+      stubs: { ChatHeader: true, ChatComposer: true, StateBlock: true }
+    }
+  })
+}
+
 describe('ChatPanel followChatWithPet resilience', () => {
   const sendCommandMock = vi.fn()
   const openPetMock = vi.fn()
@@ -131,13 +137,8 @@ describe('ChatPanel followChatWithPet resilience', () => {
       configurable: true,
       writable: true,
       value: {
-        live2dPet: {
-          sendCommand: sendCommandMock,
-          open: openPetMock
-        },
-        screenObservation: {
-          reportChatActivity: vi.fn()
-        }
+        live2dPet: { sendCommand: sendCommandMock, open: openPetMock },
+        screenObservation: { reportChatActivity: vi.fn() }
       }
     })
   })
@@ -152,28 +153,7 @@ describe('ChatPanel followChatWithPet resilience', () => {
       makeMessagesResponse(11, '即使没有 Profile 也要加载的历史消息')
     )
 
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: '/', name: 'dashboard', component: { template: '<div />' } }]
-    })
-    await router.push('/')
-    await router.isReady()
-
-    const wrapper = mount(ChatPanel, {
-      props: {
-        activeCharacter: makeCharacterWithoutProfile(11, '无资料伙伴'),
-        hasCharacters: true
-      },
-      global: {
-        plugins: [router],
-        stubs: {
-          ChatHeader: true,
-          ChatComposer: true,
-          StateBlock: true
-        }
-      }
-    })
-
+    const wrapper = await mountChatPanel(makeCharacter(11, '无资料伙伴', false))
     await flushPromises()
 
     expect(sendCommandMock).not.toHaveBeenCalled()
@@ -188,9 +168,7 @@ describe('ChatPanel followChatWithPet resilience', () => {
     getConversationMessagesByCharacterMock.mockResolvedValue(
       makeMessagesResponse(12, '有 Profile 角色的聊天记录')
     )
-    await wrapper.setProps({
-      activeCharacter: makeCharacterWithProfile(12, '星见')
-    })
+    await wrapper.setProps({ activeCharacter: makeCharacter(12, '星见', true) })
     await flushPromises()
 
     expect(sendCommandMock).toHaveBeenCalledWith({
@@ -216,28 +194,7 @@ describe('ChatPanel followChatWithPet resilience', () => {
       makeMessagesResponse(21, 'IPC 异常后仍正常加载的历史消息')
     )
 
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: '/', name: 'dashboard', component: { template: '<div />' } }]
-    })
-    await router.push('/')
-    await router.isReady()
-
-    const wrapper = mount(ChatPanel, {
-      props: {
-        activeCharacter: makeCharacterWithProfile(21, '容错伙伴'),
-        hasCharacters: true
-      },
-      global: {
-        plugins: [router],
-        stubs: {
-          ChatHeader: true,
-          ChatComposer: true,
-          StateBlock: true
-        }
-      }
-    })
-
+    const wrapper = await mountChatPanel(makeCharacter(21, '容错伙伴', true))
     await flushPromises()
 
     expect(sendCommandMock).toHaveBeenCalledTimes(1)

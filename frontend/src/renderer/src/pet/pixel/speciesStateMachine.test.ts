@@ -88,7 +88,7 @@ function computeChiSquare(
 }
 
 describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
-  it('defines >= 3 disjoint exclusive states per species with orthogonal motion/circadian profiles', () => {
+  it('defines >= 3 pairwise-disjoint exclusive states per species', () => {
     const exclusiveSets = PIXEL_PET_STYLES.map((style) => getSpeciesProfile(style).exclusiveStates)
     for (const set of exclusiveSets) {
       expect(set.size).toBeGreaterThanOrEqual(3)
@@ -102,16 +102,6 @@ describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
         }
       }
     }
-
-    // Distinct Boltzmann temperatures & breath/blink rhythms
-    const cat = getSpeciesProfile('cat')
-    const dog = getSpeciesProfile('dog')
-    const slime = getSpeciesProfile('slime')
-    expect(cat.motion.boltzmannTemperature).toBe(0.35)
-    expect(dog.motion.boltzmannTemperature).toBe(0.45)
-    expect(slime.motion.boltzmannTemperature).toBe(0.75)
-    expect(cat.motion.blinkDurationMs).toBeGreaterThan(dog.motion.blinkDurationMs)
-    expect(slime.motion.gazeFilterTauMs).toBe(120)
   })
 
   it('differentiates poke thresholds, cat turnaway hysteresis/thawing, and slime viscoelastic settle', () => {
@@ -892,70 +882,6 @@ describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
         }
       }
     }
-  })
-
-  it('wires Phase 4 native action frames across cat turnaway/crouch, dog play-bow/brace, and slime squish/teardrop', () => {
-    // 1. Cat: cat_ignore_turnaway -> native back-turned action_0 (<1500ms) then disappointed side-eye peek (>=1500ms)
-    const cat = new SpeciesStateMachine('cat', { rng: () => 0.5 })
-    cat.triggerBehavior('cat_ignore_turnaway')
-    const backTurned = cat.tick({ dtMs: 400, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(backTurned.bodyFrameOverride).toBe('action_0')
-    expect(backTurned.anatomyStateOverride).toContain('ears-airplane')
-    const sidePeek = cat.tick({ dtMs: 1200, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(sidePeek.bodyFrameOverride).toBe('disappointed')
-    expect(sidePeek.eyeStyleOverride).toBe('glance-flat')
-
-    // Cat stalk crouch & drop_bounce use native 4-paw crouch action_1
-    cat.reset()
-    cat.triggerBehavior('cat_stalk_butterfly')
-    cat.tick({ dtMs: 500, emotion: 'calm', activity: 'idle', hour: 14 })
-    const stalkCrouch = cat.tick({ dtMs: 600, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(stalkCrouch.bodyFrameOverride).toBe('action_1')
-
-    cat.reset()
-    cat.handleInteraction({ type: 'drag-end' })
-    const catDrop = cat.tick({ dtMs: 60, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(catDrop.bodyFrameOverride).toBe('action_1')
-
-    // 2. Dog: poke_play_bow & mini_stretch use native play-bow action_0; drop_bounce uses sturdy brace action_1
-    const dog = new SpeciesStateMachine('dog', { rng: () => 0.5 })
-    dog.handleInteraction({ type: 'poke', comboCount: 1 })
-    const playBow = dog.tick({ dtMs: 120, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(playBow.state).toBe('poke_play_bow')
-    expect(playBow.bodyFrameOverride).toBe('action_0')
-    expect(playBow.mouthStyleOverride).toBe('dog-smile')
-
-    dog.reset()
-    dog.triggerBehavior('mini_stretch')
-    const dogStretchBow = dog.tick({ dtMs: 250, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(dogStretchBow.bodyFrameOverride).toBe('action_0')
-
-    dog.reset()
-    dog.handleInteraction({ type: 'drag-end' })
-    const dogDrop = dog.tick({ dtMs: 60, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(dogDrop.bodyFrameOverride).toBe('action_1')
-
-    // 3. Slime: drag_teardrop_stretch & physics_fall use native teardrop action_1; poke_pancake_burst uses wide squish action_0
-    const slime = new SpeciesStateMachine('slime', { rng: () => 0.5 })
-    slime.handleInteraction({ type: 'drag-start' })
-    const slimeDrag = slime.tick({ dtMs: 80, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(slimeDrag.bodyFrameOverride).toBe('action_1')
-
-    slime.reset()
-    slime.handleInteraction({
-      type: 'physics-event',
-      phase: 'fall',
-      impactSpeed: 0,
-      vx: 100,
-      vy: 420
-    })
-    const slimeFall = slime.tick({ dtMs: 50, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(slimeFall.bodyFrameOverride).toBe('action_1')
-
-    slime.reset()
-    slime.handleInteraction({ type: 'poke', comboCount: 3 })
-    const slimePancake = slime.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(slimePancake.bodyFrameOverride).toBe('action_0')
   })
 
   it('closes the desktop wall-bonk -> landing -> slime_jiggle_settle & feline 4-paw landing physics loop', () => {

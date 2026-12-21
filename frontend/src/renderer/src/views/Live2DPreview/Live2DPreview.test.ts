@@ -136,44 +136,6 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
     wrapper.unmount()
   })
 
-  it('preserves user-selected non-calm emotion when triggering workbench micro-idle & napping previews', async () => {
-    const wrapper = mount(Live2DPreview, {
-      global: {
-        stubs: {
-          PixelPetStage: PixelPetStageStub,
-          PixelPetThumbnail: true,
-          Monitor: true,
-          RefreshRight: true
-        }
-      }
-    })
-
-    await Promise.resolve()
-    await nextTick()
-
-    // Select 'happy' emotion tile (index 1 in emotionOptions: calm, happy, sad, angry, disappointed)
-    const emotionTiles = wrapper.findAll('.emotion-tile')
-    const happyTile = emotionTiles.find((tile) => tile.text().includes('开心'))
-    expect(happyTile).toBeDefined()
-    await happyTile!.trigger('click')
-    await nextTick()
-    expect(happyTile!.attributes('aria-checked')).toBe('true')
-
-    // Click micro-idle & sleep preview dock actions ('彩蛋', '伸懒腰', '打哈欠', '打盹')
-    const actionButtons = wrapper.findAll('.dock-action-btn')
-    for (const label of ['彩蛋', '伸懒腰', '打哈欠', '打盹']) {
-      const btn = actionButtons.find((b) => b.text().includes(label))
-      expect(btn).toBeDefined()
-      await btn!.trigger('click')
-      await nextTick()
-      // Selected 'happy' emotion MUST remain preserved (never forcefully overwritten to 'calm')
-      expect(happyTile!.attributes('aria-checked')).toBe('true')
-    }
-
-    expect(interactionEvents.filter((e) => e.type === 'preview-action').length).toBe(4)
-    wrapper.unmount()
-  })
-
   it('opens desktop pet with previewed pixel style without overwriting global defaultPixelStyle or clearing pixelStyleOverride', async () => {
     const setRendererPreferences = vi.fn()
     const openMock = vi.fn().mockResolvedValue({

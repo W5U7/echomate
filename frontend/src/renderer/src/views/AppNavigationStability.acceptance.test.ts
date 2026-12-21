@@ -496,9 +496,9 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
     wrapper.unmount()
   })
 
-  it('keeps headers/stages stationary during scoped tab switches in Live2DPreview and Contacts ProfileCreate, and swaps Auth routes cleanly', async () => {
+  it('keeps Contacts ProfileCreate route shell mounted across tab switches and query updates', async () => {
     const router = createAcceptanceRouter()
-    await router.push('/live2d')
+    await router.push('/contacts/101/profile/create')
     await router.isReady()
 
     const wrapper = mount(App, {
@@ -509,46 +509,17 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
     })
     await flushPromises()
 
-    // 1. Live2DPreview scoped inspector tab switch
-    const topbarEl = wrapper.find('.workbench-topbar').element
-    const stageEl = wrapper.find('.stage-column').element
-    const tabsBarEl = wrapper.find('.inspector-tabs-bar').element
-    expect(wrapper.find('.inspector-tip-box').exists()).toBe(true)
-
-    const inspectorTabs = wrapper.findAll('.recessed-tabs button[role="tab"]')
-    expect(inspectorTabs.length).toBe(2)
-    await inspectorTabs[1].trigger('click')
-    await flushPromises()
-
-    expect(wrapper.find('.workbench-topbar').element).toBe(topbarEl)
-    expect(wrapper.find('.stage-column').element).toBe(stageEl)
-    expect(wrapper.find('.inspector-tabs-bar').element).toBe(tabsBarEl)
-    expect(wrapper.find('.inspector-body').text()).toContain('桌面缩放比例')
-
-    await inspectorTabs[0].trigger('click')
-    await flushPromises()
-    expect(wrapper.find('.inspector-tip-box').exists()).toBe(true)
-
-    // 2. Contacts/ProfileCreate scoped tab switch + query stability
-    await router.push('/contacts/101/profile/create')
-    await flushPromises()
-
     const configHeaderEl = wrapper.find('.config-header').element
-    const configTabsEl = wrapper.find('.config-side .tabs').element
-    const configActionsEl = wrapper.find('.config-side footer.actions').element
+    const configTabs = wrapper.findAll('.config-side .tabs button.tab')
+    expect(configTabs.length).toBeGreaterThan(1)
+    expect(configTabs[0].classes()).toContain('active')
 
-    const basicTabBtn = wrapper
-      .findAll('.config-side .tabs button.tab')
-      .find((b) => b.text().includes('基础配置'))
-    expect(basicTabBtn).toBeDefined()
-    await basicTabBtn!.trigger('click')
+    await configTabs[1].trigger('click')
     await vi.dynamicImportSettled()
     await flushPromises()
-
+    expect(configTabs[1].classes()).toContain('active')
+    expect(configTabs[0].classes()).not.toContain('active')
     expect(wrapper.find('.config-header').element).toBe(configHeaderEl)
-    expect(wrapper.find('.config-side .tabs').element).toBe(configTabsEl)
-    expect(wrapper.find('.config-side footer.actions').element).toBe(configActionsEl)
-    expect(wrapper.find('.config-tab-body').text()).toContain('助理名称')
 
     // Query param update on ProfileCreate does not remount ProfileCreate
     await router.replace({

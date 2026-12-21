@@ -87,17 +87,40 @@ function createMockWindow(initialLoading = true): MockWindowHarness {
   }
 }
 
+function createMainController(...windows: BrowserWindow[]): MainWindowController {
+  const queue = [...windows]
+  return new MainWindowController({
+    platform: 'win32',
+    icon: undefined,
+    preloadPath: '/preload.js',
+    createBrowserWindow: () => queue.shift()!,
+    loadRenderer: vi.fn(),
+    handleClose: vi.fn()
+  })
+}
+
+function createPetController(window: BrowserWindow): Live2DPetWindowController {
+  const workArea = { x: 0, y: 0, width: 1920, height: 1080 }
+  return new Live2DPetWindowController({
+    icon: undefined,
+    preloadPath: '/preload.js',
+    screen: {
+      getPrimaryDisplay: () => ({ workArea }),
+      getDisplayMatching: () => ({ workArea })
+    },
+    persistence: { read: () => ({}), save: vi.fn(), scheduleSave: vi.fn() },
+    createBrowserWindow: () => window,
+    loadRenderer: vi.fn(),
+    buildMenu: () => ({ popup: vi.fn() }) as unknown as Menu,
+    showMainWindow: vi.fn(),
+    onVisibilityChanged: vi.fn()
+  })
+}
+
 describe('MainWindowController openMainChat loading queue', () => {
   it('queues openMainChat during initial load and flushes via sendToRenderer on did-finish-load', () => {
     const harness = createMockWindow(true)
-    const controller = new MainWindowController({
-      platform: 'win32',
-      icon: undefined,
-      preloadPath: '/preload.js',
-      createBrowserWindow: () => harness.window,
-      loadRenderer: vi.fn(),
-      handleClose: vi.fn()
-    })
+    const controller = createMainController(harness.window)
 
     const anchor: ProactiveContextAnchor = {
       characterId: 7,
@@ -132,15 +155,7 @@ describe('MainWindowController openMainChat loading queue', () => {
   it('clears stale pending openMainChat and navigate payloads on render-process-gone and closed', () => {
     const first = createMockWindow(true)
     const second = createMockWindow(true)
-    const windows = [first.window, second.window]
-    const controller = new MainWindowController({
-      platform: 'win32',
-      icon: undefined,
-      preloadPath: '/preload.js',
-      createBrowserWindow: () => windows.shift()!,
-      loadRenderer: vi.fn(),
-      handleClose: vi.fn()
-    })
+    const controller = createMainController(first.window, second.window)
 
     const anchor: ProactiveContextAnchor = {
       characterId: 9,
@@ -184,24 +199,7 @@ describe('MainWindowController openMainChat loading queue', () => {
 describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
   it('queues first Alt+Space toggleQuickReply until the pet renderer fetches getSyncSnapshot', () => {
     const harness = createMockWindow(true)
-    const controller = new Live2DPetWindowController({
-      icon: undefined,
-      preloadPath: '/preload.js',
-      screen: {
-        getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
-        getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } })
-      },
-      persistence: {
-        read: () => ({}),
-        save: vi.fn(),
-        scheduleSave: vi.fn()
-      },
-      createBrowserWindow: () => harness.window,
-      loadRenderer: vi.fn(),
-      buildMenu: () => ({ popup: vi.fn() }) as unknown as Menu,
-      showMainWindow: vi.fn(),
-      onVisibilityChanged: vi.fn()
-    })
+    const controller = createPetController(harness.window)
 
     // Returns false before any character is selected
     expect(controller.toggleQuickReply()).toBe(false)
@@ -248,24 +246,7 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
 
   it('dispatches toggleQuickReply immediately after getSyncSnapshot(sender) even while subresources keep isLoading() true', () => {
     const harness = createMockWindow(true)
-    const controller = new Live2DPetWindowController({
-      icon: undefined,
-      preloadPath: '/preload.js',
-      screen: {
-        getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
-        getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } })
-      },
-      persistence: {
-        read: () => ({}),
-        save: vi.fn(),
-        scheduleSave: vi.fn()
-      },
-      createBrowserWindow: () => harness.window,
-      loadRenderer: vi.fn(),
-      buildMenu: () => ({ popup: vi.fn() }) as unknown as Menu,
-      showMainWindow: vi.fn(),
-      onVisibilityChanged: vi.fn()
-    })
+    const controller = createPetController(harness.window)
 
     controller.open({
       characterId: 8,
