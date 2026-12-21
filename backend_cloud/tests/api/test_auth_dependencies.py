@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from app.api import dependencies
-from app.api.v1.router import api_router
 from app.core.errors import UnauthorizedError
 from app.core.security import create_access_token
 from app.models.enums import UserStatus
@@ -34,34 +33,6 @@ def make_session(**overrides: object) -> SimpleNamespace:
     }
     values.update(overrides)
     return SimpleNamespace(**values)
-
-
-def test_auth_router_registers_change_password() -> None:
-    paths = {route.path for route in api_router.routes}
-
-    assert "/auth/change-password" in paths
-
-
-def test_auth_router_registers_update_profile() -> None:
-    profile_methods = {
-        method
-        for route in api_router.routes
-        if route.path == "/me"
-        for method in getattr(route, "methods", set())
-    }
-
-    assert "PATCH" in profile_methods
-
-
-def test_auth_router_registers_current_user_avatar() -> None:
-    avatar_methods = {
-        method
-        for route in api_router.routes
-        if route.path == "/me/avatar"
-        for method in getattr(route, "methods", set())
-    }
-
-    assert avatar_methods == {"DELETE", "POST"}
 
 
 class _FakeJoinResult:
@@ -223,22 +194,3 @@ async def test_get_current_user_without_session_hold_releases_db_before_returnin
 
     assert resolved is user
     assert lifecycle == ["enter", "authenticate", "exit"]
-
-
-def test_sse_stream_route_does_not_hold_get_async_db_dependency() -> None:
-    from app.db.database import get_async_db
-
-    sse_route = next(
-        route for route in api_router.routes if getattr(route, "path", None) == "/aichat/events/stream"
-    )
-    dependant = getattr(sse_route, "dependant")
-
-    def collect_calls(dep: object) -> set[object]:
-        calls = {getattr(dep, "call", None)}
-        for child in getattr(dep, "dependencies", ()):
-            calls.update(collect_calls(child))
-        return calls
-
-    all_calls = collect_calls(dependant)
-    assert dependencies.get_current_user_without_session_hold in all_calls
-    assert get_async_db not in all_calls

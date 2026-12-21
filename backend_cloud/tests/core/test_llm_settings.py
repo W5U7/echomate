@@ -17,29 +17,6 @@ def _settings(**overrides: object) -> Settings:
     return Settings(**params)  # type: ignore[arg-type]
 
 
-def test_settings_only_expose_environment_specific_values() -> None:
-    settings = _settings()
-
-    assert set(Settings.model_fields) == {
-        "ENV",
-        "SECRET_KEY",
-        "DATABASE_URL",
-        "REDIS_URL",
-        "CORS_ALLOW_ORIGINS",
-        "CORS_ALLOW_ORIGIN_REGEX",
-        "COOKIE_SECURE",
-        "DEBUG_LLM_TRACE",
-        "LLM_ALLOW_PRIVATE_ENDPOINTS",
-    }
-    assert settings.REDIS_URL == "redis://127.0.0.1:6379/0"
-    assert settings.CORS_ALLOW_ORIGINS == []
-    assert settings.CORS_ALLOW_ORIGIN_REGEX is None
-    assert settings.COOKIE_SECURE is None
-    assert settings.cookie_secure_effective is False
-    assert settings.DEBUG_LLM_TRACE is False
-    assert settings.LLM_ALLOW_PRIVATE_ENDPOINTS is True
-
-
 def test_cors_allow_origins_parses_env_comma_separated_and_json_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -3,11 +3,13 @@ import logging
 
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from redis.asyncio import from_url as redis_from_url
+from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.middleware.screen_observation_upload_limit import (
@@ -145,7 +147,14 @@ async def handle_request_validation_error(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     trace_id = getattr(request.state, "trace_id", None) or normalize_trace_id(None)
-    errors = exc.errors()
+    errors = jsonable_encoder(
+        exc.errors(),
+        custom_encoder={
+            BaseException: str,
+            bytes: lambda value: value.decode("utf-8", errors="replace"),
+            UploadFile: lambda value: value.filename or "<upload>",
+        },
+    )
     message = "请求参数格式不正确"
     if errors:
         first_msg = errors[0].get("msg")

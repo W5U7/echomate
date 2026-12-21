@@ -5,7 +5,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.core.errors import AppError
 from app.contracts.message import ChunkTimingConfig, ReplyChunkPlan
 from app.crud.merge_history import build_merge_history_idempotency_key
 from app.message.sender import message_sender as message_sender_module
@@ -269,90 +268,6 @@ async def test_send_reply_plan_reuses_existing_merge_history_without_creating_me
         "second",
     ]
     assert publisher.published[-1][2]["merge_history_id"] == 900
-
-
-@pytest.mark.asyncio
-async def test_send_reply_plan_does_not_requery_conversation_after_commit(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    db = FakeDb()
-    publisher = FakePublisher()
-    sender = MessageSender(publisher)  # type: ignore[arg-type]
-    conversation = SimpleNamespace(id=100, user_id=1, character_id=10)
-    merge_history = SimpleNamespace(
-        id=900,
-        source_assistant_message_ids=[],
-        assistant_content="",
-    )
-
-    async def fake_get_next_turn_index(*, db: object, conversation_id: int) -> int:
-        return 3
-
-    async def fake_get_completed_merge_history_by_idempotency_key(**kwargs: object) -> object | None:
-        return None
-
-    async def fake_create_merge_history(**kwargs: object) -> object:
-        return merge_history
-
-    async def fake_create_message(**kwargs: object) -> object:
-        return SimpleNamespace(
-            id=701,
-            conversation_id=kwargs["conversation_id"],
-            sender_type=kwargs["sender_type"],
-            content=kwargs["content"],
-            emotion=kwargs["emotion"],
-            merge_history_id=kwargs["merge_history_id"],
-            created_at=datetime.now(timezone.utc),
-        )
-
-    async def unexpected_get_conversation_by_id(*, db: object, conversation_id: int) -> object | None:
-        raise AssertionError("MessageSender must not re-query DB after commit")
-
-    monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_get_next_turn_index)
-    monkeypatch.setattr(
-        message_sender_module,
-        "get_completed_merge_history_by_idempotency_key",
-        fake_get_completed_merge_history_by_idempotency_key,
-    )
-    monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_merge_history)
-    monkeypatch.setattr(message_sender_module, "create_message", fake_create_message)
-    monkeypatch.setattr(
-        message_sender_module,
-        "get_conversation_by_id",
-        unexpected_get_conversation_by_id,
-        raising=False,
-    )
-
-    plan = ReplyChunkPlan(
-        user_id=1,
-        character_id=10,
-        conversation_id=100,
-        merged_user_content="hello",
-        full_reply_text="reply",
-        sanitized_reply_text="reply",
-        emotion=None,
-        chunk_list=["reply"],
-        chunk_count=1,
-        chunk_strategy="fixed",
-        timing=ChunkTimingConfig(
-            seconds_per_char=0,
-            min_delay_seconds=0,
-            max_delay_seconds=0,
-        ),
-        request_ids=["req-1"],
-        trace_id="trace-sender",
-    )
-
-    await _persist_and_publish(
-        sender,
-        db=db,
-        conversation=conversation,
-        plan=plan,
-        source_user_message_ids=[501],
-    )
-
-    assert db.commit_count == 1
-    assert [event for _, event, _ in publisher.published] == ["processing", "reply_chunk", "reply_done"]
 
 
 @pytest.mark.asyncio

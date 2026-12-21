@@ -3,212 +3,23 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from io import BytesIO
-from types import SimpleNamespace
 
-from PIL import Image
 import pytest
 
-from app.character_config.public import default_reply_strategy_for_persist
-from app.character_runtime.service import CharacterRuntimeService
-from app.llm_gateway.contracts import StructuredLLMResponse
 from app.llm_output.schemas import ScreenProactiveReply
-from app.message.public import MessageSender
 from app.schemas.chat_model import Live2DProactiveFeedbackRequest
 from app.screen_observation.public import (
     ScreenWorkingMemoryNode,
     create_screen_working_memory_store,
 )
-from app.services import screen_proactive_observe_service as observe_module
-from app.services.screen_proactive_observe_service import ProactiveObserveExecutor
-
-
-def _webp_bytes(color: tuple[int, int, int] = (20, 40, 80)) -> bytes:
-    buf = BytesIO()
-    Image.new("RGB", (320, 180), color).save(buf, format="WEBP")
-    return buf.getvalue()
-
-
-class _BytesUpload:
-    def __init__(self, payload: bytes) -> None:
-        self._payload = payload
-        self._offset = 0
-        self.content_type = "image/webp"
-        self.filename = "frame.webp"
-
-    async def read(self, size: int = -1) -> bytes:
-        if size < 0:
-            chunk = self._payload[self._offset :]
-            self._offset = len(self._payload)
-            return chunk
-        chunk = self._payload[self._offset : self._offset + size]
-        self._offset += len(chunk)
-        return chunk
-
-
-class _FakePublisher:
-    def __init__(self) -> None:
-        self.events: list[tuple[int, str, dict[str, object]]] = []
-
-    async def publish(self, user_id: int, *, event: str, data: dict[str, object]) -> None:
-        self.events.append((user_id, event, data))
-
-
-class _FakeDb:
-    async def commit(self) -> None:
-        return None
-
-    async def rollback(self) -> None:
-        return None
-
-
-class _ControllableVLM:
-    def __init__(
-        self,
-        reply: ScreenProactiveReply,
-        *,
-        entered_event: asyncio.Event | None = None,
-        release_event: asyncio.Event | None = None,
-    ) -> None:
-        self.reply = reply
-        self.entered_event = entered_event
-        self.release_event = release_event
-        self.calls = 0
-
-    async def complete(self, messages, *, context, options=None):  # type: ignore[no-untyped-def]
-        raise NotImplementedError
-
-    async def complete_structured(self, messages, *, schema, context, options=None):  # type: ignore[no-untyped-def]
-        self.calls += 1
-        if self.entered_event is not None:
-            self.entered_event.set()
-        if self.release_event is not None:
-            await self.release_event.wait()
-        return StructuredLLMResponse(
-            parsed=self.reply,
-            raw_content=self.reply.model_dump_json(),
-            model="qwen3-vl-flash",
-            finish_reason="stop",
-            metadata={
-                "response_type": "chat.completion",
-                "response_metadata": {"model_name": "qwen3-vl-flash"},
-                "additional_kwargs": {},
-            },
-        )
-
-
-def _wire_state_machine_harness(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    llm_client: _ControllableVLM,
-    initial_policy_state: dict[str, object] | None = None,
-    working_memory_store: object | None = None,
-    chat_active_flag: list[bool] | None = None,
-) -> tuple[ProactiveObserveExecutor, _FakePublisher, dict[str, object]]:
-    publisher = _FakePublisher()
-    sender = MessageSender(publisher)
-    strategy = default_reply_strategy_for_persist()
-    strategy["live2d"] = {
-        **dict(strategy["live2d"]),  # type: ignore[arg-type]
-        "proactive_frequency": {
-            "mode": "custom",
-            "interval_minutes": 10,
-            "probability": 100,
-        },
-        "proactive_screen_observation": {
-            "enabled": True,
-        },
-    }
-    is_chat_active_box = chat_active_flag if chat_active_flag is not None else [False]
-    wm_store = working_memory_store or create_screen_working_memory_store(redis_client=None)
-
-    state: dict[str, object] = {
-        "completed": [],
-        "sent_plans": [],
-        "promoted_feedback_calls": [],
-        "working_memory": wm_store,
-        "profile": SimpleNamespace(
-            personality_traits="温柔又细心",
-            speaking_style="短句自然口语",
-            system_prompt="你是星见",
-            reply_strategy=strategy,
-            proactive_policy_state=dict(initial_policy_state or {}),
-        ),
-        "character": SimpleNamespace(id=3, user_id=2, name="星见", short_description="桌宠"),
-        "conversation": SimpleNamespace(
-            id=41,
-            user_id=2,
-            character_id=3,
-            channel="live2d",
-            last_message_content=None,
-            last_message_at=None,
-        ),
-    }
-
-    @asynccontextmanager
-    async def session_factory():
-        yield _FakeDb()
-
-    async def fake_owned(**_kwargs: object) -> SimpleNamespace:
-        return state["character"]  # type: ignore[return-value]
-
-    async def fake_profile(**_kwargs: object) -> SimpleNamespace:
-        return state["profile"]  # type: ignore[return-value]
-
-    async def fake_get_or_create_conv(**_kwargs: object) -> tuple[SimpleNamespace, bool]:
-        return state["conversation"], False  # type: ignore[return-value]
-
-    async def fake_get_conv(**_kwargs: object) -> SimpleNamespace:
-        return state["conversation"]  # type: ignore[return-value]
-
-    async def fake_lock_conv(**_kwargs: object) -> SimpleNamespace:
-        return state["conversation"]  # type: ignore[return-value]
-
-    async def fake_recent_histories(**_kwargs: object) -> list[object]:
-        return []
-
-    async def fake_chat_active(**kwargs: object) -> bool:
-        _ = kwargs
-        return is_chat_active_box[0]
-
-    async def fake_persist_reply_plan(**_kwargs: object) -> tuple[int, list[object]]:
-        return 77, []
-
-    async def fake_publish_reply_events(
-        *,
-        plan: object,
-        merge_history_id: int,
-        assistant_messages: list[object],
-        extra_event_fields: dict[str, object] | None = None,
-    ) -> None:
-        _ = merge_history_id, assistant_messages
-        state["sent_plans"].append({"plan": plan, "extra": extra_event_fields})  # type: ignore[attr-defined]
-
-    async def fake_cross_channel(**_kwargs: object) -> tuple[str, ...]:
-        return ()
-
-    monkeypatch.setattr(observe_module, "get_owned_character", fake_owned)
-    monkeypatch.setattr(observe_module, "assert_character_owned", fake_owned)
-    monkeypatch.setattr(observe_module, "get_profile_by_character_id", fake_profile)
-    monkeypatch.setattr(observe_module, "get_or_create_conversation", fake_get_or_create_conv)
-    monkeypatch.setattr(observe_module, "get_conversation_by_id", fake_get_conv)
-    monkeypatch.setattr(observe_module, "lock_conversation_for_update", fake_lock_conv)
-    monkeypatch.setattr(observe_module, "list_completed_merge_histories_by_conversation", fake_recent_histories)
-    monkeypatch.setattr(observe_module, "_is_main_chat_recently_active", fake_chat_active)
-    monkeypatch.setattr(observe_module, "_load_cross_channel_readonly_context", fake_cross_channel)
-    monkeypatch.setattr(sender, "persist_reply_plan", fake_persist_reply_plan)
-    monkeypatch.setattr(sender, "publish_reply_events", fake_publish_reply_events)
-
-    executor = ProactiveObserveExecutor(
-        session_factory=session_factory,
-        runtime_service=CharacterRuntimeService(llm_client=llm_client),
-        message_sender=sender,
-        memory_capture_dispatcher=None,
-        working_memory_store=wm_store,  # type: ignore[arg-type]
-    )
-    return executor, publisher, state
+from tests.support.proactive_harness import (
+    BytesUpload,
+    FakeVLMClient,
+    TrackingTxDb,
+    make_webp_bytes,
+    wire_proactive_observe_harness,
+)
 
 
 async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_secondary_recheck(
@@ -217,7 +28,7 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
     entered = asyncio.Event()
     release = asyncio.Event()
     chat_active_box = [False]
-    llm = _ControllableVLM(
+    llm = FakeVLMClient(
         ScreenProactiveReply(
             action="bubble_comment",
             change_level="major",
@@ -239,16 +50,17 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
         entered_event=entered,
         release_event=release,
     )
-    executor, publisher, state = _wire_state_machine_harness(
+    executor, publisher, state = wire_proactive_observe_harness(
         monkeypatch,
         llm_client=llm,
         chat_active_flag=chat_active_box,
+        publish_reply_sse=False,
     )
 
     # 步骤 2：180s 内主聊天活跃 -> 立即跳过，不触发 VLM
     chat_active_box[0] = True
     res_suppressed = await executor.accept_proactive_observe(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand_chat_active",
@@ -256,19 +68,19 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
         app_name="VS Code",
         width=320,
         height=180,
-        current_image=_BytesUpload(_webp_bytes()),
+        current_image=BytesUpload(make_webp_bytes()),
         anchor_image=None,
         local_diff_json=None,
         trace_id="trace_a_suppress",
     )
     assert res_suppressed.status == "skipped_cooldown"
     assert res_suppressed.skip_reason == "chat_active_suppressed"
-    assert llm.calls == 0
+    assert llm.calls == []
 
     # 步骤 3：VLM 在途并发主聊天竞态复核
     chat_active_box[0] = False
     res_inflight = await executor.accept_proactive_observe(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand_inflight",
@@ -276,7 +88,7 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
         app_name="VS Code",
         width=320,
         height=180,
-        current_image=_BytesUpload(_webp_bytes()),
+        current_image=BytesUpload(make_webp_bytes()),
         anchor_image=None,
         local_diff_json=None,
         trace_id="trace_a_inflight",
@@ -302,7 +114,7 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
         "effective_interval_seconds": 600,
     }
     res_cooldown = await executor.accept_proactive_observe(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand_cooldown",
@@ -310,7 +122,7 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
         app_name="VS Code",
         width=320,
         height=180,
-        current_image=_BytesUpload(_webp_bytes()),
+        current_image=BytesUpload(make_webp_bytes()),
         anchor_image=None,
         local_diff_json=None,
         trace_id="trace_a_cooldown",
@@ -324,7 +136,7 @@ async def test_use_case_a_unified_cooldown_chat_suppression_and_inflight_seconda
 async def test_use_case_b_react_only_zero_bubble_zero_budget_and_emits_pet_reaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    llm = _ControllableVLM(
+    llm = FakeVLMClient(
         ScreenProactiveReply(
             action="react_only",
             change_level="minor",
@@ -344,10 +156,12 @@ async def test_use_case_b_react_only_zero_bubble_zero_budget_and_emits_pet_react
             memory_draft="CONTACT_USER 处于平稳编码心流状态",
         )
     )
-    executor, publisher, state = _wire_state_machine_harness(monkeypatch, llm_client=llm)
+    executor, publisher, state = wire_proactive_observe_harness(
+        monkeypatch, llm_client=llm, publish_reply_sse=False
+    )
 
     accepted = await executor.accept_proactive_observe(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand_react",
@@ -355,7 +169,7 @@ async def test_use_case_b_react_only_zero_bubble_zero_budget_and_emits_pet_react
         app_name="VS Code",
         width=320,
         height=180,
-        current_image=_BytesUpload(_webp_bytes()),
+        current_image=BytesUpload(make_webp_bytes()),
         anchor_image=None,
         local_diff_json=None,
         trace_id="trace_b_react",
@@ -383,7 +197,7 @@ async def test_use_case_b_react_only_zero_bubble_zero_budget_and_emits_pet_react
 async def test_use_case_d_feedback_aimd_backoff_affinity_downgrade_and_recovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    llm = _ControllableVLM(
+    llm = FakeVLMClient(
         ScreenProactiveReply(
             action="bubble_comment",
             change_level="major",
@@ -403,11 +217,13 @@ async def test_use_case_d_feedback_aimd_backoff_affinity_downgrade_and_recovery(
             memory_draft="CONTACT_USER 在修复 ESLint 未用变量报错",
         )
     )
-    executor, publisher, state = _wire_state_machine_harness(monkeypatch, llm_client=llm)
+    executor, _, state = wire_proactive_observe_harness(
+        monkeypatch, llm_client=llm, publish_reply_sse=False
+    )
 
     # 连续 2 次 dismiss -> AIMD 1x(600s) -> 2x(1200s) -> 4x(2400s)，且 ide_coding affinity <= -0.6
     r1 = await executor.record_proactive_feedback(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         payload=Live2DProactiveFeedbackRequest(
@@ -421,7 +237,7 @@ async def test_use_case_d_feedback_aimd_backoff_affinity_downgrade_and_recovery(
     assert r1.effective_interval_seconds == 1200
 
     r2 = await executor.record_proactive_feedback(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         payload=Live2DProactiveFeedbackRequest(
@@ -438,13 +254,14 @@ async def test_use_case_d_feedback_aimd_backoff_affinity_downgrade_and_recovery(
     # 重建新 executor 实例（模拟重启后状态持久化仍在），亲和度 <= -0.6 自动把 bubble_comment 降级为 react_only
     persisted_state = dict(state["profile"].proactive_policy_state)  # type: ignore[attr-defined]
     persisted_state["last_screen_triggered_at"] = None
-    executor2, publisher2, state2 = _wire_state_machine_harness(
+    executor2, publisher2, state2 = wire_proactive_observe_harness(
         monkeypatch,
         llm_client=llm,
-        initial_policy_state=persisted_state,
+        profile_state=persisted_state,
+        publish_reply_sse=False,
     )
     accepted = await executor2.accept_proactive_observe(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand_low_affinity",
@@ -452,7 +269,7 @@ async def test_use_case_d_feedback_aimd_backoff_affinity_downgrade_and_recovery(
         app_name="VS Code",
         width=320,
         height=180,
-        current_image=_BytesUpload(_webp_bytes()),
+        current_image=BytesUpload(make_webp_bytes()),
         anchor_image=None,
         local_diff_json=None,
         trace_id="trace_d_low_affinity",
@@ -467,7 +284,7 @@ async def test_use_case_d_feedback_aimd_backoff_affinity_downgrade_and_recovery(
 
     # 正向 bubble_reply -> 清零连续忽略、恢复基准冷却 600s
     recovered = await executor2.record_proactive_feedback(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         payload=Live2DProactiveFeedbackRequest(
@@ -500,7 +317,7 @@ async def test_semantic_topic_duplicate_downgrades_bubble_comment_to_react_only(
             visual_anchors=("TS2345",),
         ),
     )
-    llm = _ControllableVLM(
+    llm = FakeVLMClient(
         ScreenProactiveReply(
             action="bubble_comment",
             change_level="minor",
@@ -520,13 +337,14 @@ async def test_semantic_topic_duplicate_downgrades_bubble_comment_to_react_only(
             memory_draft="CONTACT_USER 继续排查 TS2345",
         )
     )
-    executor, publisher, state = _wire_state_machine_harness(
+    executor, publisher, state = wire_proactive_observe_harness(
         monkeypatch,
         llm_client=llm,
         working_memory_store=wm_store,
+        publish_reply_sse=False,
     )
     accepted = await executor.accept_proactive_observe(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand_dup",
@@ -534,7 +352,7 @@ async def test_semantic_topic_duplicate_downgrades_bubble_comment_to_react_only(
         app_name="VS Code",
         width=320,
         height=180,
-        current_image=_BytesUpload(_webp_bytes()),
+        current_image=BytesUpload(make_webp_bytes()),
         anchor_image=None,
         local_diff_json=None,
         trace_id="trace_sem_dup",

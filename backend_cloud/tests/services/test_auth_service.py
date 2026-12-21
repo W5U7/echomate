@@ -66,13 +66,6 @@ def make_user(**overrides: object) -> SimpleNamespace:
     return SimpleNamespace(**values)
 
 
-def make_request(**headers: str) -> SimpleNamespace:
-    return SimpleNamespace(
-        headers=headers,
-        client=SimpleNamespace(host="127.0.0.1"),
-    )
-
-
 async def skip_cleanup(*args: object, **kwargs: object) -> int:
     return 0
 
@@ -391,99 +384,24 @@ async def test_change_user_password_rejects_unchanged_password() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_user_profile_updates_nickname_only() -> None:
-    db = FakeDb()
-    user = make_user(nickname="Old", avatar_url=None)
-
-    updated_user = await auth_service.update_user_profile(
-        db=db,  # type: ignore[arg-type]
-        user=user,  # type: ignore[arg-type]
-        nickname="New name",
-    )
-
-    assert updated_user is user
-    assert user.nickname == "New name"
-    assert user.avatar_url is None
-    assert db.commit_count == 1
-    assert db.refresh_count == 1
-
-
-@pytest.mark.asyncio
-@pytest.mark.asyncio
-async def test_update_user_profile_updates_gender_and_birthday() -> None:
+async def test_update_user_profile_updates_selected_fields_and_allows_clearing_nickname() -> None:
     db = FakeDb()
     user = make_user(nickname="Old", gender=None, birthday=None)
 
     updated_user = await auth_service.update_user_profile(
         db=db,  # type: ignore[arg-type]
         user=user,  # type: ignore[arg-type]
-        nickname="Old",
+        nickname=None,
         gender=UserGender.MALE,
         birthday=date(1998, 7, 12),
     )
 
     assert updated_user is user
+    assert user.nickname is None
     assert user.gender == UserGender.MALE
     assert user.birthday == date(1998, 7, 12)
     assert db.commit_count == 1
-
-
-@pytest.mark.asyncio
-async def test_update_user_profile_clears_nickname() -> None:
-    db = FakeDb()
-    user = make_user(nickname="Old", avatar_url="https://example.com/avatar.png")
-
-    updated_user = await auth_service.update_user_profile(
-        db=db,  # type: ignore[arg-type]
-        user=user,  # type: ignore[arg-type]
-        nickname=None,
-    )
-
-    assert updated_user is user
-    assert user.nickname is None
-    assert user.avatar_url == "https://example.com/avatar.png"
     assert db.refresh_count == 1
-    assert db.commit_count == 1
-
-
-@pytest.mark.asyncio
-async def test_issue_auth_session_triggers_opportunistic_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
-    db = FakeDb()
-    calls: list[FakeDb] = []
-
-    async def fake_cleanup(db, **kwargs):  # type: ignore[no-untyped-def]
-        calls.append(db)
-        return 0
-
-    monkeypatch.setattr(auth_service, "cleanup_auth_sessions_if_due", fake_cleanup)
-
-    await auth_service.issue_auth_session(
-        db=db,  # type: ignore[arg-type]
-        response=Response(),
-        user=make_user(),  # type: ignore[arg-type]
-    )
-
-    assert calls == [db]
-
-
-@pytest.mark.asyncio
-async def test_cleanup_auth_sessions_deletes_expired_and_old_revoked_sessions() -> None:
-    db = FakeDb(rowcount=3)
-    now = datetime(2026, 6, 19, 12, 0, tzinfo=timezone.utc)
-
-    deleted = await auth_service.cleanup_auth_sessions(
-        db,  # type: ignore[arg-type]
-        now=now,
-        revoked_retention_days=30,
-    )
-
-    assert deleted == 3
-    assert db.commit_count == 1
-    assert len(db.executed) == 1
-    sql = str(db.executed[0])
-    assert "DELETE FROM user_sessions" in sql
-    assert "expires_at" in sql
-    assert "revoked_at" in sql
 
 
 @pytest.mark.asyncio

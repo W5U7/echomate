@@ -9,19 +9,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.character_config.public import default_reply_strategy_for_persist
 from app.core.errors import ValidationError
 from app.live2d_proactive.application import proactive_trigger as trigger_module
 from app.live2d_proactive.application.proactive_trigger import Live2DProactiveTriggerExecutor
 from app.live2d_proactive.domain.policies import Live2DProactiveDecider
-
-
-class _FakeDb:
-    async def commit(self) -> None:
-        return None
-
-    async def rollback(self) -> None:
-        return None
+from app.live2d_proactive.public import ProactiveCandidateCache
+from app.message.public import MessageSender
+from tests.support.proactive_harness import (
+    FakePublisher,
+    TrackingTxDb,
+    make_live2d_strategy,
+    wire_real_message_sender_crud,
+)
 
 
 class _FakeProcessor:
@@ -76,6 +75,7 @@ class _FakeSender:
         source_user_message_ids: list[int],
         idempotency_key: str,
     ) -> tuple[int, list[object]]:
+        _ = db
         self.persisted.append(
             {
                 "conversation": conversation,
@@ -102,28 +102,54 @@ class _FakeSender:
         )
 
 
+def _make_profile(policy_state: dict[str, object] | None = None) -> SimpleNamespace:
+    return SimpleNamespace(
+        reply_strategy=make_live2d_strategy(),
+        proactive_policy_state=dict(policy_state or {}),
+    )
+
+
 def _wire_harness(
     monkeypatch: pytest.MonkeyPatch,
     *,
     profile: SimpleNamespace,
     recent_histories: list[SimpleNamespace] | None = None,
-) -> tuple[SimpleNamespace, object]:
-    conversation = SimpleNamespace(id=55, user_id=2, character_id=3, channel="live2d")
+    conversation_created: bool = False,
+    fail_profile_for_update: list[bool] | None = None,
+) -> dict[str, object]:
+    conversation = SimpleNamespace(
+        id=55,
+        user_id=2,
+        character_id=3,
+        channel="live2d",
+        last_message_content=None,
+        last_message_at=None,
+    )
+    bg_dbs: list[TrackingTxDb] = []
+    profile_for_update_flags: list[bool] = []
+    conv_create_calls = [0]
 
     @asynccontextmanager
     async def session_factory():
-        yield _FakeDb()
+        tx_db = TrackingTxDb()
+        bg_dbs.append(tx_db)
+        yield tx_db
 
     async def fake_owned(**_kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(id=3, user_id=2)
 
     async def fake_get_or_create_conv(**_kwargs: object) -> tuple[SimpleNamespace, bool]:
-        return conversation, False
+        conv_create_calls[0] += 1
+        return conversation, conversation_created
 
     async def fake_get_conv(**_kwargs: object) -> SimpleNamespace:
         return conversation
 
-    async def fake_profile(**_kwargs: object) -> SimpleNamespace:
+    async def fake_profile(**kwargs: object) -> SimpleNamespace:
+        for_update = bool(kwargs.get("for_update", False))
+        profile_for_update_flags.append(for_update)
+        if for_update and fail_profile_for_update and fail_profile_for_update[0]:
+            raise RuntimeError("simulated profile lock failure")
         return profile
 
     async def fake_recent(**_kwargs: object) -> list[SimpleNamespace]:
@@ -134,36 +160,32 @@ def _wire_harness(
     monkeypatch.setattr(trigger_module, "get_conversation_by_id", fake_get_conv)
     monkeypatch.setattr(trigger_module, "get_profile_by_character_id", fake_profile)
     monkeypatch.setattr(trigger_module, "list_completed_merge_histories_by_conversation", fake_recent)
-    return conversation, session_factory
+    return {
+        "conversation": conversation,
+        "session_factory": session_factory,
+        "bg_dbs": bg_dbs,
+        "profile_for_update_flags": profile_for_update_flags,
+        "conv_create_calls": conv_create_calls,
+    }
 
 
 @pytest.mark.asyncio
 async def test_proactive_trigger_unified_cooldown_dedup_and_detached_delivery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    strategy = default_reply_strategy_for_persist()
-    strategy["live2d"]["proactive_frequency"] = {
-        "mode": "custom",
-        "interval_minutes": 10,
-        "probability": 100,
-    }
-    # Recent screen trigger 2 minutes ago blocks scheduled text proactive (unified cooldown!)
     two_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
-    profile = SimpleNamespace(
-        reply_strategy=strategy,
-        proactive_policy_state={"last_screen_triggered_at": two_min_ago},
-    )
-    _, session_factory = _wire_harness(monkeypatch, profile=profile)
+    profile = _make_profile({"last_screen_triggered_at": two_min_ago})
+    ctx = _wire_harness(monkeypatch, profile=profile)
     processor = _FakeProcessor()
     sender = _FakeSender()
     executor = Live2DProactiveTriggerExecutor(
-        session_factory=session_factory,  # type: ignore[arg-type]
+        session_factory=ctx["session_factory"],  # type: ignore[arg-type]
         processor=processor,  # type: ignore[arg-type]
         message_sender=sender,  # type: ignore[arg-type]
     )
 
     skipped = await executor.trigger(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand-cool",
@@ -178,7 +200,7 @@ async def test_proactive_trigger_unified_cooldown_dedup_and_detached_delivery(
     # Invalid candidate_id raises ValidationError
     with pytest.raises(ValidationError) as exc_info:
         await executor.trigger(
-            db=_FakeDb(),  # type: ignore[arg-type]
+            db=TrackingTxDb(),  # type: ignore[arg-type]
             user_id=2,
             character_id=3,
             candidate_id="bad id with spaces!",
@@ -190,7 +212,7 @@ async def test_proactive_trigger_unified_cooldown_dedup_and_detached_delivery(
     # Once cooldown passes, scheduled trigger dispatches asynchronously and records last_text_triggered_at
     profile.proactive_policy_state = {}
     queued = await executor.trigger(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand-ok-1",
@@ -202,7 +224,7 @@ async def test_proactive_trigger_unified_cooldown_dedup_and_detached_delivery(
 
     # Same candidate_id replays the same task_id without double dispatch
     replayed = await executor.trigger(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand-ok-1",
@@ -223,14 +245,8 @@ async def test_proactive_trigger_unified_cooldown_dedup_and_detached_delivery(
 async def test_proactive_trigger_suppresses_duplicate_reply_and_handles_inflight_shutdown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    strategy = default_reply_strategy_for_persist()
-    strategy["live2d"]["proactive_frequency"] = {
-        "mode": "custom",
-        "interval_minutes": 10,
-        "probability": 100,
-    }
-    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
-    _, session_factory = _wire_harness(
+    profile = _make_profile()
+    ctx = _wire_harness(
         monkeypatch,
         profile=profile,
         recent_histories=[SimpleNamespace(id=1, assistant_content="要不要稍微休息一下？")],
@@ -238,14 +254,14 @@ async def test_proactive_trigger_suppresses_duplicate_reply_and_handles_inflight
     processor = _FakeProcessor(reply_text="要不要稍微休息一下？")
     sender = _FakeSender()
     executor = Live2DProactiveTriggerExecutor(
-        session_factory=session_factory,  # type: ignore[arg-type]
+        session_factory=ctx["session_factory"],  # type: ignore[arg-type]
         processor=processor,  # type: ignore[arg-type]
         message_sender=sender,  # type: ignore[arg-type]
         decider=Live2DProactiveDecider(),
     )
 
     queued = await executor.trigger(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand-dup-reply",
@@ -262,12 +278,12 @@ async def test_proactive_trigger_suppresses_duplicate_reply_and_handles_inflight
     gate = asyncio.Event()
     blocking_processor = _FakeProcessor(gate=gate)
     executor2 = Live2DProactiveTriggerExecutor(
-        session_factory=session_factory,  # type: ignore[arg-type]
+        session_factory=ctx["session_factory"],  # type: ignore[arg-type]
         processor=blocking_processor,  # type: ignore[arg-type]
         message_sender=sender,  # type: ignore[arg-type]
     )
     first = await executor2.trigger(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand-block-1",
@@ -276,7 +292,7 @@ async def test_proactive_trigger_suppresses_duplicate_reply_and_handles_inflight
     )
     assert first.status == "queued"
     second = await executor2.trigger(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand-block-2",
@@ -295,67 +311,13 @@ async def test_proactive_trigger_suppresses_duplicate_reply_and_handles_inflight
 async def test_proactive_trigger_commits_newly_created_conversation_and_locks_profile_on_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    strategy = default_reply_strategy_for_persist()
-    strategy["live2d"]["proactive_frequency"] = {
-        "mode": "custom",
-        "interval_minutes": 10,
-        "probability": 100,
-    }
-    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
-    conversation = SimpleNamespace(id=77, user_id=2, character_id=3, channel="live2d")
-
-    class _TrackingDb:
-        def __init__(self) -> None:
-            self.commits = 0
-            self.rollbacks = 0
-
-        async def commit(self) -> None:
-            self.commits += 1
-
-        async def rollback(self) -> None:
-            self.rollbacks += 1
-
-    req_db = _TrackingDb()
-    bg_dbs: list[_TrackingDb] = []
-    profile_for_update_flags: list[bool] = []
-    conv_create_calls = 0
-
-    @asynccontextmanager
-    async def session_factory():
-        bg_db = _TrackingDb()
-        bg_dbs.append(bg_db)
-        yield bg_db
-
-    async def fake_owned(**_kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(id=3, user_id=2)
-
-    async def fake_get_or_create_conv(**_kwargs: object) -> tuple[SimpleNamespace, bool]:
-        nonlocal conv_create_calls
-        conv_create_calls += 1
-        return conversation, True
-
-    async def fake_get_conv(**_kwargs: object) -> SimpleNamespace:
-        return conversation
-
-    async def fake_profile(**kwargs: object) -> SimpleNamespace:
-        profile_for_update_flags.append(bool(kwargs.get("for_update", False)))
-        return profile
-
-    async def fake_recent(**_kwargs: object) -> list[SimpleNamespace]:
-        return []
-
-    monkeypatch.setattr(trigger_module, "assert_character_owned", fake_owned)
-    monkeypatch.setattr(trigger_module, "get_or_create_conversation", fake_get_or_create_conv)
-    monkeypatch.setattr(trigger_module, "get_conversation_by_id", fake_get_conv)
-    monkeypatch.setattr(trigger_module, "get_profile_by_character_id", fake_profile)
-    monkeypatch.setattr(trigger_module, "list_completed_merge_histories_by_conversation", fake_recent)
-
-    processor = _FakeProcessor()
-    sender = _FakeSender()
+    profile = _make_profile()
+    req_db = TrackingTxDb()
+    ctx = _wire_harness(monkeypatch, profile=profile, conversation_created=True)
     executor = Live2DProactiveTriggerExecutor(
-        session_factory=session_factory,  # type: ignore[arg-type]
-        processor=processor,  # type: ignore[arg-type]
-        message_sender=sender,  # type: ignore[arg-type]
+        session_factory=ctx["session_factory"],  # type: ignore[arg-type]
+        processor=_FakeProcessor(),  # type: ignore[arg-type]
+        message_sender=_FakeSender(),  # type: ignore[arg-type]
     )
 
     # Skipped cooldown must NOT create a conversation or commit
@@ -371,7 +333,7 @@ async def test_proactive_trigger_commits_newly_created_conversation_and_locks_pr
         source="system_nudge",
     )
     assert skipped.status == "skipped"
-    assert conv_create_calls == 0
+    assert ctx["conv_create_calls"][0] == 0  # type: ignore[index]
     assert req_db.commits == 0
 
     # Accepted schedule trigger commits newly created conversation before detached execution
@@ -385,12 +347,12 @@ async def test_proactive_trigger_commits_newly_created_conversation_and_locks_pr
         source="system_nudge",
     )
     assert queued.status == "queued"
-    assert conv_create_calls == 1
+    assert ctx["conv_create_calls"][0] == 1  # type: ignore[index]
     assert req_db.commits == 1
 
     await executor.wait_for_idle()
-    assert True in profile_for_update_flags
-    assert any(db.commits >= 1 for db in bg_dbs)
+    assert True in ctx["profile_for_update_flags"]  # type: ignore[operator]
+    assert any(db.commits >= 1 for db in ctx["bg_dbs"])  # type: ignore[union-attr]
     assert isinstance(profile.proactive_policy_state.get("last_text_triggered_at"), str)
 
 
@@ -398,128 +360,26 @@ async def test_proactive_trigger_commits_newly_created_conversation_and_locks_pr
 async def test_proactive_trigger_commits_reply_and_policy_state_atomically_with_real_sender(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.message.public import MessageSender
-    from app.message.sender import message_sender as message_sender_module
-
-    strategy = default_reply_strategy_for_persist()
-    strategy["live2d"]["proactive_frequency"] = {
-        "mode": "custom",
-        "interval_minutes": 10,
-        "probability": 100,
-    }
-    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
-    conversation = SimpleNamespace(
-        id=88,
-        user_id=2,
-        character_id=3,
-        channel="live2d",
-        last_message_content=None,
-        last_message_at=None,
-    )
-
-    class _TrackingTxDb:
-        def __init__(self) -> None:
-            self.commits = 0
-            self.rollbacks = 0
-            self.nested_enters = 0
-            self.flushes = 0
-
-        @asynccontextmanager
-        async def begin_nested(self):
-            self.nested_enters += 1
-            yield self
-
-        async def flush(self) -> None:
-            self.flushes += 1
-
-        async def commit(self) -> None:
-            self.commits += 1
-
-        async def rollback(self) -> None:
-            self.rollbacks += 1
-
-    class _Publisher:
-        def __init__(self) -> None:
-            self.events: list[tuple[int, str, dict[str, object]]] = []
-
-        async def publish(self, user_id: int, *, event: str, data: dict[str, object]) -> None:
-            self.events.append((user_id, event, data))
-
-    bg_dbs: list[_TrackingTxDb] = []
+    profile = _make_profile()
     fail_profile_write = [False]
+    ctx = _wire_harness(
+        monkeypatch,
+        profile=profile,
+        fail_profile_for_update=fail_profile_write,
+    )
+    wire_real_message_sender_crud(monkeypatch, conversation=ctx["conversation"])  # type: ignore[arg-type]
 
-    @asynccontextmanager
-    async def session_factory():
-        tx_db = _TrackingTxDb()
-        bg_dbs.append(tx_db)
-        yield tx_db
-
-    async def fake_owned(**_kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(id=3, user_id=2)
-
-    async def fake_get_or_create_conv(**_kwargs: object) -> tuple[SimpleNamespace, bool]:
-        return conversation, False
-
-    async def fake_get_conv(**_kwargs: object) -> SimpleNamespace:
-        return conversation
-
-    async def fake_lock_conv(**_kwargs: object) -> SimpleNamespace:
-        return conversation
-
-    async def fake_profile(**kwargs: object) -> SimpleNamespace:
-        if kwargs.get("for_update") and fail_profile_write[0]:
-            raise RuntimeError("simulated profile lock failure")
-        return profile
-
-    async def fake_recent(**_kwargs: object) -> list[SimpleNamespace]:
-        return []
-
-    async def fake_find_by_key(**_kwargs: object) -> None:
-        return None
-
-    async def fake_next_turn(**_kwargs: object) -> int:
-        return 1
-
-    async def fake_create_mh(**kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(
-            id=901,
-            turn_index=kwargs["turn_index"],
-            assistant_content=kwargs["assistant_content"],
-        )
-
-    async def fake_create_msg(**kwargs: object) -> SimpleNamespace:
-        return SimpleNamespace(
-            id=902,
-            conversation_id=kwargs["conversation_id"],
-            sender_type=kwargs["sender_type"],
-            content=kwargs["content"],
-            emotion=kwargs["emotion"],
-            merge_history_id=kwargs["merge_history_id"],
-            created_at=datetime.now(timezone.utc),
-        )
-
-    monkeypatch.setattr(trigger_module, "assert_character_owned", fake_owned)
-    monkeypatch.setattr(trigger_module, "get_or_create_conversation", fake_get_or_create_conv)
-    monkeypatch.setattr(trigger_module, "get_conversation_by_id", fake_get_conv)
-    monkeypatch.setattr(trigger_module, "get_profile_by_character_id", fake_profile)
-    monkeypatch.setattr(trigger_module, "list_completed_merge_histories_by_conversation", fake_recent)
-    monkeypatch.setattr(message_sender_module, "get_completed_merge_history_by_idempotency_key", fake_find_by_key)
-    monkeypatch.setattr(message_sender_module, "lock_conversation_for_update", fake_lock_conv)
-    monkeypatch.setattr(message_sender_module, "get_next_turn_index", fake_next_turn)
-    monkeypatch.setattr(message_sender_module, "create_merge_history", fake_create_mh)
-    monkeypatch.setattr(message_sender_module, "create_message", fake_create_msg)
-
-    publisher = _Publisher()
+    publisher = FakePublisher()
     real_sender = MessageSender(publisher)  # type: ignore[arg-type]
     executor = Live2DProactiveTriggerExecutor(
-        session_factory=session_factory,  # type: ignore[arg-type]
+        session_factory=ctx["session_factory"],  # type: ignore[arg-type]
         processor=_FakeProcessor(),  # type: ignore[arg-type]
         message_sender=real_sender,
     )
 
     # 1. Happy path: reply persistence + last_text_triggered_at commit together in exactly 1 commit
     queued = await executor.trigger(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand-atomic-text-ok",
@@ -529,6 +389,7 @@ async def test_proactive_trigger_commits_reply_and_policy_state_atomically_with_
     assert queued.status == "queued"
     await executor.wait_for_idle()
 
+    bg_dbs: list[TrackingTxDb] = ctx["bg_dbs"]  # type: ignore[assignment]
     write_db_ok = bg_dbs[-1]
     assert write_db_ok.commits == 1
     assert write_db_ok.rollbacks == 0
@@ -542,7 +403,7 @@ async def test_proactive_trigger_commits_reply_and_policy_state_atomically_with_
     executor._last_triggered_at.clear()
     fail_profile_write[0] = True
     queued_fail = await executor.trigger(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand-atomic-text-fail",
@@ -560,8 +421,6 @@ async def test_proactive_trigger_commits_reply_and_policy_state_atomically_with_
 
 
 def test_proactive_candidate_cache_expires_entries_by_ttl_and_evicts_lru() -> None:
-    from app.live2d_proactive.public import ProactiveCandidateCache
-
     now = [100.0]
     cache: ProactiveCandidateCache[str, str] = ProactiveCandidateCache(
         max_size=2,
@@ -585,14 +444,7 @@ def test_proactive_candidate_cache_expires_entries_by_ttl_and_evicts_lru() -> No
 async def test_proactive_trigger_invokes_history_compressor_after_delivery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    strategy = default_reply_strategy_for_persist()
-    strategy["live2d"]["proactive_frequency"] = {
-        "mode": "custom",
-        "interval_minutes": 10,
-        "probability": 100,
-    }
-    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
-    _, session_factory = _wire_harness(monkeypatch, profile=profile)
+    ctx = _wire_harness(monkeypatch, profile=_make_profile())
     compressed_calls: list[dict[str, object]] = []
 
     class _FakeCompressor:
@@ -600,13 +452,13 @@ async def test_proactive_trigger_invokes_history_compressor_after_delivery(
             compressed_calls.append(kwargs)
 
     executor = Live2DProactiveTriggerExecutor(
-        session_factory=session_factory,  # type: ignore[arg-type]
+        session_factory=ctx["session_factory"],  # type: ignore[arg-type]
         processor=_FakeProcessor(),  # type: ignore[arg-type]
         message_sender=_FakeSender(),  # type: ignore[arg-type]
         history_compressor=_FakeCompressor(),  # type: ignore[arg-type]
     )
     queued = await executor.trigger(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand-compress-1",
@@ -626,14 +478,7 @@ async def test_proactive_trigger_invokes_history_compressor_after_delivery(
 async def test_proactive_trigger_isolates_history_compressor_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    strategy = default_reply_strategy_for_persist()
-    strategy["live2d"]["proactive_frequency"] = {
-        "mode": "custom",
-        "interval_minutes": 10,
-        "probability": 100,
-    }
-    profile = SimpleNamespace(reply_strategy=strategy, proactive_policy_state={})
-    _, session_factory = _wire_harness(monkeypatch, profile=profile)
+    ctx = _wire_harness(monkeypatch, profile=_make_profile())
     sender = _FakeSender()
 
     class _FailingCompressor:
@@ -641,13 +486,13 @@ async def test_proactive_trigger_isolates_history_compressor_failure(
             raise RuntimeError("summary llm failed")
 
     executor = Live2DProactiveTriggerExecutor(
-        session_factory=session_factory,  # type: ignore[arg-type]
+        session_factory=ctx["session_factory"],  # type: ignore[arg-type]
         processor=_FakeProcessor(),  # type: ignore[arg-type]
         message_sender=sender,  # type: ignore[arg-type]
         history_compressor=_FailingCompressor(),  # type: ignore[arg-type]
     )
     queued = await executor.trigger(
-        db=_FakeDb(),  # type: ignore[arg-type]
+        db=TrackingTxDb(),  # type: ignore[arg-type]
         user_id=2,
         character_id=3,
         candidate_id="cand-compress-fail-1",

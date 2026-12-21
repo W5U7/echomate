@@ -21,20 +21,19 @@ uv sync --locked
 tests/
   conftest.py
   api/                     HTTP API, middleware, CORS, SSE, LLM settings/usage, and upload tests
-  architecture/            Module boundary & dependency direction tests
   character_config/        Character config rules tests
   character_runtime/       Runtime state, intent, and structured reply tests
-  contracts/               OpenAPI route, Alembic, bootstrap, and CI contracts
+  contracts/               OpenAPI route, SSE, Redis window, and PostgreSQL bootstrap contracts
   conversation/            Conversation endpoint & history query tests
   core/                    Settings, security, and core helper tests
   db/                      Database session/migration helper tests
+  integration_postgres/    Live PostgreSQL SAVEPOINT & row-lock concurrency integration tests
   live2d_proactive/        In-memory proactive trigger, policy state, and reply guard tests
   llm_gateway/             LLM runtime, provider, and retry client tests
   llm_settings/            Encrypted slot config, probe, security, and usage summary tests
-  lorebook/                Lorebook matching and API tests
-  memory/                  Long-term memory extraction and API tests
+  lorebook/                Lorebook matching and service tests
+  memory/                  Long-term memory extraction, retrieval, and service tests
   message/                 Merge window, processor, chunking, sender, and worker tests
-  models/                  ORM model constraints & mapping tests
   prompting/               Prompt assembler & report tests
   schemas/                 Pydantic schema validation tests
   screen_observation/      In-memory image safety and working memory tests

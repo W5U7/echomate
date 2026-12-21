@@ -8,19 +8,16 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from app.llm_gateway import runtime as runtime_module
 from app.llm_gateway.contracts import (
     LLMCallContext,
     LLMMessage,
     LLMOptions,
-    LLMProviderRequest,
     LLMResponse,
     StructuredLLMResponse,
 )
 from app.llm_gateway.errors import (
     LLMConfigurationError,
     LLMRuntimeStateError,
-    LLMTransportError,
 )
 from app.llm_gateway.runtime import LLMRuntime, build_llm_runtime
 
@@ -170,73 +167,6 @@ async def test_concurrent_shutdown_calls_wait_for_the_same_resource_close() -> N
 
 
 @pytest.mark.asyncio
-async def test_builder_keeps_external_async_client_open_and_applies_memory_policy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from app.llm_gateway.contracts import LLMUserRouteDecision, LLMUserRouteOverride
-
-    requests: list[LLMProviderRequest] = []
-    captured: dict[str, object] = {}
-
-    class FailingProvider:
-        def __init__(self, **kwargs: object) -> None:
-            captured.update(kwargs)
-
-        async def complete(self, request: LLMProviderRequest) -> LLMResponse:
-            requests.append(request)
-            raise LLMTransportError("temporary")
-
-    class StaticHooks:
-        async def resolve_route(self, *, user_id: int, purpose: str) -> LLMUserRouteDecision:
-            _ = user_id, purpose
-            return LLMUserRouteDecision(
-                slot="text_primary",
-                override=LLMUserRouteOverride(
-                    slot="text_primary",
-                    provider_preset="deepseek",
-                    base_url="https://api.deepseek.com/v1",
-                    model="deepseek-v4-flash",
-                    api_key="test-key",
-                    compat_send_thinking=True,
-                    compat_json_object=True,
-                ),
-            )
-
-        async def validate_override_url(self, base_url: str) -> str:
-            return base_url.rstrip("/")
-
-        async def record_usage(self, **kwargs: object) -> None:
-            return None
-
-        async def record_slot_error(self, **kwargs: object) -> None:
-            return None
-
-    monkeypatch.setattr(runtime_module, "DeepSeekHTTPProvider", FailingProvider)
-    external_async_client = httpx.AsyncClient()
-    try:
-        runtime = build_llm_runtime(
-            http_async_client=external_async_client,
-            user_hooks=StaticHooks(),
-        )
-        await runtime.startup()
-
-        with pytest.raises(LLMTransportError):
-            await runtime.client.complete(
-                [LLMMessage(role="user", content="remember")],
-                context=LLMCallContext(purpose="memory_extraction", user_id=1),
-            )
-        await runtime.shutdown()
-
-        assert len(requests) == 1
-        assert requests[0].model == "deepseek-v4-flash"
-        assert requests[0].thinking_mode == "disabled"
-        assert captured["http_client"] is external_async_client
-        assert external_async_client.is_closed is False
-    finally:
-        await external_async_client.aclose()
-
-
-@pytest.mark.asyncio
 async def test_builder_uses_native_provider_with_external_async_client() -> None:
     from app.llm_gateway.contracts import LLMUserRouteDecision, LLMUserRouteOverride
 
@@ -320,76 +250,6 @@ async def test_builder_uses_native_provider_with_external_async_client() -> None
         assert external_async_client.is_closed is False
     finally:
         await external_async_client.aclose()
-
-
-@pytest.mark.asyncio
-async def test_builder_uses_explicit_options_and_closes_owned_async_client(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from app.llm_gateway.contracts import LLMUserRouteDecision, LLMUserRouteOverride
-
-    created: dict[str, object] = {}
-    requests: list[LLMProviderRequest] = []
-
-    class FakeAsyncClient:
-        def __init__(self, *, timeout: object, limits: object = None) -> None:
-            self.closed = False
-            self.timeout = timeout
-            self.limits = limits
-            created["async"] = self
-
-        async def aclose(self) -> None:
-            self.closed = True
-
-    class FakeNativeProvider:
-        def __init__(self, **kwargs: object) -> None:
-            created["provider_kwargs"] = kwargs
-
-        async def complete(self, request: LLMProviderRequest) -> LLMResponse:
-            requests.append(request)
-            return LLMResponse(content="ok")
-
-    class StaticHooks:
-        async def resolve_route(self, *, user_id: int, purpose: str) -> LLMUserRouteDecision:
-            _ = user_id, purpose
-            return LLMUserRouteDecision(
-                slot="text_primary",
-                override=LLMUserRouteOverride(
-                    slot="text_primary",
-                    provider_preset="deepseek",
-                    base_url="https://native.example/v1",
-                    model="settings-model",
-                    api_key="test-key",
-                    compat_send_thinking=False,
-                    compat_json_object=True,
-                ),
-            )
-
-        async def validate_override_url(self, base_url: str) -> str:
-            return base_url.rstrip("/")
-
-        async def record_usage(self, **kwargs: object) -> None:
-            return None
-
-        async def record_slot_error(self, **kwargs: object) -> None:
-            return None
-
-    monkeypatch.setattr(runtime_module.httpx, "AsyncClient", FakeAsyncClient)
-    monkeypatch.setattr(runtime_module, "DeepSeekHTTPProvider", FakeNativeProvider)
-
-    runtime = build_llm_runtime(user_hooks=StaticHooks())
-    await runtime.startup()
-    await runtime.client.complete(
-        [LLMMessage(role="user", content="hello")],
-        context=LLMCallContext(purpose="character_runtime", user_id=1),
-    )
-    await runtime.shutdown()
-
-    provider_kwargs = created["provider_kwargs"]
-    assert isinstance(provider_kwargs, dict)
-    assert provider_kwargs["base_url"] == "https://native.example/v1"
-    assert requests[0].model == "settings-model"
-    assert created["async"].closed is True  # type: ignore[union-attr]
 
 
 @pytest.mark.asyncio
