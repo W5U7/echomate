@@ -98,7 +98,6 @@ async def register_account(
         db=db,
         response=response,
         user=user,
-        request=request,
         set_cookies=not use_bearer,
     )
     _attach_bearer_headers_if_requested(request, response, tokens)
@@ -118,7 +117,6 @@ async def login_for_access_token(
         db=db,
         response=response,
         user=user,
-        request=request,
         set_cookies=not use_bearer,
     )
     _attach_bearer_headers_if_requested(request, response, tokens)
@@ -179,7 +177,6 @@ async def refresh_access_token(
             db=db,
             response=response,
             refresh_token=refresh_token,
-            request=request,
             set_cookies=not use_bearer,
         )
     except AppError as exc:

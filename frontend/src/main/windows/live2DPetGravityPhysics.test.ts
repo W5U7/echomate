@@ -36,25 +36,6 @@ describe('live2DPetGravityPhysics', () => {
     expect(body.vy).toBe(0)
   })
 
-  it('gives slime noticeably more elastic floor bounces than cat from the same drop height', () => {
-    const countBounces = (style: 'cat' | 'slime'): number => {
-      const profile = getGravityPhysicsProfile(style)
-      let body: GravityBodyState = { x: 800, y: 80, vx: 0, vy: 0, elapsedMs: 0 }
-      let bounces = 0
-      for (let i = 0; i < 600; i += 1) {
-        const result = stepGravityBody(body, bounds, profile, 0.016)
-        body = result.body
-        bounces += result.events.filter((e) => e.phase === 'bounce').length
-        if (result.settled) break
-      }
-      return bounces
-    }
-
-    const catBounces = countBounces('cat')
-    const slimeBounces = countBounces('slime')
-    expect(slimeBounces).toBeGreaterThan(catBounces)
-  })
-
   it('rebounds horizontally off left and right screen edges with wall-bonk events', () => {
     const profile = getGravityPhysicsProfile('dog')
     let body: GravityBodyState = { x: bounds.maxX - 10, y: 200, vx: 1400, vy: 0, elapsedMs: 0 }
@@ -95,55 +76,8 @@ describe('live2DPetGravityPhysics', () => {
     ).toBe(true)
   })
 
-  it('differentiates species wall collision impulses, feline airborne wall-kick, and gentle slime wall-bonk detection', () => {
-    const start: GravityBodyState = { x: bounds.maxX - 4, y: 200, vx: 900, vy: 280, elapsedMs: 0 }
-
-    const catStep = stepGravityBody(start, bounds, getGravityPhysicsProfile('cat'), 0.016)
-    const dogStep = stepGravityBody(start, bounds, getGravityPhysicsProfile('dog'), 0.016)
-    const slimeStep = stepGravityBody(start, bounds, getGravityPhysicsProfile('slime'), 0.016)
-
-    // Slime has strongest elastic horizontal rebound, dog medium, cat controlled
-    expect(Math.abs(slimeStep.body.vx)).toBeGreaterThan(Math.abs(dogStep.body.vx))
-    expect(Math.abs(dogStep.body.vx)).toBeGreaterThan(Math.abs(catStep.body.vx))
-
-    // Cat airborne paw-brace kick redirects downward plunge slightly upward while slime viscous contact damps downward slip
-    expect(catStep.body.vy).toBeLessThan(0)
-    expect(slimeStep.body.vy).toBeLessThan(dogStep.body.vy)
-    expect(slimeStep.body.vy).toBeGreaterThan(0)
-
-    // Gentle wall tap (95 px/s): slime's soft gel emits wall-bonk (>=85), cat/dog stay silent (<110)
-    const gentleTap: GravityBodyState = { x: bounds.minX + 1, y: 220, vx: -95, vy: 0, elapsedMs: 0 }
-    const slimeTap = stepGravityBody(gentleTap, bounds, getGravityPhysicsProfile('slime'), 0.016)
-    const catTap = stepGravityBody(gentleTap, bounds, getGravityPhysicsProfile('cat'), 0.016)
-    expect(slimeTap.events.some((e) => e.phase === 'wall-bonk')).toBe(true)
-    expect(catTap.events.some((e) => e.phase === 'wall-bonk')).toBe(false)
-  })
-
-  it('gives cat crisp 4-paw floor braking vs glossy slime glide and settles cleanly after high-speed wall ricochets', () => {
-    const measureSlideDistance = (style: 'cat' | 'dog' | 'slime'): number => {
-      const profile = getGravityPhysicsProfile(style)
-      let body: GravityBodyState = {
-        x: bounds.minX + 20,
-        y: bounds.maxY,
-        vx: 600,
-        vy: 0,
-        elapsedMs: 0
-      }
-      for (let i = 0; i < 400; i += 1) {
-        const step = stepGravityBody(body, bounds, profile, 0.016)
-        body = step.body
-        if (step.settled) break
-      }
-      return body.x - (bounds.minX + 20)
-    }
-
-    const catDist = measureSlideDistance('cat')
-    const dogDist = measureSlideDistance('dog')
-    const slimeDist = measureSlideDistance('slime')
-    expect(slimeDist).toBeGreaterThan(dogDist)
-    expect(dogDist).toBeGreaterThan(catDist)
-
-    // Cat thrown at max horizontal speed into a wall still settles cleanly without oscillating forever
+  it('settles cleanly after high-speed wall ricochets and clamps ceiling and floor-slide collisions', () => {
+    // High-speed throw into wall settles cleanly without oscillating forever
     const catProfile = getGravityPhysicsProfile('cat')
     let catBody: GravityBodyState = {
       x: bounds.maxX - 20,

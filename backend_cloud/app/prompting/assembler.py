@@ -36,7 +36,6 @@ MESSAGE_ENVELOPE_OVERHEAD_TOKENS = 4
 DEFAULT_BLOCK_TOKEN_BUDGETS: dict[str, int] = {
     "character_identity": 3000,
     "speaking_style": 1000,
-    "user_known_profile": 400,
     "proactive_context": 1200,
     "relevant_user_facts": 1600,
     "triggered_lorebook_entries": 2000,
@@ -52,10 +51,10 @@ DYNAMIC_TRIM_ORDER: tuple[str, ...] = (
 
 @dataclass(slots=True)
 class PromptAssemblyResult:
-    """最终传给模型的 messages 以及对应的审计报告。"""
+    """最终传给模型的 messages 以及可选的审计报告（生产关闭 trace 时为 None）。"""
 
     messages: list[LLMMessage]
-    report: PromptAssemblyReport
+    report: PromptAssemblyReport | None = None
 
 
 @dataclass(slots=True)
@@ -96,8 +95,9 @@ class PromptAssembler:
         *,
         context_plan: ContextPlan,
         model_name: str | None = None,
+        build_report: bool = True,
     ) -> PromptAssemblyResult:
-        """组装本轮模型输入，并同步生成 prompt 追踪报告。"""
+        """组装本轮模型输入，并按需生成 prompt 追踪报告。"""
         effective_budget = max(1, int(self._max_input_tokens * (1.0 - self._safety_margin_ratio)))
 
         system_blocks: list[_FittedBlock] = []
@@ -153,15 +153,16 @@ class PromptAssembler:
             max_tokens=remaining_history_budget,
         )
 
-        included_blocks: list[IncludedPromptBlock] = [
-            IncludedPromptBlock(name=item.name, tokens=item.tokens)
-            for item in system_blocks
-        ]
+        included_blocks: list[IncludedPromptBlock] = (
+            [IncludedPromptBlock(name=item.name, tokens=item.tokens) for item in system_blocks]
+            if build_report
+            else []
+        )
         messages: list[LLMMessage] = [
             LLMMessage(role="system", content="\n\n".join(item.content for item in system_blocks))
         ]
         messages.extend(history_items)
-        if history_items:
+        if build_report and history_items:
             included_blocks.append(
                 IncludedPromptBlock(name="recent_dialogue", tokens=history_tokens, role="history")
             )
@@ -173,20 +174,25 @@ class PromptAssembler:
                     content="\n\n".join(item.content for item in post_history_blocks),
                 )
             )
-            included_blocks.extend(
-                IncludedPromptBlock(name=item.name, tokens=item.tokens)
-                for item in post_history_blocks
-            )
+            if build_report:
+                included_blocks.extend(
+                    IncludedPromptBlock(name=item.name, tokens=item.tokens)
+                    for item in post_history_blocks
+                )
 
         if current_user_content is not None:
             messages.append(LLMMessage(role="user", content=current_user_content))
-            included_blocks.append(
-                IncludedPromptBlock(
-                    name="current_user_message",
-                    tokens=current_user_tokens,
-                    role="user",
+            if build_report:
+                included_blocks.append(
+                    IncludedPromptBlock(
+                        name="current_user_message",
+                        tokens=current_user_tokens,
+                        role="user",
+                    )
                 )
-            )
+
+        if not build_report:
+            return PromptAssemblyResult(messages=messages, report=None)
 
         synced_memory_refs = self._sync_memory_refs(
             context_plan.included_memory_refs,
@@ -199,20 +205,49 @@ class PromptAssembler:
             surviving_blocks=system_blocks + post_history_blocks,
         )
 
-        report = PromptAssemblyReport(
+        report = self.build_report(
             trace_id=context_plan.state.trace_id,
             user_id=context_plan.state.user_id,
             character_id=context_plan.state.character_id,
             conversation_id=context_plan.state.conversation_id,
             model_name=model_name,
-            total_input_tokens=estimate_message_tokens(messages),
-            prompt_messages=self._serialize_messages(messages),
+            messages=messages,
             included_blocks=included_blocks,
             included_memory_refs=synced_memory_refs,
             included_lorebook_refs=synced_lorebook_refs,
             recent_history_count=len(history_items),
         )
         return PromptAssemblyResult(messages=messages, report=report)
+
+    @classmethod
+    def build_report(
+        cls,
+        *,
+        trace_id: str | None,
+        user_id: int,
+        character_id: int,
+        conversation_id: int,
+        model_name: str | None,
+        messages: list[LLMMessage],
+        included_blocks: list[IncludedPromptBlock],
+        included_memory_refs: list[MemoryReference] | None = None,
+        included_lorebook_refs: list[LorebookReference] | None = None,
+        recent_history_count: int = 0,
+    ) -> PromptAssemblyReport:
+        """统一构造脱敏后的 PromptAssemblyReport，供普通对话与多模态观察复用。"""
+        return PromptAssemblyReport(
+            trace_id=trace_id,
+            user_id=user_id,
+            character_id=character_id,
+            conversation_id=conversation_id,
+            model_name=model_name,
+            total_input_tokens=estimate_message_tokens(messages),
+            prompt_messages=cls.serialize_messages(messages),
+            included_blocks=included_blocks,
+            included_memory_refs=list(included_memory_refs or []),
+            included_lorebook_refs=list(included_lorebook_refs or []),
+            recent_history_count=recent_history_count,
+        )
 
     @staticmethod
     def _sync_memory_refs(
@@ -400,7 +435,7 @@ class PromptAssembler:
         return ""
 
     @staticmethod
-    def _serialize_messages(messages: list[LLMMessage]) -> list[dict[str, PromptMessageJSON]]:
+    def serialize_messages(messages: list[LLMMessage]) -> list[dict[str, PromptMessageJSON]]:
         """把项目消息转换成结构化日志报告格式，并脱敏多模态图像。"""
         serialized: list[dict[str, PromptMessageJSON]] = []
         for index, message in enumerate(messages):

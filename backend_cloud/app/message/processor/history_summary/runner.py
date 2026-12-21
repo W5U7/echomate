@@ -94,6 +94,11 @@ def _history_text(histories: list[SummaryHistoryTurn]) -> str:
 def _format_history_turn(item: SummaryHistoryTurn) -> str:
     time_text = _format_time(item.created_at)
     time_line = f"\n时间={time_text}" if time_text else ""
+    if item.turn_kind == "proactive":
+        return (
+            f"轮次={item.turn_index}{time_line}\n"
+            f"SELF_BOT 主动互动 -> CONTACT_USER:\n{item.assistant_content.strip() or '（空）'}"
+        )
     return (
         f"轮次={item.turn_index}{time_line}\n"
         f"CONTACT_USER -> SELF_BOT:\n{item.user_content.strip() or '（空）'}\n"

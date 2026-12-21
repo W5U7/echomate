@@ -95,10 +95,8 @@ export function createScreenObservationWorkflow(
       currentImage: encodedCurrent.file,
       anchorImage: anchorFile,
       candidateId: request.candidateId,
-      captureSessionId: capture.captureSessionId,
       sourceName: capture.sourceName,
       appName: capture.appName,
-      capturedAt: capture.currentFrame.capturedAt,
       width: encodedCurrent.width,
       height: encodedCurrent.height,
       localDiff: capture.diffMetrics

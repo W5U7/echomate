@@ -26,7 +26,7 @@ from app.llm_settings.repository import LLMSettingsRepository
 from app.llm_settings.security import (
     allow_private_llm_endpoints,
     sanitize_and_validate_api_key,
-    validate_custom_base_url,
+    validate_custom_base_url_ssrf_async,
 )
 from app.models.llm_settings import UserLLMSlotConfig
 
@@ -202,7 +202,7 @@ class LLMSettingsService:
         payload: LlmSlotUpsertRequest,
     ) -> LlmSlotConfigView:
         slot_key = validate_slot_key(slot)
-        normalized_base_url = validate_custom_base_url(payload.base_url)
+        normalized_base_url = await validate_custom_base_url_ssrf_async(payload.base_url)
         normalized_model = payload.model.strip()
         if not normalized_model:
             raise ValidationError("模型名称不能为空", code="INVALID_MODEL")
@@ -235,6 +235,7 @@ class LLMSettingsService:
         config_params_changed = (
             existing is None
             or key_changed
+            or existing.provider_preset != payload.provider_preset
             or existing.base_url != normalized_base_url
             or existing.model != normalized_model
             or bool(existing.compat_send_thinking) != compat_send_thinking
@@ -386,8 +387,10 @@ class LLMSettingsService:
         matches_saved = is_empty_retest
         if not matches_saved and existing is not None:
             normalized_input_url = raw_base_url.strip().rstrip("/")
+            effective_preset = req.provider_preset or existing.provider_preset
             matches_saved = (
-                existing.base_url == normalized_input_url
+                existing.provider_preset == effective_preset
+                and existing.base_url == normalized_input_url
                 and existing.model == raw_model.strip()
                 and existing.key_fingerprint == key_fingerprint
                 and bool(existing.compat_send_thinking) == compat_send_thinking

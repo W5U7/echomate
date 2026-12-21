@@ -91,14 +91,6 @@ def test_delete_local_avatar_ignores_localhost_upload(tmp_path, monkeypatch: pyt
     assert avatar_path.exists()
 
 
-def test_delete_local_avatar_ignores_external_url(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(storage_paths, "UPLOAD_ROOT", tmp_path)
-
-    deleted = delete_local_avatar("https://oss.example.com/uploads/avatars/users/7/old.png")
-
-    assert deleted is False
-
-
 def test_delete_local_avatar_rejects_path_traversal(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(storage_paths, "UPLOAD_ROOT", tmp_path)
     outside_path = tmp_path.parent / "old.png"

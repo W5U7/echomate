@@ -8,7 +8,7 @@ from uuid import uuid4
 from app.contracts.message import InboundUserMessageCommand, PendingMessageBatch, ProactiveRuntimeContext
 from app.contracts.runtime import RuntimeReplyResult
 from app.memory.capture_service import MemoryCaptureService
-from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
+from app.memory.types import MemoryExtractionCandidate
 
 
 class _FakeDb:
@@ -110,31 +110,28 @@ async def test_memory_capture_service_persists_valid_candidates_and_filters_low_
     llm_extractor = FakeLLMExtractor(
         [
             MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.USER_PROFILE_FACT,
+                category="profile",
                 content="CONTACT_USER 喜欢黑咖啡",
                 confidence=86,
                 salience=70,
                 reason="llm_extraction",
-                fact_type="like",
             ),
             MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.EXPLICIT_NOTE,
+                category="note",
                 content="CONTACT_USER 下周五要交毕业论文",
                 confidence=90,
                 salience=80,
                 reason="llm_extraction",
-                note_type="reminder",
             ),
             MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.USER_PROFILE_FACT,
+                category="profile",
                 content="CONTACT_USER 喜欢喝茶吗？",
                 confidence=95,
                 salience=70,
                 reason="question_should_be_dropped",
-                fact_type="like",
             ),
             MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                category="event",
                 content="低置信度猜测",
                 confidence=40,
                 salience=50,
@@ -170,12 +167,11 @@ async def test_screen_observation_daily_digest_updates_in_place_and_respects_use
     extractor = FakeLLMExtractor(
         [
             MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                category="event",
                 content="CONTACT_USER 正在 VS Code 中调试后端代码",
                 confidence=75,
                 salience=55,
                 reason="screen_digest",
-                event_type="screen_observation",
             )
         ]
     )
@@ -217,12 +213,11 @@ async def test_screen_observation_daily_digest_updates_in_place_and_respects_use
     # Second observation on same day updates the existing digest in place
     extractor.candidates = [
         MemoryExtractionCandidate(
-            kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+            category="event",
             content="CONTACT_USER 正在 VS Code 中运行 pytest 并修复测试",
             confidence=75,
             salience=55,
             reason="screen_digest",
-            event_type="screen_observation",
         )
     ]
     second = await service.capture_turn_with_short_transactions(
@@ -243,3 +238,33 @@ async def test_screen_observation_daily_digest_updates_in_place_and_respects_use
     )
     assert third.created_records == []
     assert len(extractor.screen_calls) == 2
+
+
+async def test_memory_capture_short_transactions_hold_zero_db_during_llm_extraction() -> None:
+    active_sessions = 0
+    sessions_open_during_llm: list[int] = []
+
+    @asynccontextmanager
+    async def tracking_session_factory():
+        nonlocal active_sessions
+        active_sessions += 1
+        try:
+            yield _FakeDb()
+        finally:
+            active_sessions -= 1
+
+    class TrackingExtractor:
+        async def extract(self, **_kwargs: object) -> list[MemoryExtractionCandidate]:
+            sessions_open_during_llm.append(active_sessions)
+            return []
+
+    service = MemoryCaptureService(llm_extractor=TrackingExtractor())  # type: ignore[arg-type]
+    result = await service.capture_turn_with_short_transactions(
+        session_factory=tracking_session_factory,  # type: ignore[arg-type]
+        batch=make_batch("今天完成记忆短事务测试"),
+        runtime_result=make_runtime_result(),
+    )
+
+    assert result.created_records == []
+    assert sessions_open_during_llm == [0]
+    assert active_sessions == 0

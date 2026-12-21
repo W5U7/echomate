@@ -1,5 +1,11 @@
 import { isRecord } from './guards'
-import type { Live2DActivity, Live2DEmotion, Live2DModelId } from './live2dModelContract'
+import {
+  DEFAULT_LIVE2D_MODEL_ID,
+  assertLive2DModelId,
+  type Live2DActivity,
+  type Live2DEmotion,
+  type Live2DModelId
+} from './live2dModelContract'
 
 export const PIXEL_PET_STYLES = ['cat', 'dog', 'slime'] as const
 export type PixelPetStyle = (typeof PIXEL_PET_STYLES)[number]
@@ -103,8 +109,10 @@ export function resolvePetRenderTarget(
     preferences?: Partial<PetRendererPreferences>
   }
 ): ResolvedPetRenderTarget {
+  const validModelId = assertLive2DModelId(modelId)
   const preferences = normalizePetRendererPreferences(options?.preferences)
-  const parsedPixelStyle = modelIdToPixelStyle(modelId)
+  const parsedPixelStyle =
+    validModelId === DEFAULT_LIVE2D_MODEL_ID ? null : modelIdToPixelStyle(validModelId)
   return {
     pixelStyle: preferences.pixelStyleOverride ?? parsedPixelStyle ?? preferences.defaultPixelStyle
   }

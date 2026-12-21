@@ -245,7 +245,7 @@ export type Live2DPetSyncSnapshot = {
   screenObservationPaused: boolean
 }
 
-export type Live2DPetCommand =
+export type Live2DPetRendererCommand =
   | ({ type: 'select-character' } & Live2DPetCharacterContext)
   | {
       type: 'character-config-changed'
@@ -256,6 +256,8 @@ export type Live2DPetCommand =
       type: 'character-deleted'
       characterId: number
     }
+
+export type Live2DPetMainCommand =
   | {
       type: 'set-renderer-preference'
       preferences: PetRendererPreferences
@@ -281,6 +283,8 @@ export type Live2DPetCommand =
   | {
       type: 'toggle-quick-reply'
     }
+
+export type Live2DPetCommand = Live2DPetRendererCommand | Live2DPetMainCommand
 
 export type ProactiveContextAnchor = {
   characterId: number
@@ -400,7 +404,7 @@ export type RendererToMainEventContract = {
   [IPC_CHANNELS.live2dPet.dragStart]: { args: [point: Live2DPetDragPoint] }
   [IPC_CHANNELS.live2dPet.dragMove]: { args: [point: Live2DPetDragPoint] }
   [IPC_CHANNELS.live2dPet.dragEnd]: { args: [] }
-  [IPC_CHANNELS.live2dPet.command]: { args: [command: Live2DPetCommand] }
+  [IPC_CHANNELS.live2dPet.command]: { args: [command: Live2DPetRendererCommand] }
   [IPC_CHANNELS.live2dPet.openMainChat]: { args: [anchor: ProactiveContextAnchor] }
   [IPC_CHANNELS.screenObservation.reportChatActivity]: { args: [timestampMs?: number] }
 }
@@ -468,7 +472,7 @@ export type EchoMatePreloadApi = {
     startDrag: (point: Live2DPetDragPoint) => void
     moveDrag: (point: Live2DPetDragPoint) => void
     endDrag: () => void
-    sendCommand: (command: Live2DPetCommand) => void
+    sendCommand: (command: Live2DPetRendererCommand) => void
     onCommand: (listener: (command: Live2DPetCommand) => void) => () => void
     openMainChat: (anchor: ProactiveContextAnchor) => void
     onOpenMainChat: (listener: (anchor: ProactiveContextAnchor) => void) => () => void
@@ -543,13 +547,63 @@ export function isLive2DPetSyncSnapshot(value: unknown): value is Live2DPetSyncS
   )
 }
 
+export function isLive2DPetDragPoint(value: unknown): value is Live2DPetDragPoint {
+  return (
+    isRecord(value) &&
+    typeof value.screenX === 'number' &&
+    Number.isFinite(value.screenX) &&
+    typeof value.screenY === 'number' &&
+    Number.isFinite(value.screenY)
+  )
+}
+
+export function isCaptureAndDiffOptions(value: unknown): value is CaptureAndDiffOptions {
+  if (!isRecord(value)) return false
+  const allowedKeys = new Set(['lastChatActivityAtMs'])
+  if (Object.keys(value).some((key) => !allowedKeys.has(key))) return false
+  return (
+    value.lastChatActivityAtMs === undefined ||
+    value.lastChatActivityAtMs === null ||
+    (typeof value.lastChatActivityAtMs === 'number' && Number.isFinite(value.lastChatActivityAtMs))
+  )
+}
+
+export function isScreenObservationCaptureSettingsInput(
+  value: unknown
+): value is ScreenObservationCaptureSettingsInput {
+  if (!isRecord(value)) return false
+  const allowedKeys = new Set(['mode', 'foregroundScope', 'pinnedSourceId', 'allowlist'])
+  if (Object.keys(value).some((key) => !allowedKeys.has(key))) return false
+  return (
+    (value.mode === 'follow_foreground' || value.mode === 'pinned_window') &&
+    (value.foregroundScope === 'all' || value.foregroundScope === 'allowlist') &&
+    (value.pinnedSourceId === null ||
+      (typeof value.pinnedSourceId === 'string' && value.pinnedSourceId.trim().length > 0)) &&
+    Array.isArray(value.allowlist) &&
+    value.allowlist.every((item) => typeof item === 'string' && item.trim().length > 0)
+  )
+}
+
 export function isLive2DPetPhysicsPhase(value: unknown): value is Live2DPetPhysicsPhase {
   return value === 'fall' || value === 'bounce' || value === 'wall-bonk' || value === 'land'
 }
 
-export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
+export function isLive2DPetRendererCommand(value: unknown): value is Live2DPetRendererCommand {
   if (!isRecord(value)) return false
   if (value.type === 'select-character') return isLive2DPetCharacterContext(value)
+  if (value.type === 'character-deleted') {
+    return isPositiveInteger(value.characterId)
+  }
+  return (
+    value.type === 'character-config-changed' &&
+    isPositiveInteger(value.characterId) &&
+    isLive2DModelId(value.modelId)
+  )
+}
+
+export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
+  if (isLive2DPetRendererCommand(value)) return true
+  if (!isRecord(value)) return false
   if (value.type === 'set-renderer-preference') {
     return isPetRendererPreferences(value.preferences)
   }
@@ -570,17 +624,7 @@ export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
       Number.isFinite(value.vy)
     )
   }
-  if (value.type === 'trigger-manual-proactive' || value.type === 'toggle-quick-reply') {
-    return true
-  }
-  if (value.type === 'character-deleted') {
-    return isPositiveInteger(value.characterId)
-  }
-  return (
-    value.type === 'character-config-changed' &&
-    isPositiveInteger(value.characterId) &&
-    isLive2DModelId(value.modelId)
-  )
+  return value.type === 'trigger-manual-proactive' || value.type === 'toggle-quick-reply'
 }
 
 export function isProactiveContextAnchor(value: unknown): value is ProactiveContextAnchor {

@@ -2,12 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import type { SyncFileSystem } from './jsonFileRepository'
 import {
-  DEFAULT_DWELL_THRESHOLD_MS,
-  DEFAULT_IDLE_PAUSE_SECONDS,
   SCREEN_OBSERVATION_SETTINGS_SCHEMA_VERSION,
   ScreenObservationSettingsRepository
 } from './screenObservationSettingsRepository'
-import { DEFAULT_PRIVACY_DENYLIST_PATTERNS } from '../screen/privacyPolicy'
 
 function createMemoryFs(initial: Record<string, string> = {}): {
   fs: SyncFileSystem
@@ -30,7 +27,7 @@ function createMemoryFs(initial: Record<string, string> = {}): {
 }
 
 describe('ScreenObservationSettingsRepository (defaults, persistence & session isolation)', () => {
-  it('fills default privacy policy fields when partial v3 settings are persisted', () => {
+  it('loads persisted mode and foregroundScope with empty in-memory session grants', () => {
     const { fs, files } = createMemoryFs()
     const repo = new ScreenObservationSettingsRepository({
       userDataRoot: '/userData',
@@ -46,17 +43,15 @@ describe('ScreenObservationSettingsRepository (defaults, persistence & session i
     )
 
     const loaded = repo.read()
-    expect(loaded.mode).toBe('follow_foreground')
-    expect(loaded.foregroundScope).toBe('allowlist')
-    expect(loaded.allowlistRules).toEqual([])
-    expect(loaded.denylistPatterns).toEqual([...DEFAULT_PRIVACY_DENYLIST_PATTERNS])
-    expect(loaded.idlePauseSeconds).toBe(DEFAULT_IDLE_PAUSE_SECONDS)
-    expect(loaded.dwellThresholdMs).toBe(DEFAULT_DWELL_THRESHOLD_MS)
-    expect(loaded.pinnedSourceId).toBeNull()
-    expect(loaded.allowlist).toEqual([])
+    expect(loaded).toEqual({
+      mode: 'follow_foreground',
+      foregroundScope: 'allowlist',
+      pinnedSourceId: null,
+      allowlist: []
+    })
   })
 
-  it('persists v3 allowlistRules/denylistPatterns/pinnedAppHint while keeping pinnedSourceId strictly in memory', () => {
+  it('persists only mode and foregroundScope while keeping pinnedSourceId and allowlist strictly in memory', () => {
     const { fs, files } = createMemoryFs()
     let sessionCounter = 0
     const repo = new ScreenObservationSettingsRepository({
@@ -69,48 +64,31 @@ describe('ScreenObservationSettingsRepository (defaults, persistence & session i
       mode: 'pinned_window',
       foregroundScope: 'allowlist',
       pinnedSourceId: 'window:555:0',
-      allowlist: ['window:111:0'],
-      allowlistRules: [
-        { id: 'vscode', appKey: 'Code.exe', titlePattern: '*EchoMeta*', displayLabel: 'VS Code' }
-      ],
-      denylistPatterns: ['1Password', 'SecretVault'],
-      pinnedAppHint: { id: 'vscode', appKey: 'code', displayLabel: 'VS Code' },
-      idlePauseSeconds: 240,
-      dwellThresholdMs: 9000
+      allowlist: ['window:111:0']
     })
 
     const rawPersisted = JSON.parse(files.get(repo.filePath) ?? '{}') as Record<string, unknown>
-    expect(rawPersisted.version).toBe(SCREEN_OBSERVATION_SETTINGS_SCHEMA_VERSION)
-    expect(rawPersisted.pinnedSourceId).toBeUndefined()
-    expect(rawPersisted.allowlist).toBeUndefined()
-    expect(rawPersisted.allowlistRules).toEqual([
-      { id: 'vscode', appKey: 'code', titlePattern: '*EchoMeta*', displayLabel: 'VS Code' }
-    ])
-    expect(rawPersisted.denylistPatterns).toEqual(['1password', 'secretvault'])
-    expect(rawPersisted.idlePauseSeconds).toBe(240)
-    expect(rawPersisted.dwellThresholdMs).toBe(9000)
+    expect(rawPersisted).toEqual({
+      version: SCREEN_OBSERVATION_SETTINGS_SCHEMA_VERSION,
+      mode: 'pinned_window',
+      foregroundScope: 'allowlist'
+    })
 
     // In-memory read returns sessionPinnedSourceId and sessionAllowlist
     expect(repo.read().pinnedSourceId).toBe('window:555:0')
     expect(repo.read().allowlist).toEqual(['window:111:0'])
     expect(repo.readContext().observationSessionId).toBe('session-2')
 
-    // Simulated restart: new repository instance reads persisted v3 rules but starts with empty session grants
+    // Simulated restart: new repository instance reads persisted settings but starts with empty session grants
     const restarted = new ScreenObservationSettingsRepository({
       userDataRoot: '/userData',
       fileSystem: fs
     })
-    const afterRestart = restarted.read()
-    expect(afterRestart.mode).toBe('pinned_window')
-    expect(afterRestart.pinnedSourceId).toBeNull()
-    expect(afterRestart.allowlist).toEqual([])
-    expect(afterRestart.allowlistRules).toHaveLength(1)
-    expect(afterRestart.denylistPatterns).toEqual(['1password', 'secretvault'])
-    expect(afterRestart.pinnedAppHint).toEqual({
-      id: 'vscode',
-      appKey: 'code',
-      titlePattern: null,
-      displayLabel: 'VS Code'
+    expect(restarted.read()).toEqual({
+      mode: 'pinned_window',
+      foregroundScope: 'allowlist',
+      pinnedSourceId: null,
+      allowlist: []
     })
   })
 

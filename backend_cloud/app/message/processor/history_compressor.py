@@ -196,11 +196,14 @@ class _PreparedCompression:
 
 def _build_summary_turn(item: MergeHistory) -> SummaryHistoryTurn:
     """将一条 merge_history 转换为摘要图输入轮次。"""
+    raw_turn_kind = getattr(item, "turn_kind", "user")
+    turn_kind = raw_turn_kind if isinstance(raw_turn_kind, str) and raw_turn_kind else "user"
     return SummaryHistoryTurn(
         turn_index=item.turn_index,
-        user_content=item.merged_user_content,
+        user_content=item.merged_user_content if turn_kind == "user" else "",
         assistant_content=item.assistant_content,
         created_at=item.created_at,
+        turn_kind=turn_kind,
     )
 
 

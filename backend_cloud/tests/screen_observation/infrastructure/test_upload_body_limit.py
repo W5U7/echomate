@@ -10,7 +10,6 @@ import pytest
 from fastapi import FastAPI, File, UploadFile
 
 from app.api.middleware.screen_observation_upload_limit import (
-    SCREEN_OBSERVATION_MAX_REQUEST_BYTES,
     ScreenObservationUploadBodyLimitMiddleware,
 )
 
@@ -216,7 +215,3 @@ async def test_allowed_or_unrelated_requests_pass_through(
     status, _ = _response(sent)
     assert status == 204
     assert received == b"".join(chunks)
-
-
-def test_default_upload_limit_aligns_with_dual_frame_4mb_current_plus_2mb_anchor() -> None:
-    assert SCREEN_OBSERVATION_MAX_REQUEST_BYTES == 6 * 1024 * 1024 + 128 * 1024

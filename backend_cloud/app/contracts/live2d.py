@@ -2,18 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Final, Literal, TypeAlias
-
-from pydantic import StringConstraints
+from typing import Final, Literal, TypeAlias
 
 
 Live2DProactiveTriggerType: TypeAlias = Literal["schedule", "manual"]
 Live2DProactiveSource: TypeAlias = Literal["system_nudge"]
-Live2DProactiveInteractionType: TypeAlias = Literal[
-    "periodic_checkin",
-    "screen_comment",
-    "manual_topic",
-]
 Live2DProactiveQueueStatus: TypeAlias = Literal["queued", "skipped"]
 ProactiveFeedbackSignal: TypeAlias = Literal[
     "bubble_reply",
@@ -32,12 +25,19 @@ Live2DProactiveFrequencyMode: TypeAlias = Literal[
     "high",
     "custom",
 ]
-LIVE2D_MODEL_ID_PATTERN: Final[str] = r"^[a-z][a-z0-9_-]{0,63}$"
-Live2DModelId: TypeAlias = Annotated[
-    str,
-    StringConstraints(pattern=LIVE2D_MODEL_ID_PATTERN, min_length=1, max_length=64),
+LIVE2D_MODEL_IDS: Final[tuple[str, ...]] = (
+    "default",
+    "pixel-cat",
+    "pixel-dog",
+    "pixel-slime",
+)
+Live2DModelId: TypeAlias = Literal[
+    "default",
+    "pixel-cat",
+    "pixel-dog",
+    "pixel-slime",
 ]
-DEFAULT_LIVE2D_MODEL_ID: Final[str] = "default"
+DEFAULT_LIVE2D_MODEL_ID: Final[Live2DModelId] = "default"
 
 DEFAULT_FREQUENCY_MODE: Final[Live2DProactiveFrequencyMode] = "medium"
 DEFAULT_CUSTOM_INTERVAL_MINUTES: Final[int] = 30
@@ -91,10 +91,9 @@ __all__ = [
     "DEFAULT_QUIET_HOURS_END_HOUR",
     "DEFAULT_QUIET_HOURS_START_HOUR",
     "DEFAULT_QUIET_HOURS_TIMEZONE_OFFSET_MINUTES",
-    "LIVE2D_MODEL_ID_PATTERN",
+    "LIVE2D_MODEL_IDS",
     "Live2DModelId",
     "Live2DProactiveFrequencyMode",
-    "Live2DProactiveInteractionType",
     "Live2DProactiveQueueStatus",
     "Live2DProactiveSource",
     "Live2DProactiveTriggerType",

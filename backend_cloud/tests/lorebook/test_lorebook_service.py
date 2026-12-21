@@ -282,3 +282,134 @@ async def test_preview_lorebook_entries_uses_matcher_and_owner(owned_character_p
     assert state.current_user_message == "今天想喝奶茶"
     assert response.matched_entries[0].entry_id == 9
     assert response.matched_entries[0].matched_keys == ["奶茶"]
+
+
+def test_lorebook_schema_enforces_256_char_limit_and_blocks_redos_patterns() -> None:
+    from pydantic import ValidationError as PydanticValidationError
+
+    # 256-char safe regex succeeds
+    safe_256 = "a" * 256
+    created = LorebookEntryCreateRequest(
+        title="边界长度",
+        content="合法 256 字符正则",
+        trigger_type="regex",
+        regex_pattern=safe_256,
+    )
+    assert created.regex_pattern == safe_256
+
+    # 257-char regex rejected on both create and update schemas
+    too_long = "a" * 257
+    with pytest.raises(PydanticValidationError):
+        LorebookEntryCreateRequest(
+            title="超长正则",
+            content="应被拦截",
+            trigger_type="regex",
+            regex_pattern=too_long,
+        )
+    with pytest.raises(PydanticValidationError):
+        LorebookEntryUpdateRequest(regex_pattern=too_long)
+
+    # ReDoS nested quantifiers, overlapping repeating alternations, backrefs, and repeated wildcards
+    # are rejected at BOTH create and update schema validation time
+    for unsafe_pattern in (
+        "(a+)+",
+        "(.*)*",
+        "([a-z]+){2,}",
+        "((a+))+",
+        "(?:a+b)+",
+        "(a?)+",
+        "(a|a)+",
+        "(a|aa)+",
+        "(foo|foobar)+",
+        "([a-z]|[a-m])+",
+        r"(\w|\d)+",
+        "((a|a))+",
+        "(?:[一-龥]|你好)+",
+        r"(?:[\u4e00-\u9fff]|你好)+",
+        "(?:[\u4e00-\u9fff]|[\u4e00-\u9fff])+",
+        r"(?:[\u4e00-\u9fff]|.)+",
+        r"(?:[\u4e00-\u9fff]|\w)+",
+        r"(?:[\u4e00-\u9fff]|[\u4e00-\u9fa5])+",
+        r"(?:\u4f60|你好)+",
+        "(?:(a)|a)+",
+        "(a{,5})+",
+        "(a+){,5}",
+        ".*.*foo",
+        ".+.+bar",
+        ".*?.*?x",
+        ".+?.+?x",
+        "(?:.*).*x",
+        "(.*)(.*)x",
+        "(?P<x>.*)(?P<y>.*)",
+        r"[\s\S]*[\s\S]*x",
+        ".*a.*b.*c.*d.*e",
+        r"(\w+)\1+",
+        r"(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)\10+",
+        r"(?P<w>\w+)(?P=w)+",
+    ):
+        with pytest.raises(PydanticValidationError):
+            LorebookEntryCreateRequest(
+                title="危险正则",
+                content="应被拦截",
+                trigger_type="regex",
+                regex_pattern=unsafe_pattern,
+            )
+        with pytest.raises(PydanticValidationError):
+            LorebookEntryUpdateRequest(regex_pattern=unsafe_pattern)
+
+    # Safe regexes (including disjoint alternations, escaped +, char-class +, inline flags, fixed counts) pass
+    for safe_pattern in (
+        "中山[區区]",
+        "(?:foo|bar)+",
+        "(?:foo|far)+",
+        "(?:你好|您好)+",
+        r"(\+)+",
+        "([+])+",
+        "(?i)hello",
+        "(a+)?",
+        r"(\d{2}:){2}\d{2}",
+        "foo.*bar",
+        r"\.+.*",
+        r"[.*.*]",
+        r"(?:[0-9]|abc)+",
+        "(?:[\u4e00-\u9fff]|[0-9])+",
+        r"(?:[\u4e00-\u9fff]|[0-9])+",
+        "(?:[\u4e00-\u9fff]|[\u3040-\u309f])+",
+        r"(?:[\u4e00-\u9fff]|[\u3040-\u309f])+",
+        r"(?:[\u0600-\u06ff]|[\u0900-\u097f])+",
+    ):
+        req = LorebookEntryCreateRequest(
+            title="安全正则",
+            content="应允许保存",
+            trigger_type="regex",
+            regex_pattern=safe_pattern,
+        )
+        assert req.regex_pattern == safe_pattern
+        upd = LorebookEntryUpdateRequest(regex_pattern=safe_pattern)
+        assert upd.regex_pattern == safe_pattern
+
+
+@pytest.mark.asyncio
+async def test_update_lorebook_entry_rejects_redos_regex_pattern(owned_character_patch) -> None:  # type: ignore[no-untyped-def]
+    from pydantic import ValidationError as PydanticValidationError
+
+    # 1. Direct update payload rejects ReDoS regex at schema level
+    with pytest.raises(PydanticValidationError):
+        LorebookEntryUpdateRequest(trigger_type="regex", regex_pattern="(a+)+")
+
+    # 2. Merged revalidation also rejects legacy unsafe regex stored in DB when enabling/editing
+    db = FakeDb()
+    repository = FakeRepository()
+    repository.entry = make_entry(trigger_type="regex", trigger_keys=[], regex_pattern="(a|a)+")
+
+    with pytest.raises(ValidationError) as exc_info:
+        await lorebook_service.update_lorebook_entry(
+            db=db,  # type: ignore[arg-type]
+            current_user=SimpleNamespace(id=2),  # type: ignore[arg-type]
+            entry_id=7,
+            payload=LorebookEntryUpdateRequest(priority=60),
+            repository=repository,  # type: ignore[arg-type]
+        )
+
+    assert exc_info.value.code == "INVALID_LOREBOOK_ENTRY"
+    assert db.committed is False

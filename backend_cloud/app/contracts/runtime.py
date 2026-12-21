@@ -12,7 +12,6 @@ from app.contracts.prompting import (
     PromptAssemblyReport,
     PromptBlock,
 )
-from app.user_persona.public import UserAstroSnapshot
 
 
 RuntimeJSON: TypeAlias = str | int | float | bool | None | list["RuntimeJSON"] | dict[str, "RuntimeJSON"]
@@ -22,7 +21,6 @@ class CharacterReplyContext:
     system_prompt: str | None
     personality_traits: str | None
     speaking_style: str | None
-    user_astro: UserAstroSnapshot | None = None
 
 
 @dataclass(slots=True)
@@ -57,7 +55,6 @@ class CharacterRuntimeState:
     system_prompt: str | None = None
     personality_traits: str | None = None
     speaking_style: str | None = None
-    user_astro: UserAstroSnapshot | None = None
     history_messages: list[ConversationHistoryItem] | None = None
     retrieved_memories: list["RetrievedMemory"] | None = None
     triggered_lorebook_entries: list["TriggeredLorebookEntry"] | None = None

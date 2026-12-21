@@ -4,33 +4,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.conversation.contracts import ConversationDTO, MessageDTO
-from app.contracts.message import WindowEnqueueResult
-from app.models.auth import User
-from app.models.chat import Conversation, Message
-from app.models.enums import MessageSenderType
-from app.services import chat_flow_service as chat_flow_service_module
+from app.services import screen_proactive_observe_service as observe_module
 from app.services.chat_flow_service import ChatFlowService
 
 
-class FakeDb:
-    def __init__(self) -> None:
-        self.commit_count = 0
-        self.rollback_count = 0
-
-    async def commit(self) -> None:
-        self.commit_count += 1
-
-    async def rollback(self) -> None:
-        self.rollback_count += 1
-
-
 class FakeWindowCache:
-    def __init__(self, *, enqueue_error: Exception | None = None) -> None:
+    def __init__(self, *, fail_clear: bool = False) -> None:
         self.started = False
         self.closed = False
-        self.enqueued: list[tuple[object, int]] = []
-        self.enqueue_error = enqueue_error
+        self.cleared_conversation_ids: list[int] = []
+        self.fail_clear = fail_clear
 
     async def startup(self) -> None:
         self.started = True
@@ -38,150 +21,32 @@ class FakeWindowCache:
     async def shutdown(self) -> None:
         self.closed = True
 
-    async def enqueue(self, command: object, *, window_seconds: int) -> WindowEnqueueResult:
-        if self.enqueue_error is not None:
-            raise self.enqueue_error
-        self.enqueued.append((command, window_seconds))
-        return WindowEnqueueResult(queued_count=len(self.enqueued), window_seconds=window_seconds)
+    async def clear_conversation_window(self, conversation_id: int) -> None:
+        self.cleared_conversation_ids.append(conversation_id)
+        if self.fail_clear:
+            raise RuntimeError("redis unavailable")
 
 
 class FakePublisher:
-    def __init__(self, *, streamed_events: list[str] | None = None) -> None:
+    def __init__(self) -> None:
         self.closed = False
-        self.published: list[tuple[int, str, dict[str, object]]] = []
-        self.streamed_events = list(streamed_events or [])
-        self.stream_calls: list[tuple[int, str | None]] = []
-
-    async def publish(self, user_id: int, *, event: str, data: dict[str, object]) -> None:
-        self.published.append((user_id, event, data))
-
-    async def stream_events(self, user_id: int, *, last_event_id: str | None = None):
-        self.stream_calls.append((user_id, last_event_id))
-        for event in self.streamed_events:
-            yield event
 
     async def shutdown(self) -> None:
         self.closed = True
 
 
-@pytest.mark.asyncio
-async def test_enqueue_user_message_propagates_conversation_module_error() -> None:
-    db = FakeDb()
-    cache = FakeWindowCache()
-    publisher = FakePublisher()
-    user = User(id=1, account="test-user", password_hash="hash")
+class FakeConversationFacade:
+    def __init__(self, *, conversation: SimpleNamespace | None) -> None:
+        self.conversation = conversation
+        self.clear_calls: list[dict[str, object]] = []
 
-    async def fake_enqueue_user_message(**_: object) -> object:
-        raise RuntimeError("enqueue failed")
-
-    service = ChatFlowService(
-        conversation_facade=SimpleNamespace(
-            enqueue_user_message=fake_enqueue_user_message,
-        ),
-        window_cache=cache,  # type: ignore[arg-type]
-        publisher=publisher,
-    )
-
-    with pytest.raises(RuntimeError, match="enqueue failed"):
-        await service.enqueue_user_message(
-            db=db,  # type: ignore[arg-type]
-            current_user=user,
-            character_id=10,
-            raw_text="hello",
-            trace_id="trace-failed",
+    async def clear_conversation_messages(self, **kwargs: object) -> SimpleNamespace:
+        self.clear_calls.append(kwargs)
+        return SimpleNamespace(
+            conversation=self.conversation,
+            deleted_message_count=4,
+            deleted_merge_history_count=2,
         )
-    await service.shutdown()
-
-    assert db.commit_count == 0
-    assert db.rollback_count == 0
-    assert cache.enqueued == []
-    assert cache.closed is True
-    assert publisher.closed is True
-
-
-@pytest.mark.asyncio
-async def test_enqueue_user_message_generates_trace_id_when_missing() -> None:
-    db = FakeDb()
-    cache = FakeWindowCache()
-    publisher = FakePublisher()
-    user = User(id=1, account="test-user", password_hash="hash")
-    conversation = Conversation(id=100, user_id=user.id, character_id=10)
-    user_message = Message(
-        id=501,
-        conversation_id=conversation.id,
-        sender_type=MessageSenderType.USER,
-        content="hello",
-    )
-    captured_trace_id: list[str] = []
-
-    from app.core.trace_ids import normalize_trace_id
-
-    async def fake_enqueue_user_message(**kwargs: object) -> object:
-        effective_trace_id = normalize_trace_id(kwargs["trace_id"])  # type: ignore[arg-type]
-        captured_trace_id.append(effective_trace_id)
-        return chat_flow_service_module.QueueMessageResult(
-            conversation=ConversationDTO.from_source(conversation),
-            user_message=MessageDTO.from_source(user_message),
-            queued_count=1,
-            merge_window_seconds=0,
-            request_id="request-generated-trace",
-            trace_id=effective_trace_id,
-        )
-
-    service = ChatFlowService(
-        conversation_facade=SimpleNamespace(
-            enqueue_user_message=fake_enqueue_user_message,
-        ),
-        window_cache=cache,  # type: ignore[arg-type]
-        publisher=publisher,
-    )
-
-    result = await service.enqueue_user_message(
-        db=db,  # type: ignore[arg-type]
-        current_user=user,
-        character_id=conversation.character_id,
-        raw_text="hello",
-        trace_id=None,
-    )
-    await service.shutdown()
-
-    assert isinstance(result.trace_id, str)
-    assert result.trace_id
-    assert captured_trace_id == [result.trace_id]
-
-
-@pytest.mark.asyncio
-async def test_enqueue_live2d_proactive_message_propagates_module_error() -> None:
-    db = FakeDb()
-    cache = FakeWindowCache()
-    publisher = FakePublisher()
-    user = User(id=1, account="test-user", password_hash="hash")
-
-    async def fail_enqueue(**kwargs: object) -> object:
-        raise RuntimeError("generation enqueue failed")
-
-    service = ChatFlowService(
-        proactive_use_cases=SimpleNamespace(
-            enqueue_live2d_proactive_message=fail_enqueue,
-        ),
-        window_cache=cache,  # type: ignore[arg-type]
-        publisher=publisher,
-    )
-
-    with pytest.raises(RuntimeError, match="generation enqueue failed"):
-        await service.enqueue_live2d_proactive_message(
-            db=db,  # type: ignore[arg-type]
-            current_user=user,
-            character_id=10,
-            topic=None,
-            trace_id=None,
-        )
-    await service.shutdown()
-
-    assert db.commit_count == 0
-    assert db.rollback_count == 0
-    assert cache.closed is True
-    assert publisher.closed is True
 
 
 @pytest.mark.asyncio
@@ -208,7 +73,7 @@ async def test_startup_is_idempotent_and_shutdown_preserves_resource_order() -> 
 
     window_cache = OrderedWindowCache()
     publisher = OrderedPublisher()
-    service = ChatFlowService(window_cache=window_cache, publisher=publisher)
+    service = ChatFlowService(window_cache=window_cache, publisher=publisher)  # type: ignore[arg-type]
 
     await service.startup()
     await service.startup()
@@ -223,23 +88,117 @@ async def test_startup_is_idempotent_and_shutdown_preserves_resource_order() -> 
 
 
 @pytest.mark.asyncio
-async def test_stream_events_delegates_cursor_and_preserves_async_generator() -> None:
-    window_cache = FakeWindowCache()
-    publisher = FakePublisher(streamed_events=["event-one", "event-two"])
-    service = ChatFlowService(window_cache=window_cache, publisher=publisher)
+async def test_clear_conversation_messages_clears_window_and_l1_working_memory_by_channel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    l1_clears: list[tuple[int, int]] = []
 
-    events = [
-        event
-        async for event in service.stream_events(
-            7,
-            last_event_id="123-4",
-        )
-    ]
+    class FakeWorkingMemoryStore:
+        async def clear(self, *, user_id: int, character_id: int) -> None:
+            l1_clears.append((user_id, character_id))
 
-    assert events == ["event-one", "event-two"]
-    assert publisher.stream_calls == [(7, "123-4")]
-    assert publisher.closed is False
+    monkeypatch.setattr(
+        observe_module,
+        "proactive_observe_executor",
+        SimpleNamespace(working_memory_store=FakeWorkingMemoryStore()),
+    )
 
-    await service.shutdown()
+    user = SimpleNamespace(id=7)
 
-    assert publisher.closed is True
+    # 1. Default chat channel clears DB + Redis window, but leaves L1 screen working memory untouched
+    chat_window = FakeWindowCache()
+    chat_facade = FakeConversationFacade(conversation=SimpleNamespace(id=51))
+    chat_service = ChatFlowService(
+        window_cache=chat_window,  # type: ignore[arg-type]
+        publisher=FakePublisher(),  # type: ignore[arg-type]
+        conversation_facade=chat_facade,  # type: ignore[arg-type]
+    )
+    chat_res = await chat_service.clear_conversation_messages(
+        db=object(),  # type: ignore[arg-type]
+        current_user=user,  # type: ignore[arg-type]
+        character_id=3,
+        channel="chat",
+    )
+    assert chat_res.deleted_message_count == 4
+    assert chat_window.cleared_conversation_ids == [51]
+    assert l1_clears == []
+
+    # 2. Live2D channel clears DB + Redis window + L1 screen working memory
+    live2d_window = FakeWindowCache()
+    live2d_facade = FakeConversationFacade(conversation=SimpleNamespace(id=52))
+    live2d_service = ChatFlowService(
+        window_cache=live2d_window,  # type: ignore[arg-type]
+        publisher=FakePublisher(),  # type: ignore[arg-type]
+        conversation_facade=live2d_facade,  # type: ignore[arg-type]
+    )
+    await live2d_service.clear_conversation_messages(
+        db=object(),  # type: ignore[arg-type]
+        current_user=user,  # type: ignore[arg-type]
+        character_id=3,
+        channel="live2d",
+    )
+    assert live2d_window.cleared_conversation_ids == [52]
+    assert l1_clears == [(7, 3)]
+
+    # 3. Missing conversation skips Redis window clear safely, while live2d still clears L1 working memory
+    empty_window = FakeWindowCache()
+    empty_service = ChatFlowService(
+        window_cache=empty_window,  # type: ignore[arg-type]
+        publisher=FakePublisher(),  # type: ignore[arg-type]
+        conversation_facade=FakeConversationFacade(conversation=None),  # type: ignore[arg-type]
+    )
+    await empty_service.clear_conversation_messages(
+        db=object(),  # type: ignore[arg-type]
+        current_user=user,  # type: ignore[arg-type]
+        character_id=3,
+        channel="chat",
+    )
+    assert empty_window.cleared_conversation_ids == []
+    assert l1_clears == [(7, 3)]
+
+    await empty_service.clear_conversation_messages(
+        db=object(),  # type: ignore[arg-type]
+        current_user=user,  # type: ignore[arg-type]
+        character_id=3,
+        channel="live2d",
+    )
+    assert empty_window.cleared_conversation_ids == []
+    assert l1_clears == [(7, 3), (7, 3)]
+
+
+@pytest.mark.asyncio
+async def test_clear_conversation_messages_tolerates_redis_and_l1_cleanup_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    l1_attempts: list[tuple[int, int]] = []
+
+    class FailingWorkingMemoryStore:
+        async def clear(self, *, user_id: int, character_id: int) -> None:
+            l1_attempts.append((user_id, character_id))
+            raise RuntimeError(f"l1 clear failed for {user_id}:{character_id}")
+
+    monkeypatch.setattr(
+        observe_module,
+        "proactive_observe_executor",
+        SimpleNamespace(working_memory_store=FailingWorkingMemoryStore()),
+    )
+
+    window_cache = FakeWindowCache(fail_clear=True)
+    facade = FakeConversationFacade(conversation=SimpleNamespace(id=88))
+    service = ChatFlowService(
+        window_cache=window_cache,  # type: ignore[arg-type]
+        publisher=FakePublisher(),  # type: ignore[arg-type]
+        conversation_facade=facade,  # type: ignore[arg-type]
+    )
+
+    result = await service.clear_conversation_messages(
+        db=object(),  # type: ignore[arg-type]
+        current_user=SimpleNamespace(id=9),  # type: ignore[arg-type]
+        character_id=4,
+        channel="live2d",
+    )
+
+    assert result.deleted_message_count == 4
+    assert result.deleted_merge_history_count == 2
+    assert window_cache.cleared_conversation_ids == [88]
+    assert l1_attempts == [(9, 4)]

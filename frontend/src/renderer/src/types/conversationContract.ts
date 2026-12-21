@@ -38,7 +38,6 @@ export interface ConversationClearResponse {
 export interface ConversationChatRequest {
   message: string
   reply_to_proactive_message_id?: number | null
-  observation_id?: string | null
 }
 
 export interface ConversationQueuedResponse {

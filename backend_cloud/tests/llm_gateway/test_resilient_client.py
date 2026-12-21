@@ -17,7 +17,6 @@ from app.llm_gateway.contracts import (
     LLMUsage,
 )
 from app.llm_gateway.errors import (
-    LLMEmptyResponseError,
     LLMIncompleteResponseError,
     LLMInvocationError,
     LLMJSONDecodeError,
@@ -393,25 +392,6 @@ async def test_structured_response_retries_once_on_schema_error_with_feedback() 
     assert [msg.role for msg in provider.requests[1].messages] == ["system", "user"]
     assert "[格式修正要求]" in provider.requests[1].messages[-1].content
     assert "answer" in provider.requests[1].messages[-1].content
-
-
-@pytest.mark.asyncio
-async def test_whitespace_only_response_records_length_detail_and_retries() -> None:
-    provider = FakeProvider(
-        [
-            LLMResponse(content="        ", finish_reason="stop"),
-        ]
-    )
-    client = ResilientLLMClient(provider=provider, default_policy=_policy(max_retries=0))
-
-    with pytest.raises(LLMEmptyResponseError) as captured:
-        await client.complete(
-            [LLMMessage(role="user", content="hello")],
-            context=LLMCallContext(purpose="character_runtime"),
-        )
-
-    assert captured.value.retryable is True
-    assert captured.value.details["whitespace_only_length"] == 8
 
 
 @pytest.mark.asyncio

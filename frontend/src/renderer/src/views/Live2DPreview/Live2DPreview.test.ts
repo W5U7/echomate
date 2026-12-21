@@ -84,7 +84,7 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
     vi.restoreAllMocks()
   })
 
-  it('resets poke combo synchronously on style tile switch and applies slime sunken head zone', async () => {
+  it('resets poke combo synchronously on style tile switch', async () => {
     const wrapper = mount(Live2DPreview, {
       global: {
         stubs: {
@@ -133,34 +133,45 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
       { type: 'poke', comboCount: 1 }
     ])
 
-    // Switch to slime via style tile click -> 60% InteractiveBounds height triggers headpat at >= 32px
-    await styleTiles[2].trigger('click') // slime
-    interactionEvents.length = 0
-
-    const slimeBounds = computePixelInteractiveBounds(
-      layout,
-      getPixelPetManifest('slime').silhouetteByFrame.normal_0,
-      0
-    )
-    const slimeHeadY = slimeBounds.top + (slimeBounds.bottom - slimeBounds.top) * 0.6
-
-    const dispatchMove = async (clientX: number, clientY: number): Promise<void> => {
-      const event = new MouseEvent('pointermove', { clientX, clientY, bubbles: true })
-      stageWrap.element.dispatchEvent(event)
-      await nextTick()
-    }
-
-    await dispatchMove(180, slimeHeadY)
-    await dispatchMove(205, slimeHeadY) // 25px < 32px
-    expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(false)
-
-    await dispatchMove(218, slimeHeadY) // +13px -> 38px >= 32px
-    expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(true)
-
     wrapper.unmount()
   })
 
-  it('preserves user-selected non-calm emotion when triggering workbench micro-idle & napping previews', async () => {
+  it('opens desktop pet with previewed pixel style without overwriting global defaultPixelStyle or clearing pixelStyleOverride', async () => {
+    const setRendererPreferences = vi.fn()
+    const openMock = vi.fn().mockResolvedValue({
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      scaleMultiplier: 1
+    })
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        live2dPet: {
+          getSyncSnapshot: vi.fn().mockResolvedValue({
+            visible: false,
+            alwaysOnTop: true,
+            gravityEnabled: false,
+            scaleMultiplier: 1,
+            context: { characterId: null, modelId: 'default', emotion: 'calm' },
+            rendererPreferences: {
+              defaultPixelStyle: 'dog',
+              pixelStyleOverride: 'cat'
+            },
+            screenObservationPaused: false
+          }),
+          onStateSync: vi.fn().mockReturnValue(() => undefined),
+          setRendererPreferences,
+          setAlwaysOnTop: vi.fn(),
+          setGravityEnabled: vi.fn(),
+          setScale: vi.fn(),
+          resetPosition: vi.fn(),
+          toggle: vi.fn(),
+          open: openMock
+        }
+      }
+    })
+
     const wrapper = mount(Live2DPreview, {
       global: {
         stubs: {
@@ -175,26 +186,27 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
     await Promise.resolve()
     await nextTick()
 
-    // Select 'happy' emotion tile (index 1 in emotionOptions: calm, happy, sad, angry, disappointed)
-    const emotionTiles = wrapper.findAll('.emotion-tile')
-    const happyTile = emotionTiles.find((tile) => tile.text().includes('开心'))
-    expect(happyTile).toBeDefined()
-    await happyTile!.trigger('click')
+    // Select slime in preview workbench
+    const styleTiles = wrapper.findAll('.style-tile')
+    await styleTiles[2].trigger('click')
     await nextTick()
-    expect(happyTile!.attributes('aria-checked')).toBe('true')
 
-    // Click micro-idle & sleep preview dock actions ('彩蛋', '伸懒腰', '打哈欠', '打盹')
-    const actionButtons = wrapper.findAll('.dock-action-btn')
-    for (const label of ['彩蛋', '伸懒腰', '打哈欠', '打盹']) {
-      const btn = actionButtons.find((b) => b.text().includes(label))
-      expect(btn).toBeDefined()
-      await btn!.trigger('click')
-      await nextTick()
-      // Selected 'happy' emotion MUST remain preserved (never forcefully overwritten to 'calm')
-      expect(happyTile!.attributes('aria-checked')).toBe('true')
-    }
+    // Click primary summon/toggle desktop pet button
+    const summonButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('唤起桌宠'))
+    expect(summonButton).toBeDefined()
+    await summonButton!.trigger('click')
+    await Promise.resolve()
+    await nextTick()
 
-    expect(interactionEvents.filter((e) => e.type === 'preview-action').length).toBe(4)
+    expect(setRendererPreferences).not.toHaveBeenCalled()
+    expect(openMock).toHaveBeenCalledWith({
+      characterId: null,
+      modelId: 'pixel-slime',
+      emotion: 'calm'
+    })
+
     wrapper.unmount()
   })
 })

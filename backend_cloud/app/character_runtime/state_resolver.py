@@ -50,7 +50,6 @@ class RuntimeStateResolver:
             system_prompt=character_context.system_prompt,
             personality_traits=character_context.personality_traits,
             speaking_style=character_context.speaking_style,
-            user_astro=character_context.user_astro,
             history_messages=list(history_messages or []),
             proactive_context=batch.proactive_context,
             turn_kind=turn_kind,

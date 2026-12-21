@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -71,10 +69,8 @@ async def observe_live2d_proactive_screen(
     current_image: UploadFile = File(...),
     anchor_image: UploadFile | None = File(default=None),
     candidate_id: str | None = Form(default=None),
-    capture_session_id: str | None = Form(default=None),
     source_name: str | None = Form(default=None),
     app_name: str | None = Form(default=None),
-    captured_at: datetime | None = Form(default=None),
     width: int | None = Form(default=None),
     height: int | None = Form(default=None),
     local_diff_json: str | None = Form(default=None),
@@ -90,10 +86,8 @@ async def observe_live2d_proactive_screen(
         current_image=current_image,
         anchor_image=anchor_image,
         candidate_id=candidate_id,
-        capture_session_id=capture_session_id,
         source_name=source_name,
         app_name=app_name,
-        captured_at=captured_at,
         width=width,
         height=height,
         local_diff_json=local_diff_json,

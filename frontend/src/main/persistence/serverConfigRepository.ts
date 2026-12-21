@@ -74,6 +74,7 @@ export class ServerConfigRepository {
       this.repository.write({ apiOrigin: normalized })
     } catch (error) {
       this.warn('[Server config] failed to persist config', error)
+      throw error
     }
     return normalized
   }
@@ -83,6 +84,7 @@ export class ServerConfigRepository {
       this.repository.write({})
     } catch (error) {
       this.warn('[Server config] failed to reset config', error)
+      throw error
     }
     return this.defaultOrigin
   }

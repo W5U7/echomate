@@ -8,9 +8,9 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.message import PendingMessageBatch
-from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
+from app.memory.repository import MemoryRepository
+from app.memory.types import MemoryExtractionCandidate
 
-SCREEN_OBSERVATION_EVENT_TYPE = "screen_observation"
 DAILY_SCREEN_CAPTURE_KEY_PREFIX = "relationship_event:daily_screen:"
 SCREEN_OBSERVATION_MAX_CONFIDENCE = 75
 SCREEN_OBSERVATION_MAX_SALIENCE = 55
@@ -87,7 +87,7 @@ def prepare_screen_observation_candidates(
     """屏幕观察只保留一条事件纪要，规范化陈述句并限制单次显著性。"""
     prepared: list[MemoryExtractionCandidate] = []
     for candidate in candidates:
-        if candidate.kind != MemoryCandidateKind.RELATIONSHIP_EVENT:
+        if candidate.category != "event":
             continue
         normalized_content = normalize_screen_observation_statement(candidate.content)
         if not normalized_content:
@@ -96,7 +96,6 @@ def prepare_screen_observation_candidates(
             replace(
                 candidate,
                 content=normalized_content,
-                event_type=SCREEN_OBSERVATION_EVENT_TYPE,
                 confidence=min(int(candidate.confidence), SCREEN_OBSERVATION_MAX_CONFIDENCE),
                 salience=min(int(candidate.salience), SCREEN_OBSERVATION_MAX_SALIENCE),
             )
@@ -120,17 +119,28 @@ async def promote_daily_screen_observation_on_feedback(
         character_id=character_id,
         day=day,
     )
-    record = await repository.get_character_memory_by_capture_key(
-        db,
-        capture_key=capture_key,
-    )
+    if isinstance(repository, MemoryRepository):
+        record = await repository.get_character_memory_by_capture_key(
+            db,
+            capture_key=capture_key,
+            for_update=True,
+        )
+    else:
+        record = await repository.get_character_memory_by_capture_key(
+            db,
+            capture_key=capture_key,
+        )
     if record is None or bool(getattr(record, "locked_by_user", False)):
         return None
-    next_salience = min(
-        80,
-        int(getattr(record, "salience", SCREEN_OBSERVATION_MAX_SALIENCE) or SCREEN_OBSERVATION_MAX_SALIENCE)
-        + SCREEN_OBSERVATION_FEEDBACK_SALIENCE_BOOST,
+    raw_salience = getattr(record, "salience", None)
+    current_salience = (
+        SCREEN_OBSERVATION_MAX_SALIENCE if raw_salience is None else int(raw_salience)
     )
+    boosted_salience = min(
+        80,
+        current_salience + SCREEN_OBSERVATION_FEEDBACK_SALIENCE_BOOST,
+    )
+    next_salience = max(current_salience, boosted_salience)
     return await repository.update_character_memory(
         db,
         memory=record,

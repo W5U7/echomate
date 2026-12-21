@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,8 +53,9 @@ class MessageSender:
         plan: ReplyChunkPlan,
         source_user_message_ids: list[int],
         idempotency_key: str | None = None,
+        commit: bool = True,
     ) -> tuple[int, list[Message]]:
-        """仅在短事务内落库 assistant 分片消息并提交，不执行 SSE 推送与 sleep。"""
+        """在短事务内落库 assistant 分片消息（支持由调用方统一提交），不执行 SSE 推送与 sleep。"""
         effective_idempotency_key = idempotency_key or build_merge_history_idempotency_key(
             conversation_id=plan.conversation_id,
             source_user_message_ids=source_user_message_ids,
@@ -75,50 +78,31 @@ class MessageSender:
         active_conversation = conversation
         for attempt in range(max_turn_alloc_attempts):
             try:
-                locked_conversation = await lock_conversation_for_update(
-                    db=db,
-                    conversation_id=plan.conversation_id,
-                )
-                target_conversation = locked_conversation or active_conversation
-                turn_index = await get_next_turn_index(db=db, conversation_id=plan.conversation_id)
-                merge_history = await create_merge_history(
-                    db=db,
-                    conversation_id=plan.conversation_id,
-                    character_id=plan.character_id,
-                    turn_index=turn_index,
-                    idempotency_key=effective_idempotency_key,
-                    source_user_message_ids=source_user_message_ids,
-                    merged_user_content=plan.merged_user_content,
-                    assistant_content=plan.sanitized_reply_text,
-                    turn_kind=plan.turn_kind,
-                )
-
-                assistant_messages = []
-                for chunk in plan.chunk_list:
-                    message = await create_message(
+                if commit:
+                    merge_history, assistant_messages = await self._write_reply_plan_rows(
                         db=db,
-                        conversation_id=plan.conversation_id,
-                        sender_type=MessageSenderType.ASSISTANT,
-                        content=chunk,
-                        emotion=plan.emotion,
-                        merge_history_id=merge_history.id,
+                        conversation=conversation,
+                        active_conversation=active_conversation,
+                        plan=plan,
+                        source_user_message_ids=source_user_message_ids,
+                        idempotency_key=effective_idempotency_key,
                     )
-                    assistant_messages.append(message)
-
-                merge_history.assistant_content = plan.sanitized_reply_text
-                update_conversation_last_message(
-                    target_conversation,
-                    plan.chunk_list[-1] if plan.chunk_list else "",
-                )
-                if target_conversation is not conversation:
-                    update_conversation_last_message(
-                        conversation,
-                        plan.chunk_list[-1] if plan.chunk_list else "",
-                    )
-                await db.commit()
+                    await db.commit()
+                else:
+                    async with _optional_nested_transaction(db):
+                        merge_history, assistant_messages = await self._write_reply_plan_rows(
+                            db=db,
+                            conversation=conversation,
+                            active_conversation=active_conversation,
+                            plan=plan,
+                            source_user_message_ids=source_user_message_ids,
+                            idempotency_key=effective_idempotency_key,
+                        )
+                        await _flush_if_supported(db)
                 break
             except IntegrityError:
-                await db.rollback()
+                if commit:
+                    await db.rollback()
                 existing_merge_history = await get_completed_merge_history_by_idempotency_key(
                     db=db,
                     conversation_id=plan.conversation_id,
@@ -132,13 +116,66 @@ class MessageSender:
                     return existing_merge_history.id, assistant_messages
                 if attempt + 1 >= max_turn_alloc_attempts:
                     raise
-                active_conversation = await _reload_conversation_or_raise(
-                    db=db,
-                    conversation_id=plan.conversation_id,
-                )
+                if commit:
+                    active_conversation = await _reload_conversation_or_raise(
+                        db=db,
+                        conversation_id=plan.conversation_id,
+                    )
 
         assert merge_history is not None
         return merge_history.id, assistant_messages
+
+    @staticmethod
+    async def _write_reply_plan_rows(
+        *,
+        db: AsyncSession,
+        conversation: Conversation,
+        active_conversation: Conversation,
+        plan: ReplyChunkPlan,
+        source_user_message_ids: list[int],
+        idempotency_key: str | None,
+    ) -> tuple[object, list[Message]]:
+        locked_conversation = await lock_conversation_for_update(
+            db=db,
+            conversation_id=plan.conversation_id,
+        )
+        target_conversation = locked_conversation or active_conversation
+        turn_index = await get_next_turn_index(db=db, conversation_id=plan.conversation_id)
+        merge_history = await create_merge_history(
+            db=db,
+            conversation_id=plan.conversation_id,
+            character_id=plan.character_id,
+            turn_index=turn_index,
+            idempotency_key=idempotency_key,
+            source_user_message_ids=source_user_message_ids,
+            merged_user_content=plan.merged_user_content,
+            assistant_content=plan.sanitized_reply_text,
+            turn_kind=plan.turn_kind,
+        )
+
+        assistant_messages: list[Message] = []
+        for chunk in plan.chunk_list:
+            message = await create_message(
+                db=db,
+                conversation_id=plan.conversation_id,
+                sender_type=MessageSenderType.ASSISTANT,
+                content=chunk,
+                emotion=plan.emotion,
+                merge_history_id=merge_history.id,
+            )
+            assistant_messages.append(message)
+
+        merge_history.assistant_content = plan.sanitized_reply_text
+        update_conversation_last_message(
+            target_conversation,
+            plan.chunk_list[-1] if plan.chunk_list else "",
+        )
+        if target_conversation is not conversation:
+            update_conversation_last_message(
+                conversation,
+                plan.chunk_list[-1] if plan.chunk_list else "",
+            )
+        return merge_history, assistant_messages
 
     async def publish_reply_events(
         self,
@@ -333,6 +370,23 @@ def _first_request_id(request_ids: list[str]) -> str:
     if not request_ids:
         raise ValueError("MessageSender requires at least one request_id")
     return request_ids[0]
+
+
+@asynccontextmanager
+async def _optional_nested_transaction(db: AsyncSession) -> AsyncIterator[None]:
+    """Use a SAVEPOINT when available so IntegrityError retries never roll back caller state."""
+    begin_nested = getattr(db, "begin_nested", None)
+    if callable(begin_nested):
+        async with begin_nested():
+            yield
+        return
+    yield
+
+
+async def _flush_if_supported(db: AsyncSession) -> None:
+    flush = getattr(db, "flush", None)
+    if callable(flush):
+        await flush()
 
 
 async def _reload_conversation_or_raise(*, db: AsyncSession, conversation_id: int) -> Conversation:

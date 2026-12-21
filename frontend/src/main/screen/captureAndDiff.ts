@@ -2,9 +2,9 @@ import type {
   CaptureAndDiffOptions,
   CaptureAndDiffResult,
   CapturedRawFrame,
-  ScreenCaptureSkipReason
+  ScreenCaptureSkipReason,
+  ScreenObservationCaptureSettings
 } from '../../shared/electronIpcContract'
-import type { MainScreenObservationCaptureSettings } from '../persistence/screenObservationSettingsRepository'
 import type { CaptureAvailabilityMonitor } from './captureAvailability'
 import {
   desktopCaptureSourceMatchesWindowHandle,
@@ -18,7 +18,11 @@ import {
   WindowDwellTracker,
   type LocalDiffFeatures
 } from './localScreenDiff'
-import { evaluateTier1CaptureGate, resolveCaptureDecision } from './resolveCaptureDecision'
+import {
+  DEFAULT_DWELL_THRESHOLD_MS,
+  evaluateTier1CaptureGate,
+  resolveCaptureDecision
+} from './resolveCaptureDecision'
 import {
   resolveCaptureThumbnailSizeFromBounds,
   resolveDiffThumbnailSize
@@ -30,7 +34,7 @@ import type {
 } from './screenCapturePorts'
 
 export type CaptureAndDiffSettingsContext = {
-  settings: MainScreenObservationCaptureSettings
+  settings: ScreenObservationCaptureSettings
   observationSessionId: string
 }
 
@@ -67,8 +71,7 @@ export async function captureAndDiff(
   // Must short-circuit with ZERO desktopCapturer calls.
   const availability = dependencies.availabilityMonitor.checkAvailability({
     nowMs,
-    lastChatActivityAtMs: options.lastChatActivityAtMs,
-    idlePauseSeconds: settings.idlePauseSeconds
+    lastChatActivityAtMs: options.lastChatActivityAtMs
   })
   if (!availability.available) {
     return {
@@ -80,7 +83,7 @@ export async function captureAndDiff(
 
   // Tier-1 Step 2: Resolve foreground window metadata via get-windows (no pixels captured)
   let foreground: ForegroundWindowMetadata | null = null
-  let dwellMs = settings.dwellThresholdMs
+  let dwellMs = DEFAULT_DWELL_THRESHOLD_MS
   let contextSwitched = false
 
   if (settings.mode === 'follow_foreground') {
@@ -107,14 +110,11 @@ export async function captureAndDiff(
     mode: settings.mode,
     foregroundScope: settings.foregroundScope,
     pinnedSourceId: settings.pinnedSourceId,
-    pinnedAppHint: settings.pinnedAppHint,
     allowlist: settings.allowlist,
-    allowlistRules: settings.allowlistRules,
-    denylistPatterns: settings.denylistPatterns,
     selfSourceIds,
     foregroundWindow: foreground,
     dwellMs,
-    dwellThresholdMs: settings.dwellThresholdMs,
+    dwellThresholdMs: DEFAULT_DWELL_THRESHOLD_MS,
     platform
   })
   if (tier1.kind === 'skip') {
@@ -173,8 +173,6 @@ export async function captureAndDiff(
     foregroundScope: settings.foregroundScope,
     pinnedSourceId: settings.pinnedSourceId,
     allowlist: settings.allowlist,
-    allowlistRules: settings.allowlistRules,
-    denylistPatterns: settings.denylistPatterns,
     windows,
     selfSourceIds
   })

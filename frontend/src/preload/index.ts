@@ -1,10 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import {
   IPC_CHANNELS,
+  isCaptureAndDiffOptions,
   isChatStreamEventName,
   isChatStreamStatus,
   isLive2DPetCharacterContext,
   isLive2DPetCommand,
+  isLive2DPetDragPoint,
+  isLive2DPetRendererCommand,
   isLive2DPetSyncSnapshot,
   isMainWindowCloseBehavior,
   isMainWindowCloseDecision,
@@ -12,6 +15,7 @@ import {
   isMainWindowState,
   isPositiveInteger,
   isProactiveContextAnchor,
+  isScreenObservationCaptureSettingsInput,
   isValidServerApiOrigin,
   type AuthRefreshFinishPayload,
   type CaptureAndDiffOptions,
@@ -22,6 +26,7 @@ import {
   type Live2DPetCharacterContext,
   type Live2DPetCommand,
   type Live2DPetDragPoint,
+  type Live2DPetRendererCommand,
   type Live2DPetSyncSnapshot,
   type MainToRendererEventContract,
   type MainWindowCloseBehavior,
@@ -242,11 +247,21 @@ const api = {
     },
     showContextMenu: () => sendToMain(IPC_CHANNELS.live2dPet.showContextMenu),
     openChat: () => sendToMain(IPC_CHANNELS.live2dPet.openChat),
-    startDrag: (point: Live2DPetDragPoint) => sendToMain(IPC_CHANNELS.live2dPet.dragStart, point),
-    moveDrag: (point: Live2DPetDragPoint) => sendToMain(IPC_CHANNELS.live2dPet.dragMove, point),
+    startDrag: (point: Live2DPetDragPoint) => {
+      if (!isLive2DPetDragPoint(point)) {
+        throw new Error('INVALID_LIVE2D_PET_DRAG_POINT')
+      }
+      sendToMain(IPC_CHANNELS.live2dPet.dragStart, point)
+    },
+    moveDrag: (point: Live2DPetDragPoint) => {
+      if (!isLive2DPetDragPoint(point)) {
+        throw new Error('INVALID_LIVE2D_PET_DRAG_POINT')
+      }
+      sendToMain(IPC_CHANNELS.live2dPet.dragMove, point)
+    },
     endDrag: () => sendToMain(IPC_CHANNELS.live2dPet.dragEnd),
-    sendCommand: (command: Live2DPetCommand) => {
-      if (!isLive2DPetCommand(command)) {
+    sendCommand: (command: Live2DPetRendererCommand) => {
+      if (!isLive2DPetRendererCommand(command)) {
         throw new Error('INVALID_LIVE2D_PET_COMMAND')
       }
       sendToMain(IPC_CHANNELS.live2dPet.command, command)
@@ -286,8 +301,12 @@ const api = {
     }
   },
   screenObservation: {
-    captureAndDiff: (options?: CaptureAndDiffOptions) =>
-      invokeMain(IPC_CHANNELS.screenObservation.captureAndDiff, options),
+    captureAndDiff: (options?: CaptureAndDiffOptions) => {
+      if (options !== undefined && !isCaptureAndDiffOptions(options)) {
+        throw new Error('INVALID_CAPTURE_AND_DIFF_OPTIONS')
+      }
+      return invokeMain(IPC_CHANNELS.screenObservation.captureAndDiff, options)
+    },
     commitCapturedAnchor: (captureSessionId: string) => {
       if (typeof captureSessionId !== 'string' || !captureSessionId.trim()) {
         throw new Error('INVALID_CAPTURE_SESSION_ID')
@@ -296,11 +315,22 @@ const api = {
     },
     listCaptureWindows: () => invokeMain(IPC_CHANNELS.screenObservation.listCaptureWindows),
     getCaptureSettings: () => invokeMain(IPC_CHANNELS.screenObservation.getCaptureSettings),
-    setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) =>
-      invokeMain(IPC_CHANNELS.screenObservation.setCaptureSettings, settings),
+    setCaptureSettings: (settings: ScreenObservationCaptureSettingsInput) => {
+      if (!isScreenObservationCaptureSettingsInput(settings)) {
+        throw new Error('INVALID_SCREEN_OBSERVATION_CAPTURE_SETTINGS')
+      }
+      return invokeMain(IPC_CHANNELS.screenObservation.setCaptureSettings, settings)
+    },
     clearSessionGrants: () => invokeMain(IPC_CHANNELS.screenObservation.clearSessionGrants),
-    reportChatActivity: (timestampMs?: number) =>
-      sendToMain(IPC_CHANNELS.screenObservation.reportChatActivity, timestampMs),
+    reportChatActivity: (timestampMs?: number) => {
+      if (
+        timestampMs !== undefined &&
+        (typeof timestampMs !== 'number' || !Number.isFinite(timestampMs))
+      ) {
+        throw new Error('INVALID_CHAT_ACTIVITY_TIMESTAMP')
+      }
+      sendToMain(IPC_CHANNELS.screenObservation.reportChatActivity, timestampMs)
+    },
     setPaused: (paused: boolean) => {
       if (typeof paused !== 'boolean') {
         throw new Error('INVALID_SCREEN_OBSERVATION_PAUSED')

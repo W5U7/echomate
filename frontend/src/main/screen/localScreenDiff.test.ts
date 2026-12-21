@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { DEFAULT_DWELL_THRESHOLD_MS } from '../persistence/screenObservationSettingsRepository'
+import { DEFAULT_DWELL_THRESHOLD_MS } from './resolveCaptureDecision'
 import {
+  ANCHOR_MAX_AGE_MS,
   bgraToLuma,
   classifyLocalDiff,
   computeDhash256FromLuma,
@@ -10,6 +11,7 @@ import {
   evaluateFrameAgainstAnchor,
   extractLocalDiffFeaturesFromBgra,
   LOCAL_MAJOR_BLOCK_CHANGED_RATIO,
+  MAX_LOCAL_SUPPRESS_BEFORE_REFRESH,
   MemoryAnchorRingCache,
   WindowDwellTracker
 } from './localScreenDiff'
@@ -168,6 +170,48 @@ describe('localScreenDiff', () => {
     expect(switchedEval.shouldPass).toBe(true)
     expect(switchedEval.metrics.localChangeLevel).toBe('candidate_major')
 
+    // Construct a minor change: 4x6 pixels changed in 8 separate 16x12 blocks (~12.5% per block < 30%, ~2.1% global <= 8%)
+    const minorBgra = new Uint8Array(baseBgra)
+    for (let blockCol = 0; blockCol < 8; blockCol += 1) {
+      const startX = blockCol * 16 + 2
+      for (let y = 14; y < 20; y += 1) {
+        for (let x = startX; x < startX + 4; x += 1) {
+          const offset = (y * width + x) * 4
+          minorBgra[offset] = 220
+          minorBgra[offset + 1] = 220
+          minorBgra[offset + 2] = 220
+        }
+      }
+    }
+    const minor = extractLocalDiffFeaturesFromBgra(minorBgra, width, height)
+
+    // First 4 minor checks are suppressed while suppressedCount increments up to 4
+    for (let i = 0; i < MAX_LOCAL_SUPPRESS_BEFORE_REFRESH - 1; i += 1) {
+      const evalRes = evaluateFrameAgainstAnchor({
+        current: minor,
+        anchor: cache.get('sess-1'),
+        nowMs: 10_000 + i * 1_000,
+        dwellMs: 9_000,
+        contextSwitched: false
+      })
+      expect(evalRes.classification).toBe('minor')
+      expect(evalRes.shouldPass).toBe(false)
+      cache.incrementSuppressed('sess-1')
+    }
+
+    // 5th consecutive minor suppression triggers anchor_refresh
+    const refreshEval = evaluateFrameAgainstAnchor({
+      current: minor,
+      anchor: cache.get('sess-1'),
+      nowMs: 20_000,
+      dwellMs: 9_000,
+      contextSwitched: false
+    })
+    expect(refreshEval.classification).toBe('minor')
+    expect(refreshEval.shouldPass).toBe(true)
+    expect(refreshEval.metrics.localChangeLevel).toBe('anchor_refresh')
+    expect(refreshEval.metrics.localSuppressedCount).toBe(MAX_LOCAL_SUPPRESS_BEFORE_REFRESH - 1)
+
     // Pending anchor does not overwrite committed anchor until commitPending is called
     cache.stagePending('sess-1', {
       sourceKey: 'window:2:0',
@@ -185,6 +229,17 @@ describe('localScreenDiff', () => {
     expect(cache.get('sess-1')?.sourceKey).toBe('window:1:0')
     cache.commitPending('sess-1')
     expect(cache.get('sess-1')?.sourceKey).toBe('window:2:0')
+
+    // Expired anchor also triggers anchor_refresh on minor change even with suppressedCount=0
+    const expiredEval = evaluateFrameAgainstAnchor({
+      current: minor,
+      anchor: cache.get('sess-1'),
+      nowMs: 2000 + ANCHOR_MAX_AGE_MS,
+      dwellMs: 9_000,
+      contextSwitched: false
+    })
+    expect(expiredEval.shouldPass).toBe(true)
+    expect(expiredEval.metrics.localChangeLevel).toBe('anchor_refresh')
 
     // Session switch isolates cache completely
     expect(cache.get('sess-2')).toBeNull()

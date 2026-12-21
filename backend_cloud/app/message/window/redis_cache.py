@@ -445,6 +445,7 @@ class RedisMessageWindowCache(MessageWindowCache):
             await self._redis.delete(
                 self._window_key(parsed_id),
                 self._meta_key(parsed_id),
+                self._cap_key(parsed_id),
             )
 
         quarantine_key = f"{self._prefix}:quarantine:{conversation_id_raw}"

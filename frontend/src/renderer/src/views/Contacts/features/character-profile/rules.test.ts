@@ -1,14 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
+import type { Live2DModelId } from '@shared/live2dModelContract'
 import type { CharacterResponse } from '@renderer/types/characterServiceType'
 
-import {
-  buildCharacterUpdatePayload,
-  characterEditorFormsFromDetail,
-  createCharacterProfileEditorForm
-} from './rules'
+import { buildCharacterUpdatePayload, characterEditorFormsFromDetail } from './rules'
 
-function createCharacterDetail(modelId: string): CharacterResponse {
+function createCharacterDetail(modelId: Live2DModelId): CharacterResponse {
   return {
     id: 1,
     user_id: 1,
@@ -49,13 +46,8 @@ function createCharacterDetail(modelId: string): CharacterResponse {
 }
 
 describe('character-profile rules', () => {
-  it('defaults new profile forms to default sentinel for pixel pet fallback', () => {
-    const form = createCharacterProfileEditorForm()
-    expect(form.live2d_model_id).toBe('default')
-  })
-
-  it('preserves default, pixel-*, and explicit Live2D model_id values across round-trips', () => {
-    for (const modelId of ['default', 'pixel-cat', 'pixel-dog', 'pixel-slime', 'haru']) {
+  it('preserves default and pixel-* model_id values across round-trips', () => {
+    for (const modelId of ['default', 'pixel-cat', 'pixel-dog', 'pixel-slime'] as const) {
       const { character, profile } = characterEditorFormsFromDetail(createCharacterDetail(modelId))
       expect(profile.live2d_model_id).toBe(modelId)
 

@@ -42,7 +42,6 @@ async def enqueue_user_message(
     trace_id_normalizer: Callable[[str | None], str] = normalize_trace_id,
     merge_window_resolver: Callable[[object | None], int] = resolve_merge_window_seconds,
     reply_to_proactive_message_id: int | None = None,
-    observation_id: str | None = None,
 ) -> QueueMessageResult:
     """落库并提交用户消息后，再写入 Redis 合并窗口，避免未提交数据被 worker 读到或产生幽灵队列项。"""
     await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
@@ -60,7 +59,6 @@ async def enqueue_user_message(
             user_id=user_id,
             character_id=character_id,
             proactive_message_id=reply_to_proactive_message_id,
-            observation_id=observation_id,
         )
         effective_raw_text = f"{handoff_header}\n{raw_text.strip()}"
 
@@ -124,7 +122,6 @@ async def _resolve_proactive_handoff_header(
     user_id: int,
     character_id: int,
     proactive_message_id: int,
-    observation_id: str | None,
 ) -> str:
     """单向校验归属并构建一次性的桌宠气泡续聊引用头（零跨通道循环依赖）。"""
     stmt = (
@@ -149,7 +146,6 @@ async def _resolve_proactive_handoff_header(
     bubble_text = " ".join((proactive_message.content or "").split()).strip()[:160]
 
     scene_parts: list[str] = []
-    del observation_id
     if proactive_message.merge_history_id is not None:
         mh_stmt = (
             select(MergeHistory.merged_user_content)

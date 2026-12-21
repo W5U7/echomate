@@ -9,6 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.contracts.runtime import CharacterRuntimeState, TriggeredLorebookEntry
 from app.core.errors import ValidationError
+from app.lorebook.regex_validation import (
+    MAX_LOREBOOK_REGEX_LENGTH,
+    validate_lorebook_regex_pattern,
+)
 from app.lorebook.repository import LorebookRepository
 from app.models.lorebook import LorebookEntry
 from app.prompting.token_counter import estimate_text_tokens
@@ -18,9 +22,6 @@ logger = logging.getLogger(__name__)
 
 LOREBOOK_TRIGGER_TYPES = {"keyword", "regex", "always"}
 DEFAULT_LOREBOOK_MAX_TOTAL_TOKENS = 2000
-MAX_LOREBOOK_REGEX_LENGTH = 256
-# 拦截典型的灾难性回溯（嵌套量词，如 (a+)+ / (.*)* / ([a-z]+){2,}）
-_NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*[+*}\?]\)[\s]*[+*{]")
 
 
 class LorebookMatcher:
@@ -213,9 +214,10 @@ def _require_regex_pattern(value: object, *, entry_id: object) -> str:
     pattern = _strip_text(value, field_name="regex_pattern", entry_id=entry_id) if value is not None else ""
     if not pattern:
         _raise_invalid(field_name="regex_pattern", code="LOREBOOK_REGEX_PATTERN_REQUIRED", entry_id=entry_id)
-    if len(pattern) > MAX_LOREBOOK_REGEX_LENGTH or _NESTED_QUANTIFIER_RE.search(pattern):
+    try:
+        return validate_lorebook_regex_pattern(pattern)
+    except ValueError:
         _raise_invalid(field_name="regex_pattern", code="LOREBOOK_REGEX_PATTERN_INVALID", entry_id=entry_id)
-    return pattern
 
 
 def _require_trigger_keys(value: object, *, entry_id: object) -> list[str]:

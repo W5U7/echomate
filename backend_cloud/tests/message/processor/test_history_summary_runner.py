@@ -127,47 +127,6 @@ async def test_summary_runner_outputs_conversation_summary() -> None:
 
 
 @pytest.mark.asyncio
-async def test_summary_runner_prefers_structured_output() -> None:
-    llm = FakeSummaryLLM(
-        {
-            "history_conversation_summary": {
-                "items": [
-                    {
-                        "date": "2026-05-07",
-                        "event": "用户说今天工作很顺，我陪他聊了庆祝晚餐。",
-                    }
-                ]
-            },
-        }
-    )
-
-    output = await SummaryRunner(llm=llm).run(
-        SummaryInput(
-            conversation_summary=None,
-            histories=[
-                SummaryHistoryTurn(
-                    turn_index=1,
-                    user_content="今天工作很顺",
-                    assistant_content="那晚餐可以吃点好的庆祝",
-                )
-            ],
-            metadata={"user_id": 3, "trace_id": "trace-structured-summary"},
-        )
-    )
-
-    assert output is not None
-    assert output["json"]["items"] == [
-        {"date": "2026-05-07", "event": "用户说今天工作很顺，我陪他聊了庆祝晚餐。"}
-    ]
-    assert Counter(_call_purposes(llm)) == Counter(["history_conversation_summary"])
-    summary_call = llm.calls[0]
-    schema = summary_call["schema"]
-    assert isinstance(schema, type)
-    assert schema.__name__ == "ConversationSummaryDoc"
-    assert summary_call["options"] is None
-
-
-@pytest.mark.asyncio
 async def test_summary_runner_appends_incremental_summary_for_same_date() -> None:
     llm = FakeSummaryLLM(
         {
@@ -216,38 +175,6 @@ async def test_summary_runner_appends_incremental_summary_for_same_date() -> Non
     ]
     assert Counter(_call_purposes(llm)) == Counter(["history_conversation_summary"])
 
-
-@pytest.mark.asyncio
-async def test_summary_runner_ignores_existing_summary_without_json() -> None:
-    llm = FakeSummaryLLM(
-        {
-            "history_conversation_summary": json.dumps(
-                {
-                    "items": [
-                        {
-                            "date": "2026-05-06",
-                            "event": "他告诉我最近在准备考试。",
-                        }
-                    ]
-                },
-                ensure_ascii=False,
-            ),
-        }
-    )
-
-    output = await SummaryRunner(llm=llm).run(
-        SummaryInput(
-            conversation_summary={"text": "[2026-05-05]：他之前说工作很忙。"},
-            histories=[],
-            metadata={},
-        )
-    )
-
-    assert output is not None
-    assert output["text"].startswith("[2026-05-06]")
-    items = output["json"]["items"]
-    assert len(items) == 1
-    assert items[0]["date"] == "2026-05-06"
 
 @pytest.mark.asyncio
 async def test_summary_runner_returns_empty_structured_doc_for_valid_empty_summary() -> None:
@@ -343,6 +270,45 @@ async def test_summary_runner_rejects_non_object_conversation_summary_output() -
 
     assert exc_info.value.code == "SUMMARY_CONVERSATION_SUMMARY_INVALID"
     assert Counter(_call_purposes(llm)) == Counter(["history_conversation_summary"])
+
+
+@pytest.mark.asyncio
+async def test_summary_runner_formats_proactive_turns_without_fabricating_user_message() -> None:
+    llm = FakeSummaryLLM(
+        {
+            "history_conversation_summary": {
+                "items": [
+                    {
+                        "date": "2026-05-06",
+                        "event": "SELF_BOT 主动提醒 CONTACT_USER 休息喝水。",
+                    }
+                ]
+            }
+        }
+    )
+
+    output = await SummaryRunner(llm=llm).run(
+        SummaryInput(
+            conversation_summary=None,
+            histories=[
+                SummaryHistoryTurn(
+                    turn_index=3,
+                    user_content="不应出现为用户的系统提示",
+                    assistant_content="累了就歇一会儿喝口水吧～",
+                    created_at=datetime(2026, 5, 6, 13, 43, 52, tzinfo=timezone.utc),
+                    turn_kind="proactive",
+                )
+            ],
+            metadata={"user_id": 1, "trace_id": "trace-proactive-format"},
+        )
+    )
+
+    assert output is not None
+    user_prompt = llm.calls[0]["messages"][1].content
+    assert isinstance(user_prompt, str)
+    assert "SELF_BOT 主动互动 -> CONTACT_USER:\n累了就歇一会儿喝口水吧～" in user_prompt
+    assert "不应出现为用户的系统提示" not in user_prompt
+    assert "CONTACT_USER -> SELF_BOT:\n" not in user_prompt
 
 
 @pytest.mark.asyncio

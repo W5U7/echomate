@@ -14,10 +14,7 @@ from app.screen_observation.application import observations as observations_modu
 from app.screen_observation.application.observations import (
     validate_screen_observation_bytes,
 )
-from app.screen_observation.application.validation import (
-    validate_captured_at,
-    validate_source_name,
-)
+from app.screen_observation.application.validation import validate_source_name
 from app.screen_observation.domain.image_validation import SCREEN_OBSERVATION_MAX_WIDTH
 
 
@@ -187,7 +184,6 @@ async def test_validate_bytes_rejects_invalid_declared_dimensions(
 @pytest.mark.parametrize(
     ("validator", "invalid_value", "expected_code"),
     (
-        (validate_captured_at, None, "SCREEN_OBSERVATION_METADATA_REQUIRED"),
         (validate_source_name, None, "SCREEN_OBSERVATION_METADATA_REQUIRED"),
         (validate_source_name, "   ", "SCREEN_OBSERVATION_METADATA_REQUIRED"),
         (validate_source_name, "x" * 121, "SCREEN_OBSERVATION_METADATA_INVALID"),

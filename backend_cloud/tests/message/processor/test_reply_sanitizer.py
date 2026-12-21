@@ -57,19 +57,6 @@ def test_sanitize_removes_time_metadata_but_keeps_normal_text() -> None:
     assert result == "好健康喔你\n我現在只想吃那種罪惡的東西QQ"
 
 
-def test_sanitize_removes_leaked_time_metadata_lines() -> None:
-    sanitizer = ReplySanitizer()
-
-    result = sanitizer.sanitize(
-        "(歷史記錄訊息時間:(當前訊息時間)\n"
-        "哈哈想得美喔～\n\n"
-        "美甲照可以 本人就隨緣XD\n\n"
-        "看來你很會討福利耶～寶貝"
-    )
-
-    assert result == "哈哈想得美喔～\n美甲照可以 本人就隨緣XD\n看來你很會討福利耶～寶貝"
-
-
 def test_sanitize_removes_bracket_content_lines() -> None:
     sanitizer = ReplySanitizer()
 

@@ -9,7 +9,7 @@ import {
   computePixelPetLayout
 } from '@renderer/pet/pixel/pixelPetHitMask'
 import type { PetInteractionEvent, PetInteractiveBounds } from '@renderer/pet/rendererContract'
-import type { Live2DPetCommand } from '@shared/electronIpcContract'
+import type { Live2DPetCommand, Live2DPetSyncSnapshot } from '@shared/electronIpcContract'
 import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererContract'
 
 vi.mock('./application/proactiveScheduler', () => ({
@@ -28,11 +28,10 @@ vi.mock('./live2dPetEmotionHydration', () => ({
 
 import Live2DPet from './index.vue'
 
-describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wiring', () => {
+describe('Live2DPet desktop style-switch and character-switch wiring', () => {
   const layout = computePixelPetLayout(360, 520, 'pet')
   const interactionEvents: PetInteractionEvent[] = []
   let commandHandler: ((command: Live2DPetCommand) => void) | null = null
-  const rafCallbacks: FrameRequestCallback[] = []
 
   const PixelPetStageStub = defineComponent({
     name: 'PixelPetStage',
@@ -88,13 +87,6 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
   beforeEach(() => {
     interactionEvents.length = 0
     commandHandler = null
-    rafCallbacks.length = 0
-
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-      rafCallbacks.push(cb)
-      return rafCallbacks.length
-    })
-    vi.stubGlobal('cancelAnimationFrame', vi.fn())
 
     Object.defineProperty(window, 'api', {
       configurable: true,
@@ -137,7 +129,7 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
     vi.restoreAllMocks()
   })
 
-  it('resets poke combo on style override and character switch, and tracks slime sunken headpat zone', async () => {
+  it('resets poke combo on style override and character switch', async () => {
     const wrapper = mount(Live2DPet, {
       global: {
         stubs: {
@@ -216,37 +208,6 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
       { type: 'poke', comboCount: 1 }
     ])
 
-    // Switch to slime -> stroking 60% InteractiveBounds height requires >= 32px to trigger headpat
-    commandHandler?.({
-      type: 'set-renderer-preference',
-      preferences: {
-        defaultPixelStyle: 'dog',
-        pixelStyleOverride: 'slime'
-      }
-    })
-    await nextTick()
-    interactionEvents.length = 0
-
-    const slimeBounds = computePixelInteractiveBounds(
-      layout,
-      getPixelPetManifest('slime').silhouetteByFrame.normal_0,
-      0
-    )
-    const slimeHeadY = slimeBounds.top + (slimeBounds.bottom - slimeBounds.top) * 0.6
-
-    const flushHover = (clientX: number, clientY: number): void => {
-      window.dispatchEvent(new MouseEvent('mousemove', { clientX, clientY }))
-      const cb = rafCallbacks.shift()
-      cb?.(performance.now())
-    }
-
-    flushHover(150, slimeHeadY)
-    flushHover(175, slimeHeadY) // 25px < 32px
-    expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(false)
-
-    flushHover(186, slimeHeadY) // +11px -> 36px >= 32px
-    expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(true)
-
     wrapper.unmount()
   })
 
@@ -304,6 +265,80 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
     })
     await nextTick()
     expect(wrapper.find('.bubble-inspect-stub').attributes('data-max-bottom')).toBe('202')
+
+    wrapper.unmount()
+  })
+
+  it('queues pre-init toggle-quick-reply until sync snapshot resolves and closes quick reply when pet hides', async () => {
+    const hooks: {
+      resolveSnapshot: ((value: Live2DPetSyncSnapshot) => void) | null
+      stateSyncHandler: ((snapshot: Live2DPetSyncSnapshot) => void) | null
+    } = {
+      resolveSnapshot: null,
+      stateSyncHandler: null
+    }
+
+    const QuickReplyInspectStub = {
+      props: ['visible', 'sending'],
+      template: '<div class="quick-reply-stub" :data-visible="String(visible)" />',
+      methods: {
+        getElement: () => null,
+        focus: vi.fn(),
+        clear: vi.fn()
+      }
+    }
+
+    vi.mocked(window.api.live2dPet.getSyncSnapshot).mockImplementationOnce(
+      () =>
+        new Promise<Live2DPetSyncSnapshot>((resolve) => {
+          hooks.resolveSnapshot = resolve
+        })
+    )
+    vi.mocked(window.api.live2dPet.onStateSync).mockImplementationOnce((cb) => {
+      hooks.stateSyncHandler = cb
+      return () => {
+        hooks.stateSyncHandler = null
+      }
+    })
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          Live2DPetBubble: StubElementComponent,
+          Live2DPetQuickReply: QuickReplyInspectStub
+        }
+      }
+    })
+
+    // toggle-quick-reply arrives BEFORE getSyncSnapshot() resolves
+    commandHandler?.({ type: 'toggle-quick-reply' })
+    await nextTick()
+    expect(wrapper.find('.quick-reply-stub').attributes('data-visible')).toBe('false')
+
+    const snapshot: Live2DPetSyncSnapshot = {
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      scaleMultiplier: 1,
+      context: { characterId: 1, modelId: 'pixel-dog', emotion: 'calm' },
+      rendererPreferences: {
+        defaultPixelStyle: 'dog',
+        pixelStyleOverride: null
+      },
+      screenObservationPaused: false
+    }
+
+    // Once getSyncSnapshot() resolves, queued toggle opens quick reply
+    hooks.resolveSnapshot?.(snapshot)
+    await Promise.resolve()
+    await nextTick()
+    expect(wrapper.find('.quick-reply-stub').attributes('data-visible')).toBe('true')
+
+    // Hiding pet window via stateSync closes quick reply so next Alt+Space opens it cleanly
+    hooks.stateSyncHandler?.({ ...snapshot, visible: false })
+    await nextTick()
+    expect(wrapper.find('.quick-reply-stub').attributes('data-visible')).toBe('false')
 
     wrapper.unmount()
   })

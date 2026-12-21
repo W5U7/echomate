@@ -5,7 +5,7 @@ import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
 
-from fastapi import Request, Response
+from fastapi import Response
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -78,9 +78,9 @@ def _validate_registration_input(
     password_reset_question: str,
     password_reset_answer: str,
     nickname: str | None,
-    gender: UserGender,
-    birthday: date,
-) -> tuple[str, str, str, str, UserGender, date]:
+    gender: UserGender | None = None,
+    birthday: date | None = None,
+) -> tuple[str, str, str, str, UserGender | None, date | None]:
     normalized_account = account.strip()
     if not normalized_account:
         raise ValidationError(
@@ -113,9 +113,10 @@ def _validate_registration_input(
     if not normalized_reset_answer:
         raise ValidationError("密保答案不能为空", code="PASSWORD_RESET_ANSWER_REQUIRED")
 
-    birthday_error = birthday_policy_message(birthday)
-    if birthday_error:
-        raise ValidationError(birthday_error, code="INVALID_BIRTHDAY")
+    if birthday is not None:
+        birthday_error = birthday_policy_message(birthday)
+        if birthday_error:
+            raise ValidationError(birthday_error, code="INVALID_BIRTHDAY")
 
     normalized_nickname = nickname.strip() if nickname else normalized_account
     return (
@@ -137,8 +138,8 @@ async def register_user(
     password_reset_question: str,
     password_reset_answer: str,
     nickname: str | None,
-    gender: UserGender,
-    birthday: date,
+    gender: UserGender | None = None,
+    birthday: date | None = None,
 ) -> User:
     (
         normalized_account,
@@ -333,7 +334,6 @@ async def issue_auth_session(
     db: AsyncSession,
     response: Response,
     user: User,
-    request: Request | None = None,
     set_cookies: bool = True,
 ) -> AuthTokens:
     ensure_user_active(user)
@@ -344,7 +344,6 @@ async def issue_auth_session(
     access_token = await create_access_token({**token_payload, "sid": session_id})
     refresh_token, refresh_jti, expires_at = await create_refresh_token(token_payload, session_id=session_id)
 
-    del request
     session = UserSession(
         user_id=user.id,
         session_id=session_id,
@@ -368,7 +367,6 @@ async def refresh_auth_session(
     db: AsyncSession,
     response: Response,
     refresh_token: str | None,
-    request: Request | None = None,
     set_cookies: bool = True,
 ) -> tuple[User, AuthTokens]:
     if not refresh_token:
@@ -404,7 +402,6 @@ async def refresh_auth_session(
         session_id=session_id,
     )
 
-    del request
     now = utc_now()
     session.refresh_jti = new_refresh_jti
     session.refresh_token_hash = hash_token(new_refresh_token)

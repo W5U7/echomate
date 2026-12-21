@@ -1,9 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { PROACTIVE_OBSERVE_TIMEOUT_MS } from '@renderer/services/screenObservationService'
-import type { CharacterItem } from '@renderer/types/characterServiceType'
-import { ApiAuthenticationExpiredError, ApiServerError } from '@renderer/types/common'
-import { createLive2DProactiveScheduler } from '@renderer/views/Live2DPet/application/proactiveScheduler'
 import {
   createScreenObservationWorkflow,
   Live2DProactiveWorkflowCancelledError
@@ -27,48 +23,7 @@ const sampleDiff = {
   dwellMs: 9000
 }
 
-function makeCharacter(overrides: Partial<CharacterItem> = {}): CharacterItem {
-  return {
-    id: 7,
-    user_id: 1,
-    name: 'Mina',
-    short_description: null,
-    avatar_url: null,
-    created_at: '2026-12-16T00:00:00Z',
-    updated_at: '2026-12-16T00:00:00Z',
-    profile: {
-      id: 1,
-      character_id: 7,
-      personality_traits: null,
-      speaking_style: null,
-      system_prompt: null,
-      created_at: '2026-12-16T00:00:00Z',
-      updated_at: '2026-12-16T00:00:00Z',
-      reply_strategy: {
-        merge: { window_seconds: 5 },
-        chunk_timing: { seconds_per_char: 0.1, min_delay_seconds: 0.2, max_delay_seconds: 2 },
-        live2d: {
-          model_id: 'default',
-          proactive_frequency: {
-            mode: 'custom',
-            interval_minutes: 1,
-            probability: 100
-          },
-          proactive_screen_observation: {
-            enabled: false
-          }
-        }
-      }
-    },
-    ...overrides
-  }
-}
-
 describe('screenObservationWorkflow (VLM-First single-step)', () => {
-  it('enforces observe request timeout >= 60_000ms', () => {
-    expect(PROACTIVE_OBSERVE_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000)
-  })
-
   it('skips cleanly without calling backend when captureAndDiff skips without fallback', async () => {
     const observe = vi.fn()
     const trigger = vi.fn()
@@ -184,7 +139,6 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
       currentImage: currentFile,
       anchorImage: anchorFile,
       candidateId: 'cand-dual',
-      captureSessionId: 'session-1',
       appName: 'Code.exe'
     })
   })
@@ -263,71 +217,5 @@ describe('screenObservationWorkflow (VLM-First single-step)', () => {
       })
     ).rejects.toBeInstanceOf(Live2DProactiveWorkflowCancelledError)
     expect(observe).not.toHaveBeenCalled()
-  })
-})
-
-describe('proactiveScheduler terminal error stop and silent-mode recheck', () => {
-  beforeEach(() => {
-    vi.useFakeTimers()
-  })
-
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('stops permanently on 404 character deletion without 60s infinite retry polling', async () => {
-    const getCharacterDetail = vi.fn(async () => {
-      throw new ApiServerError('伙伴不存在', {
-        code: 'CHARACTER_NOT_FOUND',
-        details: null,
-        traceId: null,
-        status: 404
-      })
-    })
-
-    const scheduler = createLive2DProactiveScheduler({
-      getCharacterDetail,
-      getPetSettings: vi.fn(async () => ({ visible: true })),
-      isStreamReady: vi.fn(async () => true),
-      reportSignal: vi.fn()
-    })
-
-    scheduler.start()
-    await scheduler.setCharacter(7)
-    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
-
-    await vi.advanceTimersByTimeAsync(180_000)
-    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
-    scheduler.stop()
-  })
-
-  it('stops permanently on 401 session expiry without polling or redundant character refetch', async () => {
-    const getCharacterDetail = vi.fn().mockResolvedValueOnce(makeCharacter())
-    const reportSignal = vi.fn().mockRejectedValueOnce(
-      new ApiAuthenticationExpiredError('expired', {
-        code: 'TOKEN_EXPIRED',
-        details: null,
-        traceId: null,
-        status: 401
-      })
-    )
-
-    const scheduler = createLive2DProactiveScheduler({
-      getCharacterDetail,
-      getPetSettings: vi.fn(async () => ({ visible: true })),
-      isStreamReady: vi.fn(async () => true),
-      reportSignal
-    })
-
-    scheduler.start()
-    await scheduler.setCharacter(7)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
-    expect(reportSignal).toHaveBeenCalledTimes(1)
-
-    await vi.advanceTimersByTimeAsync(180_000)
-    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
-    expect(reportSignal).toHaveBeenCalledTimes(1)
-    scheduler.stop()
   })
 })

@@ -4,13 +4,6 @@ import pytest
 from fastapi.responses import JSONResponse
 
 from app.api.v1 import system
-from app.api.v1.router import api_router
-
-
-def test_system_router_registers_ready_endpoint() -> None:
-    paths = {route.path for route in api_router.routes}
-
-    assert "/system/ready" in paths
 
 
 @pytest.mark.asyncio

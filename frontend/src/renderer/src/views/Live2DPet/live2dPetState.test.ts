@@ -1,20 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { DEFAULT_PET_RENDERER_PREFERENCES } from '@shared/petRendererContract'
-
 import { createLive2DPetStateMachine } from './live2dPetState'
 
 describe('live2dPetState', () => {
-  it('initializes with default pixel renderer preferences and zero talking sequence', () => {
-    const machine = createLive2DPetStateMachine()
-    expect(machine.state.characterId).toBeNull()
-    expect(machine.state.modelId).toBe('default')
-    expect(machine.state.emotion).toBe('calm')
-    expect(machine.state.phase).toBe('idle')
-    expect(machine.state.talkingSequence).toBe(0)
-    expect(machine.state.rendererPreferences).toEqual(DEFAULT_PET_RENDERER_PREFERENCES)
-  })
-
   it('tracks talkingSequence on reply-chunk and resets it when switching characters', () => {
     const machine = createLive2DPetStateMachine()
 

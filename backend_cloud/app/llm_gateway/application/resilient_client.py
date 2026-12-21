@@ -49,6 +49,7 @@ class ResilientLLMClient:
         retry_jitter_ratio: float = 0.2,
         max_retry_delay_seconds: float = 30.0,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        on_provider_response: Callable[[LLMResponse], None] | None = None,
     ) -> None:
         if retry_backoff_seconds < 0:
             raise ValueError("retry_backoff_seconds must not be negative")
@@ -63,6 +64,7 @@ class ResilientLLMClient:
         self._retry_jitter_ratio = retry_jitter_ratio
         self._max_retry_delay_seconds = max_retry_delay_seconds
         self._sleep = sleep
+        self._on_provider_response = on_provider_response
 
     async def complete(
         self,
@@ -234,6 +236,8 @@ class ResilientLLMClient:
                     self._provider.complete(request),
                     timeout=policy.timeout_seconds,
                 )
+                if isinstance(response, LLMResponse) and self._on_provider_response is not None:
+                    self._on_provider_response(response)
                 self._validate_response(response)
                 return response
             except asyncio.CancelledError:
@@ -345,7 +349,7 @@ def _with_structured_repair_feedback(
     return (*messages, LLMMessage(role="user", content=feedback))
 
 
-def _merge_usage(left: LLMUsage | None, right: LLMUsage | None) -> LLMUsage | None:
+def merge_llm_usage(left: LLMUsage | None, right: LLMUsage | None) -> LLMUsage | None:
     if left is None:
         return right
     if right is None:
@@ -366,6 +370,9 @@ def _merge_usage(left: LLMUsage | None, right: LLMUsage | None) -> LLMUsage | No
             left.prompt_cache_miss_tokens, right.prompt_cache_miss_tokens
         ),
     )
+
+
+_merge_usage = merge_llm_usage
 
 
 def _format_structured_error_summary(error: LLMClientError) -> str:

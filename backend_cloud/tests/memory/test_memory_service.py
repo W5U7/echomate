@@ -3,11 +3,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pydantic
 import pytest
 
-from app.api.v1 import memory
-from app.api.v1.router import api_router
 from app.core.errors import ForbiddenError, NotFoundError, ValidationError
+from app.schemas.memory_model import CharacterMemoryUpdateRequest
 from app.services import memory_service
 
 
@@ -132,16 +132,6 @@ class FakeMemoryRepository:
         )
 
 
-def test_memory_router_registered() -> None:
-    paths = {route.path for route in api_router.routes}
-    assert "/memory/characters/{character_id}" in paths
-    assert "/memory/{memory_id}" in paths
-    assert "/memory/{memory_type}/{memory_id}/status" not in paths
-    assert "/memory/relationship_events/{event_id}" not in paths
-    assert "/memory/user_profile_facts/{fact_id}" not in paths
-    assert "/memory/explicit_notes/{note_id}" not in paths
-
-
 @pytest.mark.asyncio
 async def test_memory_service_crud_and_ownership_guards(
     monkeypatch: pytest.MonkeyPatch,
@@ -237,14 +227,12 @@ async def test_memory_service_crud_and_ownership_guards(
         )
 
     # 8. Explicit null update values are rejected by both schema and service without mutating locked_by_user
-    import pydantic
-
     with pytest.raises(pydantic.ValidationError):
-        memory.CharacterMemoryUpdateRequest.model_validate({"content": None})
+        CharacterMemoryUpdateRequest.model_validate({"content": None})
     with pytest.raises(pydantic.ValidationError):
-        memory.CharacterMemoryUpdateRequest.model_validate({"pinned": None})
+        CharacterMemoryUpdateRequest.model_validate({"pinned": None})
     with pytest.raises(pydantic.ValidationError):
-        memory.CharacterMemoryUpdateRequest.model_validate({"category": None})
+        CharacterMemoryUpdateRequest.model_validate({"category": None})
 
     target_before = next(m for m in repo.memories if m.id == 11)
     assert target_before.locked_by_user is False
@@ -258,56 +246,3 @@ async def test_memory_service_crud_and_ownership_guards(
         )
     assert exc_null.value.code == "INVALID_MEMORY_UPDATE"
     assert target_before.locked_by_user is False
-
-
-@pytest.mark.asyncio
-async def test_memory_routes_delegate_to_service(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[str, dict[str, object]]] = []
-
-    class _FakeResp:
-        def __init__(self, data: dict[str, object]) -> None:
-            self._data = data
-
-        def model_dump(self, **_: object) -> dict[str, object]:
-            return self._data
-
-    async def fake_snapshot(**kw: object) -> _FakeResp:
-        calls.append(("snapshot", kw))
-        return _FakeResp({"user_id": 2, "character_id": 3, "memories": []})
-
-    async def fake_create(**kw: object) -> _FakeResp:
-        calls.append(("create", kw))
-        return _FakeResp({"memory": {"id": 31, "category": "note", "content": "hi"}})
-
-    async def fake_update(**kw: object) -> _FakeResp:
-        calls.append(("update", kw))
-        return _FakeResp({"memory": {"id": 31, "pinned": True}})
-
-    async def fake_delete(**kw: object) -> _FakeResp:
-        calls.append(("delete", kw))
-        return _FakeResp({"result": "deleted", "memory_id": 31})
-
-    monkeypatch.setattr(memory.memory_service, "get_character_memory_snapshot", fake_snapshot)
-    monkeypatch.setattr(memory.memory_service, "create_character_memory", fake_create)
-    monkeypatch.setattr(memory.memory_service, "update_character_memory", fake_update)
-    monkeypatch.setattr(memory.memory_service, "delete_character_memory", fake_delete)
-
-    db = FakeDb()
-    user = SimpleNamespace(id=2)
-    await memory.get_character_memory_snapshot(character_id=3, limit=50, category="profile", db=db, current_user=user)  # type: ignore[arg-type]
-    await memory.create_character_memory(
-        character_id=3,
-        payload=memory.CharacterMemoryCreateRequest(category="note", content="记住这个", pinned=True),
-        db=db,  # type: ignore[arg-type]
-        current_user=user,  # type: ignore[arg-type]
-    )
-    await memory.update_character_memory(
-        memory_id=31,
-        payload=memory.CharacterMemoryUpdateRequest(pinned=False),
-        db=db,  # type: ignore[arg-type]
-        current_user=user,  # type: ignore[arg-type]
-    )
-    await memory.delete_character_memory(memory_id=31, db=db, current_user=user)  # type: ignore[arg-type]
-
-    assert [name for name, _ in calls] == ["snapshot", "create", "update", "delete"]
-    assert all(kw["user_id"] == 2 for _, kw in calls)

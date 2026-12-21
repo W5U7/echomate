@@ -160,11 +160,6 @@ export function useLive2DPreview(): Live2DPreview {
         return
       }
 
-      await window.api.live2dPet.setRendererPreferences({
-        defaultPixelStyle: previewState.pixelStyle,
-        pixelStyleOverride: null
-      })
-
       const opened = await window.api.live2dPet.open({
         characterId: null,
         modelId: pixelStyleToModelId(previewState.pixelStyle),

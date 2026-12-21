@@ -189,8 +189,8 @@ class FakeProcessor:
             runtime_result=None,
         )
 
-    async def save_prompt_report(self, batch: PendingMessageBatch, *, processed: object, db: object) -> None:
-        _ = batch, processed, db
+    async def save_prompt_report(self, batch: PendingMessageBatch, *, processed: object) -> None:
+        _ = batch, processed
 
 
 class FakeChunker:
@@ -325,20 +325,6 @@ def make_runtime_result(text: str = "reply") -> RuntimeReplyResult:
         visible_text=text,
         emotion="calm",
     )
-
-
-@pytest.mark.asyncio
-async def test_startup_and_shutdown_manage_dependencies() -> None:
-    cache = FakeWindowCache()
-    publisher = FakePublisher()
-    worker = make_message_window_worker(window_cache=cache, publisher=publisher)  # type: ignore[arg-type]
-
-    await worker.startup()
-    await worker.shutdown()
-
-    assert cache.started is True
-    assert cache.closed is True
-    assert publisher.closed is True
 
 
 @pytest.mark.asyncio
@@ -628,8 +614,8 @@ async def test_process_due_batch_dispatches_memory_capture_after_reply_is_sent(
                 runtime_result=runtime_result,
             )
 
-        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object, db: object) -> None:
-            _ = item, processed, db
+        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object) -> None:
+            _ = item, processed
 
     async def fake_get_profile_by_character_id(**_: object) -> object:
         return SimpleNamespace(reply_strategy=make_reply_strategy_with_zero_chunk_delay())
@@ -801,8 +787,8 @@ async def test_process_due_batch_retries_sse_failure_without_reprocessing(
                 runtime_result=None,
             )
 
-        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object, db: object) -> None:
-            _ = item, processed, db
+        async def save_prompt_report(self, item: PendingMessageBatch, *, processed: object) -> None:
+            _ = item, processed
 
     class FailsFirstChunkPublisher(FakePublisher):
         def __init__(self) -> None:
@@ -1026,26 +1012,6 @@ async def test_process_due_batch_logs_terminal_failure_after_third_failure(
 
 
 @pytest.mark.asyncio
-async def test_explicit_sender_keeps_external_publisher_and_lifecycle() -> None:
-    worker_publisher = FakePublisher()
-    sender_publisher = FakePublisher()
-    sender = MessageSender(sender_publisher)  # type: ignore[arg-type]
-    worker = make_message_window_worker(
-        window_cache=FakeWindowCache(),
-        publisher=worker_publisher,  # type: ignore[arg-type]
-        sender=sender,
-    )
-
-    assert worker._sender is sender
-    assert sender.publisher is sender_publisher
-
-    await worker.shutdown()
-
-    assert worker_publisher.closed is True
-    assert sender_publisher.closed is False
-
-
-@pytest.mark.asyncio
 async def test_injected_initializer_and_publisher_preserve_lifecycle_order() -> None:
     events: list[str] = []
 
@@ -1093,72 +1059,3 @@ async def test_injected_initializer_and_publisher_preserve_lifecycle_order() -> 
         "cache:shutdown",
         "memory:shutdown",
     ]
-
-
-@pytest.mark.asyncio
-async def test_process_due_batch_uses_injected_chunk_timing_resolver(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    batch = make_batch()
-    reply_strategy = object()
-    profile = SimpleNamespace(reply_strategy=reply_strategy)
-    existing_merge_history = SimpleNamespace(id=900)
-    existing_messages = [SimpleNamespace(id=701, content="cached reply")]
-    timing = ChunkTimingConfig(
-        seconds_per_char=0.5,
-        min_delay_seconds=0.25,
-        max_delay_seconds=2.0,
-    )
-    resolved: list[object | None] = []
-
-    def resolve_timing(value: object | None) -> ChunkTimingConfig:
-        resolved.append(value)
-        return timing
-
-    async def fake_get_profile_by_character_id(**_: object) -> object:
-        return profile
-
-    async def fake_get_completed_merge_history_by_source_user_message_ids(
-        **_: object,
-    ) -> object:
-        return existing_merge_history
-
-    async def fake_list_assistant_messages_by_merge_history_id(
-        **_: object,
-    ) -> list[object]:
-        return existing_messages
-
-    monkeypatch.setattr(
-        window_worker_module,
-        "get_profile_by_character_id",
-        fake_get_profile_by_character_id,
-    )
-    monkeypatch.setattr(
-        window_worker_module,
-        "get_completed_merge_history_by_source_user_message_ids",
-        fake_get_completed_merge_history_by_source_user_message_ids,
-    )
-    monkeypatch.setattr(
-        window_worker_module,
-        "list_assistant_messages_by_merge_history_id",
-        fake_list_assistant_messages_by_merge_history_id,
-    )
-
-    sender = FakeSender()
-    worker = make_message_window_worker(
-        window_cache=FakeWindowCache(),
-        publisher=FakePublisher(),  # type: ignore[arg-type]
-        processor=FakeProcessor(),  # type: ignore[arg-type]
-        chunker=FakeChunker(),  # type: ignore[arg-type]
-        sender=sender,  # type: ignore[arg-type]
-        history_compressor=FakeHistoryCompressor(),  # type: ignore[arg-type]
-        memory_capture_dispatcher=FakeMemoryCaptureDispatcher(),  # type: ignore[arg-type]
-        session_factory=WorkingSessionContext,
-        chunk_timing_resolver=resolve_timing,
-    )
-
-    await worker.process_due_batch(batch)
-    await worker.shutdown()
-
-    assert resolved == [reply_strategy]
-    assert sender.existing_calls[0]["timing"] is timing

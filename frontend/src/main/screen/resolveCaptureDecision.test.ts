@@ -113,13 +113,12 @@ describe('resolveCaptureDecision', () => {
     }
   })
 
-  it('enforces allowlist via session sourceIds and persisted allowlistRules', () => {
+  it('enforces allowlist via session sourceIds', () => {
     const blocked = resolveCaptureDecision({
       mode: 'follow_foreground',
       foregroundScope: 'allowlist',
       pinnedSourceId: null,
       allowlist: ['window:100:0'],
-      allowlistRules: [{ id: 'code', appKey: 'code', displayLabel: 'VS Code' }],
       windows: [
         {
           id: 'window:100:0',
@@ -140,14 +139,11 @@ describe('resolveCaptureDecision', () => {
     })
     expect(blocked).toEqual({ kind: 'skip', reason: 'active_window_not_allowed' })
 
-    const allowedByRule = resolveCaptureDecision({
+    const allowed = resolveCaptureDecision({
       mode: 'follow_foreground',
       foregroundScope: 'allowlist',
       pinnedSourceId: null,
-      allowlist: [],
-      allowlistRules: [
-        { id: 'code', appKey: 'code', titlePattern: '*EchoMeta*', displayLabel: 'VS Code' }
-      ],
+      allowlist: ['window:400:0'],
       windows: [
         {
           id: 'window:400:0',
@@ -159,7 +155,7 @@ describe('resolveCaptureDecision', () => {
       ],
       selfSourceIds: []
     })
-    expect(allowedByRule).toEqual({ kind: 'capture', sourceId: 'window:400:0' })
+    expect(allowed).toEqual({ kind: 'capture', sourceId: 'window:400:0' })
   })
 
   it('evaluates Tier-1 gate correctly for allowlist, privacy, self window, and dwell', () => {
@@ -167,8 +163,7 @@ describe('resolveCaptureDecision', () => {
       mode: 'follow_foreground',
       foregroundScope: 'allowlist',
       pinnedSourceId: null,
-      allowlist: [],
-      allowlistRules: [{ id: 'code', appKey: 'code', displayLabel: 'VS Code' }],
+      allowlist: ['window:1234:0'],
       selfSourceIds: ['window:999:0'],
       foregroundWindow: {
         handle: '1234',
@@ -184,5 +179,30 @@ describe('resolveCaptureDecision', () => {
       platform: 'win32'
     })
     expect(allowed).toEqual({ kind: 'proceed' })
+
+    const notAllowed = evaluateTier1CaptureGate({
+      mode: 'follow_foreground',
+      foregroundScope: 'allowlist',
+      pinnedSourceId: null,
+      allowlist: ['window:5678:0'],
+      selfSourceIds: ['window:999:0'],
+      foregroundWindow: {
+        handle: '1234',
+        title: 'app.ts - Visual Studio Code',
+        appName: 'Code.exe',
+        processId: 42,
+        processPath: 'C:\\Program Files\\Microsoft VS Code\\Code.exe',
+        bounds: { x: 0, y: 0, width: 1280, height: 720 },
+        platform: 'windows'
+      },
+      dwellMs: 8000,
+      dwellThresholdMs: 8000,
+      platform: 'win32'
+    })
+    expect(notAllowed).toEqual({
+      kind: 'skip',
+      reason: 'active_window_not_allowed',
+      fallbackToTextNudge: true
+    })
   })
 })

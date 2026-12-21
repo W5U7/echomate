@@ -3,11 +3,13 @@ import logging
 
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from redis.asyncio import from_url as redis_from_url
+from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.middleware.screen_observation_upload_limit import (
@@ -29,7 +31,13 @@ from app.live2d_proactive.public import live2d_proactive_executor
 from app.memory.capture_dispatcher import MemoryCaptureDispatcher
 from app.memory.capture_service import MemoryCaptureService
 from app.memory.llm_extractor import MemoryLLMExtractor
-from app.message.public import MessageProcessor, MessageSender, SSEEventPublisher
+from app.message.public import (
+    ConversationHistoryCompressor,
+    MessageProcessor,
+    MessageSender,
+    SSEEventPublisher,
+    SummaryRunner,
+)
 from app.services.chat_flow_service import chat_flow_service
 from app.services.screen_proactive_observe_service import proactive_observe_executor
 
@@ -51,13 +59,18 @@ async def lifespan(app: FastAPI):
     observe_redis_client = redis_from_url(settings.REDIS_URL, decode_responses=True)
     observe_publisher = SSEEventPublisher(redis_client=observe_redis_client)
     shared_proactive_sender = MessageSender(observe_publisher)
+    live2d_history_compressor = ConversationHistoryCompressor(
+        summary_runner=SummaryRunner(llm=llm_runtime.client)
+    )
     live2d_proactive_executor.configure(
         processor=processor,
         message_sender=shared_proactive_sender,
+        history_compressor=live2d_history_compressor,
     )
     proactive_observe_executor.configure(
         runtime_service=runtime_service,
         message_sender=shared_proactive_sender,
+        history_compressor=live2d_history_compressor,
         memory_capture_dispatcher=memory_capture_dispatcher,
         redis_client=observe_redis_client,
     )
@@ -134,7 +147,14 @@ async def handle_request_validation_error(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
     trace_id = getattr(request.state, "trace_id", None) or normalize_trace_id(None)
-    errors = exc.errors()
+    errors = jsonable_encoder(
+        exc.errors(),
+        custom_encoder={
+            BaseException: str,
+            bytes: lambda value: value.decode("utf-8", errors="replace"),
+            UploadFile: lambda value: value.filename or "<upload>",
+        },
+    )
     message = "请求参数格式不正确"
     if errors:
         first_msg = errors[0].get("msg")

@@ -1,6 +1,6 @@
 import type { ScreenCaptureSkipReason } from '../../shared/electronIpcContract'
-import { DEFAULT_IDLE_PAUSE_SECONDS } from '../persistence/screenObservationSettingsRepository'
 
+export const DEFAULT_IDLE_PAUSE_SECONDS = 180
 export const CHAT_ACTIVE_SUPPRESS_MS = 180_000
 
 export type ScreenObservationPermissionStatus = {

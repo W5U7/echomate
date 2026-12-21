@@ -11,6 +11,7 @@ import {
   IPC_CHANNELS,
   type Live2DPetCharacterContext,
   type Live2DPetCommand,
+  type Live2DPetRendererCommand,
   type Live2DPetSyncSnapshot,
   type Live2DPetWindowResult
 } from '../../shared/electronIpcContract'
@@ -104,6 +105,8 @@ export class Live2DPetWindowController {
   private gravityLastTickMs = 0
   private gravityLastPosX = Number.NaN
   private gravityLastPosY = Number.NaN
+  private petRendererReady = false
+  private pendingQuickReplyToggle = false
 
   constructor(private readonly dependencies: Live2DPetWindowControllerDependencies) {}
 
@@ -152,10 +155,20 @@ export class Live2DPetWindowController {
       }
     })
     this.window = window
+    this.petRendererReady = false
 
     this.setIgnoreMouseEvents(true)
     this.setAlwaysOnTop(this.alwaysOnTop)
 
+    window.webContents.on('did-start-navigation', (_event, _url, isInPlace) => {
+      if (!isInPlace) {
+        this.petRendererReady = false
+      }
+    })
+    window.webContents.on('render-process-gone', () => {
+      this.petRendererReady = false
+      this.pendingQuickReplyToggle = false
+    })
     window.on('ready-to-show', () => {
       window.show()
       this.raise()
@@ -174,6 +187,8 @@ export class Live2DPetWindowController {
       if (this.window !== window) return
       this.stopGravitySimulation(false)
       this.window = null
+      this.petRendererReady = false
+      this.pendingQuickReplyToggle = false
       this.mouseEventsIgnored = null
       this.dragState = null
       this.dependencies.onVisibilityChanged()
@@ -209,6 +224,7 @@ export class Live2DPetWindowController {
   }
 
   resetForSessionEnd(): void {
+    this.pendingQuickReplyToggle = false
     this.context = {
       characterId: null,
       modelId: DEFAULT_LIVE2D_MODEL_ID,
@@ -282,9 +298,12 @@ export class Live2DPetWindowController {
       window.show()
       window.focus()
       this.raise()
-      sendToRenderer(window.webContents, IPC_CHANNELS.live2dPet.command, {
-        type: 'toggle-quick-reply'
-      })
+      if (this.petRendererReady) {
+        this.pendingQuickReplyToggle = false
+        this.dispatchCommandToPetWindow({ type: 'toggle-quick-reply' })
+      } else {
+        this.pendingQuickReplyToggle = !this.pendingQuickReplyToggle
+      }
     }
     return true
   }
@@ -313,7 +332,8 @@ export class Live2DPetWindowController {
   setGravityEnabled(enabled: boolean): Live2DPetWindowResult {
     this.gravityEnabled = enabled
     this.saveState({ gravityEnabled: enabled })
-    this.handleCommand({ type: 'set-gravity-enabled', enabled })
+    this.dispatchCommandToPetWindow({ type: 'set-gravity-enabled', enabled })
+    this.notifyStateChanged()
 
     if (!enabled) {
       this.stopGravitySimulation(true)
@@ -326,7 +346,7 @@ export class Live2DPetWindowController {
     return this.result()
   }
 
-  getSyncSnapshot(): Live2DPetSyncSnapshot {
+  getSyncSnapshot(sender?: WebContents): Live2DPetSyncSnapshot {
     const state = this.dependencies.persistence.read()
     this.alwaysOnTop = state.alwaysOnTop ?? this.alwaysOnTop
     this.gravityEnabled = state.gravityEnabled ?? this.gravityEnabled
@@ -334,12 +354,20 @@ export class Live2DPetWindowController {
     if (state.rendererPreferences) {
       this.rendererPreferences = normalizePetRendererPreferences(state.rendererPreferences)
     }
-    return {
+    const snapshot: Live2DPetSyncSnapshot = {
       ...this.result(),
       context: { ...this.context },
       rendererPreferences: { ...this.rendererPreferences },
       screenObservationPaused: this.dependencies.isScreenObservationPaused?.() ?? false
     }
+    if (sender && this.isCurrentSender(sender)) {
+      this.petRendererReady = true
+      if (this.pendingQuickReplyToggle && this.context.characterId !== null) {
+        this.pendingQuickReplyToggle = false
+        this.dispatchCommandToPetWindow({ type: 'toggle-quick-reply' })
+      }
+    }
+    return snapshot
   }
 
   private readRendererPreferences(): PetRendererPreferences {
@@ -358,7 +386,8 @@ export class Live2DPetWindowController {
     })
     this.rendererPreferences = next
     this.saveState({ rendererPreferences: next })
-    this.handleCommand({ type: 'set-renderer-preference', preferences: next })
+    this.dispatchCommandToPetWindow({ type: 'set-renderer-preference', preferences: next })
+    this.notifyStateChanged()
     return { ...next }
   }
 
@@ -657,7 +686,12 @@ export class Live2DPetWindowController {
     })
   }
 
-  handleCommand(command: Live2DPetCommand): void {
+  private dispatchCommandToPetWindow(command: Live2DPetCommand): void {
+    if (!this.window || this.window.isDestroyed() || this.window.webContents.isDestroyed()) return
+    sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, command)
+  }
+
+  handleCommand(command: Live2DPetRendererCommand): void {
     let shouldHideForDeletedCharacter = false
     let shouldClearStyleOverride = false
     if (command.type === 'select-character') {
@@ -671,10 +705,6 @@ export class Live2DPetWindowController {
       if (characterChanged && this.rendererPreferences.pixelStyleOverride !== null) {
         shouldClearStyleOverride = true
       }
-    } else if (command.type === 'set-renderer-preference') {
-      this.rendererPreferences = normalizePetRendererPreferences(command.preferences)
-    } else if (command.type === 'set-gravity-enabled') {
-      this.gravityEnabled = command.enabled
     } else if (command.type === 'character-config-changed') {
       if (this.context.characterId === command.characterId) {
         this.context = { ...this.context, modelId: command.modelId }
@@ -689,13 +719,12 @@ export class Live2DPetWindowController {
           modelId: DEFAULT_LIVE2D_MODEL_ID,
           emotion: 'calm'
         }
+        this.pendingQuickReplyToggle = false
         shouldHideForDeletedCharacter = true
       }
     }
 
-    if (this.window && !this.window.isDestroyed() && !this.window.webContents.isDestroyed()) {
-      sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, command)
-    }
+    this.dispatchCommandToPetWindow(command)
 
     if (shouldClearStyleOverride) {
       this.setRendererPreferences({
@@ -709,14 +738,7 @@ export class Live2DPetWindowController {
       this.saveState()
     }
 
-    if (
-      command.type !== 'physics-event' &&
-      command.type !== 'system-power-state' &&
-      command.type !== 'trigger-manual-proactive' &&
-      command.type !== 'toggle-quick-reply'
-    ) {
-      this.notifyStateChanged()
-    }
+    this.notifyStateChanged()
   }
 
   private notifyStateChanged(): void {

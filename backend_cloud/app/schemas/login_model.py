@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.auth_policy import (
     ACCOUNT_PATTERN_TEXT,
@@ -13,10 +13,6 @@ from app.core.auth_policy import (
     violates_password_policy,
 )
 from app.models.enums import UserGender
-from app.user_persona.public import (
-    WesternSunSign,
-    resolve_user_astro,
-)
 
 
 class StrictRequestModel(BaseModel):
@@ -40,8 +36,8 @@ class RegisterRequest(StrictRequestModel):
     password_reset_question: str = Field(min_length=1, max_length=MAX_PASSWORD_RESET_QUESTION_LENGTH)
     password_reset_answer: str = Field(min_length=1, max_length=MAX_PASSWORD_RESET_ANSWER_LENGTH)
     nickname: str | None = Field(default=None, max_length=MAX_NICKNAME_LENGTH)
-    gender: UserGender
-    birthday: date
+    gender: UserGender | None = None
+    birthday: date | None = None
 
     @field_validator("account", mode="before")
     @classmethod
@@ -72,7 +68,9 @@ class RegisterRequest(StrictRequestModel):
 
     @field_validator("birthday")
     @classmethod
-    def validate_birthday_range(cls, value: date) -> date:
+    def validate_birthday_range(cls, value: date | None) -> date | None:
+        if value is None:
+            return None
         message = birthday_policy_message(value)
         if message:
             raise ValueError(message)
@@ -162,11 +160,6 @@ class UpdateUserProfileRequest(StrictRequestModel):
         return value
 
 
-class UserAstroProfileResponse(BaseModel):
-    sun_sign: WesternSunSign
-    sun_sign_label: str
-
-
 class UserMeResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -179,18 +172,6 @@ class UserMeResponse(BaseModel):
     last_login_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
-
-    @computed_field
-    @property
-    def astro(self) -> UserAstroProfileResponse | None:
-        """由生日现场推导星座快照，不从用户表读取派生列。"""
-        snapshot = resolve_user_astro(self.birthday)
-        if snapshot is None:
-            return None
-        return UserAstroProfileResponse(
-            sun_sign=snapshot.sun_sign,
-            sun_sign_label=snapshot.sun_sign_label,
-        )
 
 
 class AuthSessionResponse(BaseModel):

@@ -1,5 +1,5 @@
-export const LIVE2D_MODEL_ID_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/
-export type Live2DModelId = string
+export const LIVE2D_MODEL_IDS = ['default', 'pixel-cat', 'pixel-dog', 'pixel-slime'] as const
+export type Live2DModelId = (typeof LIVE2D_MODEL_IDS)[number]
 
 export const DEFAULT_LIVE2D_MODEL_ID: Live2DModelId = 'default'
 
@@ -21,7 +21,7 @@ export type Live2DPetScaleMultiplier = (typeof LIVE2D_PET_SCALE_OPTIONS)[number]
 export const DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER: Live2DPetScaleMultiplier = 1
 
 export function isLive2DModelId(value: unknown): value is Live2DModelId {
-  return typeof value === 'string' && LIVE2D_MODEL_ID_PATTERN.test(value)
+  return typeof value === 'string' && LIVE2D_MODEL_IDS.includes(value as Live2DModelId)
 }
 
 export function assertLive2DModelId(value: unknown): Live2DModelId {

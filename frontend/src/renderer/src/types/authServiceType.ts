@@ -12,8 +12,8 @@ export interface RegisterPayload {
   password_reset_question: string
   password_reset_answer: string
   nickname?: string
-  gender: UserGender
-  birthday: string
+  gender?: UserGender | null
+  birthday?: string | null
 }
 
 export interface PasswordResetQuestionPayload {
@@ -52,32 +52,12 @@ export interface ChangePasswordPayload {
 
 export type AuthResult = 'success'
 
-export type WesternSunSign =
-  | 'aries'
-  | 'taurus'
-  | 'gemini'
-  | 'cancer'
-  | 'leo'
-  | 'virgo'
-  | 'libra'
-  | 'scorpio'
-  | 'sagittarius'
-  | 'capricorn'
-  | 'aquarius'
-  | 'pisces'
-
-export interface UserAstroProfile {
-  sun_sign: WesternSunSign
-  sun_sign_label: string
-}
-
 export interface UserMeResponse {
   id: number
   account: string
   nickname: string | null
   gender: UserGender | null
   birthday: string | null
-  astro: UserAstroProfile | null
   avatar_url: string | null
   last_login_at: string | null
   created_at: string

@@ -133,5 +133,4 @@ cd backend_cloud
 uv run pytest tests/message -q
 uv run pytest tests/conversation -q
 uv run pytest tests/services -q
-uv run pytest tests/architecture/test_module_boundaries.py -q
 ```

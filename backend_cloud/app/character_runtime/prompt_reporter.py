@@ -11,8 +11,6 @@ from dataclasses import asdict, is_dataclass
 import json
 import logging
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.contracts.runtime import RuntimeReplyResult
 from app.core.config import settings
 from app.prompting.token_counter import estimate_text_tokens
@@ -35,12 +33,10 @@ class PromptReporter:
     async def save(
         self,
         *,
-        db: AsyncSession | None = None,
         result: RuntimeReplyResult,
         input_message_id: int | None = None,
     ) -> None:
         """在启用本地 trace 开关时输出结构化 JSON 日志（0 DB 写入）。"""
-        del db
         if not self.is_enabled():
             return
         report = result.prompt_report

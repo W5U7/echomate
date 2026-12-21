@@ -9,6 +9,7 @@ from app.llm_gateway.contracts import (
     LLMCallContext,
     LLMImagePart,
     LLMMessage,
+    LLMProviderRequest,
     LLMTextPart,
     LLMUserRouteDecision,
     LLMUserRouteOverride,
@@ -31,6 +32,7 @@ class _StaticUserHooks:
     ) -> None:
         self._text_override = text_override
         self._vision_override = vision_override
+        self.usage_records: list[dict[str, object]] = []
 
     async def resolve_route(self, *, user_id: int, purpose: str) -> LLMUserRouteDecision:
         _ = user_id
@@ -42,7 +44,7 @@ class _StaticUserHooks:
         return base_url.rstrip("/")
 
     async def record_usage(self, **kwargs: object) -> None:
-        return None
+        self.usage_records.append(kwargs)
 
     async def record_slot_error(self, **kwargs: object) -> None:
         return None
@@ -253,28 +255,22 @@ async def test_deepseek_provider_rejects_image_parts_explicitly() -> None:
     )
     try:
         with pytest.raises(LLMInvocationError, match="image content parts"):
-            provider._request_payload(  # noqa: SLF001
-                type(
-                    "Req",
-                    (),
-                    {
-                        "model": "deepseek-chat",
-                        "messages": (
-                            LLMMessage(
-                                role="user",
-                                content=(
-                                    LLMImagePart(
-                                        url="data:image/webp;base64,AAAA",
-                                        detail="low",
-                                    ),
+            await provider.complete(
+                LLMProviderRequest(
+                    model="deepseek-chat",
+                    messages=(
+                        LLMMessage(
+                            role="user",
+                            content=(
+                                LLMImagePart(
+                                    url="data:image/webp;base64,AAAA",
+                                    detail="low",
                                 ),
                             ),
                         ),
-                        "output_mode": "text",
-                        "temperature": None,
-                        "max_output_tokens": None,
-                    },
-                )()
+                    ),
+                    output_mode="text",
+                )
             )
     finally:
         await async_client.aclose()
@@ -289,36 +285,56 @@ async def test_multimodal_provider_does_not_retry_content_filter_empty_and_prese
     def handler(_request: httpx.Request) -> httpx.Response:
         nonlocal call_count
         call_count += 1
+        if call_count == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "id": "vl-cf",
+                    "object": "chat.completion",
+                    "model": "qwen3-vl-flash",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {"role": "assistant", "content": ""},
+                            "finish_reason": "content_filter",
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 200,
+                        "completion_tokens": 0,
+                        "total_tokens": 200,
+                        "prompt_tokens_details": {"cached_tokens": 120},
+                    },
+                },
+            )
         return httpx.Response(
             200,
             json={
-                "id": "vl-cf",
+                "id": "vl-ok",
                 "object": "chat.completion",
                 "model": "qwen3-vl-flash",
                 "choices": [
                     {
                         "index": 0,
-                        "message": {"role": "assistant", "content": ""},
-                        "finish_reason": "content_filter",
+                        "message": {"role": "assistant", "content": "画面清晰"},
+                        "finish_reason": "stop",
                     }
                 ],
                 "usage": {
-                    "prompt_tokens": 200,
-                    "completion_tokens": 0,
-                    "total_tokens": 200,
-                    "prompt_tokens_details": {"cached_tokens": 120},
+                    "prompt_tokens": 300,
+                    "completion_tokens": 15,
+                    "total_tokens": 315,
+                    "prompt_tokens_details": {"cached_tokens": 180},
                 },
             },
         )
 
-    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    runtime = build_llm_runtime(
-        http_async_client=async_client,
-        user_hooks=_StaticUserHooks(
-            text_override=_text_override(api_key="sk-deepseek"),
-            vision_override=_vision_override(api_key="sk-qwen"),
-        ),
+    hooks = _StaticUserHooks(
+        text_override=_text_override(api_key="sk-deepseek"),
+        vision_override=_vision_override(api_key="sk-qwen"),
     )
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    runtime = build_llm_runtime(http_async_client=async_client, user_hooks=hooks)
     await runtime.startup()
     try:
         with pytest.raises(LLMIncompleteResponseError) as exc_info:
@@ -328,6 +344,20 @@ async def test_multimodal_provider_does_not_retry_content_filter_empty_and_prese
             )
         assert exc_info.value.retryable is False
         assert call_count == 1
+        assert len(hooks.usage_records) == 1
+        cf_usage = hooks.usage_records[0]["usage"]
+        assert cf_usage.prompt_cache_hit_tokens == 120  # type: ignore[union-attr]
+        assert cf_usage.total_tokens == 200  # type: ignore[union-attr]
+
+        ok_res = await runtime.client.complete(
+            [LLMMessage(role="user", content=(LLMTextPart(text="再看一次"),))],
+            context=LLMCallContext(purpose=SCREEN_PROACTIVE_PURPOSE, user_id=1),
+        )
+        assert ok_res.usage is not None
+        assert ok_res.usage.prompt_cache_hit_tokens == 180
+        assert ok_res.metadata["usage_metadata"]["prompt_cache_hit_tokens"] == 180  # type: ignore[index]
+        assert len(hooks.usage_records) == 2
+        assert hooks.usage_records[1]["usage"].prompt_cache_hit_tokens == 180  # type: ignore[union-attr]
     finally:
         await runtime.shutdown()
         await async_client.aclose()

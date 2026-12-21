@@ -13,7 +13,6 @@ from app.contracts.prompting import PromptBlock
 from app.contracts.prompting import LorebookReference, MemoryReference
 from app.prompting.templates import OUTPUT_CONTRACT_PROMPT
 from app.prompting.token_counter import estimate_text_tokens, trim_text_to_estimated_tokens
-from app.user_persona.public import UserAstroSnapshot
 
 
 DEFAULT_LOREBOOK_TOTAL_TOKEN_BUDGET = 2000
@@ -29,22 +28,21 @@ class ContextPlanner:
     def __init__(self, *, lorebook_total_token_budget: int = DEFAULT_LOREBOOK_TOTAL_TOKEN_BUDGET) -> None:
         self._lorebook_total_token_budget = max(1, int(lorebook_total_token_budget))
 
-    def plan(self, *, state: CharacterRuntimeState, intent: RuntimeIntent) -> ContextPlan:
+    def plan(
+        self,
+        *,
+        state: CharacterRuntimeState,
+        intent: RuntimeIntent,
+        include_refs: bool = True,
+    ) -> ContextPlan:
         """根据运行时状态和意图产出 prompt 上下文计划。"""
         selected_lorebook = (
             self._select_lorebook_entries_within_budget(state.triggered_lorebook_entries or [])
             if intent.needs_lorebook
             else []
         )
-        return ContextPlan(
-            state=state,
-            blocks=self._build_blocks(
-                state=state,
-                intent=intent,
-                selected_lorebook_entries=selected_lorebook,
-            ),
-            history_messages=state.history_messages or [],
-            included_memory_refs=[
+        included_memory_refs = (
+            [
                 MemoryReference(
                     memory_type=item.memory_type,
                     memory_id=item.memory_id,
@@ -59,8 +57,12 @@ class ContextPlanner:
                 )
                 for item in state.retrieved_memories or []
                 if intent.needs_memory and item.memory_id > 0 and item.content.strip()
-            ],
-            included_lorebook_refs=[
+            ]
+            if include_refs
+            else []
+        )
+        included_lorebook_refs = (
+            [
                 LorebookReference(
                     entry_id=item.entry_id,
                     title=item.title,
@@ -72,7 +74,20 @@ class ContextPlanner:
                 )
                 for item, trimmed_content, effective_budget in selected_lorebook
                 if item.entry_id > 0
-            ],
+            ]
+            if include_refs
+            else []
+        )
+        return ContextPlan(
+            state=state,
+            blocks=self._build_blocks(
+                state=state,
+                intent=intent,
+                selected_lorebook_entries=selected_lorebook,
+            ),
+            history_messages=state.history_messages or [],
+            included_memory_refs=included_memory_refs,
+            included_lorebook_refs=included_lorebook_refs,
         )
 
     def _build_blocks(
@@ -118,14 +133,6 @@ class ContextPlanner:
 
         if state.speaking_style:
             blocks.append(PromptBlock(name="speaking_style", content=state.speaking_style.strip()))
-
-        if state.user_astro is not None:
-            blocks.append(
-                PromptBlock(
-                    name="user_known_profile",
-                    content=self._format_user_known_profile(state.user_astro),
-                )
-            )
 
         if state.proactive_context is not None:
             # 动态主动上下文置于历史之后，保证 messages[0] 静态系统前缀稳定命中 KV 缓存。
@@ -188,25 +195,6 @@ class ContextPlanner:
         return blocks
 
     @staticmethod
-    def _format_user_known_profile(snapshot: UserAstroSnapshot) -> str:
-        """把账号级星座快照写成独立背景块，不注入完整生日。"""
-        return "\n".join(
-            [
-                "【用户已知资料】",
-                f"太阳星座：{snapshot.sun_sign_label}",
-                f"四象：{snapshot.element_label}",
-                "来源：由用户生日按西方热带黄道固定日期表推算，仅供娱乐参考。",
-                "",
-                "使用方式：",
-                "- 只可作为话题或语气的轻参考",
-                "- 不要说成命运、性格诊断或心理测评",
-                "- 用户没有主动提起时，不要展开星座理论",
-                "- 不要因为该资料改变 SELF_BOT 的角色身份",
-                "- 不要复述完整生日或出生年份",
-            ]
-        )
-
-    @staticmethod
     def _format_proactive_context(context: ProactiveRuntimeContext) -> str:
         """把主动消息上下文格式化成模型可读提示。"""
         lines = [
@@ -247,13 +235,7 @@ class ContextPlanner:
             content = item.content.strip()
             if not content:
                 continue
-            if (
-                item.memory_type == "screen_digest"
-                or (
-                    item.memory_type == "relationship_event"
-                    and getattr(item.source, "event_type", None) == "screen_observation"
-                )
-            ):
+            if item.memory_type == "screen_digest":
                 memory_lines.append(
                     f"- [过往屏幕纪要（系统曾观察到，非用户口述）:{item.memory_id}] {content}"
                 )

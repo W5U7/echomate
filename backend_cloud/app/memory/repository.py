@@ -56,8 +56,11 @@ class MemoryRepository:
         db: AsyncSession,
         *,
         capture_key: str,
+        for_update: bool = False,
     ) -> CharacterMemory | None:
         stmt = select(CharacterMemory).where(CharacterMemory.capture_key == capture_key).limit(1)
+        if for_update:
+            stmt = stmt.with_for_update()
         result = await db.execute(stmt)
         return result.scalars().first()
 

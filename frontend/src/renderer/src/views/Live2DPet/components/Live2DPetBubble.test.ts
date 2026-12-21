@@ -53,7 +53,7 @@ describe('Live2DPetBubble compact & interactive compatibility', () => {
     expect(wrapper.emitted('handoff')).toHaveLength(1)
   })
 
-  it('keeps non-interactive error bubbles click-through without interactive controls', () => {
+  it('keeps non-interactive error bubbles click-through without emitting handoff or rendering dismiss controls', async () => {
     const wrapper = mount(Live2DPetBubble, {
       props: {
         visible: true,
@@ -68,5 +68,8 @@ describe('Live2DPetBubble compact & interactive compatibility', () => {
     expect(bubble.classes()).toContain('is-error')
     expect(bubble.classes()).not.toContain('is-interactive')
     expect(wrapper.find('.pet-bubble-close').exists()).toBe(false)
+
+    await bubble.trigger('click')
+    expect(wrapper.emitted('handoff')).toBeUndefined()
   })
 })

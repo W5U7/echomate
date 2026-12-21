@@ -464,10 +464,14 @@ function selectLive2DPetCharacter(
   character: CharacterItem | null,
   emotion: ReplyEmotion = 'calm'
 ): void {
-  window.api.live2dPet.sendCommand({
-    type: 'select-character',
-    ...buildLive2DPetCharacterContext(character, emotion)
-  })
+  try {
+    window.api.live2dPet.sendCommand({
+      type: 'select-character',
+      ...buildLive2DPetCharacterContext(character, emotion)
+    })
+  } catch (error) {
+    console.warn('[ChatPanel] skipped syncing desktop pet character', error)
+  }
 }
 
 async function clearMessages(): Promise<void> {

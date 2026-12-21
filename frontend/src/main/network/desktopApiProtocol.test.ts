@@ -1,4 +1,5 @@
 // @vitest-environment node
+import type { IpcMainEvent, IpcMainInvokeEvent, WebContents, WebFrameMain } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
 
 import { IPC_CHANNELS } from '../../shared/electronIpcContract'
@@ -8,7 +9,12 @@ import {
   type SafeStorageLike,
   type TokenVaultFileSystem
 } from '../auth/desktopAuthTokenStore'
-import { isIpcChannelAllowed } from '../ipc/windowIpcCapabilities'
+import {
+  registerInvokeHandler,
+  registerRendererEvent,
+  type IpcMainRegistrar
+} from '../ipc/typedIpc'
+import { createIpcAuthorizer, type WindowKind } from '../ipc/windowIpcCapabilities'
 import type { SyncFileSystem } from '../persistence/jsonFileRepository'
 import { ServerConfigRepository } from '../persistence/serverConfigRepository'
 import {
@@ -891,23 +897,172 @@ describe('ServerOriginSwitchCoordinator', () => {
     expect(activeOrigin).toBe('http://localhost:8000')
     expect(tokenStore.getTokens('http://dead-server:8000')).toBeNull()
   })
+
+  it('preserves active origin, tokens, and session if persisting the new server config fails', async () => {
+    const tokenStore = new DesktopAuthTokenStore({
+      userDataRoot: '/mock-user-data',
+      safeStorage: createFakeSafeStorage(true),
+      fileSystem: createMemoryFs()
+    })
+    tokenStore.setTokens('http://server-a:8000', {
+      accessToken: 'a-access',
+      refreshToken: 'a-refresh'
+    })
+
+    let activeOrigin = 'http://server-a:8000'
+    const revokeOriginSession = vi.fn(async () => undefined)
+    const onBeforeOriginSwitch = vi.fn()
+    const onAfterOriginSwitch = vi.fn()
+    const onOriginSwitched = vi.fn()
+
+    const coordinator = new ServerOriginSwitchCoordinator({
+      getActiveOrigin: () => activeOrigin,
+      setActiveOrigin: (next) => {
+        activeOrigin = next
+      },
+      tokenStore,
+      revokeOriginSession,
+      onBeforeOriginSwitch,
+      onAfterOriginSwitch,
+      onOriginSwitched
+    })
+
+    await expect(
+      coordinator.switchOrigin('http://server-b:8000', () => {
+        throw new Error('EACCES: read-only filesystem')
+      })
+    ).rejects.toThrow('EACCES')
+
+    expect(activeOrigin).toBe('http://server-a:8000')
+    expect(tokenStore.getTokens('http://server-a:8000')).toEqual({
+      accessToken: 'a-access',
+      refreshToken: 'a-refresh'
+    })
+    expect(revokeOriginSession).not.toHaveBeenCalled()
+    expect(onBeforeOriginSwitch).not.toHaveBeenCalled()
+    expect(onAfterOriginSwitch).not.toHaveBeenCalled()
+    expect(onOriginSwitched).not.toHaveBeenCalled()
+  })
 })
 
-describe('WINDOW_IPC_CAPABILITIES tightening', () => {
-  it('restricts startup and live2d-pet windows to read-only serverConfig access', () => {
-    expect(isIpcChannelAllowed('startup', IPC_CHANNELS.serverConfig.getOrigin)).toBe(true)
-    expect(isIpcChannelAllowed('startup', IPC_CHANNELS.serverConfig.setOrigin)).toBe(false)
-    expect(isIpcChannelAllowed('startup', IPC_CHANNELS.serverConfig.resetOrigin)).toBe(false)
-    expect(isIpcChannelAllowed('startup', IPC_CHANNELS.serverConfig.testConnection)).toBe(false)
+describe('windowIpcCapabilities createIpcAuthorizer runtime enforcement', () => {
+  function createFakeSender(url: string): {
+    sender: WebContents
+    mainFrame: WebFrameMain
+    subFrame: WebFrameMain
+  } {
+    const mainFrame = { url } as unknown as WebFrameMain
+    const subFrame = { url } as unknown as WebFrameMain
+    const sender = { mainFrame } as unknown as WebContents
+    return { sender, mainFrame, subFrame }
+  }
 
-    expect(isIpcChannelAllowed('live2d-pet', IPC_CHANNELS.serverConfig.getOrigin)).toBe(true)
-    expect(isIpcChannelAllowed('live2d-pet', IPC_CHANNELS.serverConfig.setOrigin)).toBe(false)
-    expect(isIpcChannelAllowed('live2d-pet', IPC_CHANNELS.serverConfig.resetOrigin)).toBe(false)
-    expect(isIpcChannelAllowed('live2d-pet', IPC_CHANNELS.serverConfig.testConnection)).toBe(false)
+  it('blocks cross-window privileged writes, subframes, untrusted URLs, and unknown windows at runtime', () => {
+    const kinds = new Map<WebContents, WindowKind>()
+    const authorizer = createIpcAuthorizer(
+      (sender) => kinds.get(sender) ?? null,
+      (url) => url.startsWith('app://renderer/')
+    )
 
-    expect(isIpcChannelAllowed('main', IPC_CHANNELS.serverConfig.getOrigin)).toBe(true)
-    expect(isIpcChannelAllowed('main', IPC_CHANNELS.serverConfig.setOrigin)).toBe(true)
-    expect(isIpcChannelAllowed('main', IPC_CHANNELS.serverConfig.resetOrigin)).toBe(true)
-    expect(isIpcChannelAllowed('main', IPC_CHANNELS.serverConfig.testConnection)).toBe(true)
+    const mainWin = createFakeSender('app://renderer/index.html')
+    const startupWin = createFakeSender('app://renderer/startup.html')
+    const petWin = createFakeSender('app://renderer/pet.html')
+    const unknownWin = createFakeSender('app://renderer/unknown.html')
+    const untrustedWin = createFakeSender('https://evil.example/phish.html')
+
+    kinds.set(mainWin.sender, 'main')
+    kinds.set(startupWin.sender, 'startup')
+    kinds.set(petWin.sender, 'live2d-pet')
+    kinds.set(untrustedWin.sender, 'main')
+
+    // Authorized main-window writes and read-only startup/pet getOrigin succeed
+    expect(() =>
+      authorizer(mainWin.sender, IPC_CHANNELS.serverConfig.setOrigin, mainWin.mainFrame)
+    ).not.toThrow()
+    expect(() =>
+      authorizer(startupWin.sender, IPC_CHANNELS.serverConfig.getOrigin, startupWin.mainFrame)
+    ).not.toThrow()
+    expect(() =>
+      authorizer(petWin.sender, IPC_CHANNELS.serverConfig.getOrigin, petWin.mainFrame)
+    ).not.toThrow()
+
+    // Startup and live2d-pet windows cannot invoke main-only serverConfig write channels
+    for (const channel of [
+      IPC_CHANNELS.serverConfig.setOrigin,
+      IPC_CHANNELS.serverConfig.resetOrigin,
+      IPC_CHANNELS.serverConfig.testConnection
+    ] as const) {
+      expect(() => authorizer(startupWin.sender, channel, startupWin.mainFrame)).toThrow(
+        `IPC_UNAUTHORIZED:${channel}`
+      )
+      expect(() => authorizer(petWin.sender, channel, petWin.mainFrame)).toThrow(
+        `IPC_UNAUTHORIZED:${channel}`
+      )
+    }
+
+    // Subframes, missing frames, untrusted URLs, and unregistered senders are rejected even on allowed channels
+    expect(() =>
+      authorizer(mainWin.sender, IPC_CHANNELS.serverConfig.getOrigin, mainWin.subFrame)
+    ).toThrow(`IPC_UNAUTHORIZED:${IPC_CHANNELS.serverConfig.getOrigin}`)
+    expect(() => authorizer(mainWin.sender, IPC_CHANNELS.serverConfig.getOrigin, null)).toThrow(
+      `IPC_UNAUTHORIZED:${IPC_CHANNELS.serverConfig.getOrigin}`
+    )
+    expect(() =>
+      authorizer(untrustedWin.sender, IPC_CHANNELS.serverConfig.getOrigin, untrustedWin.mainFrame)
+    ).toThrow(`IPC_UNAUTHORIZED:${IPC_CHANNELS.serverConfig.getOrigin}`)
+    expect(() =>
+      authorizer(unknownWin.sender, IPC_CHANNELS.serverConfig.getOrigin, unknownWin.mainFrame)
+    ).toThrow(`IPC_UNAUTHORIZED:${IPC_CHANNELS.serverConfig.getOrigin}`)
+
+    // End-to-end IPC registrar dispatch enforces authorizer before invoking handler/listener
+    const invokeHandlers = new Map<
+      string,
+      (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
+    >()
+    const eventHandlers = new Map<string, (event: IpcMainEvent, ...args: unknown[]) => void>()
+    const ipcMain: IpcMainRegistrar = {
+      handle: (channel, listener) => {
+        invokeHandlers.set(channel, listener)
+      },
+      on: (channel, listener) => {
+        eventHandlers.set(channel, listener)
+      }
+    }
+    const setOriginHandler = vi.fn((_event: IpcMainInvokeEvent, origin: string) => origin)
+    const petCommandListener = vi.fn()
+    registerInvokeHandler(
+      ipcMain,
+      authorizer,
+      IPC_CHANNELS.serverConfig.setOrigin,
+      setOriginHandler
+    )
+    registerRendererEvent(ipcMain, authorizer, IPC_CHANNELS.live2dPet.command, petCommandListener)
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const invokeSetOrigin = invokeHandlers.get(IPC_CHANNELS.serverConfig.setOrigin)!
+      expect(() =>
+        invokeSetOrigin(
+          { sender: petWin.sender, senderFrame: petWin.mainFrame } as unknown as IpcMainInvokeEvent,
+          'http://127.0.0.1:9000'
+        )
+      ).toThrow(`IPC_UNAUTHORIZED:${IPC_CHANNELS.serverConfig.setOrigin}`)
+      expect(setOriginHandler).not.toHaveBeenCalled()
+
+      invokeSetOrigin(
+        { sender: mainWin.sender, senderFrame: mainWin.mainFrame } as unknown as IpcMainInvokeEvent,
+        'http://127.0.0.1:8000'
+      )
+      expect(setOriginHandler).toHaveBeenCalledTimes(1)
+
+      const onPetCommand = eventHandlers.get(IPC_CHANNELS.live2dPet.command)!
+      onPetCommand(
+        { sender: startupWin.sender, senderFrame: startupWin.mainFrame } as unknown as IpcMainEvent,
+        { type: 'select-character', characterId: 1, modelId: 'pixel-cat', emotion: 'calm' }
+      )
+      expect(petCommandListener).not.toHaveBeenCalled()
+    } finally {
+      warnSpy.mockRestore()
+    }
   })
 })

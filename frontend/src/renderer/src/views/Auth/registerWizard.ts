@@ -49,7 +49,7 @@ export const REGISTER_STEP_COPY: Record<RegisterStep, RegisterStepCopy> = {
     heading: '让伙伴认识你',
     mode: '3 / 3',
     previewPrimary: '再告诉我你是谁。',
-    previewSecondary: '昵称、性别和生日都可以之后再改。',
+    previewSecondary: '昵称、性别和生日均为选填，之后也可以随时修改。',
     submitLabel: '创建并进入 EchoMate'
   }
 }
@@ -85,12 +85,12 @@ export function registerStepError(step: RegisterStep, form: RegisterWizardForm):
     return ''
   }
 
-  if (!isUserGender(form.gender)) return '请选择性别'
-  return birthdayFieldError(form.birthday, { required: true })
+  if (form.gender && !isUserGender(form.gender)) return '性别选项无效'
+  return birthdayFieldError(form.birthday)
 }
 
-export function toRegisterPayload(form: RegisterWizardForm): RegisterPayload | null {
-  if (!isUserGender(form.gender)) return null
+export function toRegisterPayload(form: RegisterWizardForm): RegisterPayload {
+  const birthday = form.birthday.trim()
   return {
     account: form.account.trim(),
     password: form.password,
@@ -98,7 +98,7 @@ export function toRegisterPayload(form: RegisterWizardForm): RegisterPayload | n
     password_reset_question: form.passwordResetQuestion.trim(),
     password_reset_answer: form.passwordResetAnswer.trim(),
     nickname: form.nickname.trim() || undefined,
-    gender: form.gender,
-    birthday: form.birthday
+    gender: isUserGender(form.gender) ? form.gender : undefined,
+    birthday: birthday || undefined
   }
 }

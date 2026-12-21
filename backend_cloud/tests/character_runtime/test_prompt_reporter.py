@@ -13,18 +13,9 @@ from app.contracts.prompting import IncludedPromptBlock
 from app.contracts.prompting import LorebookReference, MemoryReference
 
 
-class FakeDB:
-    def __init__(self) -> None:
-        self.flush_count = 0
-
-    async def flush(self) -> None:
-        self.flush_count += 1
-
-
 async def test_prompt_reporter_emits_structured_json_trace_when_enabled(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    db = FakeDB()
     report = PromptAssemblyReport(
         trace_id="trace-report",
         user_id=1,
@@ -67,10 +58,9 @@ async def test_prompt_reporter_emits_structured_json_trace_when_enabled(
     )
 
     with caplog.at_level(logging.INFO, logger="echomate.llm_trace"):
-        await PromptReporter(enabled=True).save(db=db, result=result, input_message_id=501)  # type: ignore[arg-type]
+        await PromptReporter(enabled=True).save(result=result, input_message_id=501)
 
     # Zero DB writes; structured JSON emitted to echomate.llm_trace
-    assert db.flush_count == 0
     assert len(caplog.records) == 1
     payload = json.loads(caplog.records[0].message)
     assert payload["event"] == "llm_prompt_trace"

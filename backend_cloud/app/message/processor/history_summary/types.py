@@ -16,6 +16,7 @@ class SummaryHistoryTurn:
     user_content: str
     assistant_content: str
     created_at: datetime | None = None
+    turn_kind: str = "user"
 
 
 @dataclass(slots=True)

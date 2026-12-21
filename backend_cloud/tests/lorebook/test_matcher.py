@@ -234,3 +234,33 @@ async def test_lorebook_matcher_strict_mode_raises_empty_keyword_keys() -> None:
         await matcher.match(object(), state=make_state("台北"))
 
     assert exc_info.value.code == "LOREBOOK_TRIGGER_KEYS_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_lorebook_matcher_strict_mode_rejects_unsafe_redos_regex() -> None:
+    repository = FakeRepository([make_row(id=20, trigger_type="regex", regex_pattern="(a+)+")])
+    matcher = LorebookMatcher(repository=repository, strict=True)  # type: ignore[arg-type]
+
+    with pytest.raises(ValidationError) as exc_info:
+        await matcher.match(object(), state=make_state("aaaaaa"))
+
+    assert exc_info.value.code == "LOREBOOK_REGEX_PATTERN_INVALID"
+
+
+@pytest.mark.asyncio
+async def test_lorebook_matcher_allows_safe_regex_variants_consistent_with_schema() -> None:
+    repository = FakeRepository(
+        [
+            make_row(id=21, trigger_type="regex", regex_pattern="(?:foo|bar)+", priority=80),
+            make_row(id=22, trigger_type="regex", regex_pattern=r"(\+)+", priority=70),
+            make_row(id=23, trigger_type="regex", regex_pattern="([+])+", priority=60),
+            make_row(id=24, trigger_type="regex", regex_pattern=r"(\d{2}:){2}\d{2}", priority=50),
+            make_row(id=25, trigger_type="regex", regex_pattern="(?:[\u4e00-\u9fff]|[0-9])+", priority=40),
+            make_row(id=26, trigger_type="regex", regex_pattern="(?:[\u4e00-\u9fff]|[\u3040-\u309f])+", priority=30),
+            make_row(id=27, trigger_type="regex", regex_pattern=r"\.+.*", priority=20),
+        ]
+    )
+    matcher = LorebookMatcher(repository=repository, max_entries=10, strict=True)  # type: ignore[arg-type]
+
+    entries = await matcher.match(object(), state=make_state("foobar +++ 12:34:56 你好あ ...ok"))
+    assert [entry.entry_id for entry in entries] == [21, 22, 23, 24, 25, 26, 27]

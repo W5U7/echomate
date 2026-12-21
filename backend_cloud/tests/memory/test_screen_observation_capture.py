@@ -4,13 +4,12 @@ from datetime import datetime, timezone
 
 from app.contracts.message import PendingMessageBatch, ProactiveRuntimeContext
 from app.memory.screen_observation_capture import (
-    SCREEN_OBSERVATION_EVENT_TYPE,
     build_daily_screen_digest_capture_key,
     build_screen_observation_capture_text,
     prepare_screen_observation_candidates,
     screen_observation_digest_day,
 )
-from app.memory.types import MemoryCandidateKind, MemoryExtractionCandidate
+from app.memory.types import MemoryExtractionCandidate
 
 
 def _batch(
@@ -78,26 +77,24 @@ def test_prepare_screen_observation_candidates_keeps_events_and_clamps_confidenc
     prepared = prepare_screen_observation_candidates(
         [
             MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.USER_PROFILE_FACT,
+                category="profile",
                 content="CONTACT_USER 是程序员",
                 confidence=90,
                 salience=80,
                 reason="llm_extraction",
-                fact_type="occupation",
             ),
             MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                category="event",
                 content="CONTACT_USER 正在使用代码编辑器",
                 confidence=92,
                 salience=70,
                 reason="llm_extraction",
-                event_type="important_share",
             ),
         ]
     )
 
     assert len(prepared) == 1
-    assert prepared[0].event_type == SCREEN_OBSERVATION_EVENT_TYPE
+    assert prepared[0].category == "event"
     assert prepared[0].confidence == 75
 
 
@@ -105,20 +102,18 @@ def test_prepare_screen_observation_candidates_keeps_only_one_digest() -> None:
     prepared = prepare_screen_observation_candidates(
         [
             MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                category="event",
                 content="CONTACT_USER 今天主要在写代码",
                 confidence=70,
                 salience=55,
                 reason="llm_extraction",
-                event_type="screen_observation",
             ),
             MemoryExtractionCandidate(
-                kind=MemoryCandidateKind.RELATIONSHIP_EVENT,
+                category="event",
                 content="CONTACT_USER 还打开了浏览器",
                 confidence=70,
                 salience=55,
                 reason="llm_extraction",
-                event_type="screen_observation",
             ),
         ]
     )

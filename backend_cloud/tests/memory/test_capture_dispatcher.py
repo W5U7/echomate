@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
 
+from app.contracts.message import InboundUserMessageCommand, PendingMessageBatch
 from app.contracts.runtime import RuntimeReplyResult
 from app.memory.capture_dispatcher import MemoryCaptureDispatcher
-from app.contracts.message import InboundUserMessageCommand, PendingMessageBatch
 
 
 def make_batch() -> PendingMessageBatch:
@@ -45,100 +46,53 @@ def make_runtime_result() -> RuntimeReplyResult:
     )
 
 
-class FakeSession:
-    def __init__(self) -> None:
-        self.commit_count = 0
-        self.rollback_count = 0
-
-    async def commit(self) -> None:
-        self.commit_count += 1
-
-    async def rollback(self) -> None:
-        self.rollback_count += 1
-
-
-class FakeSessionContext:
-    def __init__(self, session: FakeSession) -> None:
-        self.session = session
-
-    async def __aenter__(self) -> FakeSession:
-        return self.session
-
-    async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
-        return None
-
-
-class FakeCaptureService:
-    def __init__(self, *, fail: bool = False) -> None:
-        self.fail = fail
-        self.calls: list[dict[str, object]] = []
-
-    async def capture_turn_with_short_transactions(
-        self,
-        *,
-        session_factory: object,
-        batch: PendingMessageBatch,
-        runtime_result: RuntimeReplyResult,
-    ) -> object:
-        async with session_factory() as db:  # type: ignore[operator]
-            self.calls.append({"db": db, "batch": batch, "runtime_result": runtime_result})
-            try:
-                if self.fail:
-                    raise RuntimeError("capture failed")
-                await db.commit()
-                return object()
-            except Exception:
-                await db.rollback()
-                raise
-
-
 @pytest.mark.asyncio
-async def test_memory_capture_dispatcher_runs_capture_in_own_session_and_commits() -> None:
-    session = FakeSession()
-    service = FakeCaptureService()
+async def test_memory_capture_dispatcher_logs_failures_and_releases_task_slot(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    calls = 0
+
+    class FlakyCaptureService:
+        async def capture_turn_with_short_transactions(self, **_kwargs: object) -> object:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise RuntimeError("capture failed")
+            return object()
+
     dispatcher = MemoryCaptureDispatcher(
-        capture_service=service,  # type: ignore[arg-type]
-        session_factory=lambda: FakeSessionContext(session),
-    )
-    batch = make_batch()
-    runtime_result = make_runtime_result()
-
-    await dispatcher.dispatch_turn(batch=batch, runtime_result=runtime_result)
-
-    assert service.calls == [{"db": session, "batch": batch, "runtime_result": runtime_result}]
-    assert session.commit_count == 1
-    assert session.rollback_count == 0
-
-
-@pytest.mark.asyncio
-async def test_memory_capture_dispatcher_rolls_back_capture_failure() -> None:
-    session = FakeSession()
-    service = FakeCaptureService(fail=True)
-    dispatcher = MemoryCaptureDispatcher(
-        capture_service=service,  # type: ignore[arg-type]
-        session_factory=lambda: FakeSessionContext(session),
+        capture_service=FlakyCaptureService(),  # type: ignore[arg-type]
+        session_factory=object(),  # type: ignore[arg-type]
+        max_pending_captures=1,
     )
 
-    await dispatcher.dispatch_turn(batch=make_batch(), runtime_result=make_runtime_result())
+    with caplog.at_level(logging.ERROR):
+        first = dispatcher.dispatch_turn(batch=make_batch(), runtime_result=make_runtime_result())
+        assert first is not None
+        await first
 
-    assert session.commit_count == 0
-    assert session.rollback_count == 1
+    assert any("memory capture task failed" in rec.message for rec in caplog.records)
+
+    second = dispatcher.dispatch_turn(batch=make_batch(), runtime_result=make_runtime_result())
+    assert second is not None
+    await second
+    assert calls == 2
 
 
 @pytest.mark.asyncio
-async def test_memory_capture_dispatcher_drops_work_when_capacity_is_full() -> None:
+async def test_memory_capture_dispatcher_drops_when_full_and_cancels_on_shutdown() -> None:
     blocker = asyncio.Event()
+    calls: list[dict[str, object]] = []
 
-    class BlockingCaptureService(FakeCaptureService):
+    class BlockingCaptureService:
         async def capture_turn_with_short_transactions(self, **kwargs: object) -> object:
-            self.calls.append(kwargs)
+            calls.append(kwargs)
             await blocker.wait()
             return object()
 
-    service = BlockingCaptureService()
     dispatcher = MemoryCaptureDispatcher(
-        capture_service=service,  # type: ignore[arg-type]
-        session_factory=lambda: FakeSessionContext(FakeSession()),
+        capture_service=BlockingCaptureService(),  # type: ignore[arg-type]
+        session_factory=object(),  # type: ignore[arg-type]
         max_pending_captures=1,
     )
 
@@ -148,6 +102,7 @@ async def test_memory_capture_dispatcher_drops_work_when_capacity_is_full() -> N
 
     assert first is not None
     assert second is None
-    blocker.set()
-    await first
-    assert len(service.calls) == 1
+    assert len(calls) == 1
+
+    await dispatcher.shutdown()
+    assert first.cancelled() is True

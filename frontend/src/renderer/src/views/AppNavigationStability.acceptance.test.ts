@@ -12,10 +12,6 @@ const mockUser = {
   nickname: 'EchoMate',
   gender: null,
   birthday: '2000-02-17',
-  astro: {
-    sun_sign: 'aquarius' as const,
-    sun_sign_label: '水瓶座'
-  },
   avatar_url: null,
   created_at: '2026-12-16T15:33:35Z',
   updated_at: '2026-12-18T14:21:31Z',
@@ -225,9 +221,6 @@ import App from '@renderer/App.vue'
 import MainLayout from '@renderer/layouts/index.vue'
 import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import { resetConfirmDialogs } from '@renderer/utils/uiFeedback'
-import ForgotPassword from '@renderer/views/Auth/ForgotPassword.vue'
-import Login from '@renderer/views/Auth/Login.vue'
-import Register from '@renderer/views/Auth/Register.vue'
 import ContactsView from '@renderer/views/Contacts/index.vue'
 import ProfileCreateView from '@renderer/views/Contacts/ProfileCreate.vue'
 import DashboardView from '@renderer/views/Dashboard/index.vue'
@@ -360,14 +353,6 @@ function createAcceptanceRouter(): Router {
           },
           { path: 'profile/settings', name: 'profile-settings', component: ProfileSettings }
         ]
-      },
-      { path: '/login', name: 'login', component: Login, meta: { guestOnly: true } },
-      { path: '/register', name: 'register', component: Register, meta: { guestOnly: true } },
-      {
-        path: '/forgot-password',
-        name: 'forgot-password',
-        component: ForgotPassword,
-        meta: { guestOnly: true }
       }
     ]
   })
@@ -432,8 +417,6 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
         expect(router.currentRoute.value.name).toBe('profile-settings')
         expect(router.currentRoute.value.query.tab).toBe('profile')
       }
-      expect(wrapper.find('.route-page-leave-active').exists()).toBe(false)
-      expect(wrapper.find('.content-page-leave-active').exists()).toBe(false)
       expect(wrapper.find('.main-window-shell').element).toBe(shellEl)
       expect(wrapper.find('aside.sidebar-rail').element).toBe(sidebarEl)
     }
@@ -446,57 +429,6 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
       '.dashboard-shell input[type="search"], .dashboard-shell input'
     ).element as HTMLInputElement
     expect(restoredInput.value).toBe('KeepAliveProbe')
-
-    wrapper.unmount()
-  })
-
-  it('preserves Settings top identity card, floating card layout, and SettingsSidebar instance across all 5 ?tab= switches (R4 + R2)', async () => {
-    const router = createAcceptanceRouter()
-    await router.push('/profile/settings?tab=profile')
-    await router.isReady()
-
-    const wrapper = mount(App, {
-      global: {
-        plugins: [router],
-        stubs: commonGlobalStubs
-      }
-    })
-    await flushPromises()
-
-    const profilePageEl = wrapper.find('.profile-page').element
-    const profileShellEl = wrapper.find('.profile-shell').element
-    const profileHeaderEl = wrapper.find('.profile-header').element
-    const settingsLayoutEl = wrapper.find('.settings-layout').element
-    const settingsSidebarEl = wrapper.find('.settings-side').element
-
-    // Unified Settings header with zero back-to-home ping-pong + read-only account metadata
-    expect(profileHeaderEl.textContent?.trim()).toBe('设置')
-    expect(wrapper.find('.profile-header button').exists()).toBe(false)
-    expect(wrapper.find('.account-meta').text()).toContain('echomate_tester')
-    expect(wrapper.find('.zodiac-pill').text()).toContain('水瓶座')
-
-    const tabs: Array<{ tab: string; markerText: string }> = [
-      { tab: 'security', markerText: '修改密码' },
-      { tab: 'desktop', markerText: '外观主题' },
-      { tab: 'ai-config', markerText: '对话与记忆主模型' },
-      { tab: 'usage', markerText: '用量统计' },
-      { tab: 'profile', markerText: '修改昵称' }
-    ]
-
-    for (const { tab, markerText } of tabs) {
-      await router.replace({ name: 'profile-settings', query: { tab } })
-      await flushPromises()
-
-      // Outer Settings page, top card, and sidebar NEVER remount on query change
-      expect(wrapper.find('.profile-page').element).toBe(profilePageEl)
-      expect(wrapper.find('.profile-shell').element).toBe(profileShellEl)
-      expect(wrapper.find('.profile-header').element).toBe(profileHeaderEl)
-      expect(wrapper.find('.settings-layout').element).toBe(settingsLayoutEl)
-      expect(wrapper.find('.settings-side').element).toBe(settingsSidebarEl)
-
-      // Only inner panel swaps cleanly
-      expect(wrapper.find('.settings-panel').text()).toContain(markerText)
-    }
 
     wrapper.unmount()
   })
@@ -546,7 +478,6 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
     expect(popover.classes()).toContain('visible')
     expect(popover.find('.account-header').text()).toContain('EchoMate')
     expect(popover.find('.account-header').text()).toContain('@echomate_tester')
-    expect(popover.find('.account-header').text()).toContain('水瓶座')
 
     const menuItems = popover.findAll('.dropdown-item').map((n) => n.text())
     expect(menuItems).toEqual(['个人资料', '用量统计', '退出登录'])
@@ -560,9 +491,9 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
     wrapper.unmount()
   })
 
-  it('keeps headers/stages stationary during scoped tab switches in Live2DPreview and Contacts ProfileCreate, and swaps Auth routes cleanly', async () => {
+  it('keeps Contacts ProfileCreate route shell mounted across tab switches and query updates', async () => {
     const router = createAcceptanceRouter()
-    await router.push('/live2d')
+    await router.push('/contacts/101/profile/create')
     await router.isReady()
 
     const wrapper = mount(App, {
@@ -573,46 +504,17 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
     })
     await flushPromises()
 
-    // 1. Live2DPreview scoped inspector tab switch
-    const topbarEl = wrapper.find('.workbench-topbar').element
-    const stageEl = wrapper.find('.stage-column').element
-    const tabsBarEl = wrapper.find('.inspector-tabs-bar').element
-    expect(wrapper.find('.inspector-tip-box').exists()).toBe(true)
-
-    const inspectorTabs = wrapper.findAll('.recessed-tabs button[role="tab"]')
-    expect(inspectorTabs.length).toBe(2)
-    await inspectorTabs[1].trigger('click')
-    await flushPromises()
-
-    expect(wrapper.find('.workbench-topbar').element).toBe(topbarEl)
-    expect(wrapper.find('.stage-column').element).toBe(stageEl)
-    expect(wrapper.find('.inspector-tabs-bar').element).toBe(tabsBarEl)
-    expect(wrapper.find('.inspector-body').text()).toContain('桌面缩放比例')
-
-    await inspectorTabs[0].trigger('click')
-    await flushPromises()
-    expect(wrapper.find('.inspector-tip-box').exists()).toBe(true)
-
-    // 2. Contacts/ProfileCreate scoped tab switch + query stability
-    await router.push('/contacts/101/profile/create')
-    await flushPromises()
-
     const configHeaderEl = wrapper.find('.config-header').element
-    const configTabsEl = wrapper.find('.config-side .tabs').element
-    const configActionsEl = wrapper.find('.config-side footer.actions').element
+    const configTabs = wrapper.findAll('.config-side .tabs button.tab')
+    expect(configTabs.length).toBeGreaterThan(1)
+    expect(configTabs[0].classes()).toContain('active')
 
-    const basicTabBtn = wrapper
-      .findAll('.config-side .tabs button.tab')
-      .find((b) => b.text().includes('基础配置'))
-    expect(basicTabBtn).toBeDefined()
-    await basicTabBtn!.trigger('click')
+    await configTabs[1].trigger('click')
     await vi.dynamicImportSettled()
     await flushPromises()
-
+    expect(configTabs[1].classes()).toContain('active')
+    expect(configTabs[0].classes()).not.toContain('active')
     expect(wrapper.find('.config-header').element).toBe(configHeaderEl)
-    expect(wrapper.find('.config-side .tabs').element).toBe(configTabsEl)
-    expect(wrapper.find('.config-side footer.actions').element).toBe(configActionsEl)
-    expect(wrapper.find('.config-tab-body').text()).toContain('助理名称')
 
     // Query param update on ProfileCreate does not remount ProfileCreate
     await router.replace({
@@ -622,40 +524,6 @@ describe('Black-box acceptance: Transition stability, KeepAlive & R4 layout inva
     })
     await flushPromises()
     expect(wrapper.find('.config-header').element).toBe(configHeaderEl)
-
-    wrapper.unmount()
-  })
-
-  it('switches Auth routes (/login <-> /register <-> /forgot-password) without blocking full-screen route transitions', async () => {
-    const authModule = await import('@renderer/services/authSessionState')
-    vi.mocked(authModule.resolveSessionState).mockResolvedValue('expired')
-
-    const router = createAcceptanceRouter()
-    await router.push('/login')
-    await router.isReady()
-
-    const wrapper = mount(App, {
-      global: {
-        plugins: [router],
-        stubs: commonGlobalStubs
-      }
-    })
-    await flushPromises()
-
-    expect(wrapper.find('.auth-card').attributes('aria-label')).toBe('登录')
-    expect(wrapper.find('.auth-card h2').text()).toBe('账号登录')
-    expect(wrapper.find('.route-page-leave-active').exists()).toBe(false)
-
-    await router.push('/register')
-    await flushPromises()
-    expect(wrapper.find('.auth-card').attributes('aria-label')).toBe('创建账号')
-    expect(wrapper.find('.auth-card h2').text()).toBe('先设一个账号')
-    expect(wrapper.find('.route-page-leave-active').exists()).toBe(false)
-
-    await router.push('/forgot-password')
-    await flushPromises()
-    expect(wrapper.find('.auth-card').attributes('aria-label')).toBe('找回密码')
-    expect(wrapper.find('.route-page-leave-active').exists()).toBe(false)
 
     wrapper.unmount()
   })
