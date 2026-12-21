@@ -75,3 +75,101 @@ async def test_runner_shuts_down_gracefully_on_shutdown_signal(
         "runtime:shutdown",
         "db:dispose",
     ]
+
+
+def test_install_shutdown_signal_handlers_uses_loop_handlers_and_cleans_up() -> None:
+    import signal
+
+    registered: dict[int, object] = {}
+    removed: list[int] = []
+    triggered = 0
+
+    class FakeUnixLoop:
+        def add_signal_handler(self, sig: int, callback: object) -> None:
+            registered[sig] = callback
+
+        def remove_signal_handler(self, sig: int) -> None:
+            removed.append(sig)
+            registered.pop(sig, None)
+
+    def on_signal() -> None:
+        nonlocal triggered
+        triggered += 1
+
+    cleanup = runner_module._install_shutdown_signal_handlers(
+        FakeUnixLoop(),  # type: ignore[arg-type]
+        on_signal,
+    )
+
+    assert signal.SIGINT in registered
+    if hasattr(signal, "SIGTERM"):
+        assert signal.SIGTERM in registered
+
+    handler = registered[signal.SIGINT]
+    assert callable(handler)
+    handler()
+    assert triggered == 1
+
+    cleanup()
+    assert signal.SIGINT in removed
+    assert registered == {}
+
+
+def test_install_shutdown_signal_handlers_falls_back_to_signal_module_and_restores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import signal
+
+    previous_map = {signal.SIGINT: "prev-sigint"}
+    if hasattr(signal, "SIGTERM"):
+        previous_map[signal.SIGTERM] = "prev-sigterm"
+
+    installed: dict[int, object] = {}
+    threadsafe_calls: list[object] = []
+
+    class FakeWindowsLoop:
+        def add_signal_handler(self, _sig: int, _callback: object) -> None:
+            raise NotImplementedError
+
+        def call_soon_threadsafe(self, callback: object) -> None:
+            threadsafe_calls.append(callback)
+
+    def fake_getsignal(sig: int) -> object:
+        return previous_map[sig]
+
+    def fake_signal(sig: int, handler: object) -> object:
+        prev = installed.get(sig, previous_map[sig])
+        installed[sig] = handler
+        return prev
+
+    monkeypatch.setattr(signal, "getsignal", fake_getsignal)
+    monkeypatch.setattr(signal, "signal", fake_signal)
+
+    def on_signal() -> None:
+        return None
+
+    cleanup = runner_module._install_shutdown_signal_handlers(
+        FakeWindowsLoop(),  # type: ignore[arg-type]
+        on_signal,
+    )
+
+    sigint_handler = installed[signal.SIGINT]
+    assert callable(sigint_handler)
+    sigint_handler(signal.SIGINT, None)
+    assert threadsafe_calls == [on_signal]
+
+    cleanup()
+    assert installed[signal.SIGINT] == "prev-sigint"
+    if hasattr(signal, "SIGTERM"):
+        assert installed[signal.SIGTERM] == "prev-sigterm"
+
+    # Non-main thread (signal.signal raises ValueError) degrades safely without crashing
+    def reject_signal(_sig: int, _handler: object) -> object:
+        raise ValueError("signal only works in main thread")
+
+    monkeypatch.setattr(signal, "signal", reject_signal)
+    noop_cleanup = runner_module._install_shutdown_signal_handlers(
+        FakeWindowsLoop(),  # type: ignore[arg-type]
+        on_signal,
+    )
+    noop_cleanup()

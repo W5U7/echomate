@@ -405,6 +405,45 @@ async def test_update_user_profile_updates_selected_fields_and_allows_clearing_n
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_birthday", [date.today() + timedelta(days=1), date(1800, 1, 1)])
+async def test_update_user_profile_rejects_invalid_birthday_without_committing(
+    invalid_birthday: date,
+) -> None:
+    db = FakeDb()
+    original_birthday = date(1998, 7, 12)
+    user = make_user(nickname="Alice", gender=UserGender.FEMALE, birthday=original_birthday)
+
+    with pytest.raises(ValidationError) as exc_info:
+        await auth_service.update_user_profile(
+            db=db,  # type: ignore[arg-type]
+            user=user,  # type: ignore[arg-type]
+            nickname="AliceNew",
+            birthday=invalid_birthday,
+        )
+
+    assert exc_info.value.code == "INVALID_BIRTHDAY"
+    assert user.birthday == original_birthday
+    assert db.commit_count == 0
+
+
+@pytest.mark.asyncio
+async def test_update_user_profile_preserves_omitted_fields_via_unset_sentinel() -> None:
+    db = FakeDb()
+    user = make_user(nickname="Old", gender=UserGender.FEMALE, birthday=date(1999, 5, 1))
+
+    await auth_service.update_user_profile(
+        db=db,  # type: ignore[arg-type]
+        user=user,  # type: ignore[arg-type]
+        nickname="Updated",
+    )
+
+    assert user.nickname == "Updated"
+    assert user.gender == UserGender.FEMALE
+    assert user.birthday == date(1999, 5, 1)
+    assert db.commit_count == 1
+
+
+@pytest.mark.asyncio
 async def test_cleanup_auth_sessions_if_due_throttles(monkeypatch: pytest.MonkeyPatch) -> None:
     db = FakeDb()
     now = datetime(2026, 6, 19, 12, 0, tzinfo=timezone.utc)

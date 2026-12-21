@@ -75,3 +75,44 @@ async def test_character_context_resolver_rejects_missing_profile(
         )
 
     assert exc_info.value.code == "CHARACTER_PROFILE_REQUIRED"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field_name", "bad_value"),
+    [
+        ("system_prompt", 123),
+        ("personality_traits", ["calm"]),
+        ("speaking_style", {"tone": "gentle"}),
+    ],
+)
+async def test_character_context_resolver_rejects_non_string_profile_fields(
+    monkeypatch: pytest.MonkeyPatch,
+    field_name: str,
+    bad_value: object,
+) -> None:
+    profile_data: dict[str, object] = {
+        "system_prompt": "Be concise.",
+        "personality_traits": None,
+        "speaking_style": "gentle",
+    }
+    profile_data[field_name] = bad_value
+
+    async def fake_get_profile(*, db: object, character_id: int) -> object:
+        return SimpleNamespace(**profile_data)
+
+    async def fake_get_birthday(_db: object, _user_id: int) -> None:
+        return None
+
+    monkeypatch.setattr(context_resolver_module, "get_profile_by_character_id", fake_get_profile)
+    monkeypatch.setattr(context_resolver_module, "get_user_birthday_by_id", fake_get_birthday)
+
+    with pytest.raises(ValidationError) as exc_info:
+        await CharacterContextResolver().resolve(
+            db=object(),  # type: ignore[arg-type]
+            user_id=7,
+            character_id=10,
+        )
+
+    assert exc_info.value.code == "INVALID_CHARACTER_RUNTIME_CONFIG"
+    assert f"profile.{field_name}" in exc_info.value.message

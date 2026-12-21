@@ -18,7 +18,10 @@ function createCharacter(id: number, profile: CharacterItem['profile'] = null): 
   }
 }
 
-function createProfiledCharacter(id: number): CharacterItem {
+function createProfiledCharacter(
+  id: number,
+  frequencyMode: 'custom' | 'silent' = 'custom'
+): CharacterItem {
   return createCharacter(id, {
     id: 1,
     character_id: id,
@@ -33,9 +36,9 @@ function createProfiledCharacter(id: number): CharacterItem {
       live2d: {
         model_id: 'default',
         proactive_frequency: {
-          mode: 'custom',
+          mode: frequencyMode,
           interval_minutes: 1,
-          probability: 100
+          probability: frequencyMode === 'silent' ? 0 : 100
         },
         proactive_screen_observation: {
           enabled: false
@@ -195,6 +198,51 @@ describe('createLive2DProactiveScheduler', () => {
     await vi.advanceTimersByTimeAsync(180_000)
     expect(getCharacterDetail).toHaveBeenCalledTimes(1)
     expect(reportSignal).toHaveBeenCalledTimes(1)
+    scheduler.stop()
+  })
+
+  it('suppresses polling in silent mode, resumes on config change, and halts if 180s refresh turns silent', async () => {
+    const getCharacterDetail = vi
+      .fn()
+      .mockResolvedValueOnce(createProfiledCharacter(7, 'silent'))
+      .mockResolvedValueOnce(createProfiledCharacter(7, 'custom'))
+      .mockResolvedValueOnce(createProfiledCharacter(7, 'silent'))
+    const reportSignal = vi.fn().mockResolvedValue({ status: 'queued' })
+
+    const scheduler = createLive2DProactiveScheduler({
+      getCharacterDetail,
+      getPetSettings: vi.fn(async () => ({ visible: true })),
+      isStreamReady: vi.fn(async () => true),
+      reportSignal
+    })
+
+    scheduler.start()
+    await scheduler.setCharacter(7)
+
+    // In silent mode, advancing timers emits zero proactive signals and zero detail refetches
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
+    expect(reportSignal).not.toHaveBeenCalled()
+
+    // Config change switches to active custom mode (1 min interval)
+    scheduler.handleCharacterConfigChanged(7)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(getCharacterDetail).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(reportSignal).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(reportSignal).toHaveBeenCalledTimes(2)
+
+    // At 180s elapsed, sendProactiveAttempt refetches character detail -> sees silent mode -> skips & stops scheduling
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(getCharacterDetail).toHaveBeenCalledTimes(3)
+    expect(reportSignal).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(getCharacterDetail).toHaveBeenCalledTimes(3)
+    expect(reportSignal).toHaveBeenCalledTimes(2)
     scheduler.stop()
   })
 })
