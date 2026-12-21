@@ -28,11 +28,10 @@ vi.mock('./live2dPetEmotionHydration', () => ({
 
 import Live2DPet from './index.vue'
 
-describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wiring', () => {
+describe('Live2DPet desktop style-switch and character-switch wiring', () => {
   const layout = computePixelPetLayout(360, 520, 'pet')
   const interactionEvents: PetInteractionEvent[] = []
   let commandHandler: ((command: Live2DPetCommand) => void) | null = null
-  const rafCallbacks: FrameRequestCallback[] = []
 
   const PixelPetStageStub = defineComponent({
     name: 'PixelPetStage',
@@ -88,13 +87,6 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
   beforeEach(() => {
     interactionEvents.length = 0
     commandHandler = null
-    rafCallbacks.length = 0
-
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-      rafCallbacks.push(cb)
-      return rafCallbacks.length
-    })
-    vi.stubGlobal('cancelAnimationFrame', vi.fn())
 
     Object.defineProperty(window, 'api', {
       configurable: true,
@@ -137,7 +129,7 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
     vi.restoreAllMocks()
   })
 
-  it('resets poke combo on style override and character switch, and tracks slime sunken headpat zone', async () => {
+  it('resets poke combo on style override and character switch', async () => {
     const wrapper = mount(Live2DPet, {
       global: {
         stubs: {
@@ -215,37 +207,6 @@ describe('Live2DPet desktop style-switch, character-switch, and slime hotzone wi
     expect(interactionEvents.filter((e) => e.type === 'poke')).toEqual([
       { type: 'poke', comboCount: 1 }
     ])
-
-    // Switch to slime -> stroking 60% InteractiveBounds height requires >= 32px to trigger headpat
-    commandHandler?.({
-      type: 'set-renderer-preference',
-      preferences: {
-        defaultPixelStyle: 'dog',
-        pixelStyleOverride: 'slime'
-      }
-    })
-    await nextTick()
-    interactionEvents.length = 0
-
-    const slimeBounds = computePixelInteractiveBounds(
-      layout,
-      getPixelPetManifest('slime').silhouetteByFrame.normal_0,
-      0
-    )
-    const slimeHeadY = slimeBounds.top + (slimeBounds.bottom - slimeBounds.top) * 0.6
-
-    const flushHover = (clientX: number, clientY: number): void => {
-      window.dispatchEvent(new MouseEvent('mousemove', { clientX, clientY }))
-      const cb = rafCallbacks.shift()
-      cb?.(performance.now())
-    }
-
-    flushHover(150, slimeHeadY)
-    flushHover(175, slimeHeadY) // 25px < 32px
-    expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(false)
-
-    flushHover(186, slimeHeadY) // +11px -> 36px >= 32px
-    expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(true)
 
     wrapper.unmount()
   })

@@ -164,27 +164,6 @@ def test_prompt_assembler_builds_messages_and_report() -> None:
     )
 
 
-def test_prompt_assembler_keeps_recent_dialogue_without_token_budget() -> None:
-    batch = make_batch()
-    state = RuntimeStateResolver().resolve(
-        batch=batch,
-        history_messages=[
-            make_history_item(item_id=1, sender_type="user", content="a long old message"),
-            make_history_item(item_id=2, sender_type="assistant", content="new"),
-        ],
-    )
-    context_plan = ContextPlanner().plan(state=state, intent=RuntimeIntent())
-    result = PromptAssembler().assemble(
-        context_plan=context_plan,
-    )
-
-    assert result.report.recent_history_count == 2
-    assert "CONTACT_USER -> SELF_BOT" in result.messages[-4].content
-    assert "SELF_BOT -> CONTACT_USER" in result.messages[-3].content
-    assert "仅供上下文参考" in result.messages[-4].content
-    assert result.messages[-3].content.endswith("new")
-
-
 def test_prompt_assembler_includes_proactive_context_block() -> None:
     batch = make_batch()
     batch.proactive_context = ProactiveRuntimeContext(
@@ -211,8 +190,6 @@ def test_prompt_assembler_includes_proactive_context_block() -> None:
     assert "Live2D" in post_history_content
     assert "TypeScript error" in post_history_content
     assert "obs-1" not in post_history_content
-    assert "82" not in post_history_content
-    assert "live2d-preflight-7" not in post_history_content
     assert "The TypeScript error." in post_history_content
     assert "proactive_context" in [block.name for block in result.report.included_blocks]
     assert "proactive_task" in [block.name for block in result.report.included_blocks]

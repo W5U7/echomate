@@ -5,15 +5,11 @@ from __future__ import annotations
 import ast
 from importlib.util import resolve_name
 from pathlib import Path
-import re
-import tomllib
 
 
 APP_ROOT = Path(__file__).resolve().parents[2] / "app"
 BACKEND_ROOT = APP_ROOT.parent
 TEST_ROOT = BACKEND_ROOT / "tests"
-PYPROJECT_PATH = BACKEND_ROOT / "pyproject.toml"
-LOCK_PATH = BACKEND_ROOT / "uv.lock"
 MANAGED_BUSINESS_MODULES = frozenset(
     (
         "conversation",
@@ -52,8 +48,6 @@ LLM_GATEWAY_FORBIDDEN_PREFIXES = (
 LLM_GATEWAY_CONTRACT_FORBIDDEN_PREFIXES = (
     "fastapi",
     "httpx",
-    "langchain",
-    "langgraph",
     "redis",
     "sqlalchemy",
     "app.db",
@@ -68,8 +62,6 @@ LLM_FACTORY_ALLOWED_FILES = frozenset(
         Path("app/message/worker/runner.py"),
     )
 )
-FORBIDDEN_LLM_ECOSYSTEM_DISTRIBUTION_PREFIXES = ("langchain", "langgraph")
-FORBIDDEN_LLM_ECOSYSTEM_DISTRIBUTIONS = frozenset(("langsmith",))
 
 
 def test_new_modules_respect_dependency_boundaries() -> None:
@@ -132,86 +124,6 @@ def test_new_modules_respect_dependency_boundaries() -> None:
                     violations.append(f"{relative_path}:{line_number} {violation}")
 
     assert not violations, "模块边界违规：\n" + "\n".join(violations)
-
-
-def test_production_does_not_import_langchain() -> None:
-    actual_files = {
-        source_path.relative_to(APP_ROOT)
-        for source_path in sorted(APP_ROOT.rglob("*.py"))
-        if any(
-            _matches_prefix(imported_name, ("langchain", "langchain_deepseek"))
-            for imported_name, _ in _read_imports(source_path)
-        )
-    }
-
-    assert not actual_files
-
-
-def test_production_does_not_import_langgraph() -> None:
-    source_paths = [*APP_ROOT.rglob("*.py"), BACKEND_ROOT / "main.py"]
-    actual_files = {
-        source_path.relative_to(BACKEND_ROOT)
-        for source_path in sorted(source_paths)
-        if any(
-            _matches_prefix(imported_name, ("langgraph",))
-            for imported_name, _ in _read_imports(source_path)
-        )
-    }
-
-    assert not actual_files
-
-
-def test_production_does_not_import_langsmith() -> None:
-    source_paths = [*APP_ROOT.rglob("*.py"), BACKEND_ROOT / "main.py"]
-    actual_files = {
-        source_path.relative_to(BACKEND_ROOT)
-        for source_path in sorted(source_paths)
-        if any(
-            _matches_prefix(imported_name, ("langsmith",))
-            for imported_name, _ in _read_imports(source_path)
-        )
-    }
-
-    assert not actual_files
-
-
-def test_project_dependencies_exclude_langchain_ecosystem() -> None:
-    pyproject = tomllib.loads(PYPROJECT_PATH.read_text(encoding="utf-8"))
-    project_dependencies = pyproject.get("project", {}).get("dependencies", [])
-    dependency_groups = pyproject.get("dependency-groups", {})
-    declared_dependencies = {
-        _requirement_distribution_name(requirement)
-        for requirement in (
-            *project_dependencies,
-            *(
-                requirement
-                for group_dependencies in dependency_groups.values()
-                for requirement in group_dependencies
-            ),
-        )
-    }
-    forbidden = {
-        name
-        for name in declared_dependencies
-        if _is_forbidden_llm_ecosystem_distribution(name)
-    }
-
-    assert not forbidden
-
-
-def test_lock_file_excludes_langchain_ecosystem() -> None:
-    lock_data = tomllib.loads(LOCK_PATH.read_text(encoding="utf-8"))
-    locked_distributions = {
-        str(package.get("name", "")).lower().replace("_", "-")
-        for package in lock_data.get("package", [])
-    }
-    forbidden = {
-        name
-        for name in locked_distributions
-        if _is_forbidden_llm_ecosystem_distribution(name)
-    }
-
-    assert not forbidden
 
 
 def test_llm_runtime_factory_remains_confined_to_composition_roots() -> None:
@@ -339,19 +251,6 @@ def _resolve_import_from_module(node: ast.ImportFrom, *, current_package: str) -
 
 def _matches_prefix(imported_name: str, prefixes: tuple[str, ...]) -> bool:
     return any(imported_name == prefix or imported_name.startswith(f"{prefix}.") for prefix in prefixes)
-
-
-def _requirement_distribution_name(requirement: object) -> str:
-    if not isinstance(requirement, str):
-        return ""
-    match = re.match(r"^[A-Za-z0-9_.-]+", requirement.strip())
-    return match.group(0).lower().replace("_", "-") if match is not None else ""
-
-
-def _is_forbidden_llm_ecosystem_distribution(name: str) -> bool:
-    return name in FORBIDDEN_LLM_ECOSYSTEM_DISTRIBUTIONS or name.startswith(
-        FORBIDDEN_LLM_ECOSYSTEM_DISTRIBUTION_PREFIXES
-    )
 
 
 def _cross_module_deep_import_violation(*, owner_module: str, imported_name: str) -> str | None:

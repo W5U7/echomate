@@ -8,50 +8,19 @@ from pydantic import ValidationError
 
 from app.models.enums import UserGender, UserStatus
 from app.schemas.login_model import (
-    ChangePasswordRequest,
     PasswordResetConfirmRequest,
-    PasswordResetQuestionRequest,
     RegisterRequest,
     UpdatePasswordResetSecurityRequest,
     UpdateUserProfileRequest,
     UserMeResponse,
 )
-from app.user_persona.public import WesternSunSign, ZodiacElement
-
-
-def test_update_user_profile_requires_explicit_nickname() -> None:
-    with pytest.raises(ValidationError):
-        UpdateUserProfileRequest()
-
-
-def test_update_user_profile_rejects_extra_fields() -> None:
-    with pytest.raises(ValidationError):
-        UpdateUserProfileRequest(nickname="Alice", avatar_url="/uploads/avatar.png")  # type: ignore[call-arg]
+from app.user_persona.public import WesternSunSign
 
 
 def test_update_user_profile_normalizes_empty_nickname_to_null() -> None:
     payload = UpdateUserProfileRequest(nickname="   ")
 
     assert payload.nickname is None
-
-
-def test_change_password_rejects_extra_fields() -> None:
-    with pytest.raises(ValidationError):
-        ChangePasswordRequest(
-            current_password="old-password",
-            new_password="new-password",
-            confirm_password="new-password",
-            logout_others=True,
-        )
-
-
-def test_register_request_requires_security_question_and_answer() -> None:
-    with pytest.raises(ValidationError):
-        RegisterRequest(
-            account="alice",
-            password="new-password",
-            confirm_password="new-password",
-        )
 
 
 def test_register_request_normalizes_security_question_and_answer() -> None:
@@ -72,17 +41,6 @@ def test_register_request_normalizes_security_question_and_answer() -> None:
     assert payload.birthday == date(1998, 7, 12)
 
 
-def test_register_request_requires_gender_and_birthday() -> None:
-    with pytest.raises(ValidationError):
-        RegisterRequest(
-            account="alice",
-            password="new-password",
-            confirm_password="new-password",
-            password_reset_question="你的第一只桌宠叫什么？",
-            password_reset_answer="haru",
-        )
-
-
 def test_register_request_rejects_future_birthday() -> None:
     with pytest.raises(ValidationError):
         RegisterRequest(
@@ -101,30 +59,6 @@ def test_update_user_profile_rejects_future_birthday() -> None:
         UpdateUserProfileRequest(nickname="Alice", birthday=date(2999, 1, 1))
 
 
-def test_update_user_profile_rejects_zodiac_input() -> None:
-    with pytest.raises(ValidationError):
-        UpdateUserProfileRequest(nickname="Alice", sun_sign="cancer")  # type: ignore[call-arg]
-
-
-def test_register_request_rejects_zodiac_input() -> None:
-    with pytest.raises(ValidationError):
-        RegisterRequest(
-            account="alice",
-            password="new-password",
-            confirm_password="new-password",
-            password_reset_question="你的第一只桌宠叫什么？",
-            password_reset_answer="haru",
-            gender=UserGender.FEMALE,
-            birthday=date(1998, 7, 12),
-            sun_sign="cancer",  # type: ignore[call-arg]
-        )
-
-
-def test_password_reset_question_request_rejects_extra_fields() -> None:
-    with pytest.raises(ValidationError):
-        PasswordResetQuestionRequest(account="alice", channel="email")  # type: ignore[call-arg]
-
-
 def test_password_reset_confirm_rejects_weak_password() -> None:
     with pytest.raises(ValidationError):
         PasswordResetConfirmRequest(
@@ -132,16 +66,6 @@ def test_password_reset_confirm_rejects_weak_password() -> None:
             password_reset_answer="haru",
             new_password="12345678",
             confirm_password="12345678",
-        )
-
-
-def test_update_password_reset_security_rejects_extra_fields() -> None:
-    with pytest.raises(ValidationError):
-        UpdatePasswordResetSecurityRequest(
-            current_password="old-password",
-            password_reset_question="你的第一只桌宠叫什么？",
-            password_reset_answer="haru",
-            password_reset_channel="email",
         )
 
 

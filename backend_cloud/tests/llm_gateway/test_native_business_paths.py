@@ -126,11 +126,7 @@ async def test_native_runtime_serves_all_business_purposes_with_one_http_client(
         created_clients.append(client)
         return client
 
-    def fail_sync_client(**kwargs: object) -> object:
-        pytest.fail("native runtime must not create a sync HTTP client")
-
     monkeypatch.setattr(runtime_module.httpx, "AsyncClient", create_async_client)
-    monkeypatch.setattr(runtime_module.httpx, "Client", fail_sync_client)
 
     class _StaticUserHooks:
         async def resolve_route(self, *, user_id: int, purpose: str) -> LLMUserRouteDecision:

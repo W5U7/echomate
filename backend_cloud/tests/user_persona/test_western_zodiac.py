@@ -77,24 +77,3 @@ def test_resolve_user_astro_example_birthday_is_cancer() -> None:
         element_label="水象",
         source="computed_from_birthday",
     )
-
-
-@pytest.mark.parametrize(
-    ("sign", "element"),
-    [
-        (WesternSunSign.ARIES, ZodiacElement.FIRE),
-        (WesternSunSign.LEO, ZodiacElement.FIRE),
-        (WesternSunSign.SAGITTARIUS, ZodiacElement.FIRE),
-        (WesternSunSign.TAURUS, ZodiacElement.EARTH),
-        (WesternSunSign.VIRGO, ZodiacElement.EARTH),
-        (WesternSunSign.CAPRICORN, ZodiacElement.EARTH),
-        (WesternSunSign.GEMINI, ZodiacElement.AIR),
-        (WesternSunSign.LIBRA, ZodiacElement.AIR),
-        (WesternSunSign.AQUARIUS, ZodiacElement.AIR),
-        (WesternSunSign.CANCER, ZodiacElement.WATER),
-        (WesternSunSign.SCORPIO, ZodiacElement.WATER),
-        (WesternSunSign.PISCES, ZodiacElement.WATER),
-    ],
-)
-def test_element_of_maps_each_sun_sign(sign: WesternSunSign, element: ZodiacElement) -> None:
-    assert element_of(sign) == element

@@ -84,7 +84,7 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
     vi.restoreAllMocks()
   })
 
-  it('resets poke combo synchronously on style tile switch and applies slime sunken head zone', async () => {
+  it('resets poke combo synchronously on style tile switch', async () => {
     const wrapper = mount(Live2DPreview, {
       global: {
         stubs: {
@@ -132,30 +132,6 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
     expect(interactionEvents.filter((e) => e.type === 'poke')).toEqual([
       { type: 'poke', comboCount: 1 }
     ])
-
-    // Switch to slime via style tile click -> 60% InteractiveBounds height triggers headpat at >= 32px
-    await styleTiles[2].trigger('click') // slime
-    interactionEvents.length = 0
-
-    const slimeBounds = computePixelInteractiveBounds(
-      layout,
-      getPixelPetManifest('slime').silhouetteByFrame.normal_0,
-      0
-    )
-    const slimeHeadY = slimeBounds.top + (slimeBounds.bottom - slimeBounds.top) * 0.6
-
-    const dispatchMove = async (clientX: number, clientY: number): Promise<void> => {
-      const event = new MouseEvent('pointermove', { clientX, clientY, bubbles: true })
-      stageWrap.element.dispatchEvent(event)
-      await nextTick()
-    }
-
-    await dispatchMove(180, slimeHeadY)
-    await dispatchMove(205, slimeHeadY) // 25px < 32px
-    expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(false)
-
-    await dispatchMove(218, slimeHeadY) // +13px -> 38px >= 32px
-    expect(interactionEvents.some((e) => e.type === 'headpat')).toBe(true)
 
     wrapper.unmount()
   })

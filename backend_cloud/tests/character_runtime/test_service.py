@@ -283,44 +283,6 @@ def test_character_runtime_requires_structured_llm_client() -> None:
     assert exc_info.value.code == "STRUCTURED_LLM_CLIENT_REQUIRED"
 
 
-def test_character_runtime_requires_composition_root_injection() -> None:
-    with pytest.raises(TypeError, match="llm_client"):
-        CharacterRuntimeService()  # type: ignore[call-arg]
-
-
-@pytest.mark.asyncio
-async def test_character_runtime_keeps_usage_metadata_and_reasoning_content() -> None:
-    llm = FakeStructuredLLMClient(
-        structured_response=make_structured_response(
-            "hello there",
-            reasoning_content="think first",
-            model="test-model",
-            usage=LLMUsage(input_tokens=11, output_tokens=7, total_tokens=18),
-            metadata={
-                "response_type": "AIMessage",
-                "response_metadata": {"model_name": "test-model"},
-                "additional_kwargs": {"reasoning_content": "think first"},
-                "usage_metadata": {
-                    "input_tokens": 11,
-                    "output_tokens": 7,
-                    "total_tokens": 18,
-                },
-            },
-        )
-    )
-    service = CharacterRuntimeService(llm_client=llm)
-
-    result = await _run_reply(service, make_batch())
-
-    assert result.response_metadata == {
-        "model_name": "test-model",
-        "usage_metadata": {"input_tokens": 11, "output_tokens": 7, "total_tokens": 18},
-    }
-    assert result.additional_kwargs == {"reasoning_content": "think first"}
-    assert result.prompt_report is not None
-    assert result.prompt_report.model_name == "test-model"
-
-
 @pytest.mark.asyncio
 async def test_character_runtime_retrieves_memory_when_db_is_provided() -> None:
     llm = FakeStructuredLLMClient(

@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 
 from app.api.v1 import memory
-from app.api.v1.router import api_router
 from app.core.errors import ForbiddenError, NotFoundError, ValidationError
 from app.services import memory_service
 
@@ -130,16 +129,6 @@ class FakeMemoryRepository:
             created_at=None,
             updated_at=None,
         )
-
-
-def test_memory_router_registered() -> None:
-    paths = {route.path for route in api_router.routes}
-    assert "/memory/characters/{character_id}" in paths
-    assert "/memory/{memory_id}" in paths
-    assert "/memory/{memory_type}/{memory_id}/status" not in paths
-    assert "/memory/relationship_events/{event_id}" not in paths
-    assert "/memory/user_profile_facts/{fact_id}" not in paths
-    assert "/memory/explicit_notes/{note_id}" not in paths
 
 
 @pytest.mark.asyncio

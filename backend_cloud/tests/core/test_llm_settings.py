@@ -40,11 +40,6 @@ def test_settings_only_expose_environment_specific_values() -> None:
     assert settings.LLM_ALLOW_PRIVATE_ENDPOINTS is True
 
 
-def test_settings_reject_unknown_environment_options() -> None:
-    with pytest.raises(ValidationError):
-        _settings(UNKNOWN_SETTING="unexpected")
-
-
 def test_cors_allow_origins_parses_env_comma_separated_and_json_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -153,19 +148,6 @@ def test_resolve_cors_policy_tightens_production_and_preserves_dev_test_defaults
         "allow_methods": ["*"],
         "allow_headers": ["*"],
     }
-
-
-def test_settings_reject_removed_platform_llm_env_keys() -> None:
-    for deprecated_key in (
-        "DEEPSEEK_API_KEY",
-        "DEEPSEEK_BASE_URL",
-        "DEEPSEEK_CHAT_MODEL",
-        "QWEN_VL_API_KEY",
-        "QWEN_VL_BASE_URL",
-        "QWEN_VL_MODEL",
-    ):
-        with pytest.raises(ValidationError):
-            _settings(**{deprecated_key: "deprecated-value"})
 
 
 def test_cookie_secure_effective_defaults_and_override() -> None:

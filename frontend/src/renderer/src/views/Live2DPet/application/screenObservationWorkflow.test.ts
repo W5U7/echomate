@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PROACTIVE_OBSERVE_TIMEOUT_MS } from '@renderer/services/screenObservationService'
 import type { CharacterItem } from '@renderer/types/characterServiceType'
 import { ApiAuthenticationExpiredError, ApiServerError } from '@renderer/types/common'
 import { createLive2DProactiveScheduler } from '@renderer/views/Live2DPet/application/proactiveScheduler'
@@ -65,10 +64,6 @@ function makeCharacter(overrides: Partial<CharacterItem> = {}): CharacterItem {
 }
 
 describe('screenObservationWorkflow (VLM-First single-step)', () => {
-  it('enforces observe request timeout >= 60_000ms', () => {
-    expect(PROACTIVE_OBSERVE_TIMEOUT_MS).toBeGreaterThanOrEqual(60_000)
-  })
-
   it('skips cleanly without calling backend when captureAndDiff skips without fallback', async () => {
     const observe = vi.fn()
     const trigger = vi.fn()

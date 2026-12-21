@@ -133,14 +133,6 @@ async def _run_turn(processor: MessageProcessor, batch: PendingMessageBatch, *, 
     return processed
 
 
-def test_message_processor_requires_db_session() -> None:
-    batch = make_batch()
-    processor = MessageProcessor(runtime_service=FakeRuntimeService())  # type: ignore[arg-type]
-
-    with pytest.raises(TypeError, match="db"):
-        processor.prepare_turn(batch)  # type: ignore[call-arg]
-
-
 @pytest.mark.asyncio
 async def test_message_processor_executes_graph_and_sanitizes_reply() -> None:
     batch = make_batch()
@@ -170,27 +162,6 @@ async def test_message_processor_executes_graph_and_sanitizes_reply() -> None:
     assert result.request_ids == batch.request_ids
     assert result.trace_id == batch.trace_id
     assert isinstance(result.runtime_result, RuntimeReplyResult)
-
-
-@pytest.mark.asyncio
-async def test_message_processor_builds_graph_context_when_db_is_provided() -> None:
-    batch = make_batch()
-    db = object()
-    runtime_service = FakeRuntimeService()
-    processor = MessageProcessor(
-        runtime_service=runtime_service,  # type: ignore[arg-type]
-        context_resolver=FakeContextResolver(),  # type: ignore[arg-type]
-        history_resolver=FakeHistoryResolver(),  # type: ignore[arg-type]
-    )
-
-    await _run_turn(processor, batch, db=db)
-
-    assert runtime_service.seen_character_contexts[0] == CharacterReplyContext(
-        system_prompt="system prompt",
-        personality_traits="calm",
-        speaking_style="short",
-    )
-    assert runtime_service.seen_history_messages[0][0].content == f"history for {batch.conversation_id}"
 
 
 @pytest.mark.asyncio

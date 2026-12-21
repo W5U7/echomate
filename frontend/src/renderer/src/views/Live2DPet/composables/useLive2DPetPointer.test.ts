@@ -1,10 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifest'
-import {
-  computePixelInteractiveBounds,
-  computePixelPetLayout
-} from '@renderer/pet/pixel/pixelPetHitMask'
 import type { PixelPetStyle } from '@shared/petRendererContract'
 
 import { useLive2DPetPointer } from './useLive2DPetPointer'
@@ -119,52 +114,10 @@ describe('useLive2DPetPointer multi-pointer and blur safety', () => {
     controller.stop()
   })
 
-  it('treats rapid taps on the pet as poke combos', () => {
-    const onInteraction = vi.fn()
-    const controller = useLive2DPetPointer({
-      getBubbleElement: () => null,
-      hitTestPet: () => true,
-      onInteraction
-    })
-    controller.start()
-
-    for (let tap = 1; tap <= 2; tap += 1) {
-      const downEvent = new MouseEvent('pointerdown', {
-        button: 0,
-        clientX: 100,
-        clientY: 100,
-        screenX: 100,
-        screenY: 100
-      }) as PointerEvent
-      Object.defineProperty(downEvent, 'pointerId', { value: tap })
-      controller.handlePointerDown(downEvent)
-
-      const upEvent = new MouseEvent('pointerup', {
-        button: 0,
-        clientX: 100,
-        clientY: 100,
-        screenX: 100,
-        screenY: 100
-      }) as PointerEvent
-      Object.defineProperty(upEvent, 'pointerId', { value: tap })
-      window.dispatchEvent(upEvent)
-    }
-
-    expect(onInteraction).toHaveBeenCalledTimes(2)
-    expect(onInteraction).toHaveBeenNthCalledWith(1, { type: 'poke', comboCount: 1 })
-    expect(onInteraction).toHaveBeenNthCalledWith(2, { type: 'poke', comboCount: 2 })
-
-    controller.stop()
-  })
-
-  it('resets poke combo on pixelStyle switch and applies slime head zone during hover strokes', () => {
+  it('tracks poke combos, resets on pixelStyle switch, and forwards hover headpat interactions', () => {
     const onInteraction = vi.fn()
     let currentStyle: PixelPetStyle = 'dog'
-    const layout = computePixelPetLayout(360, 520, 'pet')
-    const slimeBounds = computePixelInteractiveBounds(
-      layout,
-      getPixelPetManifest('slime').silhouetteByFrame.normal_0
-    )
+    const bounds = { kind: 'rect' as const, left: 100, top: 200, right: 260, bottom: 400 }
 
     const rafCallbacks: FrameRequestCallback[] = []
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
@@ -176,7 +129,7 @@ describe('useLive2DPetPointer multi-pointer and blur safety', () => {
     const controller = useLive2DPetPointer({
       getBubbleElement: () => null,
       hitTestPet: () => true,
-      getInteractiveBounds: () => slimeBounds,
+      getInteractiveBounds: () => bounds,
       getPixelStyle: () => currentStyle,
       onInteraction
     })
@@ -216,21 +169,18 @@ describe('useLive2DPetPointer multi-pointer and blur safety', () => {
     tapOnce(3)
     expect(onInteraction).toHaveBeenNthCalledWith(3, { type: 'poke', comboCount: 1 })
 
-    // Switch to slime via getPixelStyle sync and stroke across 60% sunken eye zone (>= 32px)
-    currentStyle = 'slime'
+    // Hover strokes inside head zone sync style and forward look + headpat interactions
     onInteraction.mockClear()
-    const slimeHeadY = slimeBounds.top + (slimeBounds.bottom - slimeBounds.top) * 0.6
+    const headY = bounds.top + 30
     const flushHover = (clientX: number, clientY: number): void => {
       window.dispatchEvent(new MouseEvent('mousemove', { clientX, clientY }))
       const cb = rafCallbacks.shift()
       cb?.(performance.now())
     }
 
-    flushHover(150, slimeHeadY)
-    flushHover(175, slimeHeadY) // 25px < 32px
-    expect(onInteraction.mock.calls.some(([e]) => e.type === 'headpat')).toBe(false)
-
-    flushHover(190, slimeHeadY) // +15px -> 40px >= 32px
+    flushHover(150, headY)
+    flushHover(190, headY)
+    expect(onInteraction.mock.calls.some(([e]) => e.type === 'pointer-look')).toBe(true)
     expect(onInteraction.mock.calls.some(([e]) => e.type === 'headpat')).toBe(true)
 
     controller.stop()

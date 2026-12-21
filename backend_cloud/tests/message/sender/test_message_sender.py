@@ -384,6 +384,11 @@ async def test_send_existing_reply_preserves_live2d_delivery_metadata() -> None:
         trigger_type="schedule",
         observation_id="obs-1",
         companion_mode=True,
+        extra_event_fields={
+            "interaction_id": "int_abc",
+            "compact_text": "看看你在忙啥",
+            "topic_tag": "debugging",
+        },
     )
 
     assert [event for _, event, _ in publisher.published] == ["processing", "reply_chunk", "reply_done"]
@@ -393,6 +398,9 @@ async def test_send_existing_reply_preserves_live2d_delivery_metadata() -> None:
         assert payload["trigger_type"] == "schedule"
         assert payload["observation_id"] == "obs-1"
         assert payload["companion_mode"] is True
+    assert publisher.published[1][2]["interaction_id"] == "int_abc"
+    assert publisher.published[1][2]["compact_text"] == "看看你在忙啥"
+    assert publisher.published[2][2]["topic_tag"] == "debugging"
 
 
 @pytest.mark.asyncio

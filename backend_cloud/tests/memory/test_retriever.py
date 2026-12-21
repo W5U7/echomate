@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from app.contracts.runtime import CharacterRuntimeState, RuntimeIntent
-from app.memory.retriever import MemoryRetriever
+from app.memory.retriever import MemoryRetriever, _tokenize
 
 
 class FakeRepository:
@@ -98,3 +98,28 @@ async def test_memory_retriever_skips_when_intent_does_not_need_memory() -> None
 
     assert result.memories == []
     assert result.conversation_summary is None
+
+
+async def test_memory_retriever_tokenizes_cjk_bigrams_and_skips_summary_when_disabled() -> None:
+    tokens = _tokenize("CONTACT_USER 喜欢喝手冲咖啡")
+    assert "contact_user" not in tokens
+    assert "咖啡" in tokens and "手冲" in tokens
+
+    summary_called = False
+
+    class SummarySpyRepository(FakeRepository):
+        async def get_conversation_summary(self, db, *, conversation_id):  # type: ignore[no-untyped-def]
+            nonlocal summary_called
+            summary_called = True
+            return await super().get_conversation_summary(db, conversation_id=conversation_id)
+
+    result = await MemoryRetriever(repository=SummarySpyRepository(), top_k=2).retrieve(  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        state=make_state("喝黑咖啡"),
+        intent=RuntimeIntent(needs_memory=True),
+        include_summary=False,
+    )
+
+    assert {item.memory_id for item in result.memories} == {1, 4}
+    assert result.conversation_summary is None
+    assert summary_called is False

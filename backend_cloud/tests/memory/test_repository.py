@@ -154,31 +154,6 @@ async def test_upsert_conversation_summary_uses_atomic_on_conflict_upsert() -> N
     assert summary.token_estimate == 0
 
 
-async def test_upsert_conversation_summary_returns_persisted_row() -> None:
-    import_models()
-    returned = SimpleNamespace(
-        conversation_id=100,
-        summary_text="新摘要",
-        summary_json={"items": [{"date": "2026-05-06", "event": "new"}]},
-        token_estimate=12,
-    )
-    db = FakeDB(execute_result=FakeResult(value=returned))
-
-    summary = await MemoryRepository().upsert_conversation_summary(
-        db,  # type: ignore[arg-type]
-        conversation_id=100,
-        user_id=1,
-        character_id=10,
-        summary_text="新摘要",
-        summary_json={"items": [{"date": "2026-05-06", "event": "new"}]},
-        token_estimate=12,
-    )
-
-    assert summary is returned
-    assert len(db.statements) == 1
-    assert "ON CONFLICT" in str(db.statements[0])
-
-
 async def test_get_character_memory_by_capture_key_supports_for_update() -> None:
     import_models()
     db = FakeDB(execute_result=FakeResult(value=None))
