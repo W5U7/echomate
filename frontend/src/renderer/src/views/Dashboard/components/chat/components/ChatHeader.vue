@@ -213,6 +213,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chat-header {
+  position: relative;
+  z-index: 30;
   flex-shrink: 0;
   min-height: calc(var(--app-titlebar-height) + 56px);
   border-bottom: 1px solid var(--em-border);
