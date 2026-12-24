@@ -914,3 +914,724 @@ async def test_proactive_observe_and_text_trigger_share_identical_aimd_backoff_a
     assert screen_recovered.status == "accepted"
     assert screen_recovered.next_check_after_seconds == 600
     await observe_executor.wait_for_idle(timeout_seconds=5.0)
+
+
+@pytest.mark.asyncio
+async def test_proactive_observe_lorebook_matching_cat_night_watch_and_companion_bond_activity_apis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.contracts.runtime import TriggeredLorebookEntry
+    from app.schemas.chat_model import Live2DCompanionBondSyncRequest
+    from app.screen_observation.contracts import ScreenWorkingMemoryNode
+    from app.services import screen_proactive_observe_service as observe_module
+
+    class _FakeLorebookMatcher:
+        def __init__(self) -> None:
+            self.queries: list[str] = []
+
+        async def match(self, db: object, *, state: object) -> list[TriggeredLorebookEntry]:
+            _ = db
+            self.queries.append(getattr(state, "retrieval_query", ""))
+            return [
+                TriggeredLorebookEntry(
+                    entry_id=7,
+                    title="三花猫的傲娇习惯",
+                    content="看到熬夜写代码时会安静蹲在一旁陪夜。",
+                    priority=80,
+                    token_budget=80,
+                    trigger_type="keyword",
+                    matched_keys=["熬夜"],
+                )
+            ]
+
+    # 1. Screen observe matches LorebookEntry & delivers it in VLM user instruction while keeping system prefix stable
+    reply = ScreenProactiveReply(
+        action="bubble_comment",
+        change_level="major",
+        activity="coding",
+        app_category="ide",
+        workstream_pattern="deep_focus",
+        confidence=88,
+        scene_summary="深夜调试 TypeScript",
+        bubble_text="太晚啦，写完这个就去睡吧。",
+        compact_text="写完早点睡",
+        emotion="calm",
+        micro_action="peek",
+    )
+    vlm = FakeVLMClient(reply)
+    executor, publisher, state = wire_proactive_observe_harness(monkeypatch, llm_client=vlm)
+    fake_lore = _FakeLorebookMatcher()
+    executor._lorebook_matcher = fake_lore  # type: ignore[assignment]
+    executor._has_custom_lorebook_matcher = True
+    state["profile"].reply_strategy["live2d"]["model_id"] = "pixel-cat"  # type: ignore[index]
+    state["profile"].reply_strategy["live2d"]["quiet_hours"] = {  # type: ignore[index]
+        "enabled": True,
+        "start_hour": 23,
+        "end_hour": 8,
+        "timezone_offset_minutes": 480,
+    }
+
+    # Simulate 23:30 UTC+8 (15:30 UTC): pixel-cat is allowed late-night react_only watch (downgrading bubble -> react_only)!
+    class _LateNightDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[override]
+            fixed = datetime(2026, 7, 11, 15, 30, tzinfo=timezone.utc)
+            return fixed.astimezone(tz) if tz else fixed
+
+    monkeypatch.setattr(observe_module, "datetime", _LateNightDatetime)
+    accepted_cat = await executor.accept_proactive_observe(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-cat-night",
+        current_image=BytesUpload(make_webp_bytes()),
+        candidate_id="cand-cat-night",
+        source_name="secret-project-token.env - VS Code",
+        app_name="Code.exe",
+        width=320,
+        height=180,
+    )
+    assert accepted_cat.status == "accepted"
+    await executor.wait_for_idle(timeout_seconds=5.0)
+    assert len(fake_lore.queries) == 1
+    assert "Code.exe" in fake_lore.queries[0]
+    assert "熬夜" in fake_lore.queries[0]
+    assert "小鱼干" not in fake_lore.queries[0]
+    user_instruction = vlm.calls[0]["messages"][1].content[-1].text  # type: ignore[index]
+    assert "三花猫的傲娇习惯" in user_instruction
+    # Downgraded to react_only: zero bubble sent, pet_reaction emitted with activity & app_category!
+    assert [ev for _, ev, _ in publisher.events] == ["pet_reaction"]
+    assert publisher.events[0][2].get("activity") == "coding"
+    assert publisher.events[0][2].get("app_category") == "ide"
+
+    # Meanwhile pixel-dog at 23:30 UTC+8 is cleanly blocked by quiet_hours!
+    state["profile"].reply_strategy["live2d"]["model_id"] = "pixel-dog"  # type: ignore[index]
+    state["profile"].proactive_policy_state = {}
+    blocked_dog = await executor.accept_proactive_observe(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-dog-night",
+        current_image=BytesUpload(make_webp_bytes()),
+        candidate_id="cand-dog-night",
+        source_name="VS Code",
+        app_name="Code.exe",
+        width=320,
+        height=180,
+    )
+    assert blocked_dog.status == "skipped_cooldown"
+    assert blocked_dog.skip_reason == "quiet_hours"
+
+    # 2. Companion bond sync + SpotMe desensitized activity summary (must NEVER leak raw secret window title!)
+    stress_memory_calls: list[dict[str, object]] = []
+
+    async def fake_upsert_slime(**kwargs: object) -> None:
+        stress_memory_calls.append(kwargs)
+
+    monkeypatch.setattr(observe_module, "upsert_slime_stress_relief_memory", fake_upsert_slime)
+    synced_bond = await executor.sync_companion_bond(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        payload=Live2DCompanionBondSyncRequest(
+            pet_affinity=0.68,
+            bounce_delta=2,
+            mood_stance="playful",
+            interaction_kind="slime_stress_bounce",
+            record_stress_relief_memory=True,
+        ),
+    )
+    assert synced_bond.pet_affinity == 0.68
+    assert synced_bond.bounce_count == 2
+    assert synced_bond.mood_stance == "playful"
+    assert len(stress_memory_calls) == 1
+
+    # Verify SpotMe companion activity response exposes desensitized labels and ZERO raw window title leakage
+    await executor.working_memory_store.append_node(
+        user_id=2,
+        character_id=3,
+        node=ScreenWorkingMemoryNode(
+            ts="2026-07-11T15:30:00+00:00",
+            observation_id="obs_secret_check",
+            app_category="ide",
+            activity="coding",
+            scene_summary="secret-project-token.env 内部调试",
+            action="react_only",
+            workstream_pattern="deep_focus",
+        ),
+    )
+    activity_resp = await executor.get_companion_activity(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+    )
+    assert activity_resp.companion_bond.pet_affinity == 0.68
+    assert len(activity_resp.items) >= 1
+    latest_item = activity_resp.items[0]
+    assert latest_item.summary_label == "微表情陪伴 · 深度专注写代码"
+    assert "secret-project-token" not in latest_item.summary_label
+    assert "env" not in latest_item.summary_label
+
+    # 3. METRIC-E3: bubble_positive promotes daily screen observation memory salience +15 (capped at 80)
+    from app.memory.screen_observation_capture import (
+        build_daily_screen_digest_capture_key,
+        promote_daily_screen_observation_on_feedback,
+        screen_observation_digest_day,
+    )
+
+    fixed_now = datetime(2026, 7, 11, 15, 30, tzinfo=timezone.utc)
+    fake_memory = SimpleNamespace(
+        id=99,
+        capture_key=build_daily_screen_digest_capture_key(
+            user_id=2, character_id=3, day=screen_observation_digest_day(fixed_now)
+        ),
+        salience=55,
+        locked_by_user=False,
+    )
+
+    class _FakeMemRepo:
+        async def get_character_memory_by_capture_key(self, db: object, *, capture_key: str) -> object | None:
+            _ = db
+            return fake_memory if capture_key == fake_memory.capture_key else None
+
+        async def update_character_memory(self, db: object, *, memory: object, salience: int) -> object:
+            _ = db
+            memory.salience = salience  # type: ignore[attr-defined]
+            return memory
+
+    promoted_1 = await promote_daily_screen_observation_on_feedback(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        repository=_FakeMemRepo(),
+        user_id=2,
+        character_id=3,
+        now=fixed_now,
+    )
+    assert promoted_1 is fake_memory
+    assert fake_memory.salience == 70  # 55 + 15 = 70
+    await promote_daily_screen_observation_on_feedback(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        repository=_FakeMemRepo(),
+        user_id=2,
+        character_id=3,
+        now=fixed_now,
+    )
+    assert fake_memory.salience == 80  # 70 + 15 capped at 80
+
+
+@pytest.mark.asyncio
+async def test_screen_observe_lorebook_no_daytime_false_positive_focus_streak_and_slime_memory_concurrency() -> None:
+    from app.lorebook.matcher import LorebookMatcher
+    from app.memory.screen_observation_capture import upsert_slime_stress_relief_memory
+    from app.screen_observation.contracts import ScreenWorkingMemoryNode, ValidatedScreenImageBytes
+    from app.services.screen_proactive_observe_service import (
+        ProactiveObserveExecutor,
+        _PendingObservationJob,
+        _is_prolonged_focus_session,
+    )
+
+    # 1. Real LorebookMatcher: daytime VS Code MUST NOT false-trigger cat's '熬夜'/'小鱼干' entry,
+    #    whereas late-night (23:30 UTC+8) or explicit '纸箱' scene_summary DOES match!
+    cat_lore_row = SimpleNamespace(
+        id=41,
+        title="三花猫的傲娇习惯与偏好",
+        content="对小鱼干和纸箱毫无抵抗力，深夜熬夜时会安静蹲在桌边陪夜。",
+        trigger_type="keyword",
+        trigger_keys=["小鱼干", "纸箱", "铃铛", "熬夜", "红缎带"],
+        regex_pattern=None,
+        priority=75,
+        token_budget=140,
+        enabled=True,
+    )
+
+    class _FakeLoreRepo:
+        async def list_enabled_entries(self, db: object, *, character_id: int, limit: int) -> list[object]:
+            _ = (db, character_id, limit)
+            return [cat_lore_row]
+
+    executor = ProactiveObserveExecutor(
+        lorebook_matcher=LorebookMatcher(
+            repository=_FakeLoreRepo(),  # type: ignore[arg-type]
+            max_entries=3,
+            max_total_tokens=150,
+        )
+    )
+    dummy_img = ValidatedScreenImageBytes(
+        content=b"webp",
+        content_type="image/webp",
+        extension="webp",
+        size=4,
+        width=320,
+        height=180,
+    )
+    job = _PendingObservationJob(
+        user_id=1,
+        character_id=10,
+        conversation_id=100,
+        observation_id="obs-lore-real",
+        candidate_id="cand-lore-real",
+        trace_id="trace-lore-real",
+        source_name="main.py - VS Code",
+        app_name="Code.exe",
+        local_diff=None,
+        current_image=dummy_img,
+        anchor_image=None,
+        base_interval_seconds=600,
+        daily_bubble_budget_exhausted=False,
+        lock_key="lock:1:10",
+        lock_token="tok",
+        timezone_offset_minutes=480,
+    )
+    daytime_utc = datetime(2026, 7, 11, 6, 0, tzinfo=timezone.utc)  # 14:00 UTC+8
+    daytime_matches = await executor._load_triggered_lorebook(
+        db=object(),  # type: ignore[arg-type]
+        job=job,
+        model_id="pixel-cat",
+        working_memory_nodes=[
+            ScreenWorkingMemoryNode(
+                ts="2026-07-11T06:00:00+00:00",
+                observation_id="obs-1",
+                app_category="ide",
+                activity="coding",
+                scene_summary="编写 Python 单元测试",
+                action="silent",
+                workstream_pattern="deep_focus",
+            )
+        ],
+        now=daytime_utc,
+    )
+    assert daytime_matches == ()
+
+    late_night_utc = datetime(2026, 7, 11, 15, 30, tzinfo=timezone.utc)  # 23:30 UTC+8
+    night_matches = await executor._load_triggered_lorebook(
+        db=object(),  # type: ignore[arg-type]
+        job=job,
+        model_id="pixel-cat",
+        working_memory_nodes=[],
+        now=late_night_utc,
+    )
+    assert len(night_matches) == 1
+    assert "三花猫的傲娇习惯与偏好" in night_matches[0]
+
+    # 2. _is_prolonged_focus_session breaks on idle/break nodes or >30min gaps!
+    contiguous_nodes = [
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T01:00:00+00:00",
+            observation_id="n1",
+            app_category="ide",
+            activity="coding",
+            scene_summary="code",
+            action="silent",
+            workstream_pattern="deep_focus",
+        ),
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T01:28:00+00:00",
+            observation_id="n2",
+            app_category="ide",
+            activity="debugging",
+            scene_summary="debug",
+            action="silent",
+            workstream_pattern="debugging",
+        ),
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T01:56:00+00:00",
+            observation_id="n3",
+            app_category="ide",
+            activity="coding",
+            scene_summary="code",
+            action="silent",
+            workstream_pattern="deep_focus",
+        ),
+    ]
+    assert _is_prolonged_focus_session(contiguous_nodes) is True
+
+    interrupted_by_break = [
+        contiguous_nodes[0],
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T01:15:00+00:00",
+            observation_id="n-break",
+            app_category="browser",
+            activity="video",
+            scene_summary="watching video",
+            action="silent",
+            workstream_pattern="break",
+        ),
+        contiguous_nodes[1],
+        contiguous_nodes[2],
+    ]
+    assert _is_prolonged_focus_session(interrupted_by_break) is False
+
+    interrupted_by_gap = [
+        contiguous_nodes[0],
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T01:50:00+00:00",
+            observation_id="n-after-gap-1",
+            app_category="ide",
+            activity="coding",
+            scene_summary="code",
+            action="silent",
+            workstream_pattern="deep_focus",
+        ),
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T02:00:00+00:00",
+            observation_id="n-after-gap-2",
+            app_category="ide",
+            activity="coding",
+            scene_summary="code",
+            action="silent",
+            workstream_pattern="deep_focus",
+        ),
+    ]
+    assert _is_prolonged_focus_session(interrupted_by_gap) is False
+
+    # 3. upsert_slime_stress_relief_memory: atomic ON CONFLICT DO NOTHING, 60s dedup window, cap at 75, and locked_by_user guard
+    t0 = datetime(2026, 7, 11, 12, 0, tzinfo=timezone.utc)
+    stored: dict[str, SimpleNamespace] = {}
+
+    class _ConcurrentMemoryRepo:
+        def __init__(self, simulate_conflict_once: bool = False) -> None:
+            self.simulate_conflict_once = simulate_conflict_once
+            self.insert_attempts = 0
+
+        async def get_character_memory_by_capture_key(
+            self, db: object, *, capture_key: str, for_update: bool = False
+        ) -> SimpleNamespace | None:
+            _ = (db, for_update)
+            return stored.get(capture_key)
+
+        async def insert_character_memory_on_conflict_do_nothing(
+            self, db: object, *, capture_key: str, salience: int, **kwargs: object
+        ) -> SimpleNamespace | None:
+            _ = db
+            self.insert_attempts += 1
+            if self.simulate_conflict_once:
+                self.simulate_conflict_once = False
+                # Simulate another transaction inserting first right before us
+                stored[capture_key] = SimpleNamespace(
+                    capture_key=capture_key,
+                    salience=salience,
+                    updated_at=t0,
+                    **kwargs,
+                )
+                return None
+            record = SimpleNamespace(
+                capture_key=capture_key,
+                salience=salience,
+                updated_at=t0,
+                **kwargs,
+            )
+            stored[capture_key] = record
+            return record
+
+        async def update_character_memory(
+            self, db: object, *, memory: SimpleNamespace, salience: int
+        ) -> SimpleNamespace:
+            _ = db
+            memory.salience = salience
+            memory.updated_at = current_now[0]
+            return memory
+
+    current_now = [t0]
+    repo = _ConcurrentMemoryRepo(simulate_conflict_once=True)
+    # Conflict on first insert -> gracefully re-fetches existing row, sees updated_at == t0 (within 60s), does NOT double-bump!
+    mem_first = await upsert_slime_stress_relief_memory(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        repository=repo,
+        user_id=2,
+        character_id=3,
+        now=t0,
+    )
+    assert repo.insert_attempts == 1
+    assert mem_first is not None
+    assert mem_first.salience == 62
+
+    # Second call 10s later (same bounce dual-endpoint race) -> deduped, stays 62!
+    current_now[0] = t0 + timedelta(seconds=10)
+    mem_dedup = await upsert_slime_stress_relief_memory(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        repository=repo,
+        user_id=2,
+        character_id=3,
+        now=current_now[0],
+    )
+    assert mem_dedup.salience == 62
+
+    # Subsequent bounce 2 minutes later -> bumps +3 to 65, repeated bounces cap at 75
+    for step in range(1, 8):
+        current_now[0] = t0 + timedelta(minutes=step * 2)
+        await upsert_slime_stress_relief_memory(
+            db=TrackingTxDb(),  # type: ignore[arg-type]
+            repository=repo,
+            user_id=2,
+            character_id=3,
+            now=current_now[0],
+        )
+    assert mem_first.salience == 75
+
+    # locked_by_user=True protects manual salience edits from being overwritten
+    mem_first.salience = 50
+    mem_first.locked_by_user = True
+    current_now[0] = t0 + timedelta(hours=1)
+    await upsert_slime_stress_relief_memory(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        repository=repo,
+        user_id=2,
+        character_id=3,
+        now=current_now[0],
+    )
+    assert mem_first.salience == 50
+
+
+def test_prolonged_focus_session_rejects_stale_streak_after_long_break() -> None:
+    from app.screen_observation.contracts import ScreenWorkingMemoryNode
+    from app.services.screen_proactive_observe_service import (
+        _build_companion_bond_hint,
+        _is_prolonged_focus_session,
+    )
+
+    morning_focus_nodes = [
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T10:00:00+00:00",
+            observation_id="f1",
+            app_category="ide",
+            activity="coding",
+            scene_summary="code 10:00",
+            action="silent",
+            workstream_pattern="deep_focus",
+        ),
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T10:30:00+00:00",
+            observation_id="f2",
+            app_category="ide",
+            activity="debugging",
+            scene_summary="debug 10:30",
+            action="silent",
+            workstream_pattern="debugging",
+        ),
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T11:00:00+00:00",
+            observation_id="f3",
+            app_category="ide",
+            activity="coding",
+            scene_summary="code 11:00",
+            action="silent",
+            workstream_pattern="deep_focus",
+        ),
+    ]
+
+    at_11_10 = datetime(2026, 7, 11, 11, 10, tzinfo=timezone.utc)
+    at_11_30 = datetime(2026, 7, 11, 11, 30, tzinfo=timezone.utc)
+    at_11_31 = datetime(2026, 7, 11, 11, 31, tzinfo=timezone.utc)
+    at_13_00 = datetime(2026, 7, 11, 13, 0, tzinfo=timezone.utc)
+
+    # Fresh streak (10:00-11:00) is active at 11:10 and at exact 30-min boundary 11:30
+    assert _is_prolonged_focus_session(morning_focus_nodes, now=at_11_10) is True
+    assert _is_prolonged_focus_session(morning_focus_nodes, now=at_11_30) is True
+    # Stale streak after >30min break (11:31 and 2-hour break 13:00) must return False
+    assert _is_prolonged_focus_session(morning_focus_nodes, now=at_11_31) is False
+    assert _is_prolonged_focus_session(morning_focus_nodes, now=at_13_00) is False
+
+    # _build_companion_bond_hint propagates now to _is_prolonged_focus_session for pixel-dog
+    fresh_hint = _build_companion_bond_hint(
+        model_id="pixel-dog",
+        policy_snapshot={},
+        working_memory_nodes=morning_focus_nodes,
+        now=at_11_10,
+    )
+    stale_hint = _build_companion_bond_hint(
+        model_id="pixel-dog",
+        policy_snapshot={},
+        working_memory_nodes=morning_focus_nodes,
+        now=at_13_00,
+    )
+    assert fresh_hint is not None and ">=60" in fresh_hint
+    assert stale_hint is None
+
+
+@pytest.mark.asyncio
+async def test_execute_job_cat_sulking_omits_micro_action_and_dog_focus_streak_uses_read_now(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.screen_observation.contracts import ScreenWorkingMemoryNode
+    from app.services import screen_proactive_observe_service as observe_module
+
+    # 1. OPT-CAT-E1 end-to-end: sulking pixel-cat bubble_comment emits mood_stance='sulking' WITHOUT micro_action,
+    #    and react_only downgrades to silent (zero pet_reaction SSE events).
+    sulk_bubble_reply = ScreenProactiveReply(
+        action="bubble_comment",
+        change_level="major",
+        activity="coding",
+        topic_tag="cat_sulk_e2e",
+        app_category="ide",
+        confidence=90,
+        scene_summary="写代码报错",
+        bubble_text="……别以为搭话我就原谅你了。",
+        compact_text="……哼。",
+        emotion="angry",
+        micro_action="peek",
+    )
+    vlm = FakeVLMClient(sulk_bubble_reply)
+    executor, publisher, state = wire_proactive_observe_harness(
+        monkeypatch,
+        llm_client=vlm,
+        stub_sender=False,
+    )
+    state["profile"].reply_strategy["live2d"]["model_id"] = "pixel-cat"  # type: ignore[index]
+    state["profile"].proactive_policy_state = {  # type: ignore[attr-defined]
+        "companion_bond": {
+            "pet_affinity": 0.15,
+            "play_count": 0,
+            "bounce_count": 0,
+            "mood_stance": "sulking",
+            "cool_down_until": (datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat(),
+        }
+    }
+
+    accepted_sulk_bubble = await executor.accept_proactive_observe(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-cat-sulk-bubble",
+        current_image=BytesUpload(make_webp_bytes()),
+        candidate_id="cand-cat-sulk-bubble",
+        source_name="VS Code",
+        app_name="Code.exe",
+        width=320,
+        height=180,
+    )
+    assert accepted_sulk_bubble.status == "accepted"
+    await executor.wait_for_idle(timeout_seconds=5.0)
+
+    assert [ev for _, ev, _ in publisher.events] == ["processing", "reply_chunk", "reply_done"]
+    chunk_payload = publisher.events[1][2]
+    done_payload = publisher.events[2][2]
+    assert chunk_payload.get("mood_stance") == "sulking"
+    assert done_payload.get("mood_stance") == "sulking"
+    assert "micro_action" not in chunk_payload
+    assert "micro_action" not in done_payload
+
+    # Sulking pixel-cat react_only MUST downgrade to silent (no pet_reaction SSE emitted)
+    publisher.events.clear()
+    vlm.reply = ScreenProactiveReply(
+        action="react_only",
+        change_level="minor",
+        activity="coding",
+        topic_tag="cat_sulk_react",
+        app_category="ide",
+        confidence=85,
+        scene_summary="继续写代码",
+        emotion="happy",
+        micro_action="cheer",
+    )
+    state["profile"].proactive_policy_state["last_screen_triggered_at"] = (  # type: ignore[index,attr-defined]
+        datetime.now(timezone.utc) - timedelta(hours=2)
+    ).isoformat()
+    accepted_sulk_react = await executor.accept_proactive_observe(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-cat-sulk-react",
+        current_image=BytesUpload(make_webp_bytes((40, 60, 80))),
+        candidate_id="cand-cat-sulk-react",
+        source_name="VS Code",
+        app_name="Code.exe",
+        width=320,
+        height=180,
+    )
+    assert accepted_sulk_react.status == "accepted"
+    await executor.wait_for_idle(timeout_seconds=5.0)
+    assert publisher.events == []
+
+    # 2. OPT-DOG-E3 end-to-end: _execute_job wires read_now into _build_companion_bond_hint so VLM prompt
+    #    includes the >=60min prolonged-focus hint at 11:10 and omits it after a 2-hour break at 13:00.
+    fixed_clock = [datetime(2026, 7, 11, 11, 10, tzinfo=timezone.utc)]
+
+    class _ControllableDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[override]
+            return fixed_clock[0].astimezone(tz) if tz else fixed_clock[0]
+
+    monkeypatch.setattr(observe_module, "datetime", _ControllableDatetime)
+
+    dog_reply = ScreenProactiveReply(
+        action="silent",
+        change_level="minor",
+        activity="coding",
+        app_category="ide",
+        workstream_pattern="deep_focus",
+        confidence=80,
+        scene_summary="写代码",
+        emotion="calm",
+        micro_action="none",
+    )
+    dog_vlm = FakeVLMClient(dog_reply)
+    dog_executor, _, dog_state = wire_proactive_observe_harness(monkeypatch, llm_client=dog_vlm)
+    dog_state["profile"].reply_strategy["live2d"]["model_id"] = "pixel-dog"  # type: ignore[index]
+
+    seed_nodes = [
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T10:00:00+00:00",
+            observation_id="e2e-f1",
+            app_category="ide",
+            activity="coding",
+            scene_summary="code 10:00",
+            action="silent",
+            workstream_pattern="deep_focus",
+        ),
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T10:30:00+00:00",
+            observation_id="e2e-f2",
+            app_category="ide",
+            activity="debugging",
+            scene_summary="debug 10:30",
+            action="silent",
+            workstream_pattern="debugging",
+        ),
+        ScreenWorkingMemoryNode(
+            ts="2026-07-11T11:00:00+00:00",
+            observation_id="e2e-f3",
+            app_category="ide",
+            activity="coding",
+            scene_summary="code 11:00",
+            action="silent",
+            workstream_pattern="deep_focus",
+        ),
+    ]
+    for node in seed_nodes:
+        await dog_executor.working_memory_store.append_node(user_id=2, character_id=3, node=node)
+
+    # At 11:10 (10min after 10:00-11:00 streak) -> VLM user instruction includes >=60 focus hint
+    res_fresh = await dog_executor.accept_proactive_observe(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-dog-focus-fresh",
+        current_image=BytesUpload(make_webp_bytes()),
+        candidate_id="cand-dog-focus-fresh",
+        source_name="VS Code",
+        app_name="Code.exe",
+        width=320,
+        height=180,
+    )
+    assert res_fresh.status == "accepted"
+    await dog_executor.wait_for_idle(timeout_seconds=5.0)
+    fresh_instruction = dog_vlm.calls[0]["messages"][1].content[-1].text  # type: ignore[index]
+    assert ">=60" in fresh_instruction
+
+    # Advance clock to 13:00 (after a long break, latest node was 11:10 -> 110min gap > 30min) -> VLM omits >=60 hint
+    fixed_clock[0] = datetime(2026, 7, 11, 13, 0, tzinfo=timezone.utc)
+    res_stale = await dog_executor.accept_proactive_observe(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-dog-focus-stale",
+        current_image=BytesUpload(make_webp_bytes((70, 50, 30))),
+        candidate_id="cand-dog-focus-stale",
+        source_name="VS Code",
+        app_name="Code.exe",
+        width=320,
+        height=180,
+    )
+    assert res_stale.status == "accepted"
+    await dog_executor.wait_for_idle(timeout_seconds=5.0)
+    stale_instruction = dog_vlm.calls[1]["messages"][1].content[-1].text  # type: ignore[index]
+    assert ">=60" not in stale_instruction

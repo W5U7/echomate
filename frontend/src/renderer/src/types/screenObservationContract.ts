@@ -49,3 +49,43 @@ export interface Live2DProactiveFeedbackResponse {
   daily_bubble_used: number
   daily_bubble_budget: number
 }
+
+export type CompanionMoodStance = 'neutral' | 'sulking' | 'playful' | 'soothed'
+
+export interface Live2DCompanionBondResponse {
+  pet_affinity: number
+  play_count: number
+  bounce_count: number
+  mood_stance: CompanionMoodStance
+  cool_down_until?: string | null
+  last_interaction_kind?: string | null
+  last_interaction_at?: string | null
+}
+
+export interface Live2DCompanionBondSyncRequest {
+  pet_affinity?: number | null
+  play_delta?: number
+  bounce_delta?: number
+  mood_stance?: CompanionMoodStance | null
+  cool_down_seconds?: number | null
+  clear_cooldown?: boolean
+  interaction_kind?: string | null
+  record_stress_relief_memory?: boolean
+}
+
+export interface Live2DCompanionActivityItem {
+  ts: string
+  observation_id: string
+  action: 'silent' | 'react_only' | 'bubble_comment'
+  app_category: string
+  activity: string
+  workstream_pattern: string
+  summary_label: string
+}
+
+export interface Live2DCompanionActivityResponse {
+  items: Live2DCompanionActivityItem[]
+  companion_bond: Live2DCompanionBondResponse
+  daily_bubble_used: number
+  daily_bubble_budget: number
+}

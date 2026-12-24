@@ -215,6 +215,8 @@ class MessageSender:
         duration_ms: int = 2400,
         trace_id: str | None = None,
         source: str = "proactive_screen_observation",
+        activity: str | None = None,
+        app_category: str | None = None,
     ) -> None:
         """发布无气泡微表情动作事件，不写 merge_history/messages。"""
         await self._publisher.publish(
@@ -229,6 +231,8 @@ class MessageSender:
                 duration_ms=duration_ms,
                 trace_id=trace_id,
                 source=source,
+                activity=activity,
+                app_category=app_category,
             ),
         )
 

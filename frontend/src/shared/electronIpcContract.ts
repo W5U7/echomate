@@ -281,6 +281,14 @@ export type Live2DPetMainCommand =
       type: 'trigger-manual-proactive'
     }
   | {
+      type: 'trigger-manual-observe'
+    }
+  | {
+      type: 'apply-style-to-profile'
+      characterId: number
+      modelId: Live2DModelId
+    }
+  | {
       type: 'toggle-quick-reply'
     }
 
@@ -624,7 +632,14 @@ export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
       Number.isFinite(value.vy)
     )
   }
-  return value.type === 'trigger-manual-proactive' || value.type === 'toggle-quick-reply'
+  if (value.type === 'apply-style-to-profile') {
+    return isPositiveInteger(value.characterId) && isLive2DModelId(value.modelId)
+  }
+  return (
+    value.type === 'trigger-manual-proactive' ||
+    value.type === 'trigger-manual-observe' ||
+    value.type === 'toggle-quick-reply'
+  )
 }
 
 export function isProactiveContextAnchor(value: unknown): value is ProactiveContextAnchor {

@@ -14,11 +14,38 @@ import type { Live2DPetCommand, Live2DPetSyncSnapshot } from '@shared/electronIp
 import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererContract'
 
 const sendConversationMessageMock = vi.fn()
+const getCharacterDetailMock = vi.fn()
+const updateCharacterMock = vi.fn()
 const triggerManualProactiveMock = vi.fn().mockResolvedValue({ status: 'queued' })
 const reportFeedbackMock = vi.fn().mockResolvedValue(undefined)
+const observeNowMock = vi.fn().mockResolvedValue({ status: 'queued' })
+const getCompanionBondMock = vi.fn().mockResolvedValue({
+  pet_affinity: 0.2,
+  play_count: 0,
+  bounce_count: 0,
+  mood_stance: 'neutral',
+  cool_down_until: null
+})
+const syncCompanionBondMock = vi.fn().mockResolvedValue({
+  pet_affinity: 0.4,
+  play_count: 1,
+  bounce_count: 1,
+  mood_stance: 'playful',
+  cool_down_until: null
+})
+
+vi.mock('@renderer/services/characterService', () => ({
+  getCharacterDetail: (...args: unknown[]) => getCharacterDetailMock(...args),
+  updateCharacter: (...args: unknown[]) => updateCharacterMock(...args)
+}))
 
 vi.mock('@renderer/services/conversationService', () => ({
   sendConversationMessageByCharacter: (...args: unknown[]) => sendConversationMessageMock(...args)
+}))
+
+vi.mock('@renderer/services/companionBondService', () => ({
+  getLive2DCompanionBondByCharacter: (...args: unknown[]) => getCompanionBondMock(...args),
+  syncLive2DCompanionBondByCharacter: (...args: unknown[]) => syncCompanionBondMock(...args)
 }))
 
 vi.mock('@renderer/services/live2dProactiveService', () => ({
@@ -36,7 +63,8 @@ vi.mock('./application/proactiveScheduler', () => ({
     stop: vi.fn(),
     setCharacter: vi.fn(),
     setSystemPowerPaused: vi.fn(),
-    handleCharacterConfigChanged: vi.fn()
+    handleCharacterConfigChanged: vi.fn(),
+    observeNow: (...args: unknown[]) => observeNowMock(...args)
   })
 }))
 
@@ -1417,6 +1445,818 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       expect(wrapper.find('.pet-bubble').exists()).toBe(false)
     } finally {
       wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('Phase 2 METRIC-E3/E5/E7: renders try-on badge, reports manual_observe/observation_paused/pet_hidden_after_bubble, wires dog attention welcome, slime stress bounce, and minimal react_only badge', async () => {
+    syncCompanionBondMock.mockClear()
+    reportFeedbackMock.mockClear()
+    triggerManualProactiveMock.mockClear()
+    triggerManualProactiveMock.mockResolvedValue({ status: 'queued' })
+
+    const setRendererPreferencesMock = vi.fn().mockResolvedValue({
+      defaultPixelStyle: 'cat',
+      pixelStyleOverride: null
+    })
+    const handlers: {
+      command: ((command: Live2DPetCommand) => void) | null
+      stateSync: ((snapshot: Live2DPetSyncSnapshot) => void) | null
+      stream: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = {
+      command: null,
+      stateSync: null,
+      stream: null
+    }
+
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        live2dPet: {
+          getSyncSnapshot: vi.fn().mockResolvedValue({
+            visible: true,
+            alwaysOnTop: true,
+            gravityEnabled: false,
+            scaleMultiplier: 1,
+            context: { characterId: 10, modelId: 'pixel-cat', emotion: 'calm' },
+            rendererPreferences: {
+              defaultPixelStyle: 'cat',
+              pixelStyleOverride: 'slime'
+            },
+            screenObservationPaused: false
+          }),
+          setRendererPreferences: setRendererPreferencesMock,
+          onCommand: vi.fn((cb: (command: Live2DPetCommand) => void) => {
+            handlers.command = cb
+            return () => undefined
+          }),
+          onStateSync: vi.fn((cb: (snapshot: Live2DPetSyncSnapshot) => void) => {
+            handlers.stateSync = cb
+            return () => undefined
+          }),
+          setIgnoreMouseEvents: vi.fn(),
+          startDrag: vi.fn(),
+          moveDrag: vi.fn(),
+          endDrag: vi.fn(),
+          showContextMenu: vi.fn(),
+          openChat: vi.fn(),
+          openMainChat: vi.fn()
+        },
+        chatStream: {
+          onEvent: vi.fn((cb: (event: ChatStreamEventName, rawData: string) => void) => {
+            handlers.stream = cb
+            return () => undefined
+          })
+        }
+      }
+    })
+
+    let mockIdleState: string | null = 'dog_attention_beg'
+    const Phase2StageStub = {
+      name: 'PixelPetStage',
+      props: {
+        modelId: { type: String, default: 'default' },
+        rendererPreferences: { type: Object, default: () => ({}) },
+        activity: { type: String, default: 'idle' },
+        emotion: { type: String, default: 'calm' },
+        microAction: { type: String, default: null },
+        reactionSequence: { type: Number, default: 0 },
+        emotionSyncSequence: { type: Number, default: 0 },
+        talkingSequence: { type: Number, default: 0 },
+        characterKey: { type: String, default: null },
+        powerPaused: { type: Boolean, default: false },
+        preserveCatSulking: { type: Boolean, default: false },
+        variant: { type: String, default: 'pet' }
+      },
+      emits: ['bubble-anchor-change', 'companion-signal'],
+      setup(
+        _props: Record<string, unknown>,
+        { expose }: { expose: (exposed: Record<string, unknown>) => void }
+      ) {
+        expose({
+          hitTest: () => true,
+          getInteractiveBounds: () => ({
+            kind: 'rect',
+            left: 80,
+            top: 200,
+            right: 280,
+            bottom: 480
+          }),
+          getBubbleAnchor: () => ({ centerXRatio: 0.5, headTopPx: 180, maxBubbleBottomPx: 172 }),
+          getCurrentIdleState: () => mockIdleState,
+          getAffinitySnapshot: () => ({ affinity: 0.55, annoyance: 0, recentBounceEnergy: 0.95 }),
+          handleInteraction: () => ({
+            handled: true,
+            style: 'dog',
+            resultingState: 'poke_play_bow',
+            sentiment: 'positive'
+          })
+        })
+        return () => h('div', { class: 'phase2-stage-stub' })
+      }
+    }
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: Phase2StageStub,
+          Live2DPetQuickReply: StubElementComponent
+        }
+      }
+    })
+
+    try {
+      await Promise.resolve()
+      await nextTick()
+
+      // 1. Try-on pill renders when pixelStyleOverride ('slime') diverges from bound modelId ('pixel-cat')
+      expect(wrapper.find('.pet-tryon-pill').exists()).toBe(true)
+      expect(wrapper.find('.pet-tryon-pill').text()).toContain('试穿中')
+      await wrapper.find('.pet-tryon-btn:not(.primary)').trigger('click')
+      expect(setRendererPreferencesMock).toHaveBeenCalledWith({ pixelStyleOverride: null })
+
+      // 2. Minimal react_only micro-reaction badge renders on pet_reaction when no bubble is open
+      handlers.stream?.(
+        'pet_reaction',
+        JSON.stringify({
+          event_id: 'evt-badge-1',
+          ts: '2026-12-24T14:20:00Z',
+          character_id: 10,
+          interaction_id: 'int_react_1',
+          emotion: 'calm',
+          micro_action: 'peek',
+          duration_ms: 2400,
+          display_target: 'live2d',
+          activity: 'coding',
+          app_category: 'ide'
+        })
+      )
+      await nextTick()
+      expect(wrapper.find('.pet-reaction-badge').exists()).toBe(true)
+      expect(wrapper.find('.pet-reaction-badge').text()).toContain('静默陪看')
+
+      // 3. trigger-manual-observe reports manual_observe feedback signal
+      handlers.command?.({ type: 'trigger-manual-observe' })
+      await Promise.resolve()
+      expect(reportFeedbackMock).toHaveBeenCalledWith(
+        10,
+        expect.objectContaining({ signal_type: 'manual_observe' })
+      )
+
+      // 4. Screen observation pause reports observation_paused, and hiding pet after a bubble reports pet_hidden_after_bubble
+      handlers.stream?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-hide-bubble',
+          character_id: 10,
+          conversation_id: 100,
+          merge_history_id: 1,
+          assistant_message_ids: [101],
+          assistant_messages: [
+            {
+              id: 101,
+              conversation_id: 100,
+              sender_type: 2,
+              content: '写累了吗？',
+              emotion: 'calm',
+              created_at: '2026-12-24T14:21:00Z'
+            }
+          ],
+          interaction_id: 'int_hide_1',
+          bubble_text: '写累了吗？',
+          display_target: 'live2d',
+          companion_mode: true,
+          ts: '2026-12-24T14:21:00Z'
+        })
+      )
+      await nextTick()
+
+      handlers.stateSync?.({
+        visible: false,
+        alwaysOnTop: true,
+        gravityEnabled: false,
+        scaleMultiplier: 1,
+        context: { characterId: 10, modelId: 'pixel-cat', emotion: 'calm' },
+        rendererPreferences: { defaultPixelStyle: 'cat', pixelStyleOverride: null },
+        screenObservationPaused: true
+      })
+      await Promise.resolve()
+      expect(reportFeedbackMock).toHaveBeenCalledWith(
+        10,
+        expect.objectContaining({ signal_type: 'observation_paused' })
+      )
+      expect(reportFeedbackMock).toHaveBeenCalledWith(
+        10,
+        expect.objectContaining({
+          interaction_id: 'int_hide_1',
+          signal_type: 'pet_hidden_after_bubble'
+        })
+      )
+
+      // 5. slime_stress_bounce companion signal syncs companion_bond with record_stress_relief_memory=true and triggers manual proactive
+      wrapper.findComponent(Phase2StageStub).vm.$emit('companion-signal', {
+        kind: 'slime_stress_bounce',
+        bounceEnergy: 0.95
+      })
+      await Promise.resolve()
+      expect(syncCompanionBondMock).toHaveBeenCalledWith(
+        10,
+        expect.objectContaining({
+          bounce_delta: 1,
+          interaction_kind: 'slime_stress_bounce',
+          record_stress_relief_memory: true
+        })
+      )
+      expect(triggerManualProactiveMock).toHaveBeenCalledWith(
+        10,
+        expect.objectContaining({
+          trigger_type: 'manual',
+          topic: 'slime_stress_bounce'
+        })
+      )
+
+      // 6. dog_attention_beg single tap triggers dog_attention_beg welcome greeting
+      handlers.command?.({
+        type: 'select-character',
+        characterId: 11,
+        modelId: 'pixel-dog',
+        emotion: 'calm'
+      })
+      handlers.command?.({
+        type: 'set-renderer-preference',
+        preferences: { defaultPixelStyle: 'dog', pixelStyleOverride: null }
+      })
+      mockIdleState = 'dog_attention_beg'
+      await nextTick()
+      const hitLayer = wrapper.find('.pet-hit-layer')
+      const down = new MouseEvent('pointerdown', {
+        button: 0,
+        clientX: 180,
+        clientY: 320,
+        screenX: 180,
+        screenY: 320,
+        bubbles: true
+      }) as PointerEvent
+      Object.defineProperty(down, 'pointerId', { value: 50 })
+      hitLayer.element.dispatchEvent(down)
+      const up = new MouseEvent('pointerup', {
+        button: 0,
+        clientX: 180,
+        clientY: 320,
+        screenX: 180,
+        screenY: 320,
+        bubbles: true
+      }) as PointerEvent
+      Object.defineProperty(up, 'pointerId', { value: 50 })
+      window.dispatchEvent(up)
+      await Promise.resolve()
+      expect(triggerManualProactiveMock).toHaveBeenCalledWith(
+        11,
+        expect.objectContaining({
+          trigger_type: 'manual',
+          topic: 'dog_attention_beg'
+        })
+      )
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('Phase 2 audit fixes: applies try-on style preserving quiet_hours, renders compact pill/badge at 0.25x, dedups hidden pause/hide timers, and maps manual observe skip reasons', async () => {
+    vi.useFakeTimers()
+    getCharacterDetailMock.mockReset()
+    updateCharacterMock.mockReset().mockResolvedValue({})
+    reportFeedbackMock.mockClear()
+    observeNowMock.mockReset()
+    const sendCommandMock = vi.fn()
+    const setRendererPreferencesMock = vi.fn().mockResolvedValue({
+      defaultPixelStyle: 'cat',
+      pixelStyleOverride: null
+    })
+    const handlers: {
+      command: ((command: Live2DPetCommand) => void) | null
+      stateSync: ((snapshot: Live2DPetSyncSnapshot) => void) | null
+      stream: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = { command: null, stateSync: null, stream: null }
+
+    getCharacterDetailMock.mockResolvedValue({
+      id: 10,
+      user_id: 1,
+      name: '阿橘',
+      avatar_url: null,
+      short_description: null,
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+      profile: {
+        id: 100,
+        character_id: 10,
+        personality_traits: '高冷',
+        speaking_style: '简短',
+        system_prompt: '三花猫',
+        reply_strategy: {
+          merge: { window_seconds: 10 },
+          chunk_timing: { seconds_per_char: 0.3, min_delay_seconds: 0.2, max_delay_seconds: 4 },
+          live2d: {
+            model_id: 'pixel-cat',
+            proactive_frequency: { mode: 'low', interval_minutes: 60, probability: 80 },
+            proactive_screen_observation: { enabled: true },
+            quiet_hours: {
+              enabled: true,
+              start_hour: 3,
+              end_hour: 8,
+              timezone_offset_minutes: 480
+            }
+          }
+        },
+        created_at: '2026-01-01T00:00:00Z',
+        updated_at: '2026-01-01T00:00:00Z'
+      }
+    })
+
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        live2dPet: {
+          getSyncSnapshot: vi.fn().mockResolvedValue({
+            visible: true,
+            alwaysOnTop: true,
+            gravityEnabled: false,
+            scaleMultiplier: 0.25,
+            context: { characterId: 10, modelId: 'pixel-cat', emotion: 'calm' },
+            rendererPreferences: {
+              defaultPixelStyle: 'cat',
+              pixelStyleOverride: 'slime'
+            },
+            screenObservationPaused: false
+          }),
+          setRendererPreferences: setRendererPreferencesMock,
+          sendCommand: sendCommandMock,
+          onCommand: vi.fn((cb: (command: Live2DPetCommand) => void) => {
+            handlers.command = cb
+            return () => undefined
+          }),
+          onStateSync: vi.fn((cb: (snapshot: Live2DPetSyncSnapshot) => void) => {
+            handlers.stateSync = cb
+            return () => undefined
+          }),
+          setIgnoreMouseEvents: vi.fn(),
+          startDrag: vi.fn(),
+          moveDrag: vi.fn(),
+          endDrag: vi.fn(),
+          showContextMenu: vi.fn(),
+          openChat: vi.fn(),
+          openMainChat: vi.fn()
+        },
+        screenObservation: {
+          captureAndDiff: vi.fn()
+        },
+        chatStream: {
+          onEvent: vi.fn((cb: (event: ChatStreamEventName, rawData: string) => void) => {
+            handlers.stream = cb
+            return () => undefined
+          })
+        }
+      }
+    })
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          Live2DPetQuickReply: StubElementComponent
+        }
+      }
+    })
+
+    try {
+      await Promise.resolve()
+      await nextTick()
+
+      // 1. At 0.25x zoom, try-on pill uses compact mode (no text label) so [应用][还原] fits within 90px
+      const pill = wrapper.find('.pet-tryon-pill')
+      expect(pill.exists()).toBe(true)
+      expect(pill.classes()).toContain('is-compact')
+      expect(pill.find('.pet-tryon-label').exists()).toBe(false)
+
+      // 2. Clicking "应用" preserves existing quiet_hours & merge config, updates model_id, notifies main process, and clears override
+      await pill.find('.pet-tryon-btn.primary').trigger('click')
+      await Promise.resolve()
+      await Promise.resolve()
+      await nextTick()
+      expect(updateCharacterMock).toHaveBeenCalledWith(
+        10,
+        expect.objectContaining({
+          profile: expect.objectContaining({
+            reply_strategy: expect.objectContaining({
+              live2d: expect.objectContaining({
+                model_id: 'pixel-slime',
+                quiet_hours: {
+                  enabled: true,
+                  start_hour: 3,
+                  end_hour: 8,
+                  timezone_offset_minutes: 480
+                }
+              })
+            })
+          })
+        })
+      )
+      expect(sendCommandMock).toHaveBeenCalledWith({
+        type: 'character-config-changed',
+        characterId: 10,
+        modelId: 'pixel-slime'
+      })
+      expect(setRendererPreferencesMock).toHaveBeenCalledWith({ pixelStyleOverride: null })
+
+      // 3. trigger-manual-observe awaits manual_observe feedback before observeNow and maps skip_reason accurately
+      observeNowMock.mockResolvedValueOnce({ status: 'skipped', skip_reason: 'frequency_cooldown' })
+      handlers.command?.({ type: 'trigger-manual-observe' })
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve()
+      }
+      await nextTick()
+      expect(wrapper.find('.pet-bubble').text()).toContain('刚刚才看过屏幕')
+
+      // 4. Hiding pet while interactive bubble is visible fires pet_hidden_after_bubble ONCE and cancels auto-hide so bubble_ignored NEVER double-fires
+      reportFeedbackMock.mockClear()
+      handlers.stream?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-no-double-penalty',
+          character_id: 10,
+          conversation_id: 100,
+          merge_history_id: 2,
+          assistant_message_ids: [102],
+          assistant_messages: [
+            {
+              id: 102,
+              conversation_id: 100,
+              sender_type: 2,
+              content: '休息一下吧',
+              emotion: 'calm',
+              created_at: '2026-12-24T14:30:00Z'
+            }
+          ],
+          interaction_id: 'int_no_double_1',
+          bubble_text: '休息一下吧',
+          display_target: 'live2d',
+          companion_mode: true,
+          ts: '2026-12-24T14:30:00Z'
+        })
+      )
+      await nextTick()
+
+      handlers.stateSync?.({
+        visible: false,
+        alwaysOnTop: true,
+        gravityEnabled: false,
+        scaleMultiplier: 0.25,
+        context: { characterId: 10, modelId: 'pixel-slime', emotion: 'calm' },
+        rendererPreferences: { defaultPixelStyle: 'cat', pixelStyleOverride: null },
+        screenObservationPaused: false
+      })
+      await Promise.resolve()
+      vi.advanceTimersByTime(10_000)
+      await Promise.resolve()
+      expect(reportFeedbackMock).toHaveBeenCalledTimes(1)
+      expect(reportFeedbackMock).toHaveBeenCalledWith(
+        10,
+        expect.objectContaining({
+          interaction_id: 'int_no_double_1',
+          signal_type: 'pet_hidden_after_bubble'
+        })
+      )
+
+      // 5. Pausing observation while pet is ALREADY hidden (visible: false -> false) defers to DesktopSettingsPanel (0 reports from Live2DPet)
+      reportFeedbackMock.mockClear()
+      handlers.stateSync?.({
+        visible: false,
+        alwaysOnTop: true,
+        gravityEnabled: false,
+        scaleMultiplier: 0.25,
+        context: { characterId: 10, modelId: 'pixel-slime', emotion: 'calm' },
+        rendererPreferences: { defaultPixelStyle: 'cat', pixelStyleOverride: null },
+        screenObservationPaused: true
+      })
+      await Promise.resolve()
+      expect(reportFeedbackMock).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('OPT-CAT-E1 regression: real PixelPetStage sulking cat ignores reply_done micro_action peek and pet_reaction cheer without breaking cat_ignore_turnaway or boosting affinity', async () => {
+    vi.useFakeTimers()
+
+    const origGetContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      imageSmoothingEnabled: false,
+      fillStyle: '#000000',
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      getImageData: vi.fn(() => ({ data: new Uint8ClampedArray(64 * 64 * 4) }))
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext
+
+    const hooks: {
+      streamHandler: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = { streamHandler: null }
+
+    vi.mocked(window.api.chatStream.onEvent).mockImplementationOnce((cb) => {
+      hooks.streamHandler = cb
+      return () => {
+        hooks.streamHandler = null
+      }
+    })
+    vi.mocked(window.api.live2dPet.getSyncSnapshot).mockResolvedValueOnce({
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      scaleMultiplier: 1,
+      context: { characterId: 6, modelId: 'pixel-cat', emotion: 'calm' },
+      rendererPreferences: {
+        defaultPixelStyle: 'cat',
+        pixelStyleOverride: null
+      },
+      screenObservationPaused: false
+    })
+
+    // Mount with REAL PixelPetStage (NO stub)
+    const wrapper = mount(Live2DPet)
+    try {
+      await Promise.resolve()
+      await nextTick()
+
+      const hitLayer = wrapper.find('.pet-hit-layer')
+      const stageVm = wrapper.findComponent({ name: 'PixelPetStage' }).vm as unknown as {
+        getInteractiveBounds: () => PetInteractiveBounds
+        getCurrentIdleState: () => string | null
+        getAffinitySnapshot: () => {
+          affinity: number
+          annoyance: number
+          recentBounceEnergy: number
+        } | null
+        isSulkingLocked: () => boolean
+      }
+      const catBounds = stageVm.getInteractiveBounds()
+      const catCx = Math.round((catBounds.left + catBounds.right) / 2)
+      const catCy = Math.round((catBounds.top + catBounds.bottom) / 2)
+
+      // 2 pokes -> poke_hiss (1400ms) -> cat_ignore_turnaway (2200ms)
+      let pointerIdSeq = 900
+      for (let i = 0; i < 2; i += 1) {
+        const pid = pointerIdSeq++
+        const down = new MouseEvent('pointerdown', {
+          button: 0,
+          clientX: catCx,
+          clientY: catCy,
+          screenX: catCx,
+          screenY: catCy,
+          bubbles: true
+        }) as PointerEvent
+        Object.defineProperty(down, 'pointerId', { value: pid })
+        hitLayer.element.dispatchEvent(down)
+        const up = new MouseEvent('pointerup', {
+          button: 0,
+          clientX: catCx,
+          clientY: catCy,
+          screenX: catCx,
+          screenY: catCy
+        }) as PointerEvent
+        Object.defineProperty(up, 'pointerId', { value: pid })
+        window.dispatchEvent(up)
+        await nextTick()
+      }
+      // Background proactive reply_chunk arriving DURING poke_hiss (at 300ms) MUST NOT abort poke_hiss!
+      await vi.advanceTimersByTimeAsync(300)
+      hooks.streamHandler?.(
+        'reply_chunk',
+        JSON.stringify({
+          event_id: 'evt-cat-hiss-chunk',
+          request_id: 'req-cat-hiss',
+          character_id: 6,
+          conversation_id: 66,
+          chunk_index: 0,
+          chunk_total: 1,
+          chunk_text: '……哼。',
+          emotion: 'calm',
+          display_target: 'live2d',
+          companion_mode: true,
+          ts: '2026-12-24T14:59:59Z'
+        })
+      )
+      await nextTick()
+      expect(stageVm.getCurrentIdleState()).toBe('poke_hiss')
+
+      await vi.advanceTimersByTimeAsync(1200)
+      await nextTick()
+      expect(stageVm.getCurrentIdleState()).toBe('cat_ignore_turnaway')
+      expect(stageVm.isSulkingLocked()).toBe(true)
+
+      const snapBefore = stageVm.getAffinitySnapshot()!
+
+      // 1. Background proactive reply_done carrying micro_action: 'peek' and mood_stance: 'sulking'
+      hooks.streamHandler?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-cat-sulk-peek-1',
+          ts: '2026-12-24T15:00:00Z',
+          character_id: 6,
+          conversation_id: 66,
+          merge_history_id: 1,
+          assistant_message_ids: [901],
+          assistant_messages: [
+            {
+              id: 901,
+              conversation_id: 66,
+              sender_type: 2,
+              content: '……别以为搭话我就原谅你了。',
+              emotion: 'calm',
+              created_at: '2026-12-24T15:00:00Z'
+            }
+          ],
+          interaction_id: 'int_cat_sulk_peek',
+          bubble_text: '……别以为搭话我就原谅你了。',
+          micro_action: 'peek',
+          mood_stance: 'sulking',
+          display_target: 'live2d',
+          companion_mode: true
+        })
+      )
+      await nextTick()
+      expect(stageVm.getCurrentIdleState()).toBe('cat_ignore_turnaway')
+      expect(stageVm.isSulkingLocked()).toBe(true)
+      expect(stageVm.getAffinitySnapshot()).toEqual(snapBefore)
+      expect(wrapper.find('.pet-bubble').text()).toContain('别以为搭话我就原谅你了')
+
+      // Dismiss bubble so we can verify .pet-reaction-badge stays hidden while sulking
+      await wrapper.find('.pet-bubble-close').trigger('click')
+      await nextTick()
+      expect(wrapper.find('.pet-bubble').exists()).toBe(false)
+
+      // 2. pet_reaction carrying micro_action: 'cheer' must NOT enter micro_reaction, boost affinity, or show cheerful badge
+      hooks.streamHandler?.(
+        'pet_reaction',
+        JSON.stringify({
+          event_id: 'evt-cat-sulk-cheer-1',
+          ts: '2026-12-24T15:00:01Z',
+          character_id: 6,
+          interaction_id: 'int_cat_sulk_cheer',
+          emotion: 'happy',
+          micro_action: 'cheer',
+          duration_ms: 400,
+          display_target: 'live2d'
+        })
+      )
+      await nextTick()
+      expect(stageVm.getCurrentIdleState()).toBe('cat_ignore_turnaway')
+      expect(stageVm.isSulkingLocked()).toBe(true)
+      expect(wrapper.find('.pet-reaction-badge').exists()).toBe(false)
+      expect(stageVm.getAffinitySnapshot()!.affinity).toBe(snapBefore.affinity)
+      expect(stageVm.getAffinitySnapshot()!.annoyance).toBe(snapBefore.annoyance)
+
+      // 3. When pet_reaction duration elapses (450ms < remaining 2100ms of cat_ignore_turnaway), clearPetReaction() must NOT drop cat to base_aloof
+      await vi.advanceTimersByTimeAsync(450)
+      await nextTick()
+      expect(stageVm.getCurrentIdleState()).toBe('cat_ignore_turnaway')
+      expect(stageVm.isSulkingLocked()).toBe(true)
+      expect(stageVm.getAffinitySnapshot()!.affinity).toBe(snapBefore.affinity)
+    } finally {
+      wrapper.unmount()
+      HTMLCanvasElement.prototype.getContext = origGetContext
+      vi.useRealTimers()
+    }
+  })
+
+  it('OPT-CAT-E1 backend-only sulking desync: reply_done mood_stance=sulking locks freshly mounted cat before bond hydration and ignores foreign character sulking', async () => {
+    vi.useFakeTimers()
+
+    const origGetContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      imageSmoothingEnabled: false,
+      fillStyle: '#000000',
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      getImageData: vi.fn(() => ({ data: new Uint8ClampedArray(64 * 64 * 4) }))
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext
+
+    const hooks: {
+      streamHandler: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = { streamHandler: null }
+
+    vi.mocked(window.api.chatStream.onEvent).mockImplementationOnce((cb) => {
+      hooks.streamHandler = cb
+      return () => {
+        hooks.streamHandler = null
+      }
+    })
+    vi.mocked(window.api.live2dPet.getSyncSnapshot).mockResolvedValueOnce({
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      scaleMultiplier: 1,
+      context: { characterId: 7, modelId: 'pixel-cat', emotion: 'calm' },
+      rendererPreferences: {
+        defaultPixelStyle: 'cat',
+        pixelStyleOverride: null
+      },
+      screenObservationPaused: false
+    })
+
+    const wrapper = mount(Live2DPet)
+    try {
+      await Promise.resolve()
+      await nextTick()
+
+      const stageVm = wrapper.findComponent({ name: 'PixelPetStage' }).vm as unknown as {
+        getCurrentIdleState: () => string | null
+        isSulkingLocked: () => boolean
+      }
+      expect(stageVm.getCurrentIdleState()).toBe('base_aloof')
+      expect(stageVm.isSulkingLocked()).toBe(false)
+
+      // 1. Foreign character_id=999 sulking reply_done MUST NOT sulk-lock active character 7
+      hooks.streamHandler?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-foreign-cat-sulk',
+          ts: '2026-12-24T15:05:00Z',
+          character_id: 999,
+          conversation_id: 999,
+          merge_history_id: 1,
+          assistant_message_ids: [999],
+          assistant_messages: [
+            {
+              id: 999,
+              conversation_id: 999,
+              sender_type: 2,
+              content: '别人的气话',
+              emotion: 'angry',
+              created_at: '2026-12-24T15:05:00Z'
+            }
+          ],
+          interaction_id: 'int_foreign',
+          bubble_text: '别人的气话',
+          mood_stance: 'sulking',
+          display_target: 'live2d',
+          companion_mode: true
+        })
+      )
+      await nextTick()
+      expect(stageVm.getCurrentIdleState()).toBe('base_aloof')
+      expect(stageVm.isSulkingLocked()).toBe(false)
+
+      // 2. Active character 7 receives backend sulking reply_done (even carrying stale micro_action='peek')
+      //    while local FSM is still base_aloof -> immediately locks into cat_ignore_turnaway and never enters micro_reaction!
+      hooks.streamHandler?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-desync-cat-sulk',
+          ts: '2026-12-24T15:05:05Z',
+          character_id: 7,
+          conversation_id: 77,
+          merge_history_id: 2,
+          assistant_message_ids: [902],
+          assistant_messages: [
+            {
+              id: 902,
+              conversation_id: 77,
+              sender_type: 2,
+              content: '……才没有在等你道歉。',
+              emotion: 'calm',
+              created_at: '2026-12-24T15:05:05Z'
+            }
+          ],
+          interaction_id: 'int_desync_sulk',
+          bubble_text: '……才没有在等你道歉。',
+          micro_action: 'peek',
+          mood_stance: 'sulking',
+          display_target: 'live2d',
+          companion_mode: true
+        })
+      )
+      await nextTick()
+      expect(stageVm.getCurrentIdleState()).toBe('cat_ignore_turnaway')
+      expect(stageVm.isSulkingLocked()).toBe(true)
+    } finally {
+      wrapper.unmount()
+      HTMLCanvasElement.prototype.getContext = origGetContext
       vi.useRealTimers()
     }
   })

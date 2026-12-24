@@ -8,6 +8,8 @@ import {
   type PixelRect
 } from '@renderer/assets/pixel-pets/pixelPetManifest'
 import type {
+  CompanionBehaviorSignal,
+  CompanionBondHydration,
   PetBodyHitZone,
   PetBubbleAnchor,
   PetInteractionEvent,
@@ -161,7 +163,9 @@ export class PixelPetRendererAdapter {
   private currentMaskEntry: CachedMaskEntry | null = null
   private currentTransform: ClampedPixelPetTransform = { ...IDENTITY_TRANSFORM }
   private lastNotifiedTopRow: number | null = null
+  private lastNotifiedMaxBottomPx: number | null = null
   private bubbleAnchorListener: ((anchor: PetBubbleAnchor) => void) | null = null
+  private companionSignalListener: ((signal: CompanionBehaviorSignal) => void) | null = null
   private stateMachine: SpeciesStateMachine
   private mounted = false
 
@@ -184,7 +188,25 @@ export class PixelPetRendererAdapter {
     this.bubbleAnchorListener = listener
     if (listener && this.mounted) {
       this.lastNotifiedTopRow = null
+      this.lastNotifiedMaxBottomPx = null
       this.maybeNotifyBubbleAnchor(true)
+    }
+  }
+
+  setCompanionSignalListener(listener: ((signal: CompanionBehaviorSignal) => void) | null): void {
+    this.companionSignalListener = listener
+    this.stateMachine.setCompanionSignalListener(listener)
+  }
+
+  isSulkingLocked(): boolean {
+    return this.stateMachine.isSulkingLocked()
+  }
+
+  hydrateCompanionBond(bond: CompanionBondHydration): void {
+    this.stateMachine.hydrateCompanionBond(bond)
+    if (this.mounted) {
+      this.renderCurrentFrame(0)
+      this.wakeRenderLoop()
     }
   }
 
@@ -223,7 +245,11 @@ export class PixelPetRendererAdapter {
     this.lastTimestamp = null
     this.currentTransform = { ...IDENTITY_TRANSFORM }
     this.lastNotifiedTopRow = null
+    this.lastNotifiedMaxBottomPx = null
     this.stateMachine = new SpeciesStateMachine(initialState.pixelStyle, this.stateMachineOptions)
+    if (this.companionSignalListener) {
+      this.stateMachine.setCompanionSignalListener(this.companionSignalListener)
+    }
     if (initialState.powerPaused) {
       this.stateMachine.setPowerPaused(true)
     }
@@ -277,9 +303,13 @@ export class PixelPetRendererAdapter {
       this.currentMaskEntry = null
       this.currentTransform = { ...IDENTITY_TRANSFORM }
       this.lastNotifiedTopRow = null
+      this.lastNotifiedMaxBottomPx = null
       this.preloadAssets(nextState.pixelStyle)
       // Instantiate a completely fresh species FSM when pixelStyle changes
       this.stateMachine = new SpeciesStateMachine(nextState.pixelStyle, this.stateMachineOptions)
+      if (this.companionSignalListener) {
+        this.stateMachine.setCompanionSignalListener(this.companionSignalListener)
+      }
       if (nextState.powerPaused) {
         this.stateMachine.setPowerPaused(true)
       }
@@ -503,8 +533,8 @@ export class PixelPetRendererAdapter {
   }
 
   getBubbleAnchor(): PetBubbleAnchor {
-    const transformedTopRow = this.resolveCurrentTransformedTopRow()
-    return computePixelPetBubbleAnchor(this.layout, transformedTopRow)
+    const { transformedTopRow, extraClearancePx } = this.resolveDynamicBubbleClearance()
+    return computePixelPetBubbleAnchor(this.layout, transformedTopRow, extraClearancePx)
   }
 
   handleInteraction(event: PetInteractionEvent): PetInteractionOutcome | null {
@@ -556,25 +586,48 @@ export class PixelPetRendererAdapter {
     return this.currentPlan
   }
 
-  private resolveCurrentTransformedTopRow(): number {
+  private resolveDynamicBubbleClearance(): {
+    transformedTopRow: number
+    extraClearancePx: number
+  } {
     const style = this.state?.pixelStyle ?? 'cat'
     const manifest = getPixelPetManifest(style)
     const frame = this.currentPlan?.bodyFrame ?? 'normal_0'
-    const baseTopRow =
-      this.currentMaskEntry?.topNonEmptyRow ?? manifest.silhouetteByFrame[frame].top
-    return computeTransformedTopRow(baseTopRow, this.currentTransform)
+    let baseTopRow = this.currentMaskEntry?.topNonEmptyRow ?? manifest.silhouetteByFrame[frame].top
+    let extraClearancePx = 0
+
+    // OPT-SLIME-E2: reserve dynamic upward clearance during slime crown pop / slip-recover
+    if (style === 'slime') {
+      const anatomy = this.currentPlan?.anatomyState ?? ''
+      const idleState = this.stateMachine.getState()
+      if (anatomy.includes('crown-pop') || idleState === 'slime_crown_slip_recover') {
+        baseTopRow = Math.max(0, baseTopRow - 2)
+        extraClearancePx = 6
+      } else if (anatomy.includes('crown-bob')) {
+        baseTopRow = Math.max(0, baseTopRow - 1)
+      }
+    }
+
+    return {
+      transformedTopRow: computeTransformedTopRow(baseTopRow, this.currentTransform),
+      extraClearancePx
+    }
   }
 
   private maybeNotifyBubbleAnchor(force = false): void {
     if (!this.bubbleAnchorListener) return
-    const transformedTopRow = this.resolveCurrentTransformedTopRow()
+    const { transformedTopRow, extraClearancePx } = this.resolveDynamicBubbleClearance()
+    const anchor = computePixelPetBubbleAnchor(this.layout, transformedTopRow, extraClearancePx)
     if (
       force ||
       this.lastNotifiedTopRow === null ||
-      Math.abs(transformedTopRow - this.lastNotifiedTopRow) > 1
+      this.lastNotifiedMaxBottomPx === null ||
+      Math.abs(transformedTopRow - this.lastNotifiedTopRow) > 1 ||
+      Math.abs(anchor.maxBubbleBottomPx - this.lastNotifiedMaxBottomPx) >= 2
     ) {
       this.lastNotifiedTopRow = transformedTopRow
-      this.bubbleAnchorListener(computePixelPetBubbleAnchor(this.layout, transformedTopRow))
+      this.lastNotifiedMaxBottomPx = anchor.maxBubbleBottomPx
+      this.bubbleAnchorListener(anchor)
     }
   }
 
@@ -717,7 +770,8 @@ export class PixelPetRendererAdapter {
       activity: this.state.activity,
       hour,
       microAction: this.state.microAction,
-      reactionSequence: this.state.reactionSequence
+      reactionSequence: this.state.reactionSequence,
+      preserveCatSulking: this.state.preserveCatSulking
     })
 
     const effectiveMicroAction = this.stateMachine.isMicroActionActive()
@@ -778,7 +832,10 @@ export function applyIdleOverlayToPlan(
   overlay: SpeciesBehaviorOverlay
 ): PixelPetFramePlan {
   const isPhysicalOverlay = isPhysicalIdleState(overlay.state)
-  if (basePlan.activity !== 'idle' && !isPhysicalOverlay) {
+  const isCatSulkingOverlay =
+    basePlan.style === 'cat' &&
+    (overlay.state === 'cat_ignore_turnaway' || overlay.state === 'poke_hiss')
+  if (basePlan.activity !== 'idle' && !isPhysicalOverlay && !isCatSulkingOverlay) {
     return basePlan
   }
 

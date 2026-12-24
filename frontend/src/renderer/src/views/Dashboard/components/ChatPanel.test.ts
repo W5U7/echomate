@@ -10,6 +10,32 @@ import type { ConversationMessagesResponse } from '@renderer/types/conversationC
 const getConversationMessagesByCharacterMock = vi.fn()
 const clearConversationMessagesByCharacterMock = vi.fn()
 const sendConversationMessageByCharacterMock = vi.fn()
+const getCompanionActivityMock = vi.fn().mockResolvedValue({
+  items: [
+    {
+      ts: '2026-12-20T10:15:00Z',
+      observation_id: 'obs-1',
+      action: 'react_only',
+      app_category: 'ide',
+      activity: 'coding',
+      workstream_pattern: 'deep_focus',
+      summary_label: '微表情陪伴 · 深度专注写代码'
+    }
+  ],
+  companion_bond: {
+    pet_affinity: 0.64,
+    play_count: 3,
+    bounce_count: 0,
+    mood_stance: 'neutral',
+    cool_down_until: null
+  },
+  daily_bubble_used: 4,
+  daily_bubble_budget: 18
+})
+
+vi.mock('@renderer/services/companionBondService', () => ({
+  getLive2DCompanionActivityByCharacter: (...args: unknown[]) => getCompanionActivityMock(...args)
+}))
 
 vi.mock('@renderer/services/conversationService', () => ({
   getConversationMessagesByCharacter: (...args: unknown[]) =>
@@ -203,6 +229,47 @@ describe('ChatPanel followChatWithPet resilience', () => {
       channel: 'chat'
     })
     expect(wrapper.text()).toContain('IPC 异常后仍正常加载的历史消息')
+
+    wrapper.unmount()
+  })
+
+  it('Phase 2 OPT-SH-E4: renders toggleable SpotMe desensitized companion activity summary in live2d history tab', async () => {
+    chatWorkspaceStore.setActiveHistoryChannel('live2d')
+    getConversationMessagesByCharacterMock.mockResolvedValue(
+      makeMessagesResponse(31, '哼，别熬太晚。')
+    )
+
+    const wrapper = await mountChatPanel(makeCharacter(31, '阿橘', true))
+    await flushPromises()
+
+    expect(getCompanionActivityMock).toHaveBeenCalledWith(31)
+    expect(wrapper.find('.companion-activity-bar').exists()).toBe(true)
+    expect(wrapper.text()).toContain('今日气泡 4 / 18')
+    expect(wrapper.text()).toContain('亲密度 64%')
+
+    // Collapsed by default -> clicking toggle expands desensitized activity rows
+    expect(wrapper.find('.activity-list').exists()).toBe(false)
+    await wrapper.find('.companion-activity-toggle').trigger('click')
+    expect(wrapper.find('.activity-list').exists()).toBe(true)
+    expect(wrapper.text()).toContain('微表情陪伴 · 深度专注写代码')
+
+    // Expired sulking cool_down_until must NOT display stale "傲娇冷战中" pill
+    getCompanionActivityMock.mockResolvedValueOnce({
+      items: [],
+      companion_bond: {
+        pet_affinity: 0.2,
+        play_count: 0,
+        bounce_count: 0,
+        mood_stance: 'sulking',
+        cool_down_until: '2020-01-01T00:00:00Z'
+      },
+      daily_bubble_used: 1,
+      daily_bubble_budget: 18
+    })
+    await wrapper.find('.companion-activity-toggle').trigger('click') // collapse
+    await wrapper.find('.companion-activity-toggle').trigger('click') // expand & refresh
+    await flushPromises()
+    expect(wrapper.find('.activity-pill.is-sulking').exists()).toBe(false)
 
     wrapper.unmount()
   })

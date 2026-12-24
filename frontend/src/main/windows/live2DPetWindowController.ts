@@ -25,6 +25,7 @@ import {
   DEFAULT_PET_RENDERER_PREFERENCES,
   PIXEL_PET_STYLES,
   normalizePetRendererPreferences,
+  pixelStyleToModelId,
   resolvePetRenderTarget,
   type PetRendererPreferences,
   type PetRendererPreferencesPatch,
@@ -290,6 +291,29 @@ export class Live2DPetWindowController {
     })
   }
 
+  private triggerManualObserve(): void {
+    if (!this.window || this.window.isDestroyed() || this.window.webContents.isDestroyed()) return
+    sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, {
+      type: 'trigger-manual-observe'
+    })
+  }
+
+  private applyTryOnStyleToProfile(style: PixelPetStyle): void {
+    if (
+      this.context.characterId === null ||
+      !this.window ||
+      this.window.isDestroyed() ||
+      this.window.webContents.isDestroyed()
+    ) {
+      return
+    }
+    sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, {
+      type: 'apply-style-to-profile',
+      characterId: this.context.characterId,
+      modelId: pixelStyleToModelId(style)
+    })
+  }
+
   toggleQuickReply(): boolean {
     if (this.context.characterId === null) return false
     const window = this.create()
@@ -425,19 +449,38 @@ export class Live2DPetWindowController {
     const resolvedTarget = resolvePetRenderTarget(this.context.modelId, {
       preferences
     })
+    const hasBoundSpecies =
+      this.context.characterId !== null && this.context.modelId !== DEFAULT_LIVE2D_MODEL_ID
+    const isTryOnActive =
+      hasBoundSpecies &&
+      preferences.pixelStyleOverride !== null &&
+      pixelStyleToModelId(preferences.pixelStyleOverride) !== this.context.modelId
 
     const pixelStyleItems: MenuItemConstructorOptions[] = PIXEL_PET_STYLES.map((style) => ({
-      label: PIXEL_STYLE_MENU_LABELS[style],
+      label: hasBoundSpecies
+        ? `临时试穿 · ${PIXEL_STYLE_MENU_LABELS[style]}`
+        : PIXEL_STYLE_MENU_LABELS[style],
       type: 'radio',
       checked: resolvedTarget.pixelStyle === style,
       click: () => this.selectPixelStyleFromMenu(style)
     }))
 
+    const applyTryOnItems: MenuItemConstructorOptions[] =
+      isTryOnActive && preferences.pixelStyleOverride
+        ? [
+            {
+              label: `应用「${PIXEL_STYLE_MENU_LABELS[preferences.pixelStyleOverride]}」为当前伙伴形态`,
+              click: () => this.applyTryOnStyleToProfile(preferences.pixelStyleOverride!)
+            }
+          ]
+        : []
+
     const styleSubmenu: MenuItemConstructorOptions[] = [
       ...pixelStyleItems,
       { type: 'separator' },
+      ...applyTryOnItems,
       {
-        label: '跟随伙伴配置',
+        label: isTryOnActive ? '恢复伙伴原形态（退出试穿）' : '跟随伙伴配置',
         type: 'checkbox',
         checked: preferences.pixelStyleOverride === null,
         click: () => {
@@ -473,6 +516,7 @@ export class Live2DPetWindowController {
       this.context.characterId !== null
         ? [
             { label: '让 TA 说句话', click: () => this.triggerManualProactive() },
+            { label: '让 TA 看看当前屏幕', click: () => this.triggerManualObserve() },
             {
               label: '快捷回复 (Alt+Space)',
               click: () => {

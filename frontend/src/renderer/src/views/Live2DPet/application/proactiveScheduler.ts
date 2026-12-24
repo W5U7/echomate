@@ -73,6 +73,7 @@ export interface Live2DProactiveScheduler {
   setCharacter: (characterId: number | null) => Promise<void>
   handleCharacterConfigChanged: (characterId: number) => void
   setSystemPowerPaused: (paused: boolean) => void
+  observeNow?: (characterId: number, candidateId?: string) => Promise<Live2DProactiveAttemptResult>
 }
 
 function resolveCharacterLive2DProactiveFrequencyConfig(
@@ -378,11 +379,24 @@ export function createLive2DProactiveScheduler(
     return !disposed && generation === expectedGeneration && currentCharacterId === characterId
   }
 
+  async function observeNow(
+    characterId: number,
+    candidateId = dependencies.createCandidateId()
+  ): Promise<Live2DProactiveAttemptResult> {
+    const requestGeneration = generation
+    return dependencies.reportWithScreenObservation({
+      characterId,
+      candidateId,
+      isCurrent: () => isCurrent(requestGeneration, characterId)
+    })
+  }
+
   return {
     start,
     stop,
     setCharacter,
     handleCharacterConfigChanged,
-    setSystemPowerPaused
+    setSystemPowerPaused,
+    observeNow
   }
 }

@@ -652,3 +652,113 @@ async def test_proactive_trigger_enforces_aimd_backoff_and_emits_interaction_id_
     assert recovered.status == "queued"
     assert recovered.next_check_after_seconds == 600
     await executor.wait_for_idle()
+
+
+@pytest.mark.asyncio
+async def test_proactive_trigger_handles_cat_sulking_dog_welcome_and_slime_stress_bounce_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 1. Sulking pixel-cat injects cold-war constraint and emits mood_stance='sulking' in reply_done
+    cat_strategy = make_live2d_strategy(interval_minutes=10, probability=100)
+    cat_strategy["live2d"]["model_id"] = "pixel-cat"  # type: ignore[index]
+    cat_profile = SimpleNamespace(
+        reply_strategy=cat_strategy,
+        proactive_policy_state={
+            "companion_bond": {
+                "pet_affinity": 0.12,
+                "play_count": 0,
+                "bounce_count": 0,
+                "mood_stance": "sulking",
+                "cool_down_until": (datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat(),
+            }
+        },
+    )
+    ctx = _wire_harness(monkeypatch, profile=cat_profile)
+    wire_real_message_sender_crud(monkeypatch, conversation=ctx["conversation"])  # type: ignore[arg-type]
+    publisher = FakePublisher()
+    processor = _FakeProcessor(reply_text="……别以为搭话我就原谅你了。")
+    executor = Live2DProactiveTriggerExecutor(
+        session_factory=ctx["session_factory"],  # type: ignore[arg-type]
+        processor=processor,  # type: ignore[arg-type]
+        message_sender=MessageSender(publisher),  # type: ignore[arg-type]
+    )
+    queued_cat = await executor.trigger(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-cat-sulking",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert queued_cat.status == "queued"
+    await executor.wait_for_idle()
+    cat_batch = processor.calls[-1]
+    assert any("傲娇冷战期" in item for item in cat_batch.proactive_context.constraints)  # type: ignore[attr-defined]
+    cat_sulking_done = publisher.events[-1][2]
+    assert cat_sulking_done.get("mood_stance") == "sulking"
+    assert "micro_action" not in cat_sulking_done
+    assert all("micro_action" not in payload for _, _, payload in publisher.events)
+
+    # 1b. Non-sulking pixel-cat still attaches preferred_proactive_micro_action ('peek') and omits mood_stance
+    publisher.events.clear()
+    cat_profile.proactive_policy_state = {
+        "companion_bond": {
+            "pet_affinity": 0.45,
+            "play_count": 1,
+            "bounce_count": 0,
+            "mood_stance": "neutral",
+            "cool_down_until": None,
+        }
+    }
+    queued_cat_calm = await executor.trigger(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-cat-calm",
+        trigger_type="manual",
+        source="system_nudge",
+    )
+    assert queued_cat_calm.status == "queued"
+    await executor.wait_for_idle()
+    cat_calm_done = publisher.events[-1][2]
+    assert cat_calm_done.get("micro_action") == "peek"
+    assert "mood_stance" not in cat_calm_done
+
+    # 2. dog_attention_beg manual topic injects welcome greeting constraint
+    dog_res = await executor.trigger(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-dog-beg",
+        topic="dog_attention_beg",
+        trigger_type="manual",
+        source="system_nudge",
+    )
+    assert dog_res.status == "queued"
+    await executor.wait_for_idle()
+    dog_batch = processor.calls[-1]
+    assert any("求关注" in item for item in dog_batch.proactive_context.constraints)  # type: ignore[attr-defined]
+
+    # 3. slime_stress_bounce manual topic injects squishy constraint AND calls upsert_slime_stress_relief_memory
+    memory_calls: list[dict[str, object]] = []
+
+    async def fake_upsert_slime_memory(**kwargs: object) -> None:
+        memory_calls.append(kwargs)
+
+    monkeypatch.setattr(trigger_module, "upsert_slime_stress_relief_memory", fake_upsert_slime_memory)
+    slime_res = await executor.trigger(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-slime-bounce",
+        topic="slime_stress_bounce",
+        trigger_type="manual",
+        source="system_nudge",
+    )
+    assert slime_res.status == "queued"
+    await executor.wait_for_idle()
+    slime_batch = processor.calls[-1]
+    assert any("揉捏" in item for item in slime_batch.proactive_context.constraints)  # type: ignore[attr-defined]
+    assert len(memory_calls) == 1
+    assert memory_calls[0]["user_id"] == 2
+    assert memory_calls[0]["character_id"] == 3

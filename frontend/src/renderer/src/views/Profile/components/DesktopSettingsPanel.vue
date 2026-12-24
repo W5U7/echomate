@@ -201,6 +201,7 @@ import { Check, RefreshRight } from '@element-plus/icons-vue'
 import { notify } from '@renderer/utils/uiFeedback'
 
 import ServerConnectionForm from '@renderer/components/ServerConnectionForm.vue'
+import { reportLive2DProactiveFeedbackByCharacter } from '@renderer/services/screenObservationService'
 import { expireSession } from '@renderer/services/sessionCoordinator'
 import { chatWorkspaceStore, type AppThemeMode } from '@renderer/stores/chatWorkspaceStore'
 import { getErrorMessage } from '@renderer/utils'
@@ -344,6 +345,15 @@ async function toggleObservationPaused(): Promise<void> {
   try {
     const nextPaused = await window.api.screenObservation.setPaused(!screenObservationPaused.value)
     chatWorkspaceStore.setScreenObservationPausedLocal(nextPaused)
+    const activePetCharacterId = chatWorkspaceStore.state.petState.context.characterId
+    // When the pet window is visible, Live2DPet/index.vue reports observation_paused on stateSync (single-owner dedup)
+    if (nextPaused && activePetCharacterId !== null && !chatWorkspaceStore.state.petState.visible) {
+      void reportLive2DProactiveFeedbackByCharacter(activePetCharacterId, {
+        interaction_id: `settings_pause_${Date.now()}`,
+        signal_type: 'observation_paused',
+        topic_tag: 'screen_observation'
+      }).catch(() => undefined)
+    }
     notify.success(nextPaused ? '已全局暂停屏幕观察' : '已恢复屏幕观察')
   } catch (error) {
     notify.error(getErrorMessage(error, '更新屏幕观察状态失败'))

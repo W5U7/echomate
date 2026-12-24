@@ -52,11 +52,14 @@ from app.live2d_proactive.domain.policies import (
     resolve_next_check_after_seconds,
 )
 from app.live2d_proactive.domain.policy_state import (
+    is_companion_sulking,
     normalize_policy_state,
     record_text_dispatch,
     resolve_latest_proactive_timestamp,
 )
 from app.live2d_proactive.domain.reply_guard import ProactiveReplyGuard
+from app.memory.repository import MemoryRepository
+from app.memory.screen_observation_capture import upsert_slime_stress_relief_memory
 from app.message.public import (
     ConversationHistoryCompressor,
     MessageProcessor,
@@ -174,11 +177,17 @@ class Live2DProactiveTriggerExecutor:
         frequency_config = resolve_live2d_proactive_frequency(
             profile.reply_strategy if profile is not None else None
         )
+        species_spec = get_species_ecosystem_spec(frequency_config.model_id)
         now = datetime.now(timezone.utc)
         policy_state = normalize_policy_state(
             profile.proactive_policy_state if profile is not None else None,
             base_interval_seconds=frequency_config.interval_seconds,
+            default_daily_bubble_budget=species_spec.default_daily_bubble_budget,
             now=now,
+        )
+        cat_sulking = (
+            frequency_config.model_id == "pixel-cat"
+            and is_companion_sulking(policy_state, now=now)
         )
         last_proactive_at = resolve_latest_proactive_timestamp(
             policy_state,
@@ -234,6 +243,7 @@ class Live2DProactiveTriggerExecutor:
             source=source,
             requested_topic=topic,
             now=now,
+            cat_sulking=cat_sulking,
         )
 
         self._candidate_tasks.set(dedup_key, task_id)
@@ -248,6 +258,7 @@ class Live2DProactiveTriggerExecutor:
                     task_id=task_id,
                     batch=batch,
                     base_interval_seconds=frequency_config.interval_seconds,
+                    cat_sulking=cat_sulking,
                 ),
                 on_done=lambda t: self._on_task_done(t, owner_key),
             )
@@ -277,6 +288,7 @@ class Live2DProactiveTriggerExecutor:
         task_id: str,
         batch: PendingMessageBatch,
         base_interval_seconds: int,
+        cat_sulking: bool = False,
     ) -> None:
         processor = self._processor
         sender = self._message_sender
@@ -290,6 +302,7 @@ class Live2DProactiveTriggerExecutor:
                     processor=processor,
                     sender=sender,
                     base_interval_seconds=base_interval_seconds,
+                    cat_sulking=cat_sulking,
                 )
             except asyncio.CancelledError:
                 raise
@@ -309,6 +322,7 @@ class Live2DProactiveTriggerExecutor:
         processor: MessageProcessor,
         sender: MessageSender,
         base_interval_seconds: int,
+        cat_sulking: bool = False,
     ) -> None:
         # 1) Short read transaction: load strategy + assemble prompt
         async with self._session_factory() as read_session:
@@ -379,11 +393,34 @@ class Live2DProactiveTriggerExecutor:
                         for_update=True,
                     )
                     if profile_write is not None:
+                        write_now = datetime.now(timezone.utc)
+                        if model_id == "pixel-cat" and is_companion_sulking(
+                            profile_write.proactive_policy_state,
+                            now=write_now,
+                        ):
+                            cat_sulking = True
+                        species_budget = get_species_ecosystem_spec(model_id).default_daily_bubble_budget
                         profile_write.proactive_policy_state = record_text_dispatch(
                             profile_write.proactive_policy_state,
                             base_interval_seconds=base_interval_seconds,
-                            now=datetime.now(timezone.utc),
+                            default_daily_bubble_budget=species_budget,
+                            now=write_now,
                         )
+
+                requested_topic = (
+                    batch.proactive_context.suggested_topic.strip()
+                    if batch.proactive_context is not None
+                    and isinstance(batch.proactive_context.suggested_topic, str)
+                    else ""
+                )
+                if requested_topic == "slime_stress_bounce":
+                    await upsert_slime_stress_relief_memory(
+                        db=write_session,
+                        repository=MemoryRepository(),
+                        user_id=batch.user_id,
+                        character_id=batch.character_id,
+                        now=datetime.now(timezone.utc),
+                    )
 
                 await write_session.commit()
             except Exception:
@@ -418,7 +455,9 @@ class Live2DProactiveTriggerExecutor:
             "compact_text": compact_reply_text,
             "topic_tag": topic_tag,
         }
-        if species_spec.preferred_proactive_micro_action != "none":
+        if cat_sulking:
+            extra_event_fields["mood_stance"] = "sulking"
+        elif species_spec.preferred_proactive_micro_action != "none":
             extra_event_fields["micro_action"] = species_spec.preferred_proactive_micro_action
 
         await processor.save_prompt_report(batch, processed=processed)
@@ -450,6 +489,7 @@ def _build_proactive_batch(
     source: Live2DProactiveSource,
     requested_topic: str | None,
     now: datetime,
+    cat_sulking: bool = False,
 ) -> PendingMessageBatch:
     interaction_type: ProactiveInteractionType = (
         "manual_topic" if trigger_type == "manual" else "periodic_checkin"
@@ -460,6 +500,24 @@ def _build_proactive_batch(
         else "请以当前角色身份发起一次自然、简短的桌宠陪伴互动。"
     )
     normalized_topic = requested_topic.strip()[:240] if isinstance(requested_topic, str) else ""
+    constraints: list[str] = [
+        "自然、轻量、不打扰。",
+        "回复控制在 1 到 2 句。",
+        "不要提到系统、后台任务或 prompt。",
+    ]
+    if cat_sulking:
+        constraints.append(
+            "当前正处于被连戳后的傲娇冷战期，请保持背身生闷气的简短嘴硬气话（例如“……别以为搭话我就原谅你了”），不要立刻热情软化。"
+        )
+    if normalized_topic == "dog_attention_beg":
+        constraints.append(
+            "用户刚刚回应了你在桌面的求关注跳跃，请用一句热情开心的元气迎宾问候回应。"
+        )
+    elif normalized_topic == "slime_stress_bounce":
+        constraints.append(
+            "用户刚刚连续揉捏、拍扁和抛掷你，把你弹得晕乎乎吐星星了；请用一句俏皮拟声（如啵唧/咕噜）的短句回应，顺便轻快关心对方压力消掉一点没。"
+        )
+
     proactive_context = ProactiveRuntimeContext(
         source=source,
         trigger_type=trigger_type,
@@ -468,11 +526,7 @@ def _build_proactive_batch(
         interaction_type=interaction_type,
         observation_id=None,
         suggested_topic=normalized_topic or None,
-        constraints=(
-            "自然、轻量、不打扰。",
-            "回复控制在 1 到 2 句。",
-            "不要提到系统、后台任务或 prompt。",
-        ),
+        constraints=tuple(constraints),
     )
     command = InboundUserMessageCommand(
         user_id=user_id,

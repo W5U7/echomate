@@ -50,3 +50,9 @@ export async function reportLive2DProactiveFeedbackByCharacter(
     }
   )
 }
+
+export {
+  getLive2DCompanionActivityByCharacter,
+  getLive2DCompanionBondByCharacter,
+  syncLive2DCompanionBondByCharacter
+} from './companionBondService'

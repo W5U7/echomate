@@ -8,7 +8,7 @@ import {
   type ScreenObservationIpcPort
 } from './registerScreenObservationIpc'
 import type { IpcMainRegistrar } from './typedIpc'
-import type { IpcAuthorizer } from './windowIpcCapabilities'
+import { createIpcAuthorizer, type IpcAuthorizer } from './windowIpcCapabilities'
 
 function createIpcHarness(): {
   ipcMain: IpcMainRegistrar
@@ -69,6 +69,8 @@ describe('IPC boundary payload validation (P2-2 & P2-6)', () => {
         preferences: { defaultPixelStyle: 'cat', pixelStyleOverride: null }
       },
       { type: 'trigger-manual-proactive' },
+      { type: 'trigger-manual-observe' },
+      { type: 'apply-style-to-profile', characterId: 1, modelId: 'pixel-slime' },
       { type: 'toggle-quick-reply' },
       { type: 'character-config-changed', characterId: 1, modelId: 'haru' }
     ]) {
@@ -170,5 +172,36 @@ describe('IPC boundary payload validation (P2-2 & P2-6)', () => {
     expect(port.reportChatActivity).toHaveBeenCalledWith(123456)
 
     errorSpy.mockRestore()
+  })
+
+  it('authorizes live2d-pet window for try-on setRendererPreferences and command while blocking main-only channels', () => {
+    const mainFrame = { url: 'app://echomate/live2d-pet' }
+    const petSender = { mainFrame } as unknown as Electron.WebContents
+    const authorizer = createIpcAuthorizer(
+      (sender) => (sender === petSender ? 'live2d-pet' : null),
+      (url) => url.startsWith('app://echomate/')
+    )
+
+    expect(() =>
+      authorizer(
+        petSender,
+        IPC_CHANNELS.live2dPet.setRendererPreferences,
+        mainFrame as unknown as Electron.WebFrameMain
+      )
+    ).not.toThrow()
+    expect(() =>
+      authorizer(
+        petSender,
+        IPC_CHANNELS.live2dPet.command,
+        mainFrame as unknown as Electron.WebFrameMain
+      )
+    ).not.toThrow()
+    expect(() =>
+      authorizer(
+        petSender,
+        IPC_CHANNELS.serverConfig.setOrigin,
+        mainFrame as unknown as Electron.WebFrameMain
+      )
+    ).toThrow(/IPC_UNAUTHORIZED/)
   })
 })

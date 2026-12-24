@@ -267,13 +267,16 @@ export function computePixelInteractiveBounds(
 
 export function computePixelPetBubbleAnchor(
   layout: PixelPetLayout,
-  topNonEmptyRow: number
+  topNonEmptyRow: number,
+  extraClearancePx = 0
 ): PetBubbleAnchor {
   const headTopPx = Math.round(layout.spriteTopCss + clampGrid(topNonEmptyRow) * layout.zoom)
+  const clearanceMargin = 8 + Math.max(0, Math.round(extraClearancePx))
+  const safeBottom = Math.min(headTopPx - 4, Math.max(24, headTopPx - clearanceMargin))
   return {
     centerXRatio: 0.5,
     headTopPx,
-    maxBubbleBottomPx: Math.max(48, headTopPx - 8)
+    maxBubbleBottomPx: Math.max(20, safeBottom)
   }
 }
 

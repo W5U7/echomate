@@ -16,6 +16,13 @@ import {
 
 export type Live2DPetPhase = Live2DActivity
 
+export interface Live2DPetReactionBadge {
+  microAction: string
+  emotion: Live2DEmotion
+  activity: string | null
+  appCategory: string | null
+}
+
 export interface Live2DPetState {
   characterId: number | null
   modelId: Live2DModelId
@@ -25,6 +32,7 @@ export interface Live2DPetState {
   microAction: string | null
   reactionSequence: number
   emotionSyncSequence: number
+  reactionBadge: Live2DPetReactionBadge | null
   rendererPreferences: PetRendererPreferences
 }
 
@@ -48,6 +56,8 @@ export type Live2DPetStreamEvent =
       characterId: number
       emotion: Live2DEmotion
       microAction?: string | null
+      activity?: string | null
+      appCategory?: string | null
     }
   | { type: 'pet-reaction-end'; characterId: number }
   | { type: 'error'; characterId: number }
@@ -75,6 +85,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     microAction: null,
     reactionSequence: 0,
     emotionSyncSequence: 0,
+    reactionBadge: null,
     rendererPreferences: { ...DEFAULT_PET_RENDERER_PREFERENCES }
   })
 
@@ -91,6 +102,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       mutableState.microAction = null
       mutableState.reactionSequence = 0
       mutableState.emotionSyncSequence = 0
+      mutableState.reactionBadge = null
       return 'applied'
     }
 
@@ -110,6 +122,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       mutableState.microAction = null
       mutableState.reactionSequence = 0
       mutableState.emotionSyncSequence = 0
+      mutableState.reactionBadge = null
       return 'applied'
     }
 
@@ -123,6 +136,8 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       event.type === 'physics-event' ||
       event.type === 'system-power-state' ||
       event.type === 'trigger-manual-proactive' ||
+      event.type === 'trigger-manual-observe' ||
+      event.type === 'apply-style-to-profile' ||
       event.type === 'toggle-quick-reply'
     ) {
       return 'ignored'
@@ -141,18 +156,26 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       mutableState.emotion = event.emotion
       mutableState.microAction = event.microAction ?? 'nod'
       mutableState.reactionSequence += 1
+      mutableState.reactionBadge = {
+        microAction: mutableState.microAction,
+        emotion: event.emotion,
+        activity: event.activity ?? null,
+        appCategory: event.appCategory ?? null
+      }
       mutableState.phase = 'idle'
       return 'applied'
     }
 
     if (event.type === 'pet-reaction-end') {
       mutableState.microAction = null
+      mutableState.reactionBadge = null
       mutableState.phase = 'idle'
       return 'applied'
     }
 
     if (event.type === 'processing') {
       mutableState.microAction = null
+      mutableState.reactionBadge = null
       mutableState.phase = 'thinking'
       return 'applied'
     }
@@ -160,6 +183,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     if (event.type === 'reply-chunk') {
       applyEmotion(event.emotion)
       mutableState.microAction = null
+      mutableState.reactionBadge = null
       mutableState.phase = 'talking'
       mutableState.talkingSequence += 1
       return 'applied'
@@ -169,6 +193,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       if (applyEmotion(event.emotion)) {
         mutableState.emotionSyncSequence += 1
       }
+      mutableState.reactionBadge = null
       const normalizedMicroAction = normalizeMicroActionValue(event.microAction)
       if (normalizedMicroAction) {
         mutableState.microAction = normalizedMicroAction

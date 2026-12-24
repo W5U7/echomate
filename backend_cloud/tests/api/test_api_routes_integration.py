@@ -23,6 +23,9 @@ from app.llm_settings.service import (
 )
 from app.llm_settings.usage_service import UsagePeriodTotals, UsageSummaryResponse
 from app.schemas.chat_model import (
+    Live2DCompanionActivityItem,
+    Live2DCompanionActivityResponse,
+    Live2DCompanionBondResponse,
     Live2DProactiveFeedbackResponse,
     Live2DProactiveObserveAcceptedResponse,
 )
@@ -96,6 +99,9 @@ async def _api_client(*, authenticated: bool):
         ("POST", "/api/aichat/conversations/by-character/3/live2d/proactive-signals"),
         ("POST", "/api/aichat/conversations/by-character/3/live2d/proactive-observe"),
         ("POST", "/api/aichat/conversations/by-character/3/live2d/proactive-feedback"),
+        ("GET", "/api/aichat/conversations/by-character/3/live2d/companion-bond"),
+        ("POST", "/api/aichat/conversations/by-character/3/live2d/companion-bond"),
+        ("GET", "/api/aichat/conversations/by-character/3/live2d/companion-activity"),
         ("POST", "/api/me/avatar"),
         ("DELETE", "/api/characters/3/avatar"),
         ("GET", "/api/settings/llm"),
@@ -419,3 +425,99 @@ async def test_settings_usage_lorebook_and_memory_http_routes_enforce_validation
         assert r_mem_bin.json()["error"]["code"] == "VALIDATION_ERROR"
 
         assert (await client.delete("/api/memory/31")).json()["data"]["result"] == "deleted"
+
+
+@pytest.mark.asyncio
+async def test_phase2_companion_bond_and_activity_http_routes_and_strict_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sample_bond = Live2DCompanionBondResponse(
+        pet_affinity=0.64,
+        play_count=4,
+        bounce_count=2,
+        mood_stance="playful",
+        cool_down_until=None,
+        last_interaction_kind="slime_stress_bounce",
+        last_interaction_at="2026-07-11T12:00:00+00:00",
+    )
+
+    async def fake_get_bond(**kwargs: object) -> Live2DCompanionBondResponse:
+        assert kwargs["user_id"] == 7
+        assert kwargs["character_id"] == 3
+        return sample_bond
+
+    async def fake_sync_bond(**kwargs: object) -> Live2DCompanionBondResponse:
+        assert kwargs["user_id"] == 7
+        assert kwargs["character_id"] == 3
+        payload = kwargs["payload"]
+        assert payload.pet_affinity == 0.85  # type: ignore[attr-defined]
+        assert payload.bounce_delta == 1  # type: ignore[attr-defined]
+        return sample_bond.model_copy(update={"pet_affinity": 0.85, "bounce_count": 3})
+
+    async def fake_get_activity(**kwargs: object) -> Live2DCompanionActivityResponse:
+        assert kwargs["user_id"] == 7
+        assert kwargs["character_id"] == 3
+        return Live2DCompanionActivityResponse(
+            items=[
+                Live2DCompanionActivityItem(
+                    ts="2026-07-11T12:00:00+00:00",
+                    observation_id="obs-spotme-1",
+                    action="react_only",
+                    app_category="ide",
+                    activity="coding",
+                    workstream_pattern="deep_focus",
+                    summary_label="微表情陪伴 · 深度专注写代码",
+                )
+            ],
+            companion_bond=sample_bond,
+            daily_bubble_used=3,
+            daily_bubble_budget=18,
+        )
+
+    monkeypatch.setattr(live2d_proactive.proactive_observe_executor, "get_companion_bond", fake_get_bond)
+    monkeypatch.setattr(live2d_proactive.proactive_observe_executor, "sync_companion_bond", fake_sync_bond)
+    monkeypatch.setattr(live2d_proactive.proactive_observe_executor, "get_companion_activity", fake_get_activity)
+
+    async with _api_client(authenticated=True) as client:
+        r_get_bond = await client.get("/api/aichat/conversations/by-character/3/live2d/companion-bond")
+        assert r_get_bond.status_code == 200
+        assert r_get_bond.json()["data"]["pet_affinity"] == 0.64
+
+        r_sync_bond = await client.post(
+            "/api/aichat/conversations/by-character/3/live2d/companion-bond",
+            json={
+                "pet_affinity": 0.85,
+                "bounce_delta": 1,
+                "mood_stance": "playful",
+                "interaction_kind": "slime_stress_bounce",
+                "record_stress_relief_memory": True,
+            },
+        )
+        assert r_sync_bond.status_code == 200
+        assert r_sync_bond.json()["data"]["bounce_count"] == 3
+
+        # Out-of-range affinity, excessive delta, and unknown extra fields rejected with 422
+        assert (
+            await client.post(
+                "/api/aichat/conversations/by-character/3/live2d/companion-bond",
+                json={"pet_affinity": 1.5},
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                "/api/aichat/conversations/by-character/3/live2d/companion-bond",
+                json={"play_delta": 99},
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                "/api/aichat/conversations/by-character/3/live2d/companion-bond",
+                json={"unexpected_field": True},
+            )
+        ).status_code == 422
+
+        r_activity = await client.get("/api/aichat/conversations/by-character/3/live2d/companion-activity")
+        assert r_activity.status_code == 200
+        activity_data = r_activity.json()["data"]
+        assert activity_data["daily_bubble_budget"] == 18
+        assert activity_data["items"][0]["summary_label"] == "微表情陪伴 · 深度专注写代码"

@@ -7,6 +7,15 @@
       </div>
       <div class="header-actions">
         <button
+          v-if="speciesPresets.length"
+          class="ghost-btn"
+          type="button"
+          :disabled="loading || saving || importingPresets"
+          @click="handleImportSpeciesPresets"
+        >
+          {{ importingPresets ? '导入中...' : '一键导入物种词条' }}
+        </button>
+        <button
           class="icon-btn"
           type="button"
           title="刷新"
@@ -246,21 +255,30 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Delete, Hide, Plus, Refresh, Select, View } from '@element-plus/icons-vue'
 import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
 import StateBlock from '@renderer/components/StateBlock.vue'
+import { createLorebookEntry } from '@renderer/services/lorebookService'
 import type { LorebookEntry } from '@renderer/types/lorebookServiceType'
+import { getErrorMessage } from '@renderer/utils'
+import { getSpeciesLorebookPresetsForModel } from '@renderer/views/Contacts/features/character-profile/personaTemplates'
 import { LOREBOOK_TRIGGER_TYPE_LABELS as triggerTypeLabels } from '@renderer/views/Contacts/features/lorebook/rules'
 import { useLorebookEditor } from '@renderer/views/Contacts/features/lorebook/useLorebookEditor'
+import { DEFAULT_LIVE2D_MODEL_ID, type Live2DModelId } from '@shared/live2dModelContract'
 
 interface Props {
   characterId: number
+  modelId?: Live2DModelId
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), {
+  modelId: DEFAULT_LIVE2D_MODEL_ID
+})
 const keywordInput = ref('')
+const importingPresets = ref(false)
+const speciesPresets = computed(() => getSpeciesLorebookPresetsForModel(props.modelId))
 
 const {
   addKeywordChip,
@@ -341,6 +359,28 @@ async function handleStartCreate(): Promise<void> {
 async function handleSaveEntry(): Promise<void> {
   commitKeywordInput()
   await saveEntry()
+}
+
+async function handleImportSpeciesPresets(): Promise<void> {
+  if (loading.value || importingPresets.value || !speciesPresets.value.length) return
+  const existingTitles = new Set(sortedEntries.value.map((entry) => entry.title.trim()))
+  const missing = speciesPresets.value.filter((preset) => !existingTitles.has(preset.title.trim()))
+  if (!missing.length) {
+    notify.success('该物种预设词条均已存在')
+    return
+  }
+  importingPresets.value = true
+  try {
+    for (const preset of missing) {
+      await createLorebookEntry(props.characterId, preset)
+    }
+    await loadEntries()
+    notify.success(`已导入 ${missing.length} 条物种预设词条`)
+  } catch (error) {
+    notify.error(getErrorMessage(error, '导入物种词条失败'))
+  } finally {
+    importingPresets.value = false
+  }
 }
 
 async function confirmRemoveEntry(entry: LorebookEntry): Promise<void> {

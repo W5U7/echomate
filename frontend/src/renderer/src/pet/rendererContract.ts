@@ -48,6 +48,20 @@ export interface PetRenderState {
   characterKey?: string | null
   /** Optional system power suspension flag (sleep / lock screen) */
   powerPaused?: boolean
+  /** True when a cat cold-war sulking lock should resist interruption by routine background bubbles */
+  preserveCatSulking?: boolean
+}
+
+export type CompanionBehaviorSignal =
+  | { kind: 'cat_sulking_entered' }
+  | { kind: 'cat_sulking_thawed' }
+  | { kind: 'cat_sustained_headpat'; sustainedMs: number }
+  | { kind: 'slime_stress_bounce'; bounceEnergy: number }
+
+export interface CompanionBondHydration {
+  petAffinity?: number
+  moodStance?: 'neutral' | 'sulking' | 'playful' | 'soothed'
+  coolDownRemainingMs?: number
 }
 
 export type PetPreviewAction =

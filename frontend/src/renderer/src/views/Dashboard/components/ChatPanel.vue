@@ -26,6 +26,56 @@
       </StateBlock>
 
       <div class="chat-body-wrap">
+        <section v-if="isLive2DHistory" class="companion-activity-bar" aria-label="桌宠陪伴摘要">
+          <div class="companion-activity-head">
+            <div class="companion-activity-pills">
+              <strong class="companion-activity-title">静默陪伴摘要</strong>
+              <span v-if="companionActivity" class="activity-pill">
+                今日气泡 {{ companionActivity.daily_bubble_used }} /
+                {{ companionActivity.daily_bubble_budget }}
+              </span>
+              <span v-if="companionActivity" class="activity-pill">
+                亲密度 {{ Math.round(companionActivity.companion_bond.pet_affinity * 100) }}%
+              </span>
+              <span v-if="isCompanionSulking" class="activity-pill is-sulking"> 傲娇冷战中 </span>
+            </div>
+            <button
+              type="button"
+              class="companion-activity-toggle"
+              :aria-expanded="showCompanionActivity"
+              @click="toggleCompanionActivity"
+            >
+              {{ showCompanionActivity ? '收起摘要' : '查看静默记录' }}
+            </button>
+          </div>
+          <div v-if="showCompanionActivity" class="companion-activity-body">
+            <p
+              v-if="loadingCompanionActivity && !companionActivity"
+              class="companion-activity-empty"
+            >
+              正在读取陪伴摘要…
+            </p>
+            <ul
+              v-else-if="companionActivity && companionActivity.items.length"
+              class="activity-list"
+            >
+              <li
+                v-for="item in companionActivity.items.slice(0, 8)"
+                :key="`${item.observation_id}:${item.ts}`"
+                class="activity-row"
+              >
+                <span class="activity-badge" :class="`action-${item.action}`">
+                  {{ item.summary_label }}
+                </span>
+                <time class="activity-time">{{ formatActivityTime(item.ts) }}</time>
+              </li>
+            </ul>
+            <p v-else class="companion-activity-empty">
+              暂无近期静默观察记录（仅展示脱敏场景标签，不保存原始截图）。
+            </p>
+          </div>
+        </section>
+
         <ChatMessageList
           ref="messageListRef"
           :messages="messages"
@@ -110,6 +160,7 @@ import { ArrowDown } from '@element-plus/icons-vue'
 import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
+import { getLive2DCompanionActivityByCharacter } from '@renderer/services/companionBondService'
 import { ensureCurrentUser } from '@renderer/services/authSessionState'
 import { getCachedCurrentUser } from '@renderer/services/authSessionStateStore'
 import {
@@ -128,6 +179,7 @@ import type {
 import type { ChatReplyDoneEventData } from '@renderer/types/chatStreamContract'
 import type { UserMeResponse } from '@renderer/types/authServiceType'
 import type { CharacterItem } from '@renderer/types/characterServiceType'
+import type { Live2DCompanionActivityResponse } from '@renderer/types/screenObservationContract'
 import { getErrorMessage } from '@renderer/utils'
 import type { Live2DPetCharacterContext } from '@shared/electronIpcContract'
 
@@ -180,6 +232,10 @@ const chatBodyRef = computed(() => messageListRef.value?.getScrollElement() ?? n
 const activeHistoryChannel = ref<ConversationChannel>(chatWorkspaceStore.state.activeHistoryChannel)
 const currentUser = computed<UserMeResponse | null>(() => getCachedCurrentUser())
 const newMessagesBelowCount = ref(0)
+const showCompanionActivity = ref(false)
+const loadingCompanionActivity = ref(false)
+const companionActivity = ref<Live2DCompanionActivityResponse | null>(null)
+let companionActivityLoadEpoch = 0
 const chatViewport = useChatViewport(chatBodyRef)
 const { isAtBottom, scrollToBottom } = chatViewport
 
@@ -248,6 +304,46 @@ const sendMessage = composer.sendMessage
 const currentMood = computed(() => resolveCurrentMood(messages.value))
 
 const isLive2DHistory = computed(() => activeHistoryChannel.value === 'live2d')
+const isCompanionSulking = computed(() => {
+  const bond = companionActivity.value?.companion_bond
+  if (!bond || bond.mood_stance !== 'sulking') return false
+  if (!bond.cool_down_until) return false
+  const parsed = Date.parse(bond.cool_down_until)
+  return Number.isFinite(parsed) && parsed > Date.now()
+})
+
+async function loadCompanionActivity(characterId: number): Promise<void> {
+  const epoch = ++companionActivityLoadEpoch
+  loadingCompanionActivity.value = true
+  try {
+    const result = await getLive2DCompanionActivityByCharacter(characterId)
+    if (epoch !== companionActivityLoadEpoch || props.activeCharacter?.id !== characterId) return
+    companionActivity.value = result
+  } catch {
+    if (epoch === companionActivityLoadEpoch) {
+      companionActivity.value = null
+    }
+  } finally {
+    if (epoch === companionActivityLoadEpoch) {
+      loadingCompanionActivity.value = false
+    }
+  }
+}
+
+function toggleCompanionActivity(): void {
+  showCompanionActivity.value = !showCompanionActivity.value
+  if (showCompanionActivity.value && props.activeCharacter?.id && !loadingCompanionActivity.value) {
+    void loadCompanionActivity(props.activeCharacter.id)
+  }
+}
+
+function formatActivityTime(ts: string): string {
+  const parsed = new Date(ts)
+  if (Number.isNaN(parsed.getTime())) return ''
+  const hh = String(parsed.getHours()).padStart(2, '0')
+  const mm = String(parsed.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
+}
 
 const isActiveCharacterThinking = computed(() =>
   chatWorkspaceStore.isCharacterThinking(props.activeCharacter?.id ?? null)
@@ -558,7 +654,16 @@ watch(
       }
     }
     if (!characterId) {
+      companionActivity.value = null
       return
+    }
+    if (characterId !== previousCharacterId) {
+      companionActivity.value = null
+    }
+    if (historyChannel === 'live2d') {
+      void loadCompanionActivity(characterId)
+    } else {
+      companionActivity.value = null
     }
     await history.load(characterId)
     const currentCharacter = props.activeCharacter
@@ -654,6 +759,119 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.companion-activity-bar {
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--em-border);
+  background: color-mix(in srgb, var(--em-panel-soft) 72%, var(--em-panel));
+  padding: 9px 16px;
+  display: grid;
+  gap: 8px;
+}
+
+.companion-activity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.companion-activity-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.companion-activity-title {
+  font-size: var(--em-font-xs);
+  color: var(--em-text);
+}
+
+.activity-pill {
+  padding: 2px 8px;
+  border-radius: var(--em-radius-pill);
+  background: var(--em-panel);
+  border: 1px solid var(--em-border);
+  color: var(--em-text-soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.activity-pill.is-sulking {
+  border-color: var(--em-warning-border);
+  background: var(--em-warning-soft);
+  color: var(--em-warning);
+}
+
+.companion-activity-toggle {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
+  color: var(--em-accent-strong);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.companion-activity-toggle:hover {
+  background: var(--em-accent-soft);
+}
+
+.companion-activity-body {
+  display: grid;
+  gap: 6px;
+}
+
+.companion-activity-empty {
+  margin: 0;
+  color: var(--em-muted);
+  font-size: 12px;
+}
+
+.activity-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 5px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.activity-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.activity-badge {
+  padding: 2px 8px;
+  border-radius: var(--em-radius-pill);
+  background: var(--em-panel);
+  border: 1px solid var(--em-border);
+  color: var(--em-text-soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.activity-badge.action-react_only {
+  border-color: color-mix(in srgb, var(--em-accent) 32%, var(--em-border));
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+}
+
+.activity-time {
+  color: var(--em-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .scroll-latest-fab {

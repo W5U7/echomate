@@ -2,6 +2,13 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
+import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifest'
+import {
+  computePixelPetBubbleAnchor,
+  computePixelPetLayout
+} from '@renderer/pet/pixel/pixelPetHitMask'
+import { LIVE2D_PET_SCALE_OPTIONS } from '@shared/live2dModelContract'
+
 import Live2DPetBubble from './Live2DPetBubble.vue'
 
 describe('Live2DPetBubble compact & interactive compatibility', () => {
@@ -71,5 +78,53 @@ describe('Live2DPetBubble compact & interactive compatibility', () => {
 
     await bubble.trigger('click')
     expect(wrapper.emitted('handoff')).toBeUndefined()
+  })
+
+  it('Phase 2 METRIC-P10 & OPT-CAT-E5/OPT-SLIME-E2: differentiates species bubble skins, slime compact threshold, and guarantees >= 4px clearance across all 6 scales', async () => {
+    const wrapper = mount(Live2DPetBubble, {
+      props: {
+        visible: true,
+        text: '熬夜写代码记得早点睡。',
+        compactText: '别熬夜哦',
+        tone: 'normal',
+        interactive: true,
+        maxBottomPx: 180,
+        pixelStyle: 'cat'
+      }
+    })
+    expect(wrapper.find('.pet-bubble').classes()).toContain('style-cat')
+    expect(wrapper.find('.pet-bubble-handoff-hint').text()).toBe('勉强聊聊 ↗')
+
+    await wrapper.setProps({ pixelStyle: 'dog' })
+    expect(wrapper.find('.pet-bubble').classes()).toContain('style-dog')
+    expect(wrapper.find('.pet-bubble-handoff-hint').text()).toBe('一起聊聊 ↗')
+
+    await wrapper.setProps({ pixelStyle: 'slime' })
+    expect(wrapper.find('.pet-bubble').classes()).toContain('style-slime')
+    expect(wrapper.find('.pet-bubble-handoff-hint').text()).toBe('啵唧聊聊 ↗')
+
+    // At maxBottomPx=108 (available=98px), low-profile slime stays non-compact while cat switches to compact
+    await wrapper.setProps({ maxBottomPx: 108, pixelStyle: 'slime' })
+    expect(wrapper.find('.pet-bubble').classes()).not.toContain('is-compact')
+    await wrapper.setProps({ maxBottomPx: 108, pixelStyle: 'cat' })
+    expect(wrapper.find('.pet-bubble').classes()).toContain('is-compact')
+
+    // Across all 6 scales (0.25x..1.5x), bubble anchor maintains >= 4px head clearance and >= 6px extra retreat for slime crown-pop
+    for (const option of LIVE2D_PET_SCALE_OPTIONS) {
+      const width = Math.round(360 * option.value)
+      const height = Math.round(520 * option.value)
+      const layout = computePixelPetLayout(width, height, 'pet')
+      for (const style of ['cat', 'dog', 'slime'] as const) {
+        const topRow = getPixelPetManifest(style).silhouetteByFrame.normal_0.top
+        const anchor = computePixelPetBubbleAnchor(layout, topRow)
+        expect(anchor.headTopPx - anchor.maxBubbleBottomPx).toBeGreaterThanOrEqual(4)
+        if (style === 'slime') {
+          const crownPopAnchor = computePixelPetBubbleAnchor(layout, Math.max(0, topRow - 2), 6)
+          expect(
+            anchor.maxBubbleBottomPx - crownPopAnchor.maxBubbleBottomPx
+          ).toBeGreaterThanOrEqual(6)
+        }
+      }
+    }
   })
 })

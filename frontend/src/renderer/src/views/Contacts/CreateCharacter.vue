@@ -10,8 +10,8 @@
       <form class="form" @submit.prevent="handleSubmit">
         <div class="template-section">
           <div class="template-head">
-            <span>性格起点模板（可选）</span>
-            <small>选择后会预填简介与初始人设提示词，创建后可随时微调</small>
+            <span>性格与物种起点模板（可选）</span>
+            <small>选择后将同步绑定推荐桌宠形态、作息策略、人设与物种世界观词条</small>
           </div>
           <div class="template-grid">
             <button
@@ -23,7 +23,19 @@
               :disabled="submitting"
               @click="toggleTemplate(tpl.id)"
             >
-              <strong>{{ tpl.name }}</strong>
+              <div class="template-card-head">
+                <PixelPetThumbnail
+                  v-if="resolveTemplateStyle(tpl)"
+                  :size="32"
+                  :style-id="resolveTemplateStyle(tpl)!"
+                />
+                <div class="template-title-wrap">
+                  <strong>{{ tpl.name }}</strong>
+                  <span v-if="tpl.speciesBadgeLabel" class="template-species-badge">
+                    {{ tpl.speciesBadgeLabel }}
+                  </span>
+                </div>
+              </div>
               <small>{{ tpl.tagline }}</small>
             </button>
           </div>
@@ -114,18 +126,21 @@ import { useRouter } from 'vue-router'
 
 import AvatarCropDialog from '@renderer/components/AvatarCropDialog.vue'
 import AvatarImage from '@renderer/components/AvatarImage.vue'
+import PixelPetThumbnail from '@renderer/components/pet/PixelPetThumbnail.vue'
 import StateBlock from '@renderer/components/StateBlock.vue'
-import {
-  createCharacter,
-  updateCharacter,
-  uploadCharacterAvatar
-} from '@renderer/services/characterService'
+import { createCharacter, uploadCharacterAvatar } from '@renderer/services/characterService'
+import { createLorebookEntry } from '@renderer/services/lorebookService'
 import { getErrorMessage } from '@renderer/utils'
 import { notifyCharacterCreated } from '@renderer/utils/companionFeedback'
 import {
   CHARACTER_PERSONA_TEMPLATES,
   type CharacterPersonaTemplate
 } from '@renderer/views/Contacts/features/character-profile/personaTemplates'
+import {
+  buildReplyStrategy,
+  createCharacterProfileEditorForm
+} from '@renderer/views/Contacts/features/character-profile/rules'
+import { modelIdToPixelStyle, type PixelPetStyle } from '@shared/petRendererContract'
 
 const router = useRouter()
 const personaTemplates = CHARACTER_PERSONA_TEMPLATES
@@ -152,6 +167,10 @@ function goBack(): void {
 function getSelectedTemplate(): CharacterPersonaTemplate | null {
   if (!selectedTemplateId.value) return null
   return personaTemplates.find((item) => item.id === selectedTemplateId.value) ?? null
+}
+
+function resolveTemplateStyle(template: CharacterPersonaTemplate): PixelPetStyle | null {
+  return modelIdToPixelStyle(template.recommendedModelId)
 }
 
 function toggleTemplate(templateId: string): void {
@@ -231,24 +250,33 @@ async function handleSubmit(): Promise<void> {
   submitting.value = true
   errorMessage.value = ''
   try {
-    const created = await createCharacter({
-      name: form.name.trim(),
-      short_description: form.short_description.trim() || null
-    })
-    createdCharacterId.value = created.id
     const selectedTemplate = getSelectedTemplate()
-    if (selectedTemplate) {
-      try {
-        await updateCharacter(created.id, {
-          profile: {
+    const profilePayload = selectedTemplate
+      ? (() => {
+          const baseForm = createCharacterProfileEditorForm()
+          baseForm.live2d_model_id = selectedTemplate.recommendedModelId
+          baseForm.live2d_proactive_frequency_mode = selectedTemplate.defaultProactiveFrequencyMode
+          baseForm.live2d_quiet_hours_enabled = selectedTemplate.defaultQuietHours.enabled
+          baseForm.live2d_quiet_hours_start_hour = selectedTemplate.defaultQuietHours.start_hour
+          baseForm.live2d_quiet_hours_end_hour = selectedTemplate.defaultQuietHours.end_hour
+          return {
             system_prompt: selectedTemplate.systemPrompt,
             speaking_style: selectedTemplate.speakingStyle,
-            personality_traits: selectedTemplate.personalityTraits.join('、')
+            personality_traits: selectedTemplate.personalityTraits.join('、'),
+            reply_strategy: buildReplyStrategy(baseForm)
           }
-        })
-      } catch (error) {
-        console.warn('Failed to apply persona template after creation', error)
-      }
+        })()
+      : undefined
+    const created = await createCharacter({
+      name: form.name.trim(),
+      short_description: form.short_description.trim() || null,
+      ...(profilePayload ? { profile: profilePayload } : {})
+    })
+    createdCharacterId.value = created.id
+    if (selectedTemplate && selectedTemplate.lorebookPresets.length > 0) {
+      await Promise.allSettled(
+        selectedTemplate.lorebookPresets.map((entry) => createLorebookEntry(created.id, entry))
+      )
     }
     if (selectedAvatarFile.value) {
       try {
@@ -366,7 +394,7 @@ onBeforeUnmount(() => {
 
 .template-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
   gap: 8px;
 }
 
@@ -379,10 +407,34 @@ onBeforeUnmount(() => {
   font: inherit;
   cursor: pointer;
   display: grid;
-  gap: 4px;
+  gap: 6px;
+  align-content: start;
   transition:
     border-color var(--em-duration-fast) ease,
     background-color var(--em-duration-fast) ease;
+}
+
+.template-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.template-title-wrap {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.template-species-badge {
+  width: max-content;
+  padding: 1px 6px;
+  border-radius: var(--em-radius-pill);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .template-card:hover:not(:disabled) {

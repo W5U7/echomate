@@ -12,6 +12,11 @@ from app.memory.repository import MemoryRepository
 from app.memory.types import MemoryExtractionCandidate
 
 DAILY_SCREEN_CAPTURE_KEY_PREFIX = "relationship_event:daily_screen:"
+SLIME_STRESS_RELIEF_CAPTURE_KEY_PREFIX = "companion_bond:slime_stress_relief:"
+SLIME_STRESS_RELIEF_DEDUP_SECONDS = 60
+SLIME_STRESS_RELIEF_MEMORY_CONTENT = (
+    "CONTACT_USER 感到压力或想放松时，喜欢通过揉捏、拍扁和抛掷桌面史莱姆来解压。"
+)
 SCREEN_OBSERVATION_MAX_CONFIDENCE = 75
 SCREEN_OBSERVATION_MAX_SALIENCE = 55
 SCREEN_OBSERVATION_FEEDBACK_SALIENCE_BOOST = 15
@@ -144,6 +149,87 @@ async def promote_daily_screen_observation_on_feedback(
     return await repository.update_character_memory(
         db,
         memory=record,
+        salience=next_salience,
+    )
+
+
+async def upsert_slime_stress_relief_memory(
+    *,
+    db: AsyncSession,
+    repository: Any,
+    user_id: int,
+    character_id: int,
+    now: datetime | None = None,
+) -> Any | None:
+    """史莱姆高频揉捏解压事件触发时，并发安全地幂等沉淀/强化长期习惯记忆（尊重用户锁定与去重窗口）。"""
+    if isinstance(repository, MemoryRepository) and not hasattr(db, "execute"):
+        return None
+    current = now or datetime.now(timezone.utc)
+    capture_key = f"{SLIME_STRESS_RELIEF_CAPTURE_KEY_PREFIX}{int(user_id)}:{int(character_id)}"
+
+    async def _fetch_existing() -> Any | None:
+        if isinstance(repository, MemoryRepository):
+            return await repository.get_character_memory_by_capture_key(
+                db,
+                capture_key=capture_key,
+                for_update=True,
+            )
+        return await repository.get_character_memory_by_capture_key(
+            db,
+            capture_key=capture_key,
+        )
+
+    existing = await _fetch_existing()
+    if existing is None:
+        if hasattr(repository, "insert_character_memory_on_conflict_do_nothing"):
+            inserted = await repository.insert_character_memory_on_conflict_do_nothing(
+                db,
+                user_id=user_id,
+                character_id=character_id,
+                category="profile",
+                content=SLIME_STRESS_RELIEF_MEMORY_CONTENT,
+                capture_key=capture_key,
+                pinned=False,
+                locked_by_user=False,
+                salience=62,
+            )
+            if inserted is not None:
+                return inserted
+            existing = await _fetch_existing()
+            if existing is None:
+                return None
+        else:
+            return await repository.create_character_memory(
+                db,
+                user_id=user_id,
+                character_id=character_id,
+                category="profile",
+                content=SLIME_STRESS_RELIEF_MEMORY_CONTENT,
+                pinned=False,
+                locked_by_user=False,
+                salience=62,
+                capture_key=capture_key,
+            )
+
+    if bool(getattr(existing, "locked_by_user", False)):
+        return existing
+
+    updated_at = getattr(existing, "updated_at", None)
+    if isinstance(updated_at, datetime):
+        updated_utc = (
+            updated_at.replace(tzinfo=timezone.utc)
+            if updated_at.tzinfo is None
+            else updated_at.astimezone(timezone.utc)
+        )
+        if 0 <= (current - updated_utc).total_seconds() < SLIME_STRESS_RELIEF_DEDUP_SECONDS:
+            return existing
+
+    raw_salience = getattr(existing, "salience", None)
+    current_salience = 62 if raw_salience is None else int(raw_salience)
+    next_salience = min(75, max(current_salience, current_salience + 3))
+    return await repository.update_character_memory(
+        db,
+        memory=existing,
         salience=next_salience,
     )
 

@@ -51,7 +51,11 @@ from app.crud.merge_history import (
     list_completed_merge_histories_by_conversation,
 )
 from app.db.database import AsyncSessionLocal
-from app.contracts.live2d import ProactiveFeedbackSignal
+from app.contracts.live2d import DEFAULT_LIVE2D_MODEL_ID, Live2DModelId, ProactiveFeedbackSignal
+from app.contracts.species import (
+    get_species_ecosystem_spec,
+    is_species_late_night_react_only_watch,
+)
 from app.live2d_proactive.public import (
     CHAT_ACTIVE_SUPPRESS_SECONDS,
     Live2DProactiveDecider,
@@ -61,19 +65,24 @@ from app.live2d_proactive.public import (
     apply_feedback_signal,
     as_aware_utc,
     compress_live2d_history_if_configured,
+    is_companion_sulking,
     is_daily_bubble_budget_exhausted,
     normalize_candidate_id,
+    normalize_companion_bond,
     normalize_policy_state,
     persist_reply_plan_in_tx,
     record_screen_dispatch,
     resolve_latest_proactive_timestamp,
     resolve_live2d_proactive_frequency,
+    update_companion_bond,
 )
+from app.lorebook.matcher import LorebookMatcher
 from app.memory.repository import MemoryRepository
 from app.memory.retriever import MemoryRetriever
 from app.memory.screen_observation_capture import (
     normalize_screen_observation_statement,
     promote_daily_screen_observation_on_feedback,
+    upsert_slime_stress_relief_memory,
 )
 from app.message.public import (
     ConversationHistoryCompressor,
@@ -84,6 +93,10 @@ from app.message.public import (
 from app.models.chat import Message
 from app.models.enums import MessageSenderType
 from app.schemas.chat_model import (
+    Live2DCompanionActivityItem,
+    Live2DCompanionActivityResponse,
+    Live2DCompanionBondResponse,
+    Live2DCompanionBondSyncRequest,
     Live2DProactiveFeedbackRequest,
     Live2DProactiveFeedbackResponse,
     Live2DProactiveObserveAcceptedResponse,
@@ -150,6 +163,8 @@ class _PendingObservationJob:
     daily_bubble_budget_exhausted: bool
     lock_key: str
     lock_token: str
+    force_react_only_watch: bool = False
+    timezone_offset_minutes: int = 480
 
 
 class _ObserveLeaseLockManager:
@@ -203,6 +218,7 @@ class ProactiveObserveExecutor:
         working_memory_store: ScreenWorkingMemoryStore | None = None,
         memory_retriever: MemoryRetriever | None = None,
         memory_repository: MemoryRepository | None = None,
+        lorebook_matcher: LorebookMatcher | None = None,
         redis_client: Any | None = None,
         max_concurrency: int = SCREEN_OBSERVE_MAX_CONCURRENCY,
     ) -> None:
@@ -220,6 +236,11 @@ class ProactiveObserveExecutor:
         self._memory_retriever = memory_retriever or MemoryRetriever(
             repository=self._memory_repository,
             top_k=4,
+        )
+        self._has_custom_lorebook_matcher = lorebook_matcher is not None
+        self._lorebook_matcher = lorebook_matcher or LorebookMatcher(
+            max_entries=3,
+            max_total_tokens=150,
         )
         self._redis = redis_client
         self._lock_manager = _ObserveLeaseLockManager(redis_client=redis_client)
@@ -324,6 +345,7 @@ class ProactiveObserveExecutor:
         frequency_config = resolve_live2d_proactive_frequency(
             profile.reply_strategy if profile is not None else None
         )
+        species_spec = get_species_ecosystem_spec(frequency_config.model_id)
         now = datetime.now(timezone.utc)
         if not frequency_config.enabled:
             return Live2DProactiveObserveAcceptedResponse(
@@ -341,6 +363,7 @@ class ProactiveObserveExecutor:
                 skip_reason="screen_observation_disabled",
             )
 
+        force_react_only_watch = False
         if frequency_config.quiet_hours_enabled:
             quiet_retry_after = Live2DProactiveDecider.remaining_quiet_hours_seconds(
                 now=now,
@@ -349,18 +372,24 @@ class ProactiveObserveExecutor:
                 timezone_offset_minutes=frequency_config.quiet_hours_timezone_offset_minutes,
             )
             if quiet_retry_after is not None:
-                return Live2DProactiveObserveAcceptedResponse(
-                    status="skipped_cooldown",
-                    candidate_id=effective_candidate_id,
-                    trace_id=effective_trace_id,
-                    skip_reason="quiet_hours",
-                    retry_after_seconds=quiet_retry_after,
-                    next_check_after_seconds=quiet_retry_after,
-                )
+                local_tz = timezone(timedelta(minutes=frequency_config.quiet_hours_timezone_offset_minutes))
+                local_hour = now.astimezone(local_tz).hour
+                if is_species_late_night_react_only_watch(frequency_config.model_id, local_hour):
+                    force_react_only_watch = True
+                else:
+                    return Live2DProactiveObserveAcceptedResponse(
+                        status="skipped_cooldown",
+                        candidate_id=effective_candidate_id,
+                        trace_id=effective_trace_id,
+                        skip_reason="quiet_hours",
+                        retry_after_seconds=quiet_retry_after,
+                        next_check_after_seconds=quiet_retry_after,
+                    )
 
         policy_state = normalize_policy_state(
             getattr(profile, "proactive_policy_state", None),
             base_interval_seconds=frequency_config.interval_seconds,
+            default_daily_bubble_budget=species_spec.default_daily_bubble_budget,
             now=now,
         )
         effective_interval = int(policy_state["effective_interval_seconds"])  # type: ignore[arg-type]
@@ -453,6 +482,8 @@ class ProactiveObserveExecutor:
             daily_bubble_budget_exhausted=is_daily_bubble_budget_exhausted(policy_state),
             lock_key=lock_key,
             lock_token=lock_token,
+            force_react_only_watch=force_react_only_watch,
+            timezone_offset_minutes=frequency_config.quiet_hours_timezone_offset_minutes,
         )
         self._spawn_job(job)
 
@@ -486,12 +517,14 @@ class ProactiveObserveExecutor:
         frequency_config = resolve_live2d_proactive_frequency(
             profile.reply_strategy if profile is not None else None
         )
+        species_spec = get_species_ecosystem_spec(frequency_config.model_id)
         now = datetime.now(timezone.utc)
         signal: ProactiveFeedbackSignal = payload.signal_type
         updated_state = apply_feedback_signal(
             getattr(profile, "proactive_policy_state", None),
             signal_type=signal,
             base_interval_seconds=frequency_config.interval_seconds,
+            default_daily_bubble_budget=species_spec.default_daily_bubble_budget,
             topic_tag=payload.topic_tag,
             app_category=payload.app_category,
             now=now,
@@ -513,6 +546,133 @@ class ProactiveObserveExecutor:
             consecutive_ignores=int(updated_state["consecutive_ignores"]),  # type: ignore[arg-type]
             daily_bubble_used=int(updated_state["daily_bubble_used"]),  # type: ignore[arg-type]
             daily_bubble_budget=int(updated_state["daily_bubble_budget"]),  # type: ignore[arg-type]
+        )
+
+    async def get_companion_bond(
+        self,
+        *,
+        db: AsyncSession,
+        user_id: int,
+        character_id: int,
+    ) -> Live2DCompanionBondResponse:
+        """读取持久化于 proactive_policy_state.companion_bond 的轻量关系快照。"""
+        await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
+        profile = await get_profile_by_character_id(db=db, character_id=character_id)
+        frequency_config = resolve_live2d_proactive_frequency(
+            profile.reply_strategy if profile is not None else None
+        )
+        species_spec = get_species_ecosystem_spec(frequency_config.model_id)
+        now = datetime.now(timezone.utc)
+        state = normalize_policy_state(
+            getattr(profile, "proactive_policy_state", None),
+            base_interval_seconds=frequency_config.interval_seconds,
+            default_daily_bubble_budget=species_spec.default_daily_bubble_budget,
+            now=now,
+        )
+        bond = normalize_companion_bond(state.get("companion_bond"), now=now)
+        return Live2DCompanionBondResponse.model_validate(bond)
+
+    async def sync_companion_bond(
+        self,
+        *,
+        db: AsyncSession,
+        user_id: int,
+        character_id: int,
+        payload: Live2DCompanionBondSyncRequest,
+    ) -> Live2DCompanionBondResponse:
+        """原子同步前端短时互动情绪/亲密/冷战/解压状态至 JSONB companion_bond。"""
+        await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
+        profile = await get_profile_by_character_id(
+            db=db,
+            character_id=character_id,
+            for_update=True,
+        )
+        frequency_config = resolve_live2d_proactive_frequency(
+            profile.reply_strategy if profile is not None else None
+        )
+        species_spec = get_species_ecosystem_spec(frequency_config.model_id)
+        now = datetime.now(timezone.utc)
+        updated_state = update_companion_bond(
+            getattr(profile, "proactive_policy_state", None),
+            base_interval_seconds=frequency_config.interval_seconds,
+            default_daily_bubble_budget=species_spec.default_daily_bubble_budget,
+            pet_affinity=payload.pet_affinity,
+            play_delta=payload.play_delta,
+            bounce_delta=payload.bounce_delta,
+            mood_stance=payload.mood_stance,
+            cool_down_seconds=payload.cool_down_seconds,
+            clear_cooldown=payload.clear_cooldown,
+            interaction_kind=payload.interaction_kind,
+            now=now,
+        )
+        if profile is not None:
+            profile.proactive_policy_state = updated_state
+            if payload.record_stress_relief_memory:
+                await upsert_slime_stress_relief_memory(
+                    db=db,
+                    repository=self._memory_repository,
+                    user_id=user_id,
+                    character_id=character_id,
+                    now=now,
+                )
+            await db.commit()
+        bond = normalize_companion_bond(updated_state.get("companion_bond"), now=now)
+        return Live2DCompanionBondResponse.model_validate(bond)
+
+    async def get_companion_activity(
+        self,
+        *,
+        db: AsyncSession,
+        user_id: int,
+        character_id: int,
+    ) -> Live2DCompanionActivityResponse:
+        """返回 SpotMe 透明静默陪伴摘要（严格脱敏，不含原始截图细节或敏感窗口标题）。"""
+        await assert_character_owned(db=db, user_id=user_id, character_id=character_id)
+        profile = await get_profile_by_character_id(db=db, character_id=character_id)
+        frequency_config = resolve_live2d_proactive_frequency(
+            profile.reply_strategy if profile is not None else None
+        )
+        species_spec = get_species_ecosystem_spec(frequency_config.model_id)
+        now = datetime.now(timezone.utc)
+        policy_state = normalize_policy_state(
+            getattr(profile, "proactive_policy_state", None),
+            base_interval_seconds=frequency_config.interval_seconds,
+            default_daily_bubble_budget=species_spec.default_daily_bubble_budget,
+            now=now,
+        )
+        nodes = await self._working_memory_store.list_nodes(
+            user_id=user_id,
+            character_id=character_id,
+        )
+        items: list[Live2DCompanionActivityItem] = []
+        for node in reversed(nodes[-20:]):
+            safe_action = (
+                node.action
+                if node.action in {"silent", "react_only", "bubble_comment"}
+                else "silent"
+            )
+            items.append(
+                Live2DCompanionActivityItem(
+                    ts=node.ts,
+                    observation_id=node.observation_id,
+                    action=safe_action,  # type: ignore[arg-type]
+                    app_category=node.app_category or "other",
+                    activity=node.activity or "unknown",
+                    workstream_pattern=node.workstream_pattern or "unknown",
+                    summary_label=_format_desensitized_activity_label(
+                        action=safe_action,
+                        activity=node.activity or "unknown",
+                        app_category=node.app_category or "other",
+                        workstream_pattern=node.workstream_pattern or "unknown",
+                    ),
+                )
+            )
+        bond = normalize_companion_bond(policy_state.get("companion_bond"), now=now)
+        return Live2DCompanionActivityResponse(
+            items=items,
+            companion_bond=Live2DCompanionBondResponse.model_validate(bond),
+            daily_bubble_used=int(policy_state["daily_bubble_used"]),  # type: ignore[arg-type]
+            daily_bubble_budget=int(policy_state["daily_bubble_budget"]),  # type: ignore[arg-type]
         )
 
     def _spawn_job(self, job: _PendingObservationJob) -> None:
@@ -593,9 +753,13 @@ class ProactiveObserveExecutor:
                 for item in recent_histories
                 if item.id is not None and item.assistant_content and item.assistant_content.strip()
             ]
+            read_now = datetime.now(timezone.utc)
+            species_spec = get_species_ecosystem_spec(model_id)
             policy_snapshot = normalize_policy_state(
                 getattr(profile, "proactive_policy_state", None),
                 base_interval_seconds=job.base_interval_seconds,
+                default_daily_bubble_budget=species_spec.default_daily_bubble_budget,
+                now=read_now,
             )
             topic_affinity_map: dict[str, float] = dict(policy_snapshot.get("topic_affinity") or {})  # type: ignore[arg-type]
             cross_channel_recent_lines = await _load_cross_channel_readonly_context(
@@ -607,6 +771,23 @@ class ProactiveObserveExecutor:
                 db=read_db,
                 job=job,
                 working_memory_lines=working_memory_lines,
+            )
+            triggered_lorebook_lines = await self._load_triggered_lorebook(
+                db=read_db,
+                job=job,
+                model_id=model_id,
+                working_memory_nodes=working_memory_nodes,
+                now=read_now,
+            )
+            cat_sulking = model_id == "pixel-cat" and is_companion_sulking(
+                policy_snapshot,
+                now=read_now,
+            )
+            companion_bond_hint = _build_companion_bond_hint(
+                model_id=model_id,
+                policy_snapshot=policy_snapshot,
+                working_memory_nodes=working_memory_nodes,
+                now=read_now,
             )
 
         # 纯异步阶段：线程池编码内存 DataURL + 外部 VLM-First 多模态调用（不持有任何 DB 连接）
@@ -637,13 +818,16 @@ class ProactiveObserveExecutor:
             recent_proactive_replies=tuple(text for _, text in recent_replies[:6]),
             working_memory_lines=working_memory_lines,
             retrieved_memory_lines=retrieved_memory_lines,
+            triggered_lorebook_lines=triggered_lorebook_lines,
             cross_channel_recent_lines=cross_channel_recent_lines,
             recent_topic_tags=recent_topic_tags,
             topic_affinity_hint=_format_affinity_hint(topic_affinity_map),
+            companion_bond_hint=companion_bond_hint,
             character_context=character_context,
             character_name=character_name,
             model_id=model_id,
             daily_bubble_budget_exhausted=job.daily_bubble_budget_exhausted,
+            force_react_only_watch=job.force_react_only_watch,
         )
         if isinstance(self._runtime_service, CharacterRuntimeService):
             runtime_result = await self._runtime_service.observe_screen(
@@ -774,6 +958,16 @@ class ProactiveObserveExecutor:
                     sanitized_compact = None
 
                 if not disabled_in_flight:
+                    effective_cat_sulking = cat_sulking or (
+                        model_id == "pixel-cat"
+                        and is_companion_sulking(
+                            getattr(profile, "proactive_policy_state", None),
+                            now=now,
+                        )
+                    )
+                    if effective_cat_sulking and action == "react_only":
+                        action = "silent"
+                        effective_skip_reason = "cat_sulking"
                     if action == "bubble_comment" and sanitized_bubble:
                         conversation = locked_conversation or await get_conversation_by_id(
                             db=write_db,
@@ -807,8 +1001,11 @@ class ProactiveObserveExecutor:
                                 "bubble_text": sanitized_bubble,
                                 "topic_tag": reply.topic_tag,
                                 "app_category": reply.app_category,
-                                "micro_action": reply.micro_action,
                             }
+                            if effective_cat_sulking:
+                                bubble_extra_fields["mood_stance"] = "sulking"
+                            else:
+                                bubble_extra_fields["micro_action"] = reply.micro_action
                             idempotency_key = build_live2d_proactive_idempotency_key(
                                 task_id=f"obs_{job.observation_id}"
                             )
@@ -831,6 +1028,7 @@ class ProactiveObserveExecutor:
                             getattr(profile, "proactive_policy_state", None),
                             action=action,
                             base_interval_seconds=job.base_interval_seconds,
+                            default_daily_bubble_budget=species_spec.default_daily_bubble_budget,
                             now=now,
                         )
                     await write_db.commit()
@@ -901,6 +1099,8 @@ class ProactiveObserveExecutor:
                 micro_action=reply.micro_action,
                 duration_ms=2400,
                 trace_id=job.trace_id,
+                activity=reply.activity,
+                app_category=reply.app_category,
             )
         elif bubble_plan is not None and bubble_persisted is not None:
             merge_history_id, assistant_messages = bubble_persisted
@@ -1109,6 +1309,71 @@ class ProactiveObserveExecutor:
                 lines.append(f"[{item.memory_type}] {content}")
         return tuple(lines)
 
+    async def _load_triggered_lorebook(
+        self,
+        *,
+        db: AsyncSession,
+        job: _PendingObservationJob,
+        model_id: Live2DModelId = DEFAULT_LIVE2D_MODEL_ID,
+        working_memory_nodes: list[ScreenWorkingMemoryNode] | None = None,
+        now: datetime | None = None,
+    ) -> tuple[str, ...]:
+        """按真实屏幕上下文（app_name + source_name + 近期场景摘要 + 时段/状态线索）做 <=150 token 轻量世界书匹配。"""
+        if not self._has_custom_lorebook_matcher and not hasattr(db, "execute"):
+            return ()
+        recent_summary = ""
+        recent_topic = ""
+        recent_activity = ""
+        recent_workstream = ""
+        if working_memory_nodes:
+            latest = working_memory_nodes[-1]
+            recent_summary = latest.scene_summary or ""
+            recent_topic = latest.topic_tag or ""
+            recent_activity = latest.activity or ""
+            recent_workstream = latest.workstream_pattern or ""
+        contextual_cues: list[str] = []
+        current = now or datetime.now(timezone.utc)
+        local_tz = timezone(timedelta(minutes=job.timezone_offset_minutes))
+        local_hour = current.astimezone(local_tz).hour
+        if local_hour >= 23 or local_hour < 5:
+            contextual_cues.append("深夜 熬夜")
+        elif 6 <= local_hour < 11:
+            contextual_cues.append("早安")
+        if recent_workstream == "stuck":
+            contextual_cues.append("卡壳")
+        query_parts = [
+            job.app_name or "",
+            job.source_name or "",
+            recent_summary,
+            recent_topic,
+            recent_activity,
+            recent_workstream,
+            *contextual_cues,
+        ]
+        retrieval_query = " ".join(part.strip() for part in query_parts if part and part.strip())
+        if not retrieval_query:
+            return ()
+        state = CharacterRuntimeState(
+            user_id=job.user_id,
+            character_id=job.character_id,
+            conversation_id=job.conversation_id,
+            current_user_message="",
+            current_message_time=None,
+            trace_id=job.trace_id,
+            model_id=model_id,
+            turn_kind="proactive",
+            retrieval_query=retrieval_query,
+        )
+        entries = await self._lorebook_matcher.match(db, state=state)
+        lines: list[str] = []
+        for entry in entries[:3]:
+            content = " ".join((entry.content or "").split()).strip()
+            if not content:
+                continue
+            title = (entry.title or "").strip() or f"entry:{entry.entry_id}"
+            lines.append(f"[{title}] {content}")
+        return tuple(lines)
+
     async def _promote_daily_screen_memory_on_positive_feedback(
         self,
         *,
@@ -1288,6 +1553,130 @@ def _opt_non_neg_int(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return 0
     return max(0, value)
+
+
+_ACTION_SUMMARY_LABELS: dict[str, str] = {
+    "silent": "静默陪伴",
+    "react_only": "微表情陪伴",
+    "bubble_comment": "主动冒泡",
+}
+_ACTIVITY_SUMMARY_LABELS: dict[str, str] = {
+    "coding": "写代码",
+    "debugging": "调试排查",
+    "reading": "阅读资料",
+    "writing": "编辑文档",
+    "browsing": "浏览网页",
+    "video": "观看视频",
+    "gaming": "游戏娱乐",
+    "chatting": "聊天交流",
+    "design": "设计创作",
+    "meeting": "会议协作",
+    "idle": "短暂休息",
+}
+_WORKSTREAM_SUMMARY_LABELS: dict[str, str] = {
+    "deep_focus": "深度专注",
+    "stuck": "遇到卡壳",
+    "debugging": "排查定位",
+    "switching": "任务切换",
+    "break": "放松休息",
+}
+
+
+def _format_desensitized_activity_label(
+    *,
+    action: str,
+    activity: str,
+    app_category: str,
+    workstream_pattern: str,
+) -> str:
+    """将 L1 屏幕工作记忆转为严格脱敏的通用场景标签（绝不暴露敏感窗口名与截图细节）。"""
+    action_label = _ACTION_SUMMARY_LABELS.get(action, "静默陪伴")
+    activity_key = activity.strip().lower()
+    workstream_key = workstream_pattern.strip().lower()
+    activity_label = _ACTIVITY_SUMMARY_LABELS.get(activity_key)
+    workstream_label = _WORKSTREAM_SUMMARY_LABELS.get(workstream_key)
+    if workstream_label and activity_label:
+        return f"{action_label} · {workstream_label}{activity_label}"
+    if activity_label:
+        return f"{action_label} · {activity_label}"
+    if workstream_label:
+        return f"{action_label} · {workstream_label}"
+    category_label = _ACTIVITY_SUMMARY_LABELS.get(app_category.strip().lower(), "桌面使用")
+    return f"{action_label} · {category_label}"
+
+
+def _build_companion_bond_hint(
+    *,
+    model_id: Live2DModelId,
+    policy_snapshot: dict[str, object],
+    working_memory_nodes: list[ScreenWorkingMemoryNode],
+    now: datetime | None = None,
+) -> str | None:
+    """结合 companion_bond 与连续专注轨迹，为 VLM 补充物种差异化交互状态提示。"""
+    current_now = now or datetime.now(timezone.utc)
+    hints: list[str] = []
+    bond = normalize_companion_bond(policy_snapshot.get("companion_bond"), now=current_now)
+    if model_id == "pixel-cat" and is_companion_sulking(policy_snapshot, now=current_now):
+        hints.append(
+            "当前正处于被连戳后的傲娇冷战期：不要立刻热情软化，保持背身闷气或简短嘴硬气话。"
+        )
+    if model_id == "pixel-dog" and _is_prolonged_focus_session(
+        working_memory_nodes,
+        now=current_now,
+    ):
+        hints.append(
+            "用户已连续专注工作较长时间（>=60 分钟节奏），适合用元气热情语气与 cheer 微动作提醒喝水或起来拉伸。"
+        )
+    if model_id == "pixel-slime" and int(bond.get("bounce_count") or 0) > 0:  # type: ignore[arg-type]
+        hints.append(
+            "用户近期喜欢通过揉捏和弹跳与你解压互动，保持轻松俏皮的凝胶解压感。"
+        )
+    return " ".join(hints) if hints else None
+
+
+_PROLONGED_FOCUS_MAX_GAP_MINUTES = 30.0
+_FOCUS_ACTIVITIES = frozenset({"coding", "debugging", "reading", "writing", "design"})
+_FOCUS_WORKSTREAMS = frozenset({"deep_focus", "stuck", "debugging"})
+
+
+def _is_focus_node(node: ScreenWorkingMemoryNode) -> bool:
+    return node.activity in _FOCUS_ACTIVITIES or node.workstream_pattern in _FOCUS_WORKSTREAMS
+
+
+def _is_prolonged_focus_session(
+    nodes: list[ScreenWorkingMemoryNode],
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """检查尾部连续专注序列是否无中断且跨越 >=55 分钟（中间休息、节点间隔 >30 分钟或距今超过 30 分钟则重置）。"""
+    if len(nodes) < 3:
+        return False
+    contiguous_timestamps: list[datetime] = []
+    newer_ts: datetime | None = None
+    for node in reversed(nodes):
+        if not _is_focus_node(node):
+            break
+        parsed = as_aware_utc(node.ts)
+        if parsed is None:
+            continue
+        if newer_ts is not None:
+            gap_minutes = (newer_ts - parsed).total_seconds() / 60.0
+            if gap_minutes < 0 or gap_minutes > _PROLONGED_FOCUS_MAX_GAP_MINUTES:
+                break
+        contiguous_timestamps.append(parsed)
+        newer_ts = parsed
+    if len(contiguous_timestamps) < 3:
+        return False
+    if now is not None:
+        current = as_aware_utc(now)
+        if current is not None:
+            idle_since_latest_minutes = (
+                current - contiguous_timestamps[0]
+            ).total_seconds() / 60.0
+            if idle_since_latest_minutes > _PROLONGED_FOCUS_MAX_GAP_MINUTES:
+                return False
+    span_minutes = (contiguous_timestamps[0] - contiguous_timestamps[-1]).total_seconds() / 60.0
+    return span_minutes >= 55.0
 
 
 def _elapsed_ms(started_at: float) -> int:

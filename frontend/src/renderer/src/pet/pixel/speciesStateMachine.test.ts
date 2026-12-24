@@ -1312,4 +1312,161 @@ describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
     expect(crownTap.resultingState).toBe('slime_crown_slip_recover')
     expect(crownTap.sentiment).toBe('neutral')
   })
+
+  it('Phase 2 METRIC-E5: enforces cat cold-war sulking lock, thaw/sustained headpat signals, slime stress bounce, and companion bond hydration', () => {
+    // 1. Cat enters poke_hiss -> cat_ignore_turnaway, emits cat_sulking_entered, and resists background proactive talking when preserveCatSulking=true
+    const catSignals: string[] = []
+    let fakeNow = 10_000
+    const catFsm = new SpeciesStateMachine('cat', {
+      rng: () => 0.5,
+      now: () => fakeNow,
+      onCompanionSignal: (signal) => catSignals.push(signal.kind)
+    })
+    catFsm.handleInteraction({ type: 'poke', comboCount: 2 })
+    expect(catFsm.getState()).toBe('poke_hiss')
+    // Advance past poke_hiss (1400ms) -> enters cat_ignore_turnaway & emits cat_sulking_entered
+    catFsm.tick({ dtMs: 1450, emotion: 'angry', activity: 'idle', hour: 23 })
+    expect(catFsm.getState()).toBe('cat_ignore_turnaway')
+    expect(catFsm.isSulkingLocked()).toBe(true)
+    expect(catSignals).toContain('cat_sulking_entered')
+
+    // Routine background proactive bubble arrives while cat is sulking -> preserveCatSulking=true keeps back-facing turnaway even across >2000ms speech!
+    let sulkingTalkingOverlay = catFsm.tick({
+      dtMs: 120,
+      emotion: 'calm',
+      activity: 'talking',
+      hour: 23,
+      preserveCatSulking: true
+    })
+    expect(catFsm.getState()).toBe('cat_ignore_turnaway')
+    expect(sulkingTalkingOverlay.bodyFrameOverride).toBe('action_0')
+    for (let step = 0; step < 10; step += 1) {
+      sulkingTalkingOverlay = catFsm.tick({
+        dtMs: 250,
+        emotion: 'calm',
+        activity: 'talking',
+        hour: 23,
+        preserveCatSulking: true
+      })
+    }
+    expect(catFsm.getState()).toBe('cat_ignore_turnaway')
+    expect(sulkingTalkingOverlay.bodyFrameOverride).toBe('action_0')
+
+    // OPT-CAT-E1 regression: reply_done.micro_action ('peek') and pet_reaction ('cheer') MUST NOT break sulking hysteresis or alter affinity/annoyance
+    const snapBeforeReactions = catFsm.getAffinitySnapshot()
+    catFsm.handlePetReaction('peek', 'calm', 1)
+    expect(catFsm.getState()).toBe('cat_ignore_turnaway')
+    expect(catFsm.isMicroActionActive()).toBe(false)
+    expect(catFsm.getAffinitySnapshot()).toEqual(snapBeforeReactions)
+
+    catFsm.handlePetReaction('cheer', 'happy', 2)
+    expect(catFsm.getState()).toBe('cat_ignore_turnaway')
+    expect(catFsm.isMicroActionActive()).toBe(false)
+    expect(catFsm.getAffinitySnapshot()).toEqual(snapBeforeReactions)
+
+    // Subsequent tick with same reactionSequence=2 or clearPetReaction() MUST NOT replay or drop cat_ignore_turnaway to base_aloof
+    catFsm.tick({
+      dtMs: 50,
+      emotion: 'happy',
+      activity: 'idle',
+      hour: 23,
+      microAction: 'cheer',
+      reactionSequence: 2,
+      preserveCatSulking: true
+    })
+    expect(catFsm.getState()).toBe('cat_ignore_turnaway')
+    catFsm.clearPetReaction()
+    expect(catFsm.getState()).toBe('cat_ignore_turnaway')
+    expect(catFsm.isSulkingLocked()).toBe(true)
+
+    // Sustained headpat >= 600ms thaws sulking cat and emits cat_sulking_thawed
+    catFsm.handleInteraction({ type: 'headpat' })
+    catFsm.tick({ dtMs: 320, emotion: 'calm', activity: 'idle', hour: 23 })
+    catFsm.handleInteraction({ type: 'headpat' })
+    catFsm.tick({ dtMs: 320, emotion: 'calm', activity: 'idle', hour: 23 })
+    const thawed = catFsm.handleInteraction({ type: 'headpat' })
+    expect(thawed.handled).toBe(true)
+    expect(catSignals).toContain('cat_sulking_thawed')
+    expect(catFsm.isSulkingLocked()).toBe(false)
+
+    // Sustained headpat >= 800ms emits cat_sustained_headpat positive signal
+    catFsm.tick({ dtMs: 450, emotion: 'calm', activity: 'idle', hour: 23 })
+    catFsm.handleInteraction({ type: 'headpat' })
+    catFsm.tick({ dtMs: 450, emotion: 'calm', activity: 'idle', hour: 23 })
+    expect(catSignals).toContain('cat_sustained_headpat')
+
+    // After thawing and returning to base_aloof, stale sequence=2 does NOT replay, while a fresh sequence=3 cheer works normally
+    catFsm.tick({
+      dtMs: 1400,
+      emotion: 'calm',
+      activity: 'idle',
+      hour: 23,
+      reactionSequence: 2,
+      microAction: 'cheer'
+    })
+    expect(catFsm.getState()).toBe('base_aloof')
+    const affinityAfterThaw = catFsm.getAffinitySnapshot().affinity
+    catFsm.handlePetReaction('cheer', 'happy', 3)
+    expect(catFsm.getState()).toBe('micro_reaction')
+    expect(catFsm.getAffinitySnapshot().affinity).toBeGreaterThan(affinityAfterThaw)
+
+    // 2. Companion bond hydration restores affinity & active cat sulking lock, and optional petAffinity preserves local affinity
+    const hydratedCat = new SpeciesStateMachine('cat', { now: () => fakeNow })
+    hydratedCat.hydrateCompanionBond({
+      petAffinity: 0.72,
+      moodStance: 'sulking',
+      coolDownRemainingMs: 12_000
+    })
+    expect(hydratedCat.getAffinitySnapshot().affinity).toBeCloseTo(0.72, 2)
+    expect(hydratedCat.getState()).toBe('cat_ignore_turnaway')
+    expect(hydratedCat.isSulkingLocked()).toBe(true)
+
+    // Hydrating sulking stance without petAffinity preserves local affinity and does not reset active turnaway elapsed stage
+    hydratedCat.tick({ dtMs: 1200, emotion: 'calm', activity: 'idle', hour: 23 })
+    hydratedCat.hydrateCompanionBond({
+      moodStance: 'sulking',
+      coolDownRemainingMs: 20_000
+    })
+    expect(hydratedCat.getAffinitySnapshot().affinity).toBeCloseTo(0.72, 2)
+    expect(hydratedCat.getState()).toBe('cat_ignore_turnaway')
+    const postRehydrateOv = hydratedCat.tick({
+      dtMs: 100,
+      emotion: 'calm',
+      activity: 'idle',
+      hour: 23
+    })
+    expect(postRehydrateOv.anatomyStateOverride).toContain('side-glance')
+
+    // poke_hiss clears any active/suspended microAction and ignores incoming pet_reaction cheer without altering affinity/annoyance
+    const hissCat = new SpeciesStateMachine('cat', { rng: () => 0.5, now: () => fakeNow })
+    hissCat.handlePetReaction('cheer', 'happy', 1)
+    expect(hissCat.getState()).toBe('micro_reaction')
+    hissCat.handleInteraction({ type: 'poke', comboCount: 2 })
+    expect(hissCat.getState()).toBe('poke_hiss')
+    expect(hissCat.isMicroActionActive()).toBe(false)
+    const hissSnap = hissCat.getAffinitySnapshot()
+    hissCat.handlePetReaction('cheer', 'happy', 2)
+    expect(hissCat.getState()).toBe('poke_hiss')
+    expect(hissCat.isMicroActionActive()).toBe(false)
+    expect(hissCat.getAffinitySnapshot()).toEqual(hissSnap)
+
+    // 3. Slime high recentBounceEnergy >= 0.85 emits slime_stress_bounce (and dedups within 15s)
+    const slimeSignals: number[] = []
+    const slimeFsm = new SpeciesStateMachine('slime', {
+      rng: () => 0.5,
+      now: () => fakeNow,
+      onCompanionSignal: (signal) => {
+        if (signal.kind === 'slime_stress_bounce') {
+          slimeSignals.push(signal.bounceEnergy)
+        }
+      }
+    })
+    slimeFsm.handleInteraction({ type: 'poke', comboCount: 5 }) // poke_pancake_burst -> recentBounceEnergy=1
+    expect(slimeSignals.length).toBe(1)
+    expect(slimeSignals[0]).toBeGreaterThanOrEqual(0.85)
+    // Immediate repeat within 15s is deduplicated
+    fakeNow += 2000
+    slimeFsm.handleInteraction({ type: 'poke', comboCount: 5 })
+    expect(slimeSignals.length).toBe(1)
+  })
 })

@@ -1,4 +1,6 @@
 import type {
+  CompanionBehaviorSignal,
+  CompanionBondHydration,
   PetBodyHitZone,
   PetInteractionEvent,
   PetInteractionOutcome
@@ -42,6 +44,8 @@ export interface SpeciesStateTickInput {
   microAction?: string | null
   /** Optional incrementing pulse when a new pet_reaction arrives */
   reactionSequence?: number
+  /** When true for cat, non-urgent background proactive bubbles do not break back-facing turnaway */
+  preserveCatSulking?: boolean
 }
 
 export interface SpeciesStateMachineOptions {
@@ -51,6 +55,8 @@ export interface SpeciesStateMachineOptions {
   dozeAfterMs?: number
   /** Inactivity threshold before entering deep napping (default 90s) */
   napAfterMs?: number
+  /** Optional listener for high-level companion ecosystem events (sulking, thawing, stress bounce) */
+  onCompanionSignal?: (signal: CompanionBehaviorSignal) => void
 }
 
 const DEFAULT_DOZE_AFTER_MS = 75_000
@@ -62,6 +68,10 @@ const DOG_ATTENTION_BEG_AFTER_MS = 45_000
 const DOG_ATTENTION_BEG_COOLDOWN_MS = 30_000
 const CAT_IGNORE_THAW_REQUIRED_MS = 600
 const CAT_IGNORE_PAT_GAP_RESET_MS = 550
+const CAT_SULKING_LOCK_WINDOW_MS = 20_000
+const CAT_SUSTAINED_HEADPAT_POSITIVE_MS = 800
+const SLIME_STRESS_BOUNCE_THRESHOLD = 0.85
+const SLIME_STRESS_BOUNCE_SIGNAL_COOLDOWN_MS = 15_000
 const HEADPAT_SUSTAINED_GAP_RESET_MS = 750
 const SLIME_MICRO_PUDDLE_DURATION_MS = 2400
 
@@ -71,6 +81,7 @@ export class SpeciesStateMachine {
   private readonly now: () => number
   private readonly dozeAfterMs: number
   private readonly napAfterMs: number
+  private onCompanionSignal: ((signal: CompanionBehaviorSignal) => void) | null = null
 
   private state: SpeciesIdleStateId
   private stateElapsedMs = 0
@@ -99,6 +110,9 @@ export class SpeciesStateMachine {
   // Cat turnaway hysteresis thawing tracker
   private ignoreThawAccumMs = 0
   private ignoreThawSinceLastPatMs = Infinity
+  private catSulkingLockUntilMs = 0
+  private catSustainedHeadpatSignaled = false
+  private lastSlimeStressBounceSignalMs = -Infinity
 
   // Explicit preview/programmatic flags
   private triggeredExplicitly = false
@@ -167,6 +181,7 @@ export class SpeciesStateMachine {
     this.now = options.now ?? (() => Date.now())
     this.dozeAfterMs = options.dozeAfterMs ?? DEFAULT_DOZE_AFTER_MS
     this.napAfterMs = options.napAfterMs ?? DEFAULT_NAP_AFTER_MS
+    this.onCompanionSignal = options.onCompanionSignal ?? null
     this.state = this.profile.roles.base
     this.nextMicroIdleInMs = this.randomRange(10_000, 22_000)
     const [blinkMin, blinkMax] = this.profile.motion.blinkIntervalRangeMs
@@ -194,6 +209,49 @@ export class SpeciesStateMachine {
       affinity: this.affinity,
       annoyance: this.annoyance,
       recentBounceEnergy: this.recentBounceEnergy
+    }
+  }
+
+  setCompanionSignalListener(listener: ((signal: CompanionBehaviorSignal) => void) | null): void {
+    this.onCompanionSignal = listener
+  }
+
+  isSulkingLocked(): boolean {
+    if (this.profile.style !== 'cat') return false
+    return (
+      this.state === 'cat_ignore_turnaway' ||
+      this.state === 'poke_hiss' ||
+      this.catSulkingLockUntilMs > this.now()
+    )
+  }
+
+  hydrateCompanionBond(bond: CompanionBondHydration): void {
+    if (typeof bond.petAffinity === 'number' && Number.isFinite(bond.petAffinity)) {
+      this.affinity = clamp01(bond.petAffinity)
+    }
+    if (
+      this.profile.style === 'cat' &&
+      bond.moodStance === 'sulking' &&
+      typeof bond.coolDownRemainingMs === 'number' &&
+      bond.coolDownRemainingMs > 0
+    ) {
+      this.catSulkingLockUntilMs = Math.max(
+        this.catSulkingLockUntilMs,
+        this.now() + bond.coolDownRemainingMs
+      )
+      this.activeMicroAction = null
+      this.suspendedMicroAction = null
+      this.sleepMicroAction = null
+      if (
+        !isPhysicalIdleState(this.state) &&
+        this.state !== 'cat_ignore_turnaway' &&
+        this.state !== 'poke_hiss'
+      ) {
+        this.state = 'cat_ignore_turnaway'
+        this.stateElapsedMs = 0
+        this.triggeredExplicitly = false
+        this.spawnedOnceKeys.clear()
+      }
     }
   }
 
@@ -252,6 +310,9 @@ export class SpeciesStateMachine {
     this.inactivityMs = 0
     this.ignoreThawAccumMs = 0
     this.ignoreThawSinceLastPatMs = Infinity
+    this.catSulkingLockUntilMs = 0
+    this.catSustainedHeadpatSignaled = false
+    this.lastSlimeStressBounceSignalMs = -Infinity
     this.headpatSustainedMs = 0
     this.headpatSinceLastPatMs = Infinity
     this.headpatPatCount = 0
@@ -349,6 +410,10 @@ export class SpeciesStateMachine {
     this.lastEmotion = emotion
     if (reactionSequence !== undefined) {
       this.lastHandledReactionSequence = reactionSequence
+    }
+    // OPT-CAT-E1: cold-war sulking hysteresis resists background proactive micro-actions / pet_reactions
+    if (this.profile.style === 'cat' && this.isSulkingLocked()) {
+      return
     }
     const microAction = normalizeMicroAction(rawMicroAction)
     if (microAction === 'none') {
@@ -604,6 +669,7 @@ export class SpeciesStateMachine {
         this.recentBounceEnergy = clamp01(
           Math.max(this.recentBounceEnergy, 0.35 + (event.impactSpeed / 1100) * 0.65)
         )
+        this.maybeEmitSlimeStressBounce()
         this.enterState('physics_bounce')
         this.profile.spawnImpactParticles(
           this.physicsImpactKind,
@@ -628,6 +694,7 @@ export class SpeciesStateMachine {
         this.recentBounceEnergy = clamp01(
           Math.max(this.recentBounceEnergy, 0.25 + (effectiveLandImpulse / 1100) * 0.75)
         )
+        this.maybeEmitSlimeStressBounce()
       }
       if (event.impactSpeed >= 60) {
         this.profile.spawnImpactParticles(
@@ -673,6 +740,8 @@ export class SpeciesStateMachine {
         // Thawed!
         this.ignoreThawAccumMs = 0
         this.ignoreThawSinceLastPatMs = Infinity
+        this.catSulkingLockUntilMs = 0
+        this.emitCompanionSignal({ kind: 'cat_sulking_thawed' })
       }
 
       const alreadyPatting = this.state === this.profile.roles.headpat
@@ -681,6 +750,7 @@ export class SpeciesStateMachine {
       if (!alreadyPatting) {
         this.headpatSustainedMs = 0
         this.headpatPatCount = 1
+        this.catSustainedHeadpatSignaled = false
       } else {
         this.headpatPatCount += 1
       }
@@ -724,6 +794,7 @@ export class SpeciesStateMachine {
         this.affinity = clamp01(this.affinity - 0.12)
         if (this.profile.style === 'slime') {
           this.recentBounceEnergy = 1
+          this.maybeEmitSlimeStressBounce()
         }
         this.enterState(this.profile.roles.pokeAngry)
         this.profile.spawnPokeParticles(true, (p) => this.spawnParticle(p))
@@ -750,6 +821,7 @@ export class SpeciesStateMachine {
           sentiment = 'negative'
         } else {
           this.recentBounceEnergy = clamp01(this.recentBounceEnergy + 0.35)
+          this.maybeEmitSlimeStressBounce()
         }
         this.enterState(this.profile.roles.poke)
         this.profile.spawnPokeParticles(false, (p) => this.spawnParticle(p))
@@ -859,6 +931,9 @@ export class SpeciesStateMachine {
     this.attentionBegCooldownMs = 0
     this.ignoreThawAccumMs = 0
     this.ignoreThawSinceLastPatMs = Infinity
+    this.catSulkingLockUntilMs = 0
+    this.catSustainedHeadpatSignaled = false
+    this.lastSlimeStressBounceSignalMs = -Infinity
     this.triggeredExplicitly = false
     this.previewForcedSleep = false
     this.sleepRetainedThroughEmotion = false
@@ -938,8 +1013,35 @@ export class SpeciesStateMachine {
       this.stepGazeFilter(dt)
     }
 
-    // Layer 0 P1..P3: error / talking / thinking strictly preempt idle (except P0 physical motion)
+    // Layer 0 P1..P3: error / talking / thinking strictly preempt idle (except P0 physical motion
+    // and OPT-CAT-E1 cat cold-war sulking lock during routine background proactive bubbles)
     if (input.activity !== 'idle') {
+      if (
+        this.profile.style === 'cat' &&
+        input.preserveCatSulking === true &&
+        input.activity !== 'error' &&
+        (this.state === 'cat_ignore_turnaway' ||
+          this.state === 'poke_hiss' ||
+          this.catSulkingLockUntilMs > this.now())
+      ) {
+        if (this.state !== 'cat_ignore_turnaway' && this.state !== 'poke_hiss') {
+          this.state = 'cat_ignore_turnaway'
+          this.stateElapsedMs = 0
+          this.spawnedOnceKeys.clear()
+        }
+        this.breathElapsedMs += dt
+        this.stateElapsedMs += dt
+        if (this.state === 'poke_hiss') {
+          const hissDur = this.profile.stateDurationsMs.poke_hiss ?? 1400
+          if (this.stateElapsedMs >= hissDur) {
+            this.enterState('cat_ignore_turnaway')
+          }
+        } else if (this.state === 'cat_ignore_turnaway') {
+          // Keep back-turned / side-glance sulk active throughout background speech without flipping front-facing mid-sentence
+          this.stateElapsedMs = Math.min(this.stateElapsedMs, 1450)
+        }
+        return this.buildOverlayForState(this.state, dt, input.emotion, input.activity)
+      }
       const wasSleeping = isSleepState(this.state)
       this.inactivityMs = 0
       this.previewForcedSleep = false
@@ -1013,6 +1115,17 @@ export class SpeciesStateMachine {
         } else {
           this.headpatSustainedMs = Math.min(799, this.headpatSustainedMs + dt)
         }
+      }
+      if (
+        this.profile.style === 'cat' &&
+        !this.catSustainedHeadpatSignaled &&
+        this.headpatSustainedMs >= CAT_SUSTAINED_HEADPAT_POSITIVE_MS
+      ) {
+        this.catSustainedHeadpatSignaled = true
+        this.emitCompanionSignal({
+          kind: 'cat_sustained_headpat',
+          sustainedMs: this.headpatSustainedMs
+        })
       }
       const dur = this.profile.stateDurationsMs[this.state] ?? 1350
       if (this.stateElapsedMs >= dur) {
@@ -1334,6 +1447,38 @@ export class SpeciesStateMachine {
     if (next === this.profile.roles.look) {
       this.lookAroundFirstDir = this.rng() < 0.5 ? -1 : 1
     }
+    if (this.profile.style === 'cat' && next === 'poke_hiss') {
+      this.activeMicroAction = null
+      this.suspendedMicroAction = null
+      this.sleepMicroAction = null
+    } else if (this.profile.style === 'cat' && next === 'cat_ignore_turnaway') {
+      this.activeMicroAction = null
+      this.suspendedMicroAction = null
+      this.sleepMicroAction = null
+      this.catSulkingLockUntilMs = Math.max(
+        this.catSulkingLockUntilMs,
+        this.now() + CAT_SULKING_LOCK_WINDOW_MS
+      )
+      this.emitCompanionSignal({ kind: 'cat_sulking_entered' })
+    } else if (this.profile.style === 'slime' && next === 'slime_belly_star_pop') {
+      this.maybeEmitSlimeStressBounce()
+    }
+  }
+
+  private maybeEmitSlimeStressBounce(): void {
+    if (this.profile.style !== 'slime') return
+    if (this.recentBounceEnergy < SLIME_STRESS_BOUNCE_THRESHOLD) return
+    const nowMs = this.now()
+    if (nowMs - this.lastSlimeStressBounceSignalMs < SLIME_STRESS_BOUNCE_SIGNAL_COOLDOWN_MS) return
+    this.lastSlimeStressBounceSignalMs = nowMs
+    this.emitCompanionSignal({
+      kind: 'slime_stress_bounce',
+      bounceEnergy: this.recentBounceEnergy
+    })
+  }
+
+  private emitCompanionSignal(signal: CompanionBehaviorSignal): void {
+    this.onCompanionSignal?.(signal)
   }
 
   private stepGazeFilter(dtMs: number): void {

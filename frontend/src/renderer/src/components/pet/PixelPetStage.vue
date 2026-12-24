@@ -20,6 +20,8 @@ import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue
 
 import { PixelPetRendererAdapter } from '@renderer/pet/pixel/PixelPetRendererAdapter'
 import type {
+  CompanionBehaviorSignal,
+  CompanionBondHydration,
   PetBodyHitZone,
   PetBubbleAnchor,
   PetInteractionEvent,
@@ -28,6 +30,10 @@ import type {
   PetRenderState,
   PetStageBackdropMode
 } from '@renderer/pet/rendererContract'
+import type {
+  SessionAffinitySnapshot,
+  SpeciesIdleStateId
+} from '@renderer/pet/pixel/species/speciesProfile'
 import type { Live2DModelId } from '@shared/live2dModelContract'
 import {
   resolvePetRenderTarget,
@@ -51,6 +57,7 @@ export interface PixelPetStageProps {
   emotionSyncSequence?: number
   characterKey?: string | null
   powerPaused?: boolean
+  preserveCatSulking?: boolean
   stageOffsetX?: number
   stageOffsetY?: number
 }
@@ -61,6 +68,10 @@ export interface PixelPetStageExposed {
   getInteractiveBounds: () => PetInteractiveBounds | null
   getBubbleAnchor: () => PetBubbleAnchor
   handleInteraction: (event: PetInteractionEvent) => PetInteractionOutcome | null
+  getCurrentIdleState?: () => SpeciesIdleStateId | null
+  getAffinitySnapshot?: () => SessionAffinitySnapshot | null
+  isSulkingLocked?: () => boolean
+  hydrateCompanionBond?: (bond: CompanionBondHydration) => void
   setPowerPaused?: (paused: boolean) => void
   resetSession?: (reason?: 'character-changed' | 'style-changed' | 'manual') => void
 }
@@ -73,11 +84,13 @@ const props = withDefaults(defineProps<PixelPetStageProps>(), {
   emotionSyncSequence: 0,
   characterKey: null,
   powerPaused: false,
+  preserveCatSulking: false,
   stageOffsetX: 0,
   stageOffsetY: 0
 })
 const emit = defineEmits<{
   'bubble-anchor-change': [anchor: PetBubbleAnchor]
+  'companion-signal': [signal: CompanionBehaviorSignal]
 }>()
 const stageRef = useTemplateRef<HTMLElement>('stageRef')
 let adapter: PixelPetRendererAdapter | null = null
@@ -106,7 +119,8 @@ function buildRenderState(): PetRenderState {
     reactionSequence: props.reactionSequence ?? 0,
     emotionSyncSequence: props.emotionSyncSequence ?? 0,
     characterKey: props.characterKey ?? null,
-    powerPaused: props.powerPaused ?? false
+    powerPaused: props.powerPaused ?? false,
+    preserveCatSulking: props.preserveCatSulking ?? false
   }
 }
 
@@ -116,6 +130,9 @@ onMounted(() => {
   adapter = new PixelPetRendererAdapter()
   adapter.setBubbleAnchorListener((anchor) => {
     emit('bubble-anchor-change', anchor)
+  })
+  adapter.setCompanionSignalListener((signal) => {
+    emit('companion-signal', signal)
   })
   adapter.mount(host, buildRenderState())
 })
@@ -131,7 +148,8 @@ watch(
     props.reactionSequence,
     props.emotionSyncSequence,
     props.characterKey,
-    props.powerPaused
+    props.powerPaused,
+    props.preserveCatSulking
   ],
   () => {
     adapter?.updateState(buildRenderState())
@@ -140,6 +158,7 @@ watch(
 
 onBeforeUnmount(() => {
   adapter?.setBubbleAnchorListener(null)
+  adapter?.setCompanionSignalListener(null)
   adapter?.unmount()
   adapter = null
 })
@@ -170,6 +189,22 @@ function handleInteraction(event: PetInteractionEvent): PetInteractionOutcome | 
   return adapter?.handleInteraction(event) ?? null
 }
 
+function getCurrentIdleState(): SpeciesIdleStateId | null {
+  return adapter?.getCurrentIdleState() ?? null
+}
+
+function getAffinitySnapshot(): SessionAffinitySnapshot | null {
+  return adapter?.getStateMachine().getAffinitySnapshot() ?? null
+}
+
+function isSulkingLocked(): boolean {
+  return adapter?.isSulkingLocked() ?? false
+}
+
+function hydrateCompanionBond(bond: CompanionBondHydration): void {
+  adapter?.hydrateCompanionBond(bond)
+}
+
 function setPowerPaused(paused: boolean): void {
   adapter?.setPowerPaused(paused)
 }
@@ -184,6 +219,10 @@ defineExpose<PixelPetStageExposed>({
   getInteractiveBounds,
   getBubbleAnchor,
   handleInteraction,
+  getCurrentIdleState,
+  getAffinitySnapshot,
+  isSulkingLocked,
+  hydrateCompanionBond,
   setPowerPaused,
   resetSession
 })

@@ -14,16 +14,9 @@ class IntentClassifier:
     """返回后续上下文规划真正消费的检索开关。"""
 
     def classify(self, state: CharacterRuntimeState) -> RuntimeIntent:
-        """空消息和告别不检索，其他聊天按同一策略检索。"""
+        """空消息和告别不检索，主动轮次在具备有效召回查询时启用记忆与世界书。"""
         if state.turn_kind == "proactive":
-            interaction_type = (
-                state.proactive_context.interaction_type
-                if state.proactive_context is not None
-                else "periodic_checkin"
-            )
-            needs_memory = interaction_type == "manual_topic" and bool(
-                state.retrieval_query.strip()
-            )
+            needs_memory = bool(state.retrieval_query.strip())
             return RuntimeIntent(
                 needs_memory=needs_memory,
                 needs_lorebook=True,

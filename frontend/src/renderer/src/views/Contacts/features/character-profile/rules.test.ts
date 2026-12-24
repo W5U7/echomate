@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest'
 import type { Live2DModelId } from '@shared/live2dModelContract'
 import type { CharacterResponse } from '@renderer/types/characterServiceType'
 
+import {
+  CHARACTER_PERSONA_TEMPLATES,
+  getSpeciesLorebookPresetsForModel,
+  getSpeciesRecommendedSchedule
+} from './personaTemplates'
 import { buildCharacterUpdatePayload, characterEditorFormsFromDetail } from './rules'
 
 function createCharacterDetail(modelId: Live2DModelId): CharacterResponse {
@@ -83,5 +88,36 @@ describe('character-profile rules', () => {
     expect(() => buildCharacterUpdatePayload(character, profile)).toThrow(
       /开始时间与结束时间不能相同/
     )
+  })
+
+  it('Phase 2 OPT-SH-E5 & CAT/DOG/SLIME-E4/E5: binds 3 species starter templates with schedules and Lorebook presets', () => {
+    expect(CHARACTER_PERSONA_TEMPLATES.length).toBeGreaterThanOrEqual(5)
+    const catTpl = CHARACTER_PERSONA_TEMPLATES.find(
+      (item) => item.recommendedModelId === 'pixel-cat'
+    )
+    const dogTpl = CHARACTER_PERSONA_TEMPLATES.find(
+      (item) => item.recommendedModelId === 'pixel-dog'
+    )
+    const slimeTpl = CHARACTER_PERSONA_TEMPLATES.find(
+      (item) => item.recommendedModelId === 'pixel-slime'
+    )
+
+    expect(catTpl?.name).toBe('傲娇伴读猫')
+    expect(dogTpl?.name).toBe('元气守望柴')
+    expect(slimeTpl?.name).toBe('奇趣凝胶史莱姆')
+
+    expect(getSpeciesLorebookPresetsForModel('pixel-cat')[0].keys).toEqual(
+      expect.arrayContaining(['小鱼干', '纸箱', '铃铛', '熬夜', '红缎带'])
+    )
+    expect(getSpeciesLorebookPresetsForModel('pixel-dog')[0].keys).toEqual(
+      expect.arrayContaining(['抹茶方巾', '骨头', '散步', '早安', '摸头'])
+    )
+    expect(getSpeciesLorebookPresetsForModel('pixel-slime')[0].keys).toEqual(
+      expect.arrayContaining(['皇冠', '核心温度', '能量果冻', '冒泡'])
+    )
+
+    expect(getSpeciesRecommendedSchedule('pixel-cat')?.frequencyMode).toBe('low')
+    expect(getSpeciesRecommendedSchedule('pixel-dog')?.quietHoursEnabled).toBe(true)
+    expect(getSpeciesRecommendedSchedule('pixel-slime')?.quietHoursEnabled).toBe(false)
   })
 })

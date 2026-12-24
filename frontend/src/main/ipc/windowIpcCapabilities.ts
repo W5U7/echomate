@@ -55,6 +55,8 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.serverConfig.getOrigin,
     IPC_CHANNELS.chatStream.getStatus,
     IPC_CHANNELS.live2dPet.getSyncSnapshot,
+    IPC_CHANNELS.live2dPet.setRendererPreferences,
+    IPC_CHANNELS.live2dPet.command,
     IPC_CHANNELS.live2dPet.setIgnoreMouseEvents,
     IPC_CHANNELS.live2dPet.showContextMenu,
     IPC_CHANNELS.live2dPet.openChat,

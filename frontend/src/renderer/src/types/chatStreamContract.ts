@@ -44,6 +44,7 @@ export interface ChatReplyChunkEventData extends ChatDeliveryMetadata {
   topic_tag?: string | null
   app_category?: string | null
   micro_action?: string | null
+  mood_stance?: string | null
   ts: string
 }
 
@@ -63,6 +64,7 @@ export interface ChatReplyDoneEventData extends ChatDeliveryMetadata {
   topic_tag?: string | null
   app_category?: string | null
   micro_action?: string | null
+  mood_stance?: string | null
 }
 
 export interface ChatPetReactionEventData extends ChatDeliveryMetadata {
@@ -75,6 +77,8 @@ export interface ChatPetReactionEventData extends ChatDeliveryMetadata {
   emotion: ReplyEmotion
   micro_action: string
   duration_ms: number
+  activity?: string | null
+  app_category?: string | null
 }
 
 export interface ChatErrorEventData extends ChatDeliveryMetadata {

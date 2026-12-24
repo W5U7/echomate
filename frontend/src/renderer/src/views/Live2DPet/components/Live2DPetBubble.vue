@@ -3,11 +3,14 @@
     v-if="visible"
     ref="elementRef"
     class="pet-bubble"
-    :class="{
-      'is-error': tone === 'error',
-      'is-compact': isCompact,
-      'is-interactive': interactive
-    }"
+    :class="[
+      {
+        'is-error': tone === 'error',
+        'is-compact': isCompact,
+        'is-interactive': interactive
+      },
+      pixelStyle ? `style-${pixelStyle}` : ''
+    ]"
     :style="bubbleStyle"
     :title="interactive ? '点击气泡打开聊天' : undefined"
     @mouseenter="handleMouseEnter"
@@ -29,7 +32,7 @@
     </button>
     <p>{{ displayText }}</p>
     <div v-if="interactive && !isCompact && text !== '...'" class="pet-bubble-footer">
-      <span class="pet-bubble-handoff-hint">聊两句 ↗</span>
+      <span class="pet-bubble-handoff-hint">{{ handoffHintText }}</span>
     </div>
   </div>
 </template>
@@ -37,10 +40,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
 
+import type { PixelPetStyle } from '@shared/petRendererContract'
+
 import type { Live2DPetBubbleTone } from '../composables/useLive2DPetBubble'
 
 const TOP_FLOOR_PX = 10
-const COMPACT_THRESHOLD_PX = 120
+const DEFAULT_COMPACT_AVAILABLE_HEIGHT_PX = 110
+const SLIME_COMPACT_AVAILABLE_HEIGHT_PX = 92
+
+const SPECIES_HANDOFF_HINTS: Readonly<Record<PixelPetStyle, string>> = {
+  cat: '勉强聊聊 ↗',
+  dog: '一起聊聊 ↗',
+  slime: '啵唧聊聊 ↗'
+}
 
 const props = withDefaults(
   defineProps<{
@@ -50,11 +62,13 @@ const props = withDefaults(
     tone: Live2DPetBubbleTone
     interactive?: boolean
     maxBottomPx?: number | null
+    pixelStyle?: PixelPetStyle | null
   }>(),
   {
     compactText: null,
     interactive: false,
-    maxBottomPx: null
+    maxBottomPx: null,
+    pixelStyle: null
   }
 )
 
@@ -70,12 +84,28 @@ const elementRef = ref<HTMLElement | null>(null)
 const bubbleHeight = ref(0)
 let resizeObserver: ResizeObserver | null = null
 
+const availableBubbleHeight = computed(() =>
+  props.maxBottomPx !== null ? Math.max(0, props.maxBottomPx - TOP_FLOOR_PX) : null
+)
+
+const compactAvailableHeightThreshold = computed(() =>
+  props.pixelStyle === 'slime'
+    ? SLIME_COMPACT_AVAILABLE_HEIGHT_PX
+    : DEFAULT_COMPACT_AVAILABLE_HEIGHT_PX
+)
+
 const isCompact = computed(
-  () => props.maxBottomPx !== null && props.maxBottomPx < COMPACT_THRESHOLD_PX
+  () =>
+    availableBubbleHeight.value !== null &&
+    availableBubbleHeight.value < compactAvailableHeightThreshold.value
 )
 
 const displayText = computed(() =>
   isCompact.value && props.compactText ? props.compactText : props.text
+)
+
+const handoffHintText = computed(() =>
+  props.pixelStyle ? SPECIES_HANDOFF_HINTS[props.pixelStyle] : '聊两句 ↗'
 )
 
 function handleMouseEnter(): void {
@@ -92,14 +122,28 @@ function handleBubbleClick(): void {
 }
 
 const bubbleStyle = computed<CSSProperties>(() => {
-  if (props.maxBottomPx === null || isCompact.value) {
+  if (props.maxBottomPx === null) {
     return {
       top: `${TOP_FLOOR_PX}px`,
       maxHeight: 'calc(100vh - 20px)'
     }
   }
 
-  const maxHeight = Math.max(56, Math.round(props.maxBottomPx - TOP_FLOOR_PX))
+  const boundedMaxHeight = Math.max(24, Math.round(props.maxBottomPx - TOP_FLOOR_PX))
+  if (isCompact.value) {
+    const measuredCompact =
+      bubbleHeight.value > 0 ? Math.min(bubbleHeight.value, boundedMaxHeight) : 0
+    const top =
+      measuredCompact > 0
+        ? Math.max(TOP_FLOOR_PX, Math.round(props.maxBottomPx - measuredCompact))
+        : TOP_FLOOR_PX
+    return {
+      top: `${top}px`,
+      maxHeight: `${boundedMaxHeight}px`
+    }
+  }
+
+  const maxHeight = Math.max(56, boundedMaxHeight)
   const measuredHeight = bubbleHeight.value > 0 ? Math.min(bubbleHeight.value, maxHeight) : 0
   const top =
     measuredHeight > 0
@@ -129,7 +173,7 @@ function attachObserver(): void {
 }
 
 watch(
-  () => [props.visible, props.text, props.compactText, props.maxBottomPx],
+  () => [props.visible, props.text, props.compactText, props.maxBottomPx, props.pixelStyle],
   () => {
     if (props.visible) {
       requestAnimationFrame(() => attachObserver())
@@ -179,6 +223,87 @@ defineExpose({
     box-shadow 0.14s ease;
 }
 
+/* OPT-CAT-E5: warm parchment cream + cocoa thin outline + subtle top-left ear fold */
+.pet-bubble.style-cat {
+  border-color: rgba(59, 40, 48, 0.45);
+  border-radius: 4px 13px 13px 13px;
+  background: rgba(255, 249, 240, 0.96);
+  box-shadow: 0 10px 24px rgba(59, 40, 48, 0.16);
+  color: #3b2830;
+}
+
+.pet-bubble.style-cat::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  background: linear-gradient(135deg, #f6ac63 0%, #f6ac63 50%, transparent 51%);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.pet-bubble.style-cat.is-interactive:hover {
+  border-color: rgba(196, 61, 84, 0.72);
+  box-shadow: 0 12px 26px rgba(59, 40, 48, 0.22);
+}
+
+.pet-bubble.style-cat .pet-bubble-handoff-hint {
+  color: #9e3d52;
+}
+
+.pet-bubble.style-cat .pet-bubble-close {
+  background: rgba(59, 40, 48, 0.08);
+  color: #6b4b58;
+}
+
+/* Dog bubble skin: sunlit cream + shiba matcha accent */
+.pet-bubble.style-dog {
+  border-color: rgba(67, 179, 152, 0.68);
+  border-radius: 14px;
+  background: rgba(255, 251, 242, 0.96);
+  box-shadow: 0 10px 24px rgba(61, 38, 28, 0.15);
+  color: #3d261c;
+}
+
+.pet-bubble.style-dog.is-interactive:hover {
+  border-color: rgba(43, 137, 115, 0.92);
+  box-shadow: 0 12px 26px rgba(43, 137, 115, 0.22);
+}
+
+.pet-bubble.style-dog .pet-bubble-handoff-hint {
+  color: #247a66;
+}
+
+.pet-bubble.style-dog .pet-bubble-close {
+  background: rgba(61, 38, 28, 0.08);
+  color: #6e4e3d;
+}
+
+/* Slime bubble skin: crystal translucent gel aqua */
+.pet-bubble.style-slime {
+  border-color: rgba(87, 208, 255, 0.8);
+  border-radius: 16px;
+  background: rgba(235, 250, 255, 0.93);
+  box-shadow: 0 10px 26px rgba(22, 57, 115, 0.16);
+  color: #163973;
+}
+
+.pet-bubble.style-slime.is-interactive:hover {
+  border-color: rgba(47, 163, 247, 0.96);
+  box-shadow: 0 12px 28px rgba(47, 163, 247, 0.24);
+}
+
+.pet-bubble.style-slime .pet-bubble-handoff-hint {
+  color: #1868b8;
+}
+
+.pet-bubble.style-slime .pet-bubble-close {
+  background: rgba(22, 57, 115, 0.08);
+  color: #295999;
+}
+
 .pet-bubble.is-interactive {
   cursor: pointer;
 }
@@ -196,14 +321,15 @@ defineExpose({
 .pet-bubble.is-compact {
   left: 6px;
   right: 6px;
-  padding: 6px 22px 6px 8px;
+  padding: 5px 22px 5px 8px;
   border-radius: 9px;
   font-size: 11px;
-  line-height: 1.35;
+  line-height: 1.3;
 }
 
 .pet-bubble.is-error {
   border-color: rgba(226, 105, 105, 0.8);
+  background: rgba(255, 246, 246, 0.96);
   color: #8c2929;
 }
 
@@ -265,5 +391,13 @@ defineExpose({
 
 .pet-bubble:hover .pet-bubble-handoff-hint {
   opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-bubble,
+  .pet-bubble-close,
+  .pet-bubble-handoff-hint {
+    transition: none;
+  }
 }
 </style>

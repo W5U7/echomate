@@ -185,6 +185,8 @@
 import { confirmDialog } from '@renderer/utils/uiFeedback'
 import { computed, ref, watch } from 'vue'
 
+import { reportLive2DProactiveFeedbackByCharacter } from '@renderer/services/screenObservationService'
+import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import type {
   CaptureWindowInfo,
   ScreenObservationCaptureMode,
@@ -194,6 +196,7 @@ import type {
 
 interface Props {
   enabled: boolean
+  characterId?: number | null
 }
 
 const props = defineProps<Props>()
@@ -328,23 +331,44 @@ async function changeMode(nextMode: ScreenObservationCaptureMode): Promise<void>
   }
 }
 
+function reportAppBlockedFeedback(appLabel: string): void {
+  const targetCharacterId =
+    chatWorkspaceStore.state.petState.context.characterId ?? props.characterId ?? null
+  if (targetCharacterId === null) return
+  void reportLive2DProactiveFeedbackByCharacter(targetCharacterId, {
+    interaction_id: `app_blocked_${Date.now()}`,
+    signal_type: 'app_blocked',
+    topic_tag: appLabel.slice(0, 64)
+  }).catch(() => undefined)
+}
+
 async function changeForegroundScope(nextScope: ScreenObservationForegroundScope): Promise<void> {
   if (saving.value || !mode.value || nextScope === foregroundScope.value) return
   const persisted = await persist(buildSettings({ foregroundScope: nextScope }))
   if (!persisted) return
 
   foregroundScope.value = nextScope
-  if (nextScope === 'allowlist' && !windows.value.length) void loadWindows()
+  if (nextScope === 'allowlist') {
+    reportAppBlockedFeedback('allowlist_restricted')
+    if (!windows.value.length) void loadWindows()
+  }
 }
 
 async function toggleFollowWindow(windowId: string): Promise<void> {
   if (saving.value) return
   const next = new Set(allowlist.value)
-  if (next.has(windowId)) next.delete(windowId)
+  const removing = next.has(windowId)
+  if (removing) next.delete(windowId)
   else next.add(windowId)
   const nextAllowlist = [...next]
   const persisted = await persist(buildSettings({ allowlist: nextAllowlist }))
-  if (persisted) allowlist.value = nextAllowlist
+  if (persisted) {
+    allowlist.value = nextAllowlist
+    if (removing) {
+      const removedWin = windows.value.find((item) => item.id === windowId)
+      reportAppBlockedFeedback(removedWin?.appName || 'window_removed')
+    }
+  }
 }
 
 async function selectPinnedWindow(windowId: string): Promise<void> {

@@ -12,6 +12,7 @@ from app.contracts.live2d import (
     Live2DProactiveSource,
     Live2DProactiveTriggerType,
 )
+from app.contracts.species import resolve_species_circadian_probability_multiplier
 from app.core.errors import ValidationError
 from app.live2d_proactive.contracts import (
     Live2DProactiveDecision,
@@ -143,10 +144,31 @@ class Live2DProactiveDecider:
                 reason="frequency_cooldown",
                 retry_after_seconds=retry_after,
             )
+        effective_probability = self.resolve_effective_probability(
+            frequency_config=frequency_config,
+            checked_at=checked_at,
+        )
         roll = self._random_percent()
-        if roll >= frequency_config.probability:
+        if roll >= effective_probability:
             return Live2DProactiveDecision(False, reason="probability_missed")
         return Live2DProactiveDecision(True)
+
+    @staticmethod
+    def resolve_effective_probability(
+        *,
+        frequency_config: Live2DProactiveFrequencyConfig,
+        checked_at: datetime,
+    ) -> float:
+        """按物种昼夜节律动态调制主动触发概率（default/slime 恒定 1.0；显式 100% 保持确定性触发）。"""
+        if frequency_config.probability >= 100:
+            return 100.0
+        local_tz = timezone(timedelta(minutes=frequency_config.quiet_hours_timezone_offset_minutes))
+        local_hour = checked_at.astimezone(local_tz).hour
+        multiplier = resolve_species_circadian_probability_multiplier(
+            frequency_config.model_id,
+            local_hour,
+        )
+        return round(min(100.0, max(0.0, frequency_config.probability * multiplier)), 4)
 
     def _decide_quiet_hours_gate(
         self,

@@ -453,3 +453,90 @@ async def test_character_runtime_differentiates_prompt_by_model_id_across_chat_a
         )
     )
     assert "像素小猫" in fallback_vlm.structured_calls[0]["messages"][0].content
+
+
+@pytest.mark.asyncio
+async def test_periodic_proactive_recalls_memory_and_lorebook_for_species_and_screen_observe_injects_lorebook_and_watch_downgrade() -> None:
+    from app.character_runtime.service import ScreenProactiveRuntimeInput
+    from app.contracts.runtime import CharacterReplyContext
+    from app.llm_output.schemas import ScreenProactiveReply
+
+    # 1. Periodic check-in for pixel-cat populates species recall keywords -> triggers BOTH memory & lorebook!
+    llm = FakeStructuredLLMClient(structured_response=make_structured_response("哼，别熬太晚。"))
+    retriever = FakeMemoryRetriever()
+    lorebook_matcher = FakeLorebookMatcher()
+    service = CharacterRuntimeService(
+        llm_client=llm,
+        memory_retriever=retriever,  # type: ignore[arg-type]
+        lorebook_matcher=lorebook_matcher,  # type: ignore[arg-type]
+    )
+    batch = make_batch()
+    batch.turn_kind = "proactive"
+    batch.merged_text = "请以当前角色身份发起一次自然、简短的桌宠陪伴互动。"
+    batch.proactive_context = ProactiveRuntimeContext(
+        source="system_nudge",
+        trigger_type="schedule",
+        display_target="live2d",
+        companion_mode=True,
+        interaction_type="periodic_checkin",
+    )
+    await _run_reply(
+        service,
+        batch,
+        character_context=CharacterReplyContext(
+            system_prompt="三花伴读猫",
+            personality_traits="高冷",
+            speaking_style="简短",
+            model_id="pixel-cat",
+        ),
+        db=object(),
+    )
+    assert len(retriever.calls) == 1
+    assert len(lorebook_matcher.calls) == 1
+    assert "小鱼干" in retriever.calls[0]["state"].retrieval_query  # type: ignore[attr-defined]
+
+    # 2. Screen observe injects triggered_lorebook_lines & companion_bond_hint AND downgrades bubble during force_react_only_watch
+    bubble_reply = ScreenProactiveReply(
+        action="bubble_comment",
+        change_level="major",
+        activity="coding",
+        confidence=90,
+        scene_summary="深夜调试",
+        bubble_text="太晚了还不睡？",
+        compact_text="太晚了快睡",
+        emotion="calm",
+        micro_action="peek",
+    )
+    vlm = FakeStructuredLLMClient(
+        structured_response=StructuredLLMResponse(
+            parsed=bubble_reply,
+            raw_content=bubble_reply.model_dump_json(),
+        )
+    )
+    screen_service = CharacterRuntimeService(llm_client=vlm)
+    obs_result = await screen_service.observe_screen(
+        ScreenProactiveRuntimeInput(
+            user_id=1,
+            character_id=10,
+            conversation_id=100,
+            trace_id="trace-lore-watch",
+            observation_id="obs-lore-watch",
+            current_image_data_url="data:image/webp;base64,AAAA",
+            app_name="Code.exe",
+            character_name="阿橘",
+            model_id="pixel-cat",
+            triggered_lorebook_lines=("[三花猫的傲娇习惯] 听到铃铛会竖耳，熬夜时嘴硬陪夜。",),
+            companion_bond_hint="当前正处于被连戳后的傲娇冷战期。",
+            force_react_only_watch=True,
+        )
+    )
+    user_parts = vlm.structured_calls[0]["messages"][1].content
+    instruction_text = user_parts[-1].text
+    assert "三花猫的傲娇习惯" in instruction_text
+    assert "傲娇冷战期" in instruction_text
+    assert "夜间静默陪夜窗口" in instruction_text
+    # Even if VLM proposed bubble_comment, force_react_only_watch MUST downgrade it to react_only with null text
+    assert obs_result.reply.action == "react_only"
+    assert obs_result.reply.skip_reason == "late_night_react_only_watch"
+    assert obs_result.reply.bubble_text is None
+    assert obs_result.reply.compact_text is None

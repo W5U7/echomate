@@ -86,6 +86,16 @@
         <p v-if="isDefaultSentinel" class="field-hint">
           当前使用系统默认像素风格（未改动时将保持 default 配置，跟随桌宠工作台默认风格）。
         </p>
+        <div v-if="speciesScheduleRecommendation" class="species-schedule-bar">
+          <span>{{ speciesScheduleRecommendation.summary }}</span>
+          <button
+            type="button"
+            class="species-schedule-btn"
+            @click="applySpeciesRecommendedSchedule"
+          >
+            套用推荐作息
+          </button>
+        </div>
       </div>
 
       <div class="field">
@@ -213,6 +223,7 @@
         </div>
 
         <ScreenObservationWindowPicker
+          :character-id="characterId"
           :enabled="live2DProactiveScreenObservationEnabled"
           class="screen-observation-window-picker"
         />
@@ -246,6 +257,7 @@ import {
   pixelStyleToModelId,
   type PixelPetStyle
 } from '@shared/petRendererContract'
+import { getSpeciesRecommendedSchedule } from '@renderer/views/Contacts/features/character-profile/personaTemplates'
 import ScreenObservationWindowPicker from './ScreenObservationWindowPicker.vue'
 
 const LIVE2D_PROACTIVE_FREQUENCY_OPTIONS: ReadonlyArray<{
@@ -261,6 +273,7 @@ const LIVE2D_PROACTIVE_FREQUENCY_OPTIONS: ReadonlyArray<{
 ]
 
 interface Props {
+  characterId?: number | null
   personalityTraits: string
   speakingStyle: string
   systemPrompt: string
@@ -342,8 +355,21 @@ const activePixelStyle = computed<PixelPetStyle>(
   () => modelIdToPixelStyle(props.live2DModelId) ?? defaultPixelStyle.value
 )
 
+const speciesScheduleRecommendation = computed(() =>
+  getSpeciesRecommendedSchedule(props.live2DModelId)
+)
+
 function selectPixelStyle(style: PixelPetStyle): void {
   emit('update:live2DModelId', pixelStyleToModelId(style))
+}
+
+function applySpeciesRecommendedSchedule(): void {
+  const recommended = speciesScheduleRecommendation.value
+  if (!recommended) return
+  emit('update:live2DProactiveFrequencyMode', recommended.frequencyMode)
+  emit('update:live2DQuietHoursEnabled', recommended.quietHoursEnabled)
+  emit('update:live2DQuietHoursStartHour', recommended.quietHoursStartHour)
+  emit('update:live2DQuietHoursEndHour', recommended.quietHoursEndHour)
 }
 
 onMounted(() => {
@@ -662,6 +688,39 @@ textarea {
   font-weight: 700;
   color: var(--em-accent-strong);
   background: var(--em-accent-soft);
+}
+
+.species-schedule-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border: 1px solid var(--em-border);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel-soft);
+  color: var(--em-text-soft);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.species-schedule-btn {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--em-accent) 36%, var(--em-border));
+  border-radius: var(--em-radius-sm);
+  background: var(--em-accent-soft);
+  color: var(--em-accent-strong);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.species-schedule-btn:hover {
+  background: var(--em-accent);
+  color: #ffffff;
 }
 
 .screen-observation-card {

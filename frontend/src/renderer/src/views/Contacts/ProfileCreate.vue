@@ -69,6 +69,7 @@
             v-model:live2-d-quiet-hours-enabled="profileForm.live2d_quiet_hours_enabled"
             v-model:live2-d-quiet-hours-start-hour="profileForm.live2d_quiet_hours_start_hour"
             v-model:live2-d-quiet-hours-end-hour="profileForm.live2d_quiet_hours_end_hour"
+            :character-id="characterId"
           />
 
           <BasicConfigCard
@@ -91,6 +92,7 @@
             v-else-if="activeTab === 'lorebook'"
             ref="lorebookCardRef"
             :character-id="characterId"
+            :model-id="profileForm.live2d_model_id"
           />
         </div>
       </div>

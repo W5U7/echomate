@@ -11,10 +11,12 @@
       :micro-action="petState.microAction"
       :model-id="petState.modelId"
       :power-paused="systemPowerPaused"
+      :preserve-cat-sulking="preserveCatSulking"
       :reaction-sequence="petState.reactionSequence"
       :renderer-preferences="petState.rendererPreferences"
       :talking-sequence="petState.talkingSequence"
       @bubble-anchor-change="handleBubbleAnchorChange"
+      @companion-signal="handleCompanionSignal"
     />
 
     <Live2DPetBubble
@@ -22,6 +24,7 @@
       :compact-text="bubbleCompactText"
       :interactive="isBubbleInteractive"
       :max-bottom-px="bubbleMaxBottomPx"
+      :pixel-style="effectivePixelStyle"
       :text="bubbleText"
       :tone="bubbleTone"
       :visible="bubbleVisible"
@@ -31,6 +34,46 @@
       @bubble-pointer-down="handlePointerDown"
       @bubble-context-menu="openContextMenu"
     />
+
+    <div
+      v-if="reactionBadgeText && !bubbleVisible && !quickReplyVisible && !preserveCatSulking"
+      class="pet-reaction-badge"
+      :class="[`style-${effectivePixelStyle}`, { 'is-compact': isCompactScale }]"
+      :style="reactionBadgeStyle"
+      aria-live="polite"
+    >
+      {{ reactionBadgeText }}
+    </div>
+
+    <div
+      v-if="isTryOnOverrideActive && !quickReplyVisible"
+      ref="tryOnPillRef"
+      class="pet-tryon-pill"
+      :class="{ 'is-compact': isCompactScale }"
+      role="status"
+      aria-label="当前处于桌宠外观临时试穿模式"
+      title="临时试穿中：点击应用保存为伙伴形态，或点击还原退出试穿"
+      @pointerdown.stop
+      @contextmenu.prevent.stop="openContextMenu($event)"
+    >
+      <span v-if="!isCompactScale" class="pet-tryon-label">试穿中</span>
+      <button
+        type="button"
+        class="pet-tryon-btn primary"
+        :disabled="applyingTryOnStyle"
+        @click.stop="handleApplyTryOnStyle"
+      >
+        {{ applyingTryOnStyle ? '...' : '应用' }}
+      </button>
+      <button
+        type="button"
+        class="pet-tryon-btn"
+        :disabled="applyingTryOnStyle"
+        @click.stop="handleRevertTryOnStyle"
+      >
+        还原
+      </button>
+    </div>
 
     <Live2DPetQuickReply
       ref="quickReplyComponentRef"
@@ -51,9 +94,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
 
+import { getCharacterDetail, updateCharacter } from '@renderer/services/characterService'
 import { parseChatStreamEvent } from '@renderer/services/chatStreamManager'
+import {
+  getLive2DCompanionBondByCharacter,
+  syncLive2DCompanionBondByCharacter
+} from '@renderer/services/companionBondService'
 import { sendConversationMessageByCharacter } from '@renderer/services/conversationService'
 import { triggerLive2DProactiveMessageByCharacter } from '@renderer/services/live2dProactiveService'
 import { reportLive2DProactiveFeedbackByCharacter } from '@renderer/services/screenObservationService'
@@ -65,17 +113,24 @@ import type {
   ProactiveContextAnchor
 } from '@shared/electronIpcContract'
 import {
+  DEFAULT_LIVE2D_MODEL_ID,
   DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER,
   isLive2DEmotion,
+  type Live2DModelId,
   type Live2DPetScaleMultiplier
 } from '@shared/live2dModelContract'
-import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererContract'
+import {
+  pixelStyleToModelId,
+  resolvePetRenderTarget,
+  type PixelPetStyle
+} from '@shared/petRendererContract'
 
 import PixelPetStage, {
   type PixelPetStageExposed
 } from '@renderer/components/pet/PixelPetStage.vue'
 import { getSpeciesGestureProfile } from '@renderer/pet/pixel/speciesGestureProfile'
 import type {
+  CompanionBehaviorSignal,
   PetBubbleAnchor,
   PetInteractionEvent,
   PetInteractionOutcome
@@ -103,30 +158,77 @@ interface Live2DPetQuickReplyExposed {
   clear: () => void
 }
 
+const BOND_SYNC_THROTTLE_MS = 10_000
+const SLIME_STRESS_PROACTIVE_COOLDOWN_MS = 5 * 60_000
+const DOG_ATTENTION_WELCOME_COOLDOWN_MS = 30_000
+const RECENT_BUBBLE_HIDE_WINDOW_MS = 60_000
+
+const REACTION_BADGE_LABELS: Readonly<Record<string, string>> = {
+  peek: '👀 静默陪看',
+  nod: '✨ 轻轻点头',
+  cheer: '🎉 悄悄加油',
+  sigh: '💭 轻轻叹气'
+}
+const REACTION_BADGE_COMPACT_LABELS: Readonly<Record<string, string>> = {
+  peek: '👀 陪看',
+  nod: '✨ 点头',
+  cheer: '🎉 加油',
+  sigh: '💭 轻叹'
+}
+const MANUAL_OBSERVE_SKIP_MESSAGES: Readonly<Record<string, string>> = {
+  observation_paused: '屏幕观察已暂停，请先恢复后再试～',
+  screen_observation_disabled: '请先在伙伴配置中开启屏幕观察～',
+  proactive_silent: '当前伙伴处于静默模式，请先调整主动频率～',
+  frequency_cooldown: '刚刚才看过屏幕，稍等一会儿再看吧～',
+  quiet_hours: '当前处于免打扰安静时段，稍后再帮你看屏幕～',
+  chat_active_suppressed: '刚在主窗口聊过天，稍后再帮你看屏幕～',
+  unchanged_frame: '当前画面和刚才差不多，切换内容后再试试吧～',
+  short_dwell: '窗口刚切换过来，停留几秒后再让我看看吧～',
+  self_window_active: '先切到你想让我看的应用窗口再试试吧～',
+  not_in_allowlist: '当前窗口不在屏幕观察白名单中哦～'
+}
+
 const petState = live2DPetState
 const characterComponentRef = ref<PixelPetStageExposed | null>(null)
 const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
 const quickReplyComponentRef = ref<Live2DPetQuickReplyExposed | null>(null)
+const tryOnPillRef = ref<HTMLElement | null>(null)
 const gravityEnabled = ref(false)
 const scaleMultiplier = ref<Live2DPetScaleMultiplier>(DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER)
 const systemPowerPaused = ref(false)
 const bubbleMaxBottomPx = ref<number | null>(null)
 const quickReplyVisible = ref(false)
 const quickReplySending = ref(false)
+const applyingTryOnStyle = ref(false)
+const catSulkingActive = ref(false)
 const characterKey = computed(() =>
   petState.characterId === null ? 'default' : String(petState.characterId)
 )
 let manualProactiveBusy = false
 let manualProactiveGeneration = 0
+let manualObserveBusy = false
 let runtimeInitialized = false
 let pendingQuickReplyToggleOnInit = false
-let pendingQuickReplyCharacterId: number | null = null
+const pendingQuickReplyCharacterId = ref<number | null>(null)
 let pendingQuickReplyRequestId: string | null = null
 let pendingQuickReplyTimer: ReturnType<typeof setTimeout> | null = null
 let quickReplySubmitGeneration = 0
+let lastScreenObservationPaused = false
+let lastPetWindowVisible = true
+let lastShownBubbleForHideFeedback: {
+  meta: Live2DPetBubbleMetadata
+  shownAtMs: number
+} | null = null
+let pendingBondSyncTimer: ReturnType<typeof setTimeout> | null = null
+let pendingBondPlayDelta = 0
+let pendingBondInteractionKind: string | null = null
+let lastSlimeStressProactiveAtMs = -Infinity
+let lastDogAttentionWelcomeAtMs = -Infinity
+let catSulkingResetTimer: ReturnType<typeof setTimeout> | null = null
 
 const bubble = useLive2DPetBubble({
   onAutoHide: (meta) => {
+    lastShownBubbleForHideFeedback = null
     if (!meta?.interactionId) return
     void reportLive2DProactiveFeedbackByCharacter(meta.characterId, {
       interaction_id: meta.interactionId,
@@ -154,9 +256,42 @@ const effectivePixelStyle = computed<PixelPetStyle>(
       preferences: petState.rendererPreferences
     }).pixelStyle
 )
+const isTryOnOverrideActive = computed(() => {
+  const overrideStyle = petState.rendererPreferences.pixelStyleOverride
+  if (petState.characterId === null || petState.modelId === DEFAULT_LIVE2D_MODEL_ID) return false
+  if (!overrideStyle) return false
+  return pixelStyleToModelId(overrideStyle) !== petState.modelId
+})
+const preserveCatSulking = computed(
+  () =>
+    effectivePixelStyle.value === 'cat' &&
+    catSulkingActive.value &&
+    pendingQuickReplyCharacterId.value === null
+)
+const isCompactScale = computed(() => scaleMultiplier.value <= 0.5)
+const reactionBadgeText = computed(() => {
+  const badge = petState.reactionBadge
+  if (!badge) return ''
+  if (effectivePixelStyle.value === 'slime' && badge.microAction === 'nod') {
+    return isCompactScale.value ? '🫧 冒泡' : '🫧 咕噜冒泡'
+  }
+  const labels = isCompactScale.value ? REACTION_BADGE_COMPACT_LABELS : REACTION_BADGE_LABELS
+  return labels[badge.microAction] ?? (isCompactScale.value ? '✨ 陪伴' : '✨ 静默陪伴')
+})
+const reactionBadgeStyle = computed<CSSProperties>(() => {
+  if (bubbleMaxBottomPx.value === null) {
+    return { top: '14px' }
+  }
+  const top = Math.max(8, Math.round(bubbleMaxBottomPx.value - 26))
+  return { top: `${top}px` }
+})
+
 const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
-  getExtraInteractiveElements: () => [quickReplyComponentRef.value?.getElement() ?? null],
+  getExtraInteractiveElements: () => [
+    quickReplyComponentRef.value?.getElement() ?? null,
+    tryOnPillRef.value
+  ],
   hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false,
   resolveHitZone: (clientX, clientY) =>
     characterComponentRef.value?.resolveHitZone?.(clientX, clientY) ?? null,
@@ -206,9 +341,208 @@ function inferFallbackInteractionOutcome(
   return { handled: true, style, resultingState: 'idle', sentiment: 'neutral' }
 }
 
+function clearPendingBondSync(): void {
+  if (pendingBondSyncTimer !== null) {
+    clearTimeout(pendingBondSyncTimer)
+    pendingBondSyncTimer = null
+  }
+  pendingBondPlayDelta = 0
+  pendingBondInteractionKind = null
+}
+
+function scheduleCompanionBondSync(interactionKind: string, playDelta = 0): void {
+  const characterId = petState.characterId
+  if (characterId === null) return
+  pendingBondPlayDelta += playDelta
+  pendingBondInteractionKind = interactionKind
+  if (pendingBondSyncTimer !== null) return
+  pendingBondSyncTimer = setTimeout(() => {
+    pendingBondSyncTimer = null
+    const targetCharacterId = petState.characterId
+    const delta = pendingBondPlayDelta
+    const kind = pendingBondInteractionKind
+    pendingBondPlayDelta = 0
+    pendingBondInteractionKind = null
+    if (targetCharacterId === null) return
+    const affinity = characterComponentRef.value?.getAffinitySnapshot?.()?.affinity
+    void syncLive2DCompanionBondByCharacter(targetCharacterId, {
+      ...(affinity !== undefined ? { pet_affinity: Number(affinity.toFixed(3)) } : {}),
+      ...(delta > 0 ? { play_delta: Math.min(50, delta) } : {}),
+      ...(kind ? { interaction_kind: kind } : {})
+    }).catch(() => undefined)
+  }, BOND_SYNC_THROTTLE_MS)
+}
+
+function setCatSulkingWindow(durationMs: number): void {
+  if (catSulkingResetTimer !== null) {
+    clearTimeout(catSulkingResetTimer)
+    catSulkingResetTimer = null
+  }
+  if (durationMs <= 0) {
+    catSulkingActive.value = false
+    return
+  }
+  catSulkingActive.value = true
+  catSulkingResetTimer = setTimeout(() => {
+    catSulkingResetTimer = null
+    catSulkingActive.value = false
+  }, durationMs)
+}
+
+function handleCompanionSignal(signal: CompanionBehaviorSignal): void {
+  const characterId = petState.characterId
+  if (signal.kind === 'cat_sulking_entered') {
+    setCatSulkingWindow(20_000)
+    if (characterId !== null) {
+      const affinity = characterComponentRef.value?.getAffinitySnapshot?.()?.affinity
+      void syncLive2DCompanionBondByCharacter(characterId, {
+        ...(affinity !== undefined ? { pet_affinity: Number(affinity.toFixed(3)) } : {}),
+        mood_stance: 'sulking',
+        cool_down_seconds: 30,
+        interaction_kind: 'cat_sulking_entered'
+      }).catch(() => undefined)
+    }
+    return
+  }
+
+  if (signal.kind === 'cat_sulking_thawed') {
+    setCatSulkingWindow(0)
+    if (characterId !== null) {
+      const affinity = characterComponentRef.value?.getAffinitySnapshot?.()?.affinity
+      void syncLive2DCompanionBondByCharacter(characterId, {
+        ...(affinity !== undefined ? { pet_affinity: Number(affinity.toFixed(3)) } : {}),
+        mood_stance: 'soothed',
+        clear_cooldown: true,
+        interaction_kind: 'cat_sulking_thawed'
+      }).catch(() => undefined)
+      const meta = bubbleMetadata.value
+      if (isBubbleInteractive.value && meta?.interactionId) {
+        if (bubble.acknowledgePositiveFeedback(BUBBLE_AUTO_HIDE_MS)) {
+          lastShownBubbleForHideFeedback = null
+          void reportLive2DProactiveFeedbackByCharacter(meta.characterId, {
+            interaction_id: meta.interactionId,
+            observation_id: meta.observationId,
+            signal_type: 'bubble_positive',
+            topic_tag: meta.topicTag,
+            app_category: meta.appCategory
+          }).catch(() => undefined)
+        }
+      } else {
+        void reportLive2DProactiveFeedbackByCharacter(characterId, {
+          interaction_id: `thaw_${Date.now()}`,
+          observation_id: null,
+          signal_type: 'bubble_positive',
+          topic_tag: 'cat_sulking_thawed',
+          app_category: null
+        }).catch(() => undefined)
+      }
+    }
+    return
+  }
+
+  if (signal.kind === 'cat_sustained_headpat') {
+    const meta = bubbleMetadata.value
+    if (isBubbleInteractive.value && meta?.interactionId) {
+      const newlyAcknowledged = bubble.acknowledgePositiveFeedback(BUBBLE_AUTO_HIDE_MS)
+      if (newlyAcknowledged) {
+        lastShownBubbleForHideFeedback = null
+        void reportLive2DProactiveFeedbackByCharacter(meta.characterId, {
+          interaction_id: meta.interactionId,
+          observation_id: meta.observationId,
+          signal_type: 'bubble_positive',
+          topic_tag: meta.topicTag,
+          app_category: meta.appCategory
+        }).catch(() => undefined)
+      }
+    }
+    scheduleCompanionBondSync('cat_sustained_headpat', 1)
+    return
+  }
+
+  if (signal.kind === 'slime_stress_bounce' && characterId !== null) {
+    const nowMs = Date.now()
+    const canTriggerStressProactive =
+      nowMs - lastSlimeStressProactiveAtMs >= SLIME_STRESS_PROACTIVE_COOLDOWN_MS
+    const affinity = characterComponentRef.value?.getAffinitySnapshot?.()?.affinity
+    void syncLive2DCompanionBondByCharacter(characterId, {
+      ...(affinity !== undefined ? { pet_affinity: Number(affinity.toFixed(3)) } : {}),
+      bounce_delta: 1,
+      mood_stance: 'playful',
+      interaction_kind: 'slime_stress_bounce',
+      record_stress_relief_memory: canTriggerStressProactive
+    }).catch(() => undefined)
+
+    if (canTriggerStressProactive) {
+      lastSlimeStressProactiveAtMs = nowMs
+      void triggerSlimeStressBounceProactive(characterId)
+    }
+  }
+}
+
+async function triggerSlimeStressBounceProactive(characterId: number): Promise<void> {
+  try {
+    const result = await triggerLive2DProactiveMessageByCharacter(characterId, {
+      trigger_type: 'manual',
+      source: 'system_nudge',
+      topic: 'slime_stress_bounce'
+    })
+    if (!mounted || petState.characterId !== characterId) return
+    if (result.status !== 'queued' && !bubbleVisible.value) {
+      bubble.show('啵唧！弹得晕乎乎吐星星啦，压力消掉一点没～', 'normal', BUBBLE_AUTO_HIDE_MS)
+    }
+  } catch {
+    if (mounted && petState.characterId === characterId && !bubbleVisible.value) {
+      bubble.show('啵唧！弹得晕乎乎吐星星啦，压力消掉一点没～', 'normal', BUBBLE_AUTO_HIDE_MS)
+    }
+  }
+}
+
+async function triggerDogAttentionWelcome(characterId: number): Promise<void> {
+  try {
+    const result = await triggerLive2DProactiveMessageByCharacter(characterId, {
+      trigger_type: 'manual',
+      source: 'system_nudge',
+      topic: 'dog_attention_beg'
+    })
+    if (!mounted || petState.characterId !== characterId) return
+    if (result.status !== 'queued' && !bubbleVisible.value) {
+      bubble.show('汪！终于注意到我啦，今天也要一起加油哦～', 'normal', BUBBLE_AUTO_HIDE_MS)
+    }
+  } catch {
+    if (mounted && petState.characterId === characterId && !bubbleVisible.value) {
+      bubble.show('汪！终于注意到我啦，今天也要一起加油哦～', 'normal', BUBBLE_AUTO_HIDE_MS)
+    }
+  }
+}
+
 function handlePetInteraction(event: PetInteractionEvent): void {
+  // OPT-DOG-E1: single-tapping a dog actively performing 45s dog_attention_beg triggers welcome greeting
+  const currentIdleBeforeEvent = characterComponentRef.value?.getCurrentIdleState?.() ?? null
+  const shouldTriggerDogWelcome =
+    event.type === 'poke' &&
+    event.comboCount === 1 &&
+    effectivePixelStyle.value === 'dog' &&
+    currentIdleBeforeEvent === 'dog_attention_beg' &&
+    !bubbleVisible.value &&
+    petState.characterId !== null &&
+    Date.now() - lastDogAttentionWelcomeAtMs >= DOG_ATTENTION_WELCOME_COOLDOWN_MS
+
   const stageOutcome = characterComponentRef.value?.handleInteraction(event)
   const outcome = stageOutcome ?? inferFallbackInteractionOutcome(event, effectivePixelStyle.value)
+
+  if (outcome.handled && outcome.style === 'cat' && outcome.resultingState === 'poke_hiss') {
+    // Protect the 1.4s poke_hiss -> cat_ignore_turnaway transition from background proactive speech
+    setCatSulkingWindow(21_400)
+  }
+
+  if (outcome.handled && (event.type === 'headpat' || event.type === 'poke')) {
+    scheduleCompanionBondSync(outcome.resultingState, outcome.sentiment === 'positive' ? 1 : 0)
+  }
+
+  if (shouldTriggerDogWelcome && petState.characterId !== null) {
+    lastDogAttentionWelcomeAtMs = Date.now()
+    void triggerDogAttentionWelcome(petState.characterId)
+  }
 
   if (!isBubbleInteractive.value || !outcome.handled) return
   const meta = bubbleMetadata.value
@@ -217,6 +551,7 @@ function handlePetInteraction(event: PetInteractionEvent): void {
   if (outcome.sentiment === 'positive') {
     const newlyAcknowledged = bubble.acknowledgePositiveFeedback(BUBBLE_AUTO_HIDE_MS)
     if (newlyAcknowledged) {
+      lastShownBubbleForHideFeedback = null
       void reportLive2DProactiveFeedbackByCharacter(meta.characterId, {
         interaction_id: meta.interactionId,
         observation_id: meta.observationId,
@@ -230,6 +565,59 @@ function handlePetInteraction(event: PetInteractionEvent): void {
 
   if (event.type === 'poke' && outcome.style === 'dog' && outcome.sentiment === 'negative') {
     handleBubbleDismiss()
+  }
+}
+
+async function handleApplyTryOnStyle(): Promise<void> {
+  const overrideStyle = petState.rendererPreferences.pixelStyleOverride
+  const characterId = petState.characterId
+  if (!overrideStyle || characterId === null) return
+  await applyStyleToCharacterProfile(characterId, pixelStyleToModelId(overrideStyle))
+}
+
+function handleRevertTryOnStyle(): void {
+  void window.api?.live2dPet
+    ?.setRendererPreferences?.({ pixelStyleOverride: null })
+    .catch(() => undefined)
+}
+
+async function applyStyleToCharacterProfile(
+  characterId: number,
+  modelId: Live2DModelId
+): Promise<void> {
+  if (applyingTryOnStyle.value) return
+  applyingTryOnStyle.value = true
+  try {
+    const detail = await getCharacterDetail(characterId)
+    if (!mounted || petState.characterId !== characterId || !detail.profile) return
+    const currentStrategy = detail.profile.reply_strategy
+    await updateCharacter(characterId, {
+      profile: {
+        reply_strategy: {
+          ...currentStrategy,
+          live2d: {
+            ...currentStrategy.live2d,
+            model_id: modelId
+          }
+        }
+      }
+    })
+    if (!mounted || petState.characterId !== characterId) return
+    window.api?.live2dPet?.sendCommand?.({
+      type: 'character-config-changed',
+      characterId,
+      modelId
+    })
+    void window.api?.live2dPet
+      ?.setRendererPreferences?.({ pixelStyleOverride: null })
+      .catch(() => undefined)
+    bubble.show('已将当前试穿形态保存为伙伴默认外观～', 'normal', 2600)
+  } catch (error) {
+    if (mounted && petState.characterId === characterId) {
+      bubble.show(getErrorMessage(error, '保存伙伴形态失败，请稍后重试'), 'error', 3200)
+    }
+  } finally {
+    applyingTryOnStyle.value = false
   }
 }
 
@@ -261,6 +649,7 @@ function handleBubbleHandoff(): void {
       app_category: meta.appCategory
     }).catch(() => undefined)
   }
+  lastShownBubbleForHideFeedback = null
   bubble.reset()
 }
 
@@ -284,6 +673,7 @@ function handleBubbleDismiss(): void {
       app_category: meta.appCategory
     }).catch(() => undefined)
   }
+  lastShownBubbleForHideFeedback = null
   bubble.reset()
 }
 
@@ -296,7 +686,7 @@ function handleBubbleHoverChange(hovered: boolean): void {
 }
 
 function clearPendingQuickReply(): void {
-  pendingQuickReplyCharacterId = null
+  pendingQuickReplyCharacterId.value = null
   pendingQuickReplyRequestId = null
   if (pendingQuickReplyTimer !== null) {
     clearTimeout(pendingQuickReplyTimer)
@@ -354,13 +744,13 @@ async function handleQuickReplySubmit(message: string): Promise<void> {
     quickReplyComponentRef.value?.clear()
     closeQuickReply()
     clearPendingQuickReply()
-    pendingQuickReplyCharacterId = characterId
+    pendingQuickReplyCharacterId.value = characterId
     pendingQuickReplyRequestId =
       typeof queued?.request_id === 'string' && queued.request_id.trim()
         ? queued.request_id.trim()
         : null
     pendingQuickReplyTimer = setTimeout(() => {
-      pendingQuickReplyCharacterId = null
+      pendingQuickReplyCharacterId.value = null
       pendingQuickReplyRequestId = null
       pendingQuickReplyTimer = null
     }, 60_000)
@@ -426,6 +816,54 @@ async function triggerManualProactive(): Promise<void> {
   }
 }
 
+async function triggerManualObserve(): Promise<void> {
+  const characterId = petState.characterId
+  if (characterId === null) {
+    bubble.show('请先在主窗口选择一位伙伴～', 'normal', 2800)
+    return
+  }
+  if (manualObserveBusy) return
+
+  manualObserveBusy = true
+  const candidateId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `manual_obs_${Date.now()}`
+  try {
+    // Report positive manual_observe feedback first so backend AIMD resets before observeNow checks cooldown
+    await reportLive2DProactiveFeedbackByCharacter(characterId, {
+      interaction_id: `manual_obs_${candidateId.slice(0, 16)}`,
+      signal_type: 'manual_observe',
+      topic_tag: 'manual_observe'
+    }).catch(() => undefined)
+    if (!mounted || petState.characterId !== characterId) return
+
+    if (
+      typeof window.api?.screenObservation?.captureAndDiff === 'function' &&
+      typeof proactiveScheduler.observeNow === 'function'
+    ) {
+      const result = await proactiveScheduler.observeNow(characterId, candidateId)
+      if (!mounted || petState.characterId !== characterId) return
+      if (result.status === 'queued') {
+        bubble.show('正在看你的屏幕…', 'normal', 3200)
+      } else {
+        const skipCopy =
+          (result.skip_reason && MANUAL_OBSERVE_SKIP_MESSAGES[result.skip_reason]) ||
+          '暂时无法捕获当前屏幕，请确认已开启屏幕观察～'
+        bubble.show(skipCopy, 'normal', 2800)
+      }
+    } else {
+      await triggerManualProactive()
+    }
+  } catch (error) {
+    if (mounted && petState.characterId === characterId) {
+      bubble.show(getErrorMessage(error, '屏幕观察失败，请稍后重试'), 'error', 3400)
+    }
+  } finally {
+    manualObserveBusy = false
+  }
+}
+
 function handleCommand(command: Live2DPetCommand): void {
   if (command.type === 'select-character') {
     receivedSelectionCommand = true
@@ -451,6 +889,16 @@ function handleCommand(command: Live2DPetCommand): void {
 
   if (command.type === 'trigger-manual-proactive') {
     void triggerManualProactive()
+    return
+  }
+
+  if (command.type === 'trigger-manual-observe') {
+    void triggerManualObserve()
+    return
+  }
+
+  if (command.type === 'apply-style-to-profile') {
+    void applyStyleToCharacterProfile(command.characterId, command.modelId)
     return
   }
 
@@ -482,6 +930,9 @@ function handleCommand(command: Live2DPetCommand): void {
       manualProactiveBusy = false
       quickReplySubmitGeneration += 1
       quickReplySending.value = false
+      clearPendingBondSync()
+      setCatSulkingWindow(0)
+      lastShownBubbleForHideFeedback = null
       clearPendingQuickReply()
       closeQuickReply()
       quickReplyComponentRef.value?.clear()
@@ -499,14 +950,28 @@ function handleCommand(command: Live2DPetCommand): void {
 }
 
 function handleStreamEvent(event: ChatStreamEvent): void {
+  if (
+    (event.event === 'reply_done' || event.event === 'reply_chunk') &&
+    event.data.display_target === 'live2d' &&
+    event.data.character_id === petState.characterId &&
+    event.data.mood_stance === 'sulking' &&
+    effectivePixelStyle.value === 'cat'
+  ) {
+    setCatSulkingWindow(20_000)
+    characterComponentRef.value?.hydrateCompanionBond?.({
+      moodStance: 'sulking',
+      coolDownRemainingMs: 20_000
+    })
+  }
+
   const result = streamDelivery.handleEvent(event)
   if (result === 'applied' && streamCarriesEmotion(event)) hydrationVersion += 1
 
   if (
     event.event === 'reply_done' &&
     event.data.display_target !== 'live2d' &&
-    pendingQuickReplyCharacterId !== null &&
-    event.data.character_id === pendingQuickReplyCharacterId &&
+    pendingQuickReplyCharacterId.value !== null &&
+    event.data.character_id === pendingQuickReplyCharacterId.value &&
     matchesPendingQuickReplyRequest(event.data)
   ) {
     clearPendingQuickReply()
@@ -533,8 +998,8 @@ function handleStreamEvent(event: ChatStreamEvent): void {
   } else if (
     event.event === 'error' &&
     event.data.display_target !== 'live2d' &&
-    pendingQuickReplyCharacterId !== null &&
-    event.data.character_id === pendingQuickReplyCharacterId &&
+    pendingQuickReplyCharacterId.value !== null &&
+    event.data.character_id === pendingQuickReplyCharacterId.value &&
     matchesPendingQuickReplyRequest(event.data)
   ) {
     clearPendingQuickReply()
@@ -552,6 +1017,9 @@ function applySelection(context: Live2DPetCharacterContext): void {
   manualProactiveBusy = false
   quickReplySubmitGeneration += 1
   quickReplySending.value = false
+  clearPendingBondSync()
+  setCatSulkingWindow(0)
+  lastShownBubbleForHideFeedback = null
   clearPendingQuickReply()
   closeQuickReply()
   quickReplyComponentRef.value?.clear()
@@ -560,6 +1028,7 @@ function applySelection(context: Live2DPetCharacterContext): void {
   pointer.resetGestures()
   if (context.characterId !== null) {
     void hydrateSelectionEmotion(context.characterId, hydrationVersion)
+    void hydrateCompanionBondFromBackend(context.characterId, hydrationVersion)
   }
 }
 
@@ -569,6 +1038,8 @@ async function initializePetRuntime(): Promise<void> {
     if (!mounted) return
     gravityEnabled.value = snapshot.gravityEnabled
     scaleMultiplier.value = snapshot.scaleMultiplier
+    lastScreenObservationPaused = Boolean(snapshot.screenObservationPaused)
+    lastPetWindowVisible = Boolean(snapshot.visible)
     dispatchLive2DPetEvent({
       type: 'set-renderer-preference',
       preferences: snapshot.rendererPreferences
@@ -613,6 +1084,35 @@ async function hydrateSelectionEmotion(characterId: number, version: number): Pr
   })
 }
 
+async function hydrateCompanionBondFromBackend(
+  characterId: number,
+  version: number
+): Promise<void> {
+  try {
+    const bond = await getLive2DCompanionBondByCharacter(characterId)
+    if (!mounted || hydrationVersion !== version || petState.characterId !== characterId || !bond) {
+      return
+    }
+    let coolDownRemainingMs = 0
+    if (bond.mood_stance === 'sulking' && bond.cool_down_until) {
+      const parsed = Date.parse(bond.cool_down_until)
+      if (Number.isFinite(parsed) && parsed > Date.now()) {
+        coolDownRemainingMs = parsed - Date.now()
+      }
+    }
+    if (coolDownRemainingMs > 0) {
+      setCatSulkingWindow(coolDownRemainingMs)
+    }
+    characterComponentRef.value?.hydrateCompanionBond?.({
+      petAffinity: bond.pet_affinity,
+      moodStance: bond.mood_stance,
+      coolDownRemainingMs
+    })
+  } catch {
+    // Offline or mocked environment: keep local default affinity without interrupting startup
+  }
+}
+
 function streamCarriesEmotion(event: ChatStreamEvent): boolean {
   if (event.event === 'pet_reaction') return isLive2DEmotion(event.data.emotion)
   if (event.event === 'reply_chunk') return isLive2DEmotion(event.data.emotion)
@@ -638,15 +1138,28 @@ function handleWindowResize(): void {
 }
 
 watch(
-  effectivePixelStyle,
-  (nextStyle) => {
-    pointer.setPixelStyle(nextStyle)
+  () => [bubbleVisible.value, bubbleMetadata.value] as const,
+  ([visible, meta]) => {
+    if (visible && meta?.interactionId) {
+      lastShownBubbleForHideFeedback = { meta, shownAtMs: Date.now() }
+    }
   },
   { flush: 'sync' }
 )
 
 watch(
-  () => [bubbleVisible.value, quickReplyVisible.value],
+  effectivePixelStyle,
+  (nextStyle) => {
+    pointer.setPixelStyle(nextStyle)
+    if (nextStyle !== 'cat') {
+      setCatSulkingWindow(0)
+    }
+  },
+  { flush: 'sync' }
+)
+
+watch(
+  () => [bubbleVisible.value, quickReplyVisible.value, isTryOnOverrideActive.value],
   () => {
     pointer.syncInteractiveState()
   },
@@ -671,9 +1184,47 @@ onMounted(() => {
   removeStateSyncListener = window.api.live2dPet.onStateSync((snapshot) => {
     gravityEnabled.value = snapshot.gravityEnabled
     scaleMultiplier.value = snapshot.scaleMultiplier
-    if (!snapshot.visible) {
-      closeQuickReply()
+
+    const nextVisible = Boolean(snapshot.visible)
+    const nextPaused = Boolean(snapshot.screenObservationPaused)
+    // Deduplicate with DesktopSettingsPanel: pet window owns observation_paused only while visible (or transitioning out of visible)
+    if (
+      nextPaused &&
+      !lastScreenObservationPaused &&
+      (lastPetWindowVisible || nextVisible) &&
+      petState.characterId !== null
+    ) {
+      void reportLive2DProactiveFeedbackByCharacter(petState.characterId, {
+        interaction_id: `obs_paused_${Date.now()}`,
+        signal_type: 'observation_paused',
+        topic_tag: 'screen_observation'
+      }).catch(() => undefined)
     }
+    lastScreenObservationPaused = nextPaused
+
+    if (!nextVisible && lastPetWindowVisible) {
+      closeQuickReply()
+      const recentBubble = lastShownBubbleForHideFeedback
+      const wasBubbleVisible = bubbleVisible.value
+      const wasPositivelyAcknowledged = bubble.hasPositiveFeedback()
+      bubble.reset()
+      if (
+        recentBubble &&
+        recentBubble.meta.interactionId &&
+        !wasPositivelyAcknowledged &&
+        (wasBubbleVisible || Date.now() - recentBubble.shownAtMs <= RECENT_BUBBLE_HIDE_WINDOW_MS)
+      ) {
+        lastShownBubbleForHideFeedback = null
+        void reportLive2DProactiveFeedbackByCharacter(recentBubble.meta.characterId, {
+          interaction_id: recentBubble.meta.interactionId,
+          observation_id: recentBubble.meta.observationId,
+          signal_type: 'pet_hidden_after_bubble',
+          topic_tag: recentBubble.meta.topicTag,
+          app_category: recentBubble.meta.appCategory
+        }).catch(() => undefined)
+      }
+    }
+    lastPetWindowVisible = nextVisible
   })
   unsubscribeChatStream = window.api.chatStream.onEvent((event, rawData) => {
     try {
@@ -691,8 +1242,12 @@ onBeforeUnmount(() => {
   pendingQuickReplyToggleOnInit = false
   manualProactiveGeneration += 1
   manualProactiveBusy = false
+  manualObserveBusy = false
   quickReplySubmitGeneration += 1
   quickReplySending.value = false
+  clearPendingBondSync()
+  setCatSulkingWindow(0)
+  lastShownBubbleForHideFeedback = null
   clearPendingQuickReply()
   closeQuickReply()
   window.removeEventListener('resize', handleWindowResize)
@@ -745,5 +1300,109 @@ onBeforeUnmount(() => {
 
 .live2d-pet-page.dragging .pet-hit-layer {
   cursor: grabbing;
+}
+
+.pet-reaction-badge {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  max-width: calc(100% - 8px);
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(126, 161, 205, 0.55);
+  background: rgba(255, 255, 255, 0.88);
+  color: #29476f;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 4px 14px rgba(28, 48, 80, 0.14);
+  pointer-events: none;
+}
+
+.pet-reaction-badge.is-compact {
+  padding: 2px 6px;
+  font-size: 9px;
+}
+
+.pet-reaction-badge.style-cat {
+  border-color: rgba(59, 40, 48, 0.36);
+  background: rgba(255, 249, 240, 0.92);
+  color: #3b2830;
+}
+
+.pet-reaction-badge.style-dog {
+  border-color: rgba(67, 179, 152, 0.58);
+  background: rgba(255, 251, 242, 0.92);
+  color: #2c6d5c;
+}
+
+.pet-reaction-badge.style-slime {
+  border-color: rgba(87, 208, 255, 0.65);
+  background: rgba(235, 250, 255, 0.9);
+  color: #163973;
+}
+
+.pet-tryon-pill {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  max-width: calc(100% - 6px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(82, 119, 255, 0.45);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 4px 12px rgba(24, 34, 64, 0.16);
+  color: #274175;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.pet-tryon-pill.is-compact {
+  bottom: 4px;
+  gap: 3px;
+  padding: 2px 4px;
+  font-size: 9px;
+}
+
+.pet-tryon-pill.is-compact .pet-tryon-btn {
+  padding: 1px 5px;
+  font-size: 9px;
+}
+
+.pet-tryon-label {
+  padding-left: 2px;
+}
+
+.pet-tryon-btn {
+  border: 1px solid rgba(114, 134, 172, 0.35);
+  border-radius: 999px;
+  background: rgba(242, 246, 255, 0.95);
+  color: #355084;
+  padding: 1px 6px;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pet-tryon-btn.primary {
+  border-color: transparent;
+  background: #5277ff;
+  color: #ffffff;
+}
+
+.pet-tryon-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 </style>

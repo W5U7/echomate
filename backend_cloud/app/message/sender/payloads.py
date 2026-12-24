@@ -182,9 +182,11 @@ def build_pet_reaction_payload(
     duration_ms: int = 2400,
     trace_id: str | None = None,
     source: str = "proactive_screen_observation",
+    activity: str | None = None,
+    app_category: str | None = None,
 ) -> dict[str, object]:
     """构造 react_only 无气泡微表情动作 SSE payload。"""
-    return {
+    payload: dict[str, object] = {
         "event_id": f"evt_{uuid4().hex}",
         "ts": _now_iso(),
         "character_id": character_id,
@@ -199,6 +201,11 @@ def build_pet_reaction_payload(
         "duration_ms": duration_ms,
         "companion_mode": True,
     }
+    if isinstance(activity, str) and activity.strip():
+        payload["activity"] = activity.strip()[:48]
+    if isinstance(app_category, str) and app_category.strip():
+        payload["app_category"] = app_category.strip()[:48]
+    return payload
 
 
 def build_error_payload(

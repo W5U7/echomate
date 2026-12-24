@@ -114,3 +114,45 @@ class Live2DProactiveFeedbackResponse(BaseModel):
     consecutive_ignores: int
     daily_bubble_used: int
     daily_bubble_budget: int
+
+
+class Live2DCompanionBondResponse(BaseModel):
+    pet_affinity: float
+    play_count: int
+    bounce_count: int
+    mood_stance: Literal["neutral", "sulking", "playful", "soothed"]
+    cool_down_until: str | None = None
+    last_interaction_kind: str | None = None
+    last_interaction_at: str | None = None
+
+
+class Live2DCompanionBondSyncRequest(StrictChatRequest):
+    """前端桌宠短时交互状态向服务端 companion_bond 持久层的轻量节流同步。"""
+
+    pet_affinity: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    play_delta: int = Field(default=0, ge=0, le=50)
+    bounce_delta: int = Field(default=0, ge=0, le=50)
+    mood_stance: Literal["neutral", "sulking", "playful", "soothed"] | None = None
+    cool_down_seconds: int | None = Field(default=None, ge=0, le=3600)
+    clear_cooldown: bool = False
+    interaction_kind: str | None = Field(default=None, max_length=48)
+    record_stress_relief_memory: bool = False
+
+
+class Live2DCompanionActivityItem(BaseModel):
+    """SpotMe 透明静默陪伴记录单条摘要（严格脱敏，不含原始截图与敏感窗口标题）。"""
+
+    ts: str
+    observation_id: str
+    action: Literal["silent", "react_only", "bubble_comment"]
+    app_category: str
+    activity: str
+    workstream_pattern: str
+    summary_label: str
+
+
+class Live2DCompanionActivityResponse(BaseModel):
+    items: list[Live2DCompanionActivityItem]
+    companion_bond: Live2DCompanionBondResponse
+    daily_bubble_used: int
+    daily_bubble_budget: int

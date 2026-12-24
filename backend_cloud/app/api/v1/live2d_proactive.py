@@ -11,6 +11,9 @@ from app.db.database import get_async_db
 from app.live2d_proactive.public import ProactiveMessageAttemptResult
 from app.models.auth import User
 from app.schemas.chat_model import (
+    Live2DCompanionActivityResponse,
+    Live2DCompanionBondResponse,
+    Live2DCompanionBondSyncRequest,
     Live2DProactiveAttemptResponse,
     Live2DProactiveFeedbackRequest,
     Live2DProactiveFeedbackResponse,
@@ -121,6 +124,68 @@ async def report_live2d_proactive_feedback(
     return success_response(result.model_dump(mode="json"))
 
 
+@router.get(
+    "/aichat/conversations/by-character/{character_id}/live2d/companion-bond",
+    response_model=ApiSuccessResponse[Live2DCompanionBondResponse],
+    status_code=200,
+    summary="获取桌宠短时↔长时关系与冷战状态快照",
+)
+async def read_live2d_companion_bond(
+    character_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    """读取持久化于 character_profiles.proactive_policy_state.companion_bond 的轻量互动快照。"""
+    result = await proactive_observe_executor.get_companion_bond(
+        db=db,
+        user_id=int(current_user.id),
+        character_id=character_id,
+    )
+    return success_response(result.model_dump(mode="json"))
+
+
+@router.post(
+    "/aichat/conversations/by-character/{character_id}/live2d/companion-bond",
+    response_model=ApiSuccessResponse[Live2DCompanionBondResponse],
+    status_code=200,
+    summary="同步桌宠短时亲密/冷战/解压状态至持久层",
+)
+async def sync_live2d_companion_bond(
+    character_id: int,
+    payload: Live2DCompanionBondSyncRequest,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    """原子更新 companion_bond JSONB，并按需为史莱姆高频解压沉淀长期习惯记忆。"""
+    result = await proactive_observe_executor.sync_companion_bond(
+        db=db,
+        user_id=int(current_user.id),
+        character_id=character_id,
+        payload=payload,
+    )
+    return success_response(result.model_dump(mode="json"))
+
+
+@router.get(
+    "/aichat/conversations/by-character/{character_id}/live2d/companion-activity",
+    response_model=ApiSuccessResponse[Live2DCompanionActivityResponse],
+    status_code=200,
+    summary="获取桌宠透明静默观察与伴随动作摘要（SpotMe）",
+)
+async def read_live2d_companion_activity(
+    character_id: int,
+    db: AsyncSession = Depends(get_async_db),
+    current_user: User = Depends(get_current_user),
+):
+    """返回脱敏后的近期静默陪伴、微表情动作与每日气泡预算使用摘要。"""
+    result = await proactive_observe_executor.get_companion_activity(
+        db=db,
+        user_id=int(current_user.id),
+        character_id=character_id,
+    )
+    return success_response(result.model_dump(mode="json"))
+
+
 @router.post(
     "/aichat/conversations/by-character/{character_id}/live2d/proactive-signals",
     response_model=ApiSuccessResponse[Live2DProactiveAttemptResponse],
@@ -161,8 +226,11 @@ def _serialize_live2d_proactive_attempt_result(result: ProactiveMessageAttemptRe
 __all__ = [
     "_serialize_live2d_proactive_attempt_result",
     "observe_live2d_proactive_screen",
+    "read_live2d_companion_activity",
+    "read_live2d_companion_bond",
     "report_live2d_proactive_feedback",
     "report_live2d_proactive_signal",
     "router",
+    "sync_live2d_companion_bond",
     "trigger_live2d_proactive_message",
 ]

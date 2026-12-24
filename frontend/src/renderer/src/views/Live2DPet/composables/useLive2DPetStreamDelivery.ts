@@ -265,7 +265,9 @@ export function useLive2DPetStreamDelivery(
         type: 'pet-reaction',
         characterId: payload.character_id,
         emotion: payload.emotion,
-        microAction: payload.micro_action
+        microAction: payload.micro_action,
+        ...(payload.activity ? { activity: payload.activity } : {}),
+        ...(payload.app_category ? { appCategory: payload.app_category } : {})
       })
       if (result === 'applied') {
         clearActiveStream()

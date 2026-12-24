@@ -63,13 +63,16 @@ class ScreenProactiveRuntimeInput:
     recent_proactive_replies: tuple[str, ...] = ()
     working_memory_lines: tuple[str, ...] = ()
     retrieved_memory_lines: tuple[str, ...] = ()
+    triggered_lorebook_lines: tuple[str, ...] = ()
     cross_channel_recent_lines: tuple[str, ...] = ()
     recent_topic_tags: tuple[str, ...] = ()
     topic_affinity_hint: str | None = None
+    companion_bond_hint: str | None = None
     character_context: CharacterReplyContext | None = None
     character_name: str | None = None
     model_id: Live2DModelId = DEFAULT_LIVE2D_MODEL_ID
     daily_bubble_budget_exhausted: bool = False
+    force_react_only_watch: bool = False
 
 
 @dataclass(slots=True)
@@ -227,11 +230,18 @@ class CharacterRuntimeService:
             ) from exc
 
         reply = _screen_proactive_reply_from_payload(structured_response.parsed)
-        if runtime_input.daily_bubble_budget_exhausted and reply.action == "bubble_comment":
+        if reply.action == "bubble_comment" and (
+            runtime_input.daily_bubble_budget_exhausted or runtime_input.force_react_only_watch
+        ):
+            skip_reason = (
+                "late_night_react_only_watch"
+                if runtime_input.force_react_only_watch
+                else "daily_bubble_budget_exhausted"
+            )
             reply = reply.model_copy(
                 update={
                     "action": "react_only",
-                    "skip_reason": "daily_bubble_budget_exhausted",
+                    "skip_reason": skip_reason,
                     "bubble_text": None,
                     "compact_text": None,
                 }
@@ -505,6 +515,10 @@ def _build_screen_proactive_user_instruction(runtime_input: ScreenProactiveRunti
         mem_text = "\n".join(f"- {item}" for item in runtime_input.retrieved_memory_lines[:4])
         parts.append("可参考的长期记忆（系统曾观察到或过往记录，非用户刚刚口述）：")
         parts.append(trim_text_to_estimated_tokens(mem_text, 300))
+    if runtime_input.triggered_lorebook_lines:
+        lore_text = "\n".join(f"- {item}" for item in runtime_input.triggered_lorebook_lines[:3])
+        parts.append("命中的角色世界观设定（自然融入语气与判断，不要生硬背诵）：")
+        parts.append(trim_text_to_estimated_tokens(lore_text, 150))
     if runtime_input.working_memory_lines:
         wm_text = "\n".join(f"- {item}" for item in runtime_input.working_memory_lines[:12])
         parts.append("本次连续观察工作记忆轨迹：")
@@ -520,6 +534,10 @@ def _build_screen_proactive_user_instruction(runtime_input: ScreenProactiveRunti
         )
     if runtime_input.topic_affinity_hint:
         parts.append(f"用户对当前场景的反馈偏好：{runtime_input.topic_affinity_hint}")
+    if runtime_input.companion_bond_hint:
+        parts.append(f"当前陪伴状态提示：{runtime_input.companion_bond_hint}")
+    if runtime_input.force_react_only_watch:
+        parts.append("当前处于夜间静默陪夜窗口：禁止输出 bubble_comment，仅允许 silent 或 react_only。")
     if runtime_input.recent_proactive_replies:
         parts.append("近期桌宠已说过的台词（严禁重复或换词复述相同吐槽）：")
         parts.extend(f"- {item}" for item in runtime_input.recent_proactive_replies[:6])

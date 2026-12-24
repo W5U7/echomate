@@ -266,6 +266,70 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
       }
     ])
   })
+
+  it('Phase 2 METRIC-E7: distinguishes temporary try-on from applying species to profile and supports manual screen observe in context menu', () => {
+    const harness = createMockWindow(false)
+    let capturedMenuTemplate: Array<{
+      label?: string
+      submenu?: Array<{ label?: string; click?: () => void }>
+      click?: () => void
+    }> = []
+    const workArea = { x: 0, y: 0, width: 1920, height: 1080 }
+    let savedState: Record<string, unknown> = {}
+    const controller = new Live2DPetWindowController({
+      icon: undefined,
+      preloadPath: '/preload.js',
+      screen: {
+        getPrimaryDisplay: () => ({ workArea }),
+        getDisplayMatching: () => ({ workArea })
+      },
+      persistence: {
+        read: () => savedState,
+        save: (state) => {
+          savedState = { ...state }
+        },
+        scheduleSave: vi.fn()
+      },
+      createBrowserWindow: () => harness.window,
+      loadRenderer: vi.fn(),
+      buildMenu: (template) => {
+        capturedMenuTemplate = template as typeof capturedMenuTemplate
+        return { popup: vi.fn() } as unknown as Menu
+      },
+      showMainWindow: vi.fn(),
+      onVisibilityChanged: vi.fn()
+    })
+
+    controller.open({
+      characterId: 7,
+      modelId: 'pixel-cat',
+      emotion: 'calm'
+    })
+    controller.setRendererPreferences({ pixelStyleOverride: 'slime' })
+    harness.sent.length = 0
+
+    controller.showContextMenu()
+    const styleSubmenu = capturedMenuTemplate.find((item) => item.label === '桌宠风格')?.submenu
+    expect(styleSubmenu?.some((item) => item.label === '临时试穿 · 像素史莱姆')).toBe(true)
+    const applyItem = styleSubmenu?.find((item) =>
+      item.label?.includes('应用「像素史莱姆」为当前伙伴形态')
+    )
+    expect(applyItem).toBeDefined()
+    applyItem?.click?.()
+
+    expect(harness.sent).toContainEqual({
+      channel: IPC_CHANNELS.live2dPet.command,
+      args: [{ type: 'apply-style-to-profile', characterId: 7, modelId: 'pixel-slime' }]
+    })
+
+    const observeItem = capturedMenuTemplate.find((item) => item.label === '让 TA 看看当前屏幕')
+    expect(observeItem).toBeDefined()
+    observeItem?.click?.()
+    expect(harness.sent).toContainEqual({
+      channel: IPC_CHANNELS.live2dPet.command,
+      args: [{ type: 'trigger-manual-observe' }]
+    })
+  })
 })
 
 describe('Persistence write error propagation', () => {
