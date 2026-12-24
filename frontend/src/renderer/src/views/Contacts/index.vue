@@ -371,7 +371,7 @@ onMounted(() => {
   border: 0;
   background: transparent;
   box-shadow: none;
-  padding: 2px 2px 16px;
+  padding: 6px 6px 18px;
   box-sizing: border-box;
   overflow: auto;
 }

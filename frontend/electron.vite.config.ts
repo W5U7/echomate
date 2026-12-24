@@ -16,7 +16,11 @@ export default defineConfig(({ mode }) => {
         'process.env.ECHOMATE_DEFAULT_API_ORIGIN': JSON.stringify(apiOrigin)
       }
     },
-    preload: {},
+    preload: {
+      build: {
+        externalizeDeps: false
+      }
+    },
     renderer: {
       define: {
         'import.meta.env.VITE_API_ORIGIN': JSON.stringify(apiOrigin),

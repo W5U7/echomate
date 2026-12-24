@@ -215,5 +215,20 @@ describe('AiConfigSettingsPanel', () => {
     expect((wrapper.find('input[type="password"]').element as HTMLInputElement).value).toBe(
       draftSecret
     )
+
+    // Confirm discarding vision draft, open text slot edit, then verify unconfigured vision button stays enabled
+    const cancelEditBtn = wrapper.findAll('button').find((b) => b.text().trim() === '取消')
+    await cancelEditBtn!.trigger('click')
+    await flushPromises()
+    resolveActiveConfirmDialog('confirm')
+    await flushPromises()
+
+    await editTextBtn!.trigger('click')
+    await flushPromises()
+    const visionBtnWhileEditingText = wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('配置视觉模型 Key'))
+    expect(visionBtnWhileEditingText).toBeTruthy()
+    expect(visionBtnWhileEditingText!.attributes('disabled')).toBeUndefined()
   })
 })

@@ -197,7 +197,7 @@ export default defineConfig(
     }
   },
   {
-    files: ['**/*.{ts,mts,tsx,vue}'],
+    files: ['**/*.{ts,mts,cts,tsx,vue}'],
     rules: {
       '@typescript-eslint/no-require-imports': 'error',
       'vue/require-default-prop': 'off',
@@ -210,6 +210,13 @@ export default defineConfig(
           }
         }
       ]
+    }
+  },
+  {
+    files: ['tools/*.cjs'],
+    rules: {
+      '@typescript-eslint/explicit-function-return-type': 'off',
+      '@typescript-eslint/no-require-imports': 'off'
     }
   },
   eslintConfigPrettier

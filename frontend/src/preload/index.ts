@@ -173,6 +173,7 @@ const api = {
     },
     resolveCloseRequest: (payload: MainWindowCloseResponse) => {
       if (
+        !isRecord(payload) ||
         !isPositiveInteger(payload.requestId) ||
         !isMainWindowCloseDecision(payload.decision) ||
         typeof payload.remember !== 'boolean'
@@ -217,8 +218,12 @@ const api = {
       return invokeMain(IPC_CHANNELS.live2dPet.open, context)
     },
     toggle: () => invokeMain(IPC_CHANNELS.live2dPet.toggle),
-    setIgnoreMouseEvents: (ignored: boolean) =>
-      sendToMain(IPC_CHANNELS.live2dPet.setIgnoreMouseEvents, ignored),
+    setIgnoreMouseEvents: (ignored: boolean) => {
+      if (typeof ignored !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_IGNORE_MOUSE_EVENTS')
+      }
+      sendToMain(IPC_CHANNELS.live2dPet.setIgnoreMouseEvents, ignored)
+    },
     setGravityEnabled: (enabled: boolean) => {
       if (typeof enabled !== 'boolean') {
         throw new Error('INVALID_LIVE2D_PET_GRAVITY_ENABLED')

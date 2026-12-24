@@ -3,13 +3,16 @@ productName: EchoMate
 copyright: Copyright © 2026 W5U7
 files:
   - '!**/.vscode/*'
-  - '!src/*'
+  - '!src/**'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.test.json}'
   - '!tools/**'
   - '!docs/**'
+  - '!coverage/**'
+  - '!.codex-tmp/**'
+  - '!*.tsbuildinfo'
   - '!vitest.config.ts'
   - '!pnpm-workspace.yaml'
   - '!.editorconfig'

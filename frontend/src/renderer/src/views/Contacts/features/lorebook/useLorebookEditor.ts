@@ -1,5 +1,6 @@
 import {
   computed,
+  onBeforeUnmount,
   onMounted,
   reactive,
   ref,
@@ -79,6 +80,11 @@ export function useLorebookEditor(
   const errorMessage = ref('')
   const form = reactive<LorebookForm>(createLorebookForm())
   let loadEpoch = 0
+  let disposed = false
+
+  function isCurrent(epoch: number, expectedCharacterId: number): boolean {
+    return !disposed && epoch === loadEpoch && expectedCharacterId === toValue(characterId)
+  }
 
   const sortedEntries = computed(() => sortLorebookEntries(entries.value))
   const keywordChips = computed(() => normalizeLorebookKeys(keysText.value))
@@ -111,7 +117,7 @@ export function useLorebookEditor(
     errorMessage.value = ''
     try {
       const nextEntries = await getLorebookEntries(currentCharacterId)
-      if (epoch !== loadEpoch || currentCharacterId !== toValue(characterId)) return
+      if (!isCurrent(epoch, currentCharacterId)) return
       entries.value = nextEntries
       if (editingId.value) {
         const refreshed = entries.value.find((entry) => entry.id === editingId.value)
@@ -122,7 +128,7 @@ export function useLorebookEditor(
         }
       }
     } catch (error) {
-      if (epoch !== loadEpoch) return
+      if (!isCurrent(epoch, currentCharacterId)) return
       errorMessage.value = getErrorMessage(error, '加载世界观失败')
     } finally {
       if (epoch === loadEpoch) {
@@ -156,52 +162,71 @@ export function useLorebookEditor(
       return
     }
 
+    const activeCharacterId = toValue(characterId)
+    const epoch = loadEpoch
     saving.value = true
     try {
       const saved = editingId.value
         ? await updateLorebookEntry(editingId.value, payload)
-        : await createLorebookEntry(toValue(characterId), payload)
+        : await createLorebookEntry(activeCharacterId, payload)
+      if (!isCurrent(epoch, activeCharacterId)) return
       await loadEntries()
+      if (disposed || activeCharacterId !== toValue(characterId)) return
       const current = entries.value.find((entry) => entry.id === saved.id)
       if (current) selectEntry(current)
       options.notifySuccess('世界观已保存')
     } catch (error) {
+      if (!isCurrent(epoch, activeCharacterId)) return
       options.notifyError(getErrorMessage(error, '保存世界观失败'))
     } finally {
-      saving.value = false
+      if (disposed || activeCharacterId === toValue(characterId)) {
+        saving.value = false
+      }
     }
   }
 
   async function toggleEntry(entry: LorebookEntry): Promise<void> {
     if (saving.value) return
 
+    const activeCharacterId = toValue(characterId)
+    const epoch = loadEpoch
     saving.value = true
     try {
       const updated = await updateLorebookEntry(entry.id, { enabled: !entry.enabled })
+      if (!isCurrent(epoch, activeCharacterId)) return
       const index = entries.value.findIndex((item) => item.id === updated.id)
       if (index >= 0) entries.value[index] = updated
       if (editingId.value === updated.id) selectEntry(updated)
       options.notifySuccess(updated.enabled ? '条目已启用' : '条目已停用')
     } catch (error) {
+      if (!isCurrent(epoch, activeCharacterId)) return
       options.notifyError(getErrorMessage(error, '更新条目失败'))
     } finally {
-      saving.value = false
+      if (epoch === loadEpoch) {
+        saving.value = false
+      }
     }
   }
 
   async function removeEntry(entry: LorebookEntry): Promise<void> {
     if (saving.value) return
 
+    const activeCharacterId = toValue(characterId)
+    const epoch = loadEpoch
     saving.value = true
     try {
       await deleteLorebookEntry(entry.id)
+      if (!isCurrent(epoch, activeCharacterId)) return
       entries.value = entries.value.filter((item) => item.id !== entry.id)
       if (editingId.value === entry.id) startCreate()
       options.notifySuccess('世界观已删除')
     } catch (error) {
+      if (!isCurrent(epoch, activeCharacterId)) return
       options.notifyError(getErrorMessage(error, '删除世界观失败'))
     } finally {
-      saving.value = false
+      if (epoch === loadEpoch) {
+        saving.value = false
+      }
     }
   }
 
@@ -209,22 +234,32 @@ export function useLorebookEditor(
     const text = previewText.value.trim()
     if (!text || previewing.value) return
 
+    const activeCharacterId = toValue(characterId)
+    const epoch = loadEpoch
     previewing.value = true
     previewMessage.value = ''
     previewEntries.value = []
     try {
-      const result = await previewLorebookEntries(toValue(characterId), text)
+      const result = await previewLorebookEntries(activeCharacterId, text)
+      if (!isCurrent(epoch, activeCharacterId)) return
       previewEntries.value = result.matched_entries
       previewMessage.value = result.matched_entries.length ? '' : '没有触发世界观条目'
     } catch (error) {
+      if (!isCurrent(epoch, activeCharacterId)) return
       previewMessage.value = getErrorMessage(error, '测试触发失败')
     } finally {
-      previewing.value = false
+      if (epoch === loadEpoch) {
+        previewing.value = false
+      }
     }
   }
 
   function resetForCharacter(): void {
     loadEpoch += 1
+    entries.value = []
+    errorMessage.value = ''
+    saving.value = false
+    previewing.value = false
     startCreate()
     previewText.value = ''
     previewEntries.value = []
@@ -241,6 +276,11 @@ export function useLorebookEditor(
 
   onMounted(() => {
     void loadEntries()
+  })
+
+  onBeforeUnmount(() => {
+    disposed = true
+    loadEpoch += 1
   })
 
   return {

@@ -231,9 +231,10 @@ const showsWindowList = computed(
 const pinnedSelectionText = computed(() => {
   if (!pinnedSourceId.value) return '尚未选择固定窗口'
   const selected = windows.value.find((windowInfo) => windowInfo.id === pinnedSourceId.value)
-  return selected
-    ? `当前固定：${selected.title || selected.id}`
-    : '已固定的窗口当前不可用，观察已暂停'
+  if (selected) return `当前固定：${selected.title || selected.id}`
+  if (loadError.value) return '窗口列表加载失败，暂无法确认固定窗口状态'
+  if (loadingWindows.value || !loaded.value) return '正在读取固定窗口状态…'
+  return '已固定的窗口当前不可用，观察已暂停'
 })
 
 function togglePicker(): void {
@@ -306,15 +307,16 @@ async function loadWindows(): Promise<void> {
 }
 
 async function changeMode(nextMode: ScreenObservationCaptureMode): Promise<void> {
-  if (saving.value || !mode.value) return
+  if (!props.enabled || saving.value || !mode.value) return
   if (nextMode === mode.value) return
   if (nextMode === 'pinned_window' && !(await confirmPinnedMode())) return
+  if (!props.enabled || saving.value) return
 
   const nextPinnedSourceId = nextMode === 'follow_foreground' ? null : pinnedSourceId.value
   const persisted = await persist(
     buildSettings({ mode: nextMode, pinnedSourceId: nextPinnedSourceId })
   )
-  if (!persisted) return
+  if (!persisted || !props.enabled) return
 
   mode.value = nextMode
   pinnedSourceId.value = nextPinnedSourceId

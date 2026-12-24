@@ -358,7 +358,7 @@
           <button
             type="button"
             class="primary-button"
-            :disabled="editingSlot !== null"
+            :disabled="slotBusy"
             @click="openCreateSlot(slotView)"
           >
             <Key class="button-icon" />

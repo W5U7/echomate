@@ -61,6 +61,12 @@ export function createCharacterEditorForm(): CharacterEditorForm {
   }
 }
 
+function getLocalTimezoneOffsetMinutes(): number {
+  const offset = -new Date().getTimezoneOffset()
+  if (!Number.isInteger(offset) || offset < -720 || offset > 840) return 480
+  return offset
+}
+
 export function createCharacterProfileEditorForm(): CharacterProfileEditorForm {
   return {
     personality_traits: '',
@@ -78,7 +84,7 @@ export function createCharacterProfileEditorForm(): CharacterProfileEditorForm {
     live2d_quiet_hours_enabled: false,
     live2d_quiet_hours_start_hour: 23,
     live2d_quiet_hours_end_hour: 8,
-    live2d_quiet_hours_timezone_offset_minutes: 480
+    live2d_quiet_hours_timezone_offset_minutes: getLocalTimezoneOffsetMinutes()
   }
 }
 
@@ -115,7 +121,7 @@ export function characterEditorFormsFromDetail(detail: CharacterResponse): {
       live2d_quiet_hours_start_hour: live2DConfig.quiet_hours?.start_hour ?? 23,
       live2d_quiet_hours_end_hour: live2DConfig.quiet_hours?.end_hour ?? 8,
       live2d_quiet_hours_timezone_offset_minutes:
-        live2DConfig.quiet_hours?.timezone_offset_minutes ?? 480
+        live2DConfig.quiet_hours?.timezone_offset_minutes ?? getLocalTimezoneOffsetMinutes()
     })
   }
 

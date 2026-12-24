@@ -571,7 +571,12 @@ export class Live2DPetWindowController {
   }
 
   endDrag(): void {
+    if (!this.dragState) {
+      this.dragVelocityTracker.reset()
+      return
+    }
     const releaseVelocity = this.dragVelocityTracker.computeReleaseVelocity(Date.now())
+    this.dragVelocityTracker.reset()
     this.dragState = null
 
     if (this.gravityEnabled && this.window && !this.window.isDestroyed()) {

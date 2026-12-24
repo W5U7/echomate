@@ -15,6 +15,7 @@ vi.mock('@renderer/services/sessionCoordinator', () => ({
 import {
   apiRequest,
   createHttpStatusErrorForTests,
+  refreshAccessToken,
   resetApiAuthRefreshStateForTests,
   setApiClientAdapterForTests
 } from './api'
@@ -366,6 +367,49 @@ describe('apiRequest error handling and auth 401 classification', () => {
       name: 'AbortError'
     })
     expect(expireSessionMock).not.toHaveBeenCalled()
+  })
+
+  it('isolates browser-mode refreshAccessToken across sessionEpoch changes', async () => {
+    const hooks: {
+      resolveFirst: (() => void) | null
+      resolveSecond: (() => void) | null
+    } = {
+      resolveFirst: null,
+      resolveSecond: null
+    }
+    let refreshCalls = 0
+    setApiClientAdapterForTests(async (request) => {
+      if (request.path !== '/auth/refresh') {
+        throw createHttpStatusErrorForTests(404, {})
+      }
+      refreshCalls += 1
+      const callIndex = refreshCalls
+      return new Promise((resolve) => {
+        const complete = (): void =>
+          resolve({
+            status: 200,
+            data: {
+              success: true,
+              message: 'ok',
+              data: {
+                user: { id: callIndex, account: `u${callIndex}`, nickname: `U${callIndex}` }
+              },
+              meta: { trace_id: `t-ref-${callIndex}` }
+            }
+          })
+        if (callIndex === 1) hooks.resolveFirst = complete
+        else hooks.resolveSecond = complete
+      })
+    })
+
+    const first = refreshAccessToken()
+    mockSessionEpoch += 1
+    const second = refreshAccessToken()
+    expect(refreshCalls).toBe(2)
+
+    hooks.resolveFirst?.()
+    hooks.resolveSecond?.()
+    await Promise.all([first, second])
   })
 })
 

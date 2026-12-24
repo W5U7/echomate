@@ -1,5 +1,6 @@
 import {
   computed,
+  onBeforeUnmount,
   onMounted,
   ref,
   toValue,
@@ -116,6 +117,11 @@ export function useMemoryReview(
   const mutationPending = computed(() => mutation.value !== null)
   const creating = computed(() => mutation.value?.action === 'create')
   let loadEpoch = 0
+  let disposed = false
+
+  function isCurrent(epoch: number, expectedCharacterId: number): boolean {
+    return !disposed && epoch === loadEpoch && expectedCharacterId === toValue(characterId)
+  }
 
   const sortedMemories = computed(() => sortMemories(snapshot.value?.memories ?? []))
 
@@ -161,13 +167,13 @@ export function useMemoryReview(
     errorMessage.value = ''
     try {
       const next = await gateway.getSnapshot(currentCharacterId)
-      if (requestEpoch !== loadEpoch) return
+      if (!isCurrent(requestEpoch, currentCharacterId)) return
       snapshot.value = {
         ...next,
         memories: sortMemories(next.memories ?? [])
       }
     } catch (error) {
-      if (requestEpoch !== loadEpoch) return
+      if (!isCurrent(requestEpoch, currentCharacterId)) return
       errorMessage.value = getErrorMessage(error, '加载记忆失败')
     } finally {
       if (requestEpoch === loadEpoch) {
@@ -182,6 +188,7 @@ export function useMemoryReview(
     const content = payload.content.trim()
     if (!content) return false
 
+    const epoch = loadEpoch
     mutation.value = { id: null, action: 'create' }
     try {
       const response = await gateway.createMemory(currentCharacterId, {
@@ -189,6 +196,7 @@ export function useMemoryReview(
         content,
         pinned: Boolean(payload.pinned)
       })
+      if (!isCurrent(epoch, currentCharacterId)) return false
       if (snapshot.value) {
         snapshot.value = {
           ...snapshot.value,
@@ -209,10 +217,13 @@ export function useMemoryReview(
       options.notifySuccess('记忆已添加')
       return true
     } catch (error) {
+      if (!isCurrent(epoch, currentCharacterId)) return false
       options.notifyError(getErrorMessage(error, '添加记忆失败'))
       return false
     } finally {
-      mutation.value = null
+      if (epoch === loadEpoch) {
+        mutation.value = null
+      }
     }
   }
 
@@ -222,9 +233,12 @@ export function useMemoryReview(
     action: 'edit' | 'pin' = 'edit'
   ): Promise<boolean> {
     if (mutation.value) return false
+    const activeCharacterId = toValue(characterId)
+    const epoch = loadEpoch
     mutation.value = { id: memory.id, action }
     try {
       const response = await gateway.updateMemory(memory.id, updates)
+      if (!isCurrent(epoch, activeCharacterId)) return false
       if (snapshot.value) {
         snapshot.value = {
           ...snapshot.value,
@@ -238,10 +252,13 @@ export function useMemoryReview(
       )
       return true
     } catch (error) {
+      if (!isCurrent(epoch, activeCharacterId)) return false
       options.notifyError(getErrorMessage(error, '更新记忆失败'))
       return false
     } finally {
-      mutation.value = null
+      if (epoch === loadEpoch) {
+        mutation.value = null
+      }
     }
   }
 
@@ -251,9 +268,12 @@ export function useMemoryReview(
 
   async function deleteMemory(memory: CharacterMemoryItem): Promise<boolean> {
     if (mutation.value) return false
+    const activeCharacterId = toValue(characterId)
+    const epoch = loadEpoch
     mutation.value = { id: memory.id, action: 'delete' }
     try {
       await gateway.deleteMemory(memory.id)
+      if (!isCurrent(epoch, activeCharacterId)) return false
       if (snapshot.value) {
         snapshot.value = {
           ...snapshot.value,
@@ -263,10 +283,13 @@ export function useMemoryReview(
       options.notifySuccess('记忆已删除')
       return true
     } catch (error) {
+      if (!isCurrent(epoch, activeCharacterId)) return false
       options.notifyError(getErrorMessage(error, '删除记忆失败'))
       return false
     } finally {
-      mutation.value = null
+      if (epoch === loadEpoch) {
+        mutation.value = null
+      }
     }
   }
 
@@ -277,6 +300,10 @@ export function useMemoryReview(
   watch(
     () => toValue(characterId),
     () => {
+      loadEpoch += 1
+      snapshot.value = null
+      mutation.value = null
+      errorMessage.value = ''
       searchQuery.value = ''
       selectedCategory.value = 'all'
       void loadSnapshot()
@@ -285,6 +312,11 @@ export function useMemoryReview(
 
   onMounted(() => {
     void loadSnapshot()
+  })
+
+  onBeforeUnmount(() => {
+    disposed = true
+    loadEpoch += 1
   })
 
   return {

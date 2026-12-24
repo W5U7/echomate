@@ -87,7 +87,7 @@ class HttpTransportError extends Error {
 }
 
 let customTransport: ApiHttpTransport | undefined
-let refreshPromise: Promise<void> | null = null
+let refreshPromiseState: { epoch: number; promise: Promise<void> } | null = null
 
 async function defaultFetchTransport(
   request: ApiHttpTransportRequest
@@ -313,17 +313,21 @@ async function runCoordinatedRefresh(requestSeenGeneration?: number): Promise<vo
 }
 
 export async function refreshAccessToken(seenGeneration?: number): Promise<void> {
-  if (!refreshPromise) {
-    refreshPromise = runCoordinatedRefresh(seenGeneration).finally(() => {
-      refreshPromise = null
+  const currentEpoch = getSessionEpoch()
+  if (!refreshPromiseState || refreshPromiseState.epoch !== currentEpoch) {
+    const requestPromise = runCoordinatedRefresh(seenGeneration).finally(() => {
+      if (refreshPromiseState?.promise === requestPromise) {
+        refreshPromiseState = null
+      }
     })
+    refreshPromiseState = { epoch: currentEpoch, promise: requestPromise }
   }
 
-  return refreshPromise
+  return refreshPromiseState.promise
 }
 
 export function resetApiAuthRefreshStateForTests(): void {
-  refreshPromise = null
+  refreshPromiseState = null
   setLocalAuthRefreshGeneration(null)
 }
 

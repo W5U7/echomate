@@ -100,6 +100,7 @@ export function createScreenObservationPort(
       dependencies.settingsRepository.clearSessionGrants()
       anchorCache.clear()
       dwellTracker.reset()
+      lastChatActivityAt = null
     },
     reportChatActivity: (timestampMs?: number) => {
       lastChatActivityAt =
