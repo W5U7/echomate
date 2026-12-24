@@ -14,10 +14,11 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { getApiOrigin } from '@renderer/config/runtime'
 import CommandPalette from '@renderer/components/CommandPalette.vue'
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
 import { setPendingProactiveAnchor } from '@renderer/services/proactiveChatHandoffStore'
-import { expireSession } from '@renderer/services/sessionCoordinator'
+import { expireSession, getSessionEpoch } from '@renderer/services/sessionCoordinator'
 import { refreshAccessToken } from '@renderer/services/util/api'
 import { chatWorkspaceStore } from '@renderer/stores/chatWorkspaceStore'
 import { ApiAuthenticationExpiredError } from '@renderer/types/common'
@@ -51,12 +52,16 @@ watch(
 
 onMounted(() => {
   chatStreamManager.setAuthRecoveryHandler(async () => {
+    const recoveryEpoch = getSessionEpoch()
+    const recoveryOrigin = getApiOrigin()
     try {
       await refreshAccessToken()
       return 'recovered'
     } catch (error) {
       if (error instanceof ApiAuthenticationExpiredError) {
-        await expireSession({ reason: 'expired' })
+        if (getSessionEpoch() === recoveryEpoch && getApiOrigin() === recoveryOrigin) {
+          await expireSession({ reason: 'expired' })
+        }
         return 'expired'
       }
       return 'transient'

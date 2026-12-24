@@ -1,5 +1,5 @@
 <template>
-  <Transition name="close-dialog-fade">
+  <Transition appear name="close-dialog-fade">
     <div v-if="visible" class="close-dialog-layer" @click.self="confirm('cancel')">
       <section
         class="close-dialog"
@@ -89,6 +89,7 @@ watch(
   (nextVisible) => {
     if (nextVisible) {
       rememberChoice.value = false
+      window.removeEventListener('keydown', handleWindowKeyDown)
       window.addEventListener('keydown', handleWindowKeyDown)
       void nextTick(() => {
         primaryButtonRef.value?.focus()
@@ -96,7 +97,8 @@ watch(
     } else {
       window.removeEventListener('keydown', handleWindowKeyDown)
     }
-  }
+  },
+  { immediate: true }
 )
 
 onBeforeUnmount(() => {

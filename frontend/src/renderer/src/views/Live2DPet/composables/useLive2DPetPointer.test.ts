@@ -1,3 +1,4 @@
+import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PixelPetStyle } from '@shared/petRendererContract'
@@ -182,6 +183,77 @@ describe('useLive2DPetPointer multi-pointer and blur safety', () => {
     flushHover(190, headY)
     expect(onInteraction.mock.calls.some(([e]) => e.type === 'pointer-look')).toBe(true)
     expect(onInteraction.mock.calls.some(([e]) => e.type === 'headpat')).toBe(true)
+
+    controller.stop()
+  })
+
+  it('re-evaluates click-through cleanly after setForceInteractive(false) and async bubble dismissal', async () => {
+    let bubbleRect: DOMRect | null = {
+      left: 20,
+      top: 10,
+      right: 220,
+      bottom: 80,
+      width: 200,
+      height: 70,
+      x: 20,
+      y: 10,
+      toJSON: () => ({})
+    } as DOMRect
+    const bubbleEl = {
+      getBoundingClientRect: () => bubbleRect!
+    } as unknown as HTMLElement
+
+    const hitPet = vi.fn((_x: number, y: number) => y >= 150)
+    const controller = useLive2DPetPointer({
+      getBubbleElement: () => (bubbleRect ? bubbleEl : null),
+      hitTestPet: hitPet,
+      onBubbleClick: () => {
+        // Simulate Vue removing the bubble asynchronously on nextTick
+        queueMicrotask(() => {
+          bubbleRect = null
+        })
+      }
+    })
+    controller.start()
+
+    // 1. Clicking bubble over transparent area restores click-through once bubble unmounts
+    const down = new MouseEvent('pointerdown', {
+      button: 0,
+      clientX: 100,
+      clientY: 40,
+      screenX: 100,
+      screenY: 40
+    }) as PointerEvent
+    Object.defineProperty(down, 'pointerId', { value: 1 })
+    controller.handlePointerDown(down)
+
+    const up = new MouseEvent('pointerup', {
+      button: 0,
+      clientX: 100,
+      clientY: 40,
+      screenX: 100,
+      screenY: 40
+    }) as PointerEvent
+    Object.defineProperty(up, 'pointerId', { value: 1 })
+    window.dispatchEvent(up)
+
+    await nextTick()
+    expect(setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+
+    // 2. Closing quick reply (setForceInteractive(false)) while cursor rests on pet keeps pet clickable
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 120, clientY: 220 }))
+    controller.setForceInteractive(true)
+    expect(setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+    setIgnoreMouseEvents.mockClear()
+    controller.setForceInteractive(false)
+    expect(setIgnoreMouseEvents).not.toHaveBeenCalledWith(true)
+
+    // Moving cursor to transparent area and toggling forceInteractive(false) restores click-through
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 120, clientY: 30 }))
+    controller.setForceInteractive(true)
+    controller.setForceInteractive(false)
+    expect(setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
 
     controller.stop()
   })

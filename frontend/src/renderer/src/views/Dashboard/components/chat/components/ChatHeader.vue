@@ -401,6 +401,13 @@ onBeforeUnmount(() => {
   font-size: var(--em-font-xs);
 }
 
+@media (max-width: 960px) {
+  .chat-header {
+    min-height: 56px;
+    padding-top: 10px;
+  }
+}
+
 @media (max-width: 560px) {
   .history-switch {
     grid-template-columns: repeat(2, 58px);

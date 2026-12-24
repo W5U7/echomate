@@ -51,7 +51,7 @@
       </RouterView>
     </div>
     <MainWindowCloseDialog
-      v-if="closeDialogVisible"
+      v-if="closeDialogMounted"
       v-model:visible="closeDialogVisible"
       @confirm="handleMainWindowCloseConfirm"
     />
@@ -86,6 +86,7 @@ const AppToastHost = defineAsyncComponent(() => import('@renderer/components/App
 const AppConfirmDialog = defineAsyncComponent(
   () => import('@renderer/components/AppConfirmDialog.vue')
 )
+const closeDialogMounted = ref(false)
 const closeDialogVisible = ref(false)
 const windowMaximized = ref(false)
 const startupFailed = ref(false)
@@ -136,6 +137,7 @@ onMounted(() => {
     cleanupMainWindowCloseRequest = window.api.mainWindow.onCloseRequested((requestId) => {
       void window.api.mainWindow.ackCloseRequest(requestId)
       pendingCloseRequestId.value = requestId
+      closeDialogMounted.value = true
       closeDialogVisible.value = true
     })
     void import('@renderer/services/sessionCoordinator').then(({ expireSession }) => {
@@ -297,9 +299,11 @@ html[data-window='main'] #app {
   width: 100%;
   height: 100%;
   display: grid;
-  place-items: center;
-  padding: 24px;
+  place-items: safe center;
+  padding: calc(var(--app-titlebar-height) + 24px) 24px 24px;
   box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .boot-error-card {

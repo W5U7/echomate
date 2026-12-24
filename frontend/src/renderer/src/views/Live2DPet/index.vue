@@ -19,7 +19,7 @@
     <Live2DPetBubble
       ref="bubbleComponentRef"
       :compact-text="bubbleCompactText"
-      :interactive="bubbleTone === 'normal' && bubbleText !== '...'"
+      :interactive="isBubbleInteractive"
       :max-bottom-px="bubbleMaxBottomPx"
       :text="bubbleText"
       :tone="bubbleTone"
@@ -124,6 +124,9 @@ const {
   visible: bubbleVisible,
   tone: bubbleTone
 } = bubble
+const isBubbleInteractive = computed(
+  () => bubbleVisible.value && bubbleTone.value === 'normal' && bubbleText.value !== '...'
+)
 const proactiveScheduler = createLive2DProactiveScheduler()
 const effectivePixelStyle = computed<PixelPetStyle>(
   () =>
@@ -153,6 +156,7 @@ let receivedSelectionCommand = false
 let hydrationVersion = 0
 
 function handleBubbleHandoff(): void {
+  if (!isBubbleInteractive.value) return
   const meta = bubbleMetadata.value
   if (!meta) return
   const anchor: ProactiveContextAnchor = {
@@ -178,7 +182,8 @@ function handleBubbleHandoff(): void {
 }
 
 function handleBubbleActivate(): void {
-  if (bubbleMetadata.value && bubbleTone.value === 'normal') {
+  if (!isBubbleInteractive.value) return
+  if (bubbleMetadata.value) {
     handleBubbleHandoff()
     return
   }
@@ -460,6 +465,14 @@ watch(
     pointer.setPixelStyle(nextStyle)
   },
   { flush: 'sync' }
+)
+
+watch(
+  () => [bubbleVisible.value, quickReplyVisible.value],
+  () => {
+    pointer.syncInteractiveState()
+  },
+  { flush: 'post' }
 )
 
 watch(

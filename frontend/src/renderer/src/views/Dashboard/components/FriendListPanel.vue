@@ -650,7 +650,8 @@ onBeforeUnmount(() => {
 
 @media (max-width: 960px) {
   .friends-pane {
-    max-height: 280px;
+    height: auto;
+    max-height: min(280px, 42dvh);
     border-right: 0;
     border-bottom: 1px solid var(--em-border);
   }

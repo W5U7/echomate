@@ -400,7 +400,7 @@ function bootstrapMainProcess(): void {
     revokeOriginSession: (origin, tokens) => desktopApiProtocol.revokeOriginSession(origin, tokens),
     onBeforeOriginSwitch: () => {
       desktopApiProtocol.beginOriginSwitch()
-      authSessionCoordinator.resetForSessionEnd()
+      authSessionCoordinator.resetForOriginSwitch()
       chatStreamStatus = 'closed'
       screenObservationPort.clearSessionGrants()
       void screenObservationPort.setPaused(false)
@@ -439,6 +439,9 @@ function bootstrapMainProcess(): void {
     finishRefresh: ({ leaseId, succeeded, expired }) =>
       authSessionCoordinator.finishRefresh(leaseId, succeeded, Boolean(expired)),
     notifySessionEnded: (senderId) => {
+      if (desktopApiProtocol.isOriginSwitchInProgress()) {
+        return
+      }
       desktopAuthTokenStore.clearOrigin(activeApiOrigin)
       desktopApiProtocol.invalidateSessionRequests()
       authSessionCoordinator.resetForSessionEnd()

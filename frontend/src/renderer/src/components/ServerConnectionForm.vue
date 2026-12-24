@@ -48,6 +48,7 @@ import { computed, ref, watch } from 'vue'
 
 import { getApiOrigin, getDefaultApiOrigin, setRuntimeApiOrigin } from '@renderer/config/runtime'
 import { chatStreamManager } from '@renderer/services/chatStreamManager'
+import { advanceSessionEpoch } from '@renderer/services/sessionCoordinator'
 import { resetBackendReadyState } from '@renderer/services/startupService'
 import { isRecord } from '@shared/guards'
 import { normalizeServerApiOrigin } from '@shared/serverOriginContract'
@@ -163,6 +164,7 @@ async function handleSave(): Promise<void> {
   saving.value = true
   const previousOrigin = getApiOrigin()
   if (normalized !== previousOrigin) {
+    advanceSessionEpoch()
     chatStreamManager.disconnect()
   }
   try {
@@ -189,6 +191,7 @@ async function handleReset(): Promise<void> {
   saving.value = true
   const previousOrigin = getApiOrigin()
   if (defaultOrigin !== previousOrigin) {
+    advanceSessionEpoch()
     chatStreamManager.disconnect()
   }
   try {

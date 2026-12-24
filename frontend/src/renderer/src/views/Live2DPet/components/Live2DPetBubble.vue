@@ -173,10 +173,14 @@ defineExpose({
   font-size: 13px;
   line-height: 1.45;
   pointer-events: auto;
-  cursor: pointer;
+  cursor: grab;
   transition:
     border-color 0.14s ease,
     box-shadow 0.14s ease;
+}
+
+.pet-bubble.is-interactive {
+  cursor: pointer;
 }
 
 .pet-bubble:hover {

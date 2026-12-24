@@ -117,6 +117,19 @@ export class AuthSessionCoordinator {
     })
   }
 
+  resetForOriginSwitch(): void {
+    if (this.activeLease) {
+      this.clearTimeoutFn(this.activeLease.timeout)
+      this.activeLease = null
+    }
+    this.generation += 1
+    this.drainWaiters({
+      status: 'failed',
+      generation: this.generation,
+      expired: false
+    })
+  }
+
   private drainWaiters(result: AuthRefreshTurnResult): void {
     const pending = this.waiters.splice(0, this.waiters.length)
     for (const waiter of pending) {

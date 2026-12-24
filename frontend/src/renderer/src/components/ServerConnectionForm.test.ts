@@ -3,11 +3,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const expireSessionMock = vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined)
+const advanceSessionEpochMock = vi.fn(() => 1)
 const chatStreamDisconnectMock = vi.fn()
 const routerPushMock = vi.fn(async () => undefined)
 
 vi.mock('@renderer/services/sessionCoordinator', () => ({
   activateSession: vi.fn(),
+  advanceSessionEpoch: () => advanceSessionEpochMock(),
   expireSession: (...args: unknown[]) => expireSessionMock(...args)
 }))
 
@@ -40,6 +42,7 @@ import ServerConnectionForm from './ServerConnectionForm.vue'
 describe('ServerConnectionForm, Login.vue, and DesktopSettingsPanel.vue', () => {
   beforeEach(() => {
     expireSessionMock.mockClear()
+    advanceSessionEpochMock.mockClear()
     chatStreamDisconnectMock.mockClear()
     routerPushMock.mockClear()
     setRuntimeApiOrigin('http://localhost:8000')
@@ -111,6 +114,7 @@ describe('ServerConnectionForm, Login.vue, and DesktopSettingsPanel.vue', () => 
     await form.trigger('submit')
     await flushPromises()
 
+    expect(advanceSessionEpochMock).toHaveBeenCalledTimes(1)
     expect(chatStreamDisconnectMock).toHaveBeenCalledTimes(1)
     expect(window.api.serverConfig.setOrigin).toHaveBeenCalledWith('http://192.168.1.50:8000')
     expect(wrapper.find('.status-note.success').text()).toContain('服务器地址已保存')
@@ -118,10 +122,12 @@ describe('ServerConnectionForm, Login.vue, and DesktopSettingsPanel.vue', () => 
       { origin: 'http://192.168.1.50:8000', changed: true }
     ])
 
-    // Submitting the same normalized origin does not disconnect the stream again
+    // Submitting the same normalized origin does not disconnect the stream or advance epoch again
+    advanceSessionEpochMock.mockClear()
     chatStreamDisconnectMock.mockClear()
     await form.trigger('submit')
     await flushPromises()
+    expect(advanceSessionEpochMock).not.toHaveBeenCalled()
     expect(chatStreamDisconnectMock).not.toHaveBeenCalled()
 
     // Resetting to default keeps the confirmation status message visible and disconnects the stream before IPC
@@ -129,6 +135,7 @@ describe('ServerConnectionForm, Login.vue, and DesktopSettingsPanel.vue', () => 
     expect(resetBtn).toBeDefined()
     await resetBtn!.trigger('click')
     await flushPromises()
+    expect(advanceSessionEpochMock).toHaveBeenCalledTimes(1)
     expect(chatStreamDisconnectMock).toHaveBeenCalledTimes(1)
     expect(window.api.serverConfig.resetOrigin).toHaveBeenCalledTimes(1)
     expect(wrapper.find('.status-note.success').text()).toContain('已恢复默认地址')

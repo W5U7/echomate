@@ -346,4 +346,69 @@ describe('useLive2DPetStreamDelivery resilience', () => {
     expect(bubble.visible.value).toBe(false)
     delivery.dispose()
   })
+
+  it('does not let background character SSE events cancel active character thinking watchdog or reaction timer', () => {
+    const machine = createLive2DPetStateMachine()
+    machine.dispatch({
+      type: 'select-character',
+      characterId: 7,
+      modelId: 'default',
+      emotion: 'calm'
+    })
+    const bubble = useLive2DPetBubble()
+    const delivery = useLive2DPetStreamDelivery({
+      bubble,
+      thinkingWatchdogMs: 5000,
+      dependencies: { dispatch: machine.dispatch }
+    })
+
+    delivery.handleEvent({
+      event: 'processing',
+      data: {
+        event_id: 'evt-p-active',
+        ts: '2026-01-01T00:00:00Z',
+        batch_count: 1,
+        conversation_id: 1,
+        character_id: 7,
+        request_id: 'req-active',
+        display_target: 'live2d'
+      }
+    })
+    expect(machine.state.phase).toBe('thinking')
+
+    // Unrelated background character 99 emits reply_chunk, reply_done, and error
+    delivery.handleEvent({
+      event: 'reply_chunk',
+      data: {
+        event_id: 'evt-c-other',
+        request_id: 'req-other',
+        character_id: 99,
+        conversation_id: 2,
+        chunk_index: 0,
+        chunk_total: 1,
+        chunk_text: '后台角色消息',
+        emotion: 'happy',
+        display_target: 'chat',
+        ts: '2026-01-01T00:00:01Z'
+      }
+    })
+    delivery.handleEvent({
+      event: 'error',
+      data: {
+        event_id: 'evt-e-other',
+        ts: '2026-01-01T00:00:02Z',
+        character_id: 99,
+        display_target: 'chat',
+        code: 'LLM_ERROR',
+        message: 'other character failed'
+      }
+    })
+
+    // Character 7's watchdog must STILL fire after 5000ms and recover from stuck thinking
+    expect(machine.state.phase).toBe('thinking')
+    vi.advanceTimersByTime(5000)
+    expect(machine.state.phase).toBe('idle')
+    expect(bubble.visible.value).toBe(false)
+    delivery.dispose()
+  })
 })

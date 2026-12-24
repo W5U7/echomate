@@ -5,9 +5,11 @@ import { isSafeAppPath } from '@renderer/utils/authRedirect'
 import { openGlobalChatEventsSSE } from '@renderer/services/chatStreamManager'
 
 const expireSessionMock = vi.fn<() => Promise<void>>(async () => undefined)
+let mockSessionEpoch = 0
 
 vi.mock('@renderer/services/sessionCoordinator', () => ({
-  expireSession: () => expireSessionMock()
+  expireSession: () => expireSessionMock(),
+  getSessionEpoch: () => mockSessionEpoch
 }))
 
 import {
@@ -22,6 +24,7 @@ describe('apiRequest error handling and auth 401 classification', () => {
 
   beforeEach(() => {
     expireSessionMock.mockClear()
+    mockSessionEpoch = 0
     resetApiAuthRefreshStateForTests()
     originalAdapter = setApiClientAdapterForTests(undefined)
   })
@@ -302,6 +305,33 @@ describe('apiRequest error handling and auth 401 classification', () => {
       'http://localhost:8000/api/aichat/events/stream?last_event_id=15-0',
       { withCredentials: true }
     )
+  })
+
+  it('skips expireSession when sessionEpoch advances during an in-flight 401 refresh failure', async () => {
+    setApiClientAdapterForTests(async (request) => {
+      if (request.path === '/auth/refresh') {
+        // Server origin switch advances sessionEpoch while refresh is in flight
+        mockSessionEpoch += 1
+        throw createHttpStatusErrorForTests(401, {
+          success: false,
+          message: 'refresh expired on old origin',
+          error: { code: 'TOKEN_EXPIRED', details: null },
+          meta: { trace_id: 't-old-refresh' }
+        })
+      }
+      throw createHttpStatusErrorForTests(401, {
+        success: false,
+        message: 'expired',
+        error: { code: 'TOKEN_EXPIRED', details: null },
+        meta: { trace_id: 't-old-req' }
+      })
+    })
+
+    await expect(apiRequest('/aichat/characters')).rejects.toMatchObject({
+      code: 'TOKEN_EXPIRED',
+      status: 401
+    })
+    expect(expireSessionMock).not.toHaveBeenCalled()
   })
 })
 

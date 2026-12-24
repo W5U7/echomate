@@ -30,7 +30,8 @@ export interface Live2DPetBubbleController {
     value: string,
     tone?: Live2DPetBubbleTone,
     autoHideMs?: number,
-    compactValue?: string | null
+    compactValue?: string | null,
+    nextMetadata?: Live2DPetBubbleMetadata | null
   ) => void
   setMetadata: (next: Live2DPetBubbleMetadata | null) => void
   startReply: () => void
@@ -62,16 +63,16 @@ export function useLive2DPetBubble(
     value: string,
     nextTone: Live2DPetBubbleTone = 'normal',
     autoHideMs = 0,
-    compactValue?: string | null
+    compactValue?: string | null,
+    nextMetadata?: Live2DPetBubbleMetadata | null
   ): void {
     const nextText = value.trim()
     if (!nextText) return
 
     clearHideTimer()
     text.value = nextText
-    if (compactValue !== undefined) {
-      compactText.value = compactValue?.trim() || null
-    }
+    compactText.value = compactValue?.trim() || null
+    metadata.value = nextMetadata ?? null
     tone.value = nextTone
     visible.value = true
     if (autoHideMs > 0) scheduleHide(autoHideMs)
@@ -94,7 +95,8 @@ export function useLive2DPetBubble(
   function appendChunk(value: string, compactValue?: string | null): void {
     if (!value) return
     replyText = `${replyText}${value}`.trimStart()
-    show(replyText, 'normal', 0, compactValue)
+    const resolvedCompact = compactValue !== undefined ? compactValue : compactText.value
+    show(replyText, 'normal', 0, resolvedCompact, metadata.value)
   }
 
   function hasReplyText(): boolean {

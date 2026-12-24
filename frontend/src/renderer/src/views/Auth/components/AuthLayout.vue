@@ -116,18 +116,20 @@ const emit = defineEmits<{
 .auth-page {
   position: relative;
   width: 100%;
+  height: 100%;
   min-height: 100%;
   display: grid;
-  place-items: center;
+  place-items: safe center;
   box-sizing: border-box;
   padding: calc(var(--app-titlebar-height) + 28px) 48px 48px;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   isolation: isolate;
   background: var(--em-bg);
 }
 
 .ambient-orbs {
-  position: absolute;
+  position: fixed;
   inset: 0;
   overflow: hidden;
   pointer-events: none;

@@ -28,6 +28,11 @@ export function getSessionEpoch(): number {
   return sessionEpoch
 }
 
+export function advanceSessionEpoch(): number {
+  sessionEpoch += 1
+  return sessionEpoch
+}
+
 export function activateSession(user?: UserMeResponse): void {
   sessionEpoch += 1
   markSessionActive()

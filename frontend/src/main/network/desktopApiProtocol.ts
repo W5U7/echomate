@@ -270,6 +270,10 @@ export class DesktopApiProtocolHandler {
     this.sessionEpoch += 1
   }
 
+  isOriginSwitchInProgress(): boolean {
+    return this.originSwitchInProgress
+  }
+
   invalidateSessionRequests(): void {
     this.sessionEpoch += 1
     this.activeStreams.clear()

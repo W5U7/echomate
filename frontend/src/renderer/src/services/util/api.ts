@@ -1,10 +1,10 @@
-import { isDesktopApiProtocolActive, resolveApiUrl } from '@renderer/config/runtime'
+import { getApiOrigin, isDesktopApiProtocolActive, resolveApiUrl } from '@renderer/config/runtime'
 import {
   cacheCurrentUser,
   getLocalAuthRefreshGeneration,
   setLocalAuthRefreshGeneration
 } from '@renderer/services/authSessionStateStore'
-import { expireSession } from '@renderer/services/sessionCoordinator'
+import { expireSession, getSessionEpoch } from '@renderer/services/sessionCoordinator'
 import {
   ApiAuthenticationExpiredError,
   ApiMalformedResponseError,
@@ -342,6 +342,8 @@ export async function apiRequest<TResponse, TBody = RequestBody>(
   const method = options.method || 'GET'
   const requestPath = resolveRequestPath(path)
   const isAuthEndpoint = AUTH_ENDPOINT_PATHS.has(requestPath)
+  const requestSessionEpoch = getSessionEpoch()
+  const requestOrigin = getApiOrigin()
   const authGeneration = isAuthEndpoint ? undefined : await readLatestAuthRefreshGeneration()
   const request: ApiHttpTransportRequest = {
     url: resolveApiUrl(path),
@@ -379,7 +381,11 @@ export async function apiRequest<TResponse, TBody = RequestBody>(
             context,
             authenticationExpiredOnUnauthorized: !isNonSessionUnauthorizedCode(retryErrorCode)
           })
-          if (apiError instanceof ApiAuthenticationExpiredError) {
+          if (
+            apiError instanceof ApiAuthenticationExpiredError &&
+            getSessionEpoch() === requestSessionEpoch &&
+            getApiOrigin() === requestOrigin
+          ) {
             await expireSession()
           }
           throw apiError

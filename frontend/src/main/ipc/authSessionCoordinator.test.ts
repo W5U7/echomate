@@ -50,4 +50,21 @@ describe('AuthSessionCoordinator', () => {
       expired: true
     })
   })
+
+  it('resolves queued waiters as non-expired on resetForOriginSwitch so new server tokens are not wiped', async () => {
+    const coordinator = new AuthSessionCoordinator()
+
+    const firstTurn = await coordinator.beginRefresh(0, 101)
+    expect(firstTurn.status).toBe('run')
+    const waiterPromise = coordinator.beginRefresh(0, 202)
+
+    coordinator.resetForOriginSwitch()
+
+    await expect(waiterPromise).resolves.toEqual({
+      status: 'failed',
+      generation: 1,
+      expired: false
+    })
+    expect(coordinator.getGeneration()).toBe(1)
+  })
 })

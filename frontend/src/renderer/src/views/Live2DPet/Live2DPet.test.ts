@@ -9,6 +9,7 @@ import {
   computePixelPetLayout
 } from '@renderer/pet/pixel/pixelPetHitMask'
 import type { PetInteractionEvent, PetInteractiveBounds } from '@renderer/pet/rendererContract'
+import type { ChatStreamEventName } from '@renderer/types/chatStreamContract'
 import type { Live2DPetCommand, Live2DPetSyncSnapshot } from '@shared/electronIpcContract'
 import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererContract'
 
@@ -339,6 +340,109 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
     hooks.stateSyncHandler?.({ ...snapshot, visible: false })
     await nextTick()
     expect(wrapper.find('.quick-reply-stub').attributes('data-visible')).toBe('false')
+
+    wrapper.unmount()
+  })
+
+  it('does not open main chat when clicking non-interactive loading or error bubbles via pointerup', async () => {
+    const hooks: {
+      streamHandler: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = {
+      streamHandler: null
+    }
+    vi.mocked(window.api.chatStream.onEvent).mockImplementationOnce((cb) => {
+      hooks.streamHandler = cb
+      return () => {
+        hooks.streamHandler = null
+      }
+    })
+
+    const bubbleRect = {
+      left: 20,
+      top: 10,
+      right: 260,
+      bottom: 80,
+      width: 240,
+      height: 70,
+      x: 20,
+      y: 10,
+      toJSON: () => ({})
+    } as DOMRect
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          Live2DPetQuickReply: StubElementComponent
+        }
+      }
+    })
+
+    await Promise.resolve()
+    await nextTick()
+
+    const clickBubbleAt = async (pointerId: number): Promise<void> => {
+      const bubbleNode = wrapper.find('.pet-bubble')
+      expect(bubbleNode.exists()).toBe(true)
+      vi.spyOn(bubbleNode.element, 'getBoundingClientRect').mockReturnValue(bubbleRect)
+
+      const down = new MouseEvent('pointerdown', {
+        button: 0,
+        clientX: 100,
+        clientY: 40,
+        screenX: 100,
+        screenY: 40,
+        bubbles: true
+      }) as PointerEvent
+      Object.defineProperty(down, 'pointerId', { value: pointerId })
+      bubbleNode.element.dispatchEvent(down)
+
+      const up = new MouseEvent('pointerup', {
+        button: 0,
+        clientX: 100,
+        clientY: 40,
+        screenX: 100,
+        screenY: 40
+      }) as PointerEvent
+      Object.defineProperty(up, 'pointerId', { value: pointerId })
+      window.dispatchEvent(up)
+      await nextTick()
+    }
+
+    // 1. Trigger loading '...' bubble via processing SSE event
+    hooks.streamHandler?.(
+      'processing',
+      JSON.stringify({
+        event_id: 'evt-p-load',
+        ts: '2026-12-24T10:00:00Z',
+        batch_count: 1,
+        conversation_id: 1,
+        character_id: 1,
+        request_id: 'req-load',
+        display_target: 'live2d'
+      })
+    )
+    await nextTick()
+    await clickBubbleAt(10)
+    expect(window.api.live2dPet.openChat).not.toHaveBeenCalled()
+    expect(window.api.live2dPet.openMainChat).not.toHaveBeenCalled()
+
+    // 2. Trigger error bubble via error SSE event
+    hooks.streamHandler?.(
+      'error',
+      JSON.stringify({
+        event_id: 'evt-e-non-interactive',
+        ts: '2026-12-24T10:00:01Z',
+        character_id: 1,
+        display_target: 'live2d',
+        code: 'LLM_ERROR',
+        message: '连接失败，请稍后重试'
+      })
+    )
+    await nextTick()
+    await clickBubbleAt(11)
+    expect(window.api.live2dPet.openChat).not.toHaveBeenCalled()
+    expect(window.api.live2dPet.openMainChat).not.toHaveBeenCalled()
 
     wrapper.unmount()
   })

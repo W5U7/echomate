@@ -52,6 +52,7 @@ function syncConversationPreview(conversation: ConversationSummary): void {
 @media (max-width: 960px) {
   .dashboard-shell {
     grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
   }
 }
 </style>
