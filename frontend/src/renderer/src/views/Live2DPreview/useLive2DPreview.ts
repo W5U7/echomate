@@ -93,6 +93,8 @@ export function useLive2DPreview(): Live2DPreview {
   const scaleOptions = LIVE2D_PET_SCALE_OPTIONS
 
   let cleanupStateSync: (() => void) | null = null
+  let userSelectedPreviewStyle = false
+  let unmounted = false
 
   const statusText = computed(() =>
     formatPixelPreviewStatus({
@@ -109,7 +111,7 @@ export function useLive2DPreview(): Live2DPreview {
     scaleMultiplier.value = snapshot.scaleMultiplier
     defaultPixelStyle.value = snapshot.rendererPreferences.defaultPixelStyle
     pixelStyleOverride.value = snapshot.rendererPreferences.pixelStyleOverride
-    if (hydratePreviewStyle) {
+    if (hydratePreviewStyle && !userSelectedPreviewStyle) {
       previewState.pixelStyle =
         snapshot.rendererPreferences.pixelStyleOverride ??
         snapshot.rendererPreferences.defaultPixelStyle
@@ -117,6 +119,7 @@ export function useLive2DPreview(): Live2DPreview {
   }
 
   function setPixelStyle(nextStyle: PixelPetStyle): void {
+    userSelectedPreviewStyle = true
     previewState.pixelStyle = nextStyle
   }
 
@@ -168,8 +171,13 @@ export function useLive2DPreview(): Live2DPreview {
       petVisible.value = opened.visible
     } catch (error) {
       console.error('[PetWorkbench] failed to toggle desktop pet', error)
-      const fallback = await window.api.live2dPet.toggle()
-      petVisible.value = fallback.visible
+      try {
+        const fallback = await window.api.live2dPet.toggle()
+        petVisible.value = fallback.visible
+      } catch (fallbackError) {
+        console.error('[PetWorkbench] fallback toggle desktop pet failed', fallbackError)
+        notify.error('切换桌面伙伴失败，请稍后重试')
+      }
     }
   }
 
@@ -237,6 +245,7 @@ export function useLive2DPreview(): Live2DPreview {
     void window.api.live2dPet
       .getSyncSnapshot()
       .then((snapshot) => {
+        if (unmounted) return
         applySyncSnapshot(snapshot, hydratePreviewStyle)
       })
       .catch(() => undefined)
@@ -255,6 +264,7 @@ export function useLive2DPreview(): Live2DPreview {
   })
 
   onBeforeUnmount(() => {
+    unmounted = true
     cleanupStateSync?.()
     cleanupStateSync = null
     window.removeEventListener('focus', handleWindowFocus)

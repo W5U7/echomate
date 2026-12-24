@@ -340,6 +340,14 @@ async function confirmDelete(memory: CharacterMemoryItem): Promise<void> {
   const deleted = await deleteMemory(memory)
   if (deleted && editing.value?.id === memory.id) cancelEdit()
 }
+
+function hasUnsavedChanges(): boolean {
+  return (showCreateForm.value && createDraft.content.trim().length > 0) || editing.value !== null
+}
+
+defineExpose({
+  hasUnsavedChanges
+})
 </script>
 
 <style scoped>

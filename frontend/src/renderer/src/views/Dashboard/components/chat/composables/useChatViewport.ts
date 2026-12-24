@@ -22,7 +22,7 @@ export function useChatViewport(
   const afterRender = dependencies.afterRender ?? nextTick
   const requestFrame = dependencies.requestFrame ?? requestAnimationFrame
   const isAtBottom = ref(true)
-  let scrollToBottomRequestId = 0
+  let viewportRequestId = 0
 
   function waitForFrame(): Promise<void> {
     return new Promise((resolve) => {
@@ -38,14 +38,14 @@ export function useChatViewport(
   }
 
   async function scrollToBottom(options?: { settle?: boolean }): Promise<void> {
-    const requestId = ++scrollToBottomRequestId
+    const requestId = ++viewportRequestId
     await afterRender()
     await waitForFrame()
-    if (requestId !== scrollToBottomRequestId) return
+    if (requestId !== viewportRequestId) return
     scrollBodyToBottom()
     if (options?.settle === false) return
     await waitForFrame()
-    if (requestId !== scrollToBottomRequestId) return
+    if (requestId !== viewportRequestId) return
     scrollBodyToBottom()
   }
 
@@ -53,8 +53,10 @@ export function useChatViewport(
     previousScrollHeight: number,
     previousScrollTop: number
   ): Promise<void> {
+    const requestId = ++viewportRequestId
     await afterRender()
     await waitForFrame()
+    if (requestId !== viewportRequestId) return
     const body = bodyRef.value
     if (!body) return
     body.scrollTop = body.scrollHeight - previousScrollHeight + previousScrollTop
@@ -80,7 +82,7 @@ export function useChatViewport(
   }
 
   function invalidate(): void {
-    scrollToBottomRequestId += 1
+    viewportRequestId += 1
   }
 
   return {

@@ -10,16 +10,17 @@ import { getSessionEpoch } from '@renderer/services/sessionCoordinator'
 import type { UserMeResponse } from '@renderer/types/authServiceType'
 import { ApiAuthenticationExpiredError } from '@renderer/types/common'
 
-let sessionStateRequest: Promise<AuthSessionState> | null = null
-let currentUserRequest: Promise<UserMeResponse> | null = null
+let sessionStateRequest: { epoch: number; promise: Promise<AuthSessionState> } | null = null
+let currentUserRequest: { epoch: number; promise: Promise<UserMeResponse> } | null = null
 
 export async function resolveSessionState(): Promise<AuthSessionState> {
   const cachedSessionState = getCachedSessionState()
   if (cachedSessionState) return cachedSessionState
 
-  if (!sessionStateRequest) {
-    const startEpoch = getSessionEpoch()
-    sessionStateRequest = fetchSessionState(startEpoch)
+  const currentEpoch = getSessionEpoch()
+  if (!sessionStateRequest || sessionStateRequest.epoch !== currentEpoch) {
+    const startEpoch = currentEpoch
+    const requestPromise = fetchSessionState(startEpoch)
       .then((state) => {
         if (getSessionEpoch() === startEpoch) {
           cacheSessionState(state)
@@ -28,11 +29,14 @@ export async function resolveSessionState(): Promise<AuthSessionState> {
         return getCachedSessionState() ?? state
       })
       .finally(() => {
-        sessionStateRequest = null
+        if (sessionStateRequest?.promise === requestPromise) {
+          sessionStateRequest = null
+        }
       })
+    sessionStateRequest = { epoch: startEpoch, promise: requestPromise }
   }
 
-  return sessionStateRequest
+  return sessionStateRequest.promise
 }
 
 export async function ensureCurrentUser(options?: { force?: boolean }): Promise<UserMeResponse> {
@@ -41,9 +45,10 @@ export async function ensureCurrentUser(options?: { force?: boolean }): Promise<
     if (cached) return cached
   }
 
-  if (!currentUserRequest) {
-    const startEpoch = getSessionEpoch()
-    currentUserRequest = getCurrentUserMe()
+  const currentEpoch = getSessionEpoch()
+  if (!currentUserRequest || currentUserRequest.epoch !== currentEpoch) {
+    const startEpoch = currentEpoch
+    const requestPromise = getCurrentUserMe()
       .then((user) => {
         if (getSessionEpoch() === startEpoch) {
           cacheCurrentUser(user)
@@ -52,11 +57,14 @@ export async function ensureCurrentUser(options?: { force?: boolean }): Promise<
         return user
       })
       .finally(() => {
-        currentUserRequest = null
+        if (currentUserRequest?.promise === requestPromise) {
+          currentUserRequest = null
+        }
       })
+    currentUserRequest = { epoch: startEpoch, promise: requestPromise }
   }
 
-  return currentUserRequest
+  return currentUserRequest.promise
 }
 
 async function fetchSessionState(startEpoch: number): Promise<AuthSessionState> {

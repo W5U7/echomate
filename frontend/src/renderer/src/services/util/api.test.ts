@@ -333,6 +333,40 @@ describe('apiRequest error handling and auth 401 classification', () => {
     })
     expect(expireSessionMock).not.toHaveBeenCalled()
   })
+
+  it('propagates AbortError during 401 refresh or retry instead of wrapping as CLIENT_REQUEST_ERROR', async () => {
+    let callCount = 0
+    setApiClientAdapterForTests(async (request) => {
+      if (request.path === '/auth/refresh') {
+        return {
+          status: 200,
+          data: {
+            success: true,
+            message: 'ok',
+            data: { user: { id: 1, account: 'tester', nickname: 'T' } },
+            meta: { trace_id: 't-refresh-abort' }
+          }
+        }
+      }
+      callCount += 1
+      if (callCount === 1) {
+        throw createHttpStatusErrorForTests(401, {
+          success: false,
+          message: 'expired',
+          error: { code: 'TOKEN_EXPIRED', details: null },
+          meta: { trace_id: 't-401-abort' }
+        })
+      }
+      const abortError = new Error('The operation was aborted')
+      abortError.name = 'AbortError'
+      throw abortError
+    })
+
+    await expect(apiRequest('/usage/summary')).rejects.toMatchObject({
+      name: 'AbortError'
+    })
+    expect(expireSessionMock).not.toHaveBeenCalled()
+  })
 })
 
 describe('authRedirect isSafeAppPath', () => {

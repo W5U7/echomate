@@ -635,7 +635,13 @@ export function isProactiveContextAnchor(value: unknown): value is ProactiveCont
     (value.observationId === null || typeof value.observationId === 'string') &&
     (value.interactionId === null || typeof value.interactionId === 'string') &&
     typeof value.bubbleText === 'string' &&
-    value.bubbleText.trim().length > 0
+    value.bubbleText.trim().length > 0 &&
+    (value.topicTag === undefined ||
+      value.topicTag === null ||
+      typeof value.topicTag === 'string') &&
+    (value.appCategory === undefined ||
+      value.appCategory === null ||
+      typeof value.appCategory === 'string')
   )
 }
 

@@ -227,13 +227,18 @@ function goCreateCharacter(): void {
   void router.push({ name: 'character-create' })
 }
 
+let loadGeneration = 0
+let unmounted = false
+
 async function loadCharacters(options: { background?: boolean } = {}): Promise<void> {
+  const requestGeneration = ++loadGeneration
   if (!options.background) {
     loading.value = true
   }
   errorMessage.value = ''
   try {
     const list = await getCharacterChatList()
+    if (unmounted || requestGeneration !== loadGeneration) return
     hasLoadedOnce = true
     characters.value = [...list].sort(compareByLastMessageTimeDesc)
     emit('charactersLoaded', characters.value.length > 0)
@@ -255,11 +260,12 @@ async function loadCharacters(options: { background?: boolean } = {}): Promise<v
     chatWorkspaceStore.setActiveCharacterId(next.id)
     emit('select', next)
   } catch (error) {
+    if (unmounted || requestGeneration !== loadGeneration) return
     if (!options.background || !characters.value.length) {
       errorMessage.value = getErrorMessage(error, '加载伙伴失败')
     }
   } finally {
-    if (!options.background) {
+    if (!options.background && !unmounted && requestGeneration === loadGeneration) {
       loading.value = false
     }
   }
@@ -342,10 +348,14 @@ onMounted(async () => {
 onActivated(() => {
   if (hasLoadedOnce) {
     void loadCharacters({ background: true })
+  } else if (!loading.value) {
+    void loadCharacters()
   }
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
+  loadGeneration += 1
   unsubscribeStream?.()
   unsubscribeStream = null
 })

@@ -245,4 +245,48 @@ describe('createLive2DProactiveScheduler', () => {
     expect(reportSignal).toHaveBeenCalledTimes(2)
     scheduler.stop()
   })
+
+  it('does not poll during power pause after failed load and recovers when resumed unless terminally stopped', async () => {
+    const hooks: { rejectPendingLoad: ((error: Error) => void) | null } = {
+      rejectPendingLoad: null
+    }
+    const getCharacterDetail = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<CharacterItem>((_resolve, reject) => {
+            hooks.rejectPendingLoad = reject
+          })
+      )
+      .mockResolvedValueOnce(createProfiledCharacter(9, 'custom'))
+    const reportSignal = vi.fn().mockResolvedValue({ status: 'queued' })
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+    const scheduler = createLive2DProactiveScheduler({
+      getCharacterDetail,
+      getPetSettings: vi.fn(async () => ({ visible: true })),
+      isStreamReady: vi.fn(async () => true),
+      reportSignal
+    })
+
+    scheduler.start()
+    const loadPromise = scheduler.setCharacter(9)
+    scheduler.setSystemPowerPaused(true)
+    hooks.rejectPendingLoad?.(new Error('offline'))
+    await loadPromise
+
+    // Must not schedule background character refresh polling while system power is paused
+    await vi.advanceTimersByTimeAsync(180_000)
+    expect(getCharacterDetail).toHaveBeenCalledTimes(1)
+
+    // Resuming from power pause with activeCharacter === null schedules recovery refresh
+    scheduler.setSystemPowerPaused(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(getCharacterDetail).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(reportSignal).toHaveBeenCalledTimes(1)
+    scheduler.stop()
+    consoleErrorSpy.mockRestore()
+  })
 })

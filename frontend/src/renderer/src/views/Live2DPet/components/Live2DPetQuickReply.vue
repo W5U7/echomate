@@ -18,6 +18,7 @@
         placeholder="快捷对 TA 说一句… (Enter)"
         @compositionstart="composing = true"
         @compositionend="composing = false"
+        @blur="composing = false"
         @keydown="handleKeydown"
       />
       <button type="submit" class="quick-reply-send" :disabled="sending || !draft.trim()">
@@ -66,6 +67,7 @@ function focus(): void {
 
 function clear(): void {
   draft.value = ''
+  composing.value = false
 }
 
 function handleSubmit(): void {
@@ -88,6 +90,7 @@ function handleKeydown(event: KeyboardEvent): void {
 watch(
   () => props.visible,
   (isVisible) => {
+    composing.value = false
     if (isVisible) {
       focus()
     }

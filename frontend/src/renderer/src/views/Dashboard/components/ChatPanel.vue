@@ -178,7 +178,7 @@ const messageListRef = ref<ChatMessageListExpose | null>(null)
 const composerRef = ref<ChatComposerExpose | null>(null)
 const chatBodyRef = computed(() => messageListRef.value?.getScrollElement() ?? null)
 const activeHistoryChannel = ref<ConversationChannel>(chatWorkspaceStore.state.activeHistoryChannel)
-const currentUser = ref<UserMeResponse | null>(getCachedCurrentUser())
+const currentUser = computed<UserMeResponse | null>(() => getCachedCurrentUser())
 const newMessagesBelowCount = ref(0)
 const chatViewport = useChatViewport(chatBodyRef)
 const { isAtBottom, scrollToBottom } = chatViewport
@@ -268,10 +268,9 @@ const isPetActiveForCharacter = computed(() => {
 async function loadCurrentUser(): Promise<void> {
   if (currentUser.value) return
   try {
-    currentUser.value = await ensureCurrentUser()
+    await ensureCurrentUser()
   } catch (error) {
     console.error('failed to load current user for chat panel', error)
-    currentUser.value = null
   }
 }
 
@@ -370,7 +369,7 @@ function handleManualLoadOlder(): void {
 
 function retryHistoryLoad(): void {
   const character = props.activeCharacter
-  if (!character) return
+  if (!character || loadingMessages.value) return
   void history.load(character.id)
 }
 

@@ -34,16 +34,19 @@ function resolveRouteViewKey(matchedRoute: RouteLocationNormalizedLoadedGeneric)
   display: flex;
   flex-direction: column;
   min-height: 0;
-  height: 100%;
+  height: calc(100% - var(--app-titlebar-height));
+  margin-top: var(--app-titlebar-height);
   overflow-y: auto;
   scrollbar-gutter: stable;
-  padding: calc(var(--app-titlebar-height) + 16px) 24px 24px;
+  padding: 16px 24px 24px;
   box-sizing: border-box;
   position: relative;
   background: transparent;
 }
 
 .main-wrapper.full-bleed-workspace {
+  height: 100%;
+  margin-top: 0;
   padding: 0;
   overflow: hidden;
   scrollbar-gutter: auto;
@@ -51,13 +54,13 @@ function resolveRouteViewKey(matchedRoute: RouteLocationNormalizedLoadedGeneric)
 
 @media (max-width: 620px) {
   .main-wrapper:not(.full-bleed-workspace) {
-    padding: calc(var(--app-titlebar-height) + 12px) 16px 18px;
+    padding: 12px 16px 18px;
   }
 }
 
 @media (max-width: 560px) {
   .main-wrapper:not(.full-bleed-workspace) {
-    padding: calc(var(--app-titlebar-height) + 10px) 12px 14px;
+    padding: 10px 12px 14px;
   }
 }
 </style>

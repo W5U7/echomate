@@ -14,7 +14,7 @@
           class="tab"
           :class="{ active: activeTab === 'detail' }"
           type="button"
-          @click="activeTab = 'detail'"
+          @click="void handleTabSwitch('detail')"
         >
           详细配置
         </button>
@@ -22,7 +22,7 @@
           class="tab"
           :class="{ active: activeTab === 'basic' }"
           type="button"
-          @click="activeTab = 'basic'"
+          @click="void handleTabSwitch('basic')"
         >
           基础配置
         </button>
@@ -30,7 +30,7 @@
           class="tab"
           :class="{ active: activeTab === 'memory' }"
           type="button"
-          @click="activeTab = 'memory'"
+          @click="void handleTabSwitch('memory')"
         >
           长期记忆
         </button>
@@ -38,7 +38,7 @@
           class="tab"
           :class="{ active: activeTab === 'lorebook' }"
           type="button"
-          @click="activeTab = 'lorebook'"
+          @click="void handleTabSwitch('lorebook')"
         >
           世界观
         </button>
@@ -81,9 +81,17 @@
             @avatar-removed="handleAvatarRemove"
           />
 
-          <MemoryReviewCard v-else-if="activeTab === 'memory'" :character-id="characterId" />
+          <MemoryReviewCard
+            v-else-if="activeTab === 'memory'"
+            ref="memoryCardRef"
+            :character-id="characterId"
+          />
 
-          <LorebookCard v-else-if="activeTab === 'lorebook'" :character-id="characterId" />
+          <LorebookCard
+            v-else-if="activeTab === 'lorebook'"
+            ref="lorebookCardRef"
+            :character-id="characterId"
+          />
         </div>
       </div>
 
@@ -91,11 +99,21 @@
         <StateBlock
           v-if="errorMessage"
           class="footer-state"
-          title="保存失败"
+          :title="errorBlockTitle"
           :description="errorMessage"
           tone="danger"
           compact
-        />
+        >
+          <button
+            v-if="errorKind === 'load'"
+            class="footer-retry-btn"
+            type="button"
+            :disabled="loading"
+            @click="void loadCharacter()"
+          >
+            {{ loading ? '加载中...' : '重新加载' }}
+          </button>
+        </StateBlock>
         <button
           class="btn danger"
           type="button"
@@ -104,9 +122,12 @@
         >
           {{ deleting ? '删除中...' : '删除伙伴' }}
         </button>
-        <span v-if="isDirty" class="unsaved-hint">有未保存的修改</span>
-        <button class="btn ghost" type="button" @click="goBack">取消</button>
+        <span v-if="isDirty && isProfileConfigTab" class="unsaved-hint">有未保存的修改</span>
+        <button class="btn ghost" type="button" @click="goBack">
+          {{ isProfileConfigTab ? '取消' : '返回' }}
+        </button>
         <button
+          v-if="isProfileConfigTab"
           class="btn primary"
           type="button"
           :disabled="saving || deleting"
@@ -120,8 +141,8 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import { defineAsyncComponent, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { confirmDialog, notify } from '@renderer/utils/uiFeedback'
 
 import DetailedConfigCard from '@renderer/views/Contacts/components/DetailedConfigCard.vue'
@@ -180,17 +201,27 @@ async function confirmDelete(): Promise<boolean> {
   }
 }
 
+interface SubTabDraftExpose {
+  hasUnsavedChanges: () => boolean
+}
+
+const memoryCardRef = ref<SubTabDraftExpose | null>(null)
+const lorebookCardRef = ref<SubTabDraftExpose | null>(null)
+
 const {
   activeTab,
   avatarUploading,
   characterForm,
   deleting,
+  errorKind,
   errorMessage,
   handleAvatarRemove,
   handleAvatarUpload,
   handleDelete,
   handleSave,
   isDirty,
+  loadCharacter,
+  loading,
   profileForm,
   saving
 } = useCharacterProfileEditor(characterId, {
@@ -222,6 +253,64 @@ const {
 
 activeTab.value = resolveInitialTab(route.query.tab)
 
+const isProfileConfigTab = computed(
+  () => activeTab.value === 'detail' || activeTab.value === 'basic'
+)
+
+const errorBlockTitle = computed(() => {
+  if (errorKind.value === 'load') return '加载失败'
+  if (errorKind.value === 'delete') return '删除失败'
+  if (errorKind.value === 'avatar') return '头像操作失败'
+  return '保存失败'
+})
+
+function getActiveSubTabDraftLabel(): string | null {
+  if (activeTab.value === 'memory' && memoryCardRef.value?.hasUnsavedChanges()) {
+    return '长期记忆'
+  }
+  if (activeTab.value === 'lorebook' && lorebookCardRef.value?.hasUnsavedChanges()) {
+    return '世界观'
+  }
+  return null
+}
+
+async function confirmDiscardSubTabDraft(label: string): Promise<boolean> {
+  try {
+    await confirmDialog(
+      `当前「${label}」有尚未保存的草稿，切换后将丢失，确定继续吗？`,
+      '未保存的草稿',
+      {
+        confirmButtonText: '放弃草稿',
+        cancelButtonText: '继续编辑',
+        type: 'warning'
+      }
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function handleTabSwitch(nextTab: CharacterConfigTab): Promise<void> {
+  if (nextTab === activeTab.value) return
+  const draftLabel = getActiveSubTabDraftLabel()
+  if (draftLabel && !(await confirmDiscardSubTabDraft(draftLabel))) {
+    return
+  }
+  activeTab.value = nextTab
+}
+
+onBeforeRouteUpdate(async (to) => {
+  if (typeof to.query.tab !== 'string') return true
+  const nextTab = resolveInitialTab(to.query.tab)
+  if (nextTab === activeTab.value) return true
+  const draftLabel = getActiveSubTabDraftLabel()
+  if (draftLabel && !(await confirmDiscardSubTabDraft(draftLabel))) {
+    return false
+  }
+  return true
+})
+
 watch(
   () => route.query.tab,
   (tab) => {
@@ -232,9 +321,17 @@ watch(
 )
 
 onBeforeRouteLeave(async () => {
-  if (!isDirty.value || deleting.value) return true
+  if (deleting.value) return true
+  const draftLabel = getActiveSubTabDraftLabel()
+  if (!isDirty.value && !draftLabel) return true
+  const message =
+    isDirty.value && draftLabel
+      ? `当前伙伴配置与「${draftLabel}」均有尚未保存的修改，确定离开吗？`
+      : draftLabel
+        ? `当前「${draftLabel}」有尚未保存的草稿，确定离开吗？`
+        : '当前伙伴配置有尚未保存的修改，确定离开吗？'
   try {
-    await confirmDialog('当前伙伴配置有尚未保存的修改，确定离开吗？', '未保存的修改', {
+    await confirmDialog(message, '未保存的修改', {
       confirmButtonText: '放弃修改并离开',
       cancelButtonText: '留在本页',
       type: 'warning'
@@ -465,6 +562,32 @@ onBeforeRouteLeave(async () => {
 .footer-state {
   max-width: 420px;
   margin-right: auto;
+}
+
+.footer-retry-btn {
+  margin-top: 6px;
+  width: max-content;
+  height: var(--em-control-h-sm);
+  padding: 0 12px;
+  border: 1px solid var(--em-danger-border);
+  border-radius: var(--em-radius-sm);
+  background: var(--em-panel);
+  color: var(--em-danger);
+  font: inherit;
+  font-size: var(--em-font-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.footer-retry-btn:hover:not(:disabled) {
+  background: var(--em-danger);
+  color: #ffffff;
+  border-color: var(--em-danger);
+}
+
+.footer-retry-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 :deep(.card h2),

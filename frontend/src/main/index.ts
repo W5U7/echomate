@@ -156,8 +156,15 @@ function bootstrapMainProcess(): void {
 
   app.on('browser-window-created', (_event, window) => {
     const webContentsId = window.webContents.id
-    window.webContents.once('destroyed', () => {
+    const releaseAuthLeases = (): void => {
       authSessionCoordinator.releaseOwnerLeases(webContentsId)
+    }
+    window.webContents.once('destroyed', releaseAuthLeases)
+    window.webContents.on('render-process-gone', releaseAuthLeases)
+    window.webContents.on('did-start-navigation', (_navEvent, _url, isInPlace, isMainFrame) => {
+      if (!isInPlace && isMainFrame !== false) {
+        releaseAuthLeases()
+      }
     })
     optimizer.watchWindowShortcuts(window)
     installWindowSecurityPolicy(window.webContents, rendererSecurityPolicy, (url) => {
@@ -177,15 +184,18 @@ function bootstrapMainProcess(): void {
   let closeBehavior: MainWindowCloseBehavior = DEFAULT_MAIN_WINDOW_CLOSE_BEHAVIOR
   let broadcastPetStateSync = (): void => undefined
 
-  const mainWindowController = new MainWindowController({
+  const mainWindowController: MainWindowController = new MainWindowController({
     platform: process.platform,
     icon: appWindowIcon,
     preloadPath,
     createBrowserWindow: (options) => new BrowserWindow(options),
     loadRenderer: (window) => loadRendererWindow(window, 'main', rendererOptions),
-    handleClose: (event) => closeCoordinator.handleClose(event, isQuitting),
+    handleClose: (event): Promise<void> => closeCoordinator.handleClose(event, isQuitting),
     getPrimaryWorkAreaSize: () => screen.getPrimaryDisplay().workAreaSize,
-    onRendererReset: () => closeCoordinator.cancelPendingRequest()
+    onRendererReset: () => {
+      chatStreamStatus = 'closed'
+      closeCoordinator.cancelPendingRequest()
+    }
   })
 
   const startupWindowController = new StartupWindowController({
@@ -250,10 +260,10 @@ function bootstrapMainProcess(): void {
     }
   }
 
-  const closeCoordinator = new MainWindowCloseCoordinator({
+  const closeCoordinator: MainWindowCloseCoordinator = new MainWindowCloseCoordinator({
     settings: closeSettings,
     renderer: {
-      isAvailable: () => mainWindowController.isRendererAvailable(),
+      isAvailable: (): boolean => mainWindowController.isRendererAvailable(),
       sendCloseRequest: (requestId) => mainWindowController.sendCloseRequest(requestId)
     },
     timer: {

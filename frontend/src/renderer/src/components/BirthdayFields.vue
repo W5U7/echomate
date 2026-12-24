@@ -84,9 +84,16 @@ function isDraftIncomplete(parts: BirthdayParts): boolean {
   return filledCount > 0 && filledCount < 3
 }
 
+let lastEmittedModelValue: string | null = null
+
 watch(
   () => props.modelValue,
   (value, previous) => {
+    if (lastEmittedModelValue !== null && value === lastEmittedModelValue) {
+      lastEmittedModelValue = null
+      return
+    }
+    lastEmittedModelValue = null
     if (value) {
       draft.value = splitIsoDate(value)
       emit('incompleteChange', false)
@@ -105,6 +112,7 @@ function updatePart(part: keyof BirthdayParts, event: Event): void {
     [part]: (event.target as HTMLSelectElement).value
   }
   const joined = joinIsoDate(draft.value, today)
+  lastEmittedModelValue = joined !== props.modelValue ? joined : null
   emit('incompleteChange', isDraftIncomplete(draft.value))
   emit('update:modelValue', joined)
 }

@@ -30,17 +30,22 @@ interface CharacterProfileEditorOptions {
   notifySuccess: (message: string) => void
 }
 
+export type CharacterProfileErrorKind = 'load' | 'save' | 'delete' | 'avatar' | null
+
 interface CharacterProfileEditor {
   activeTab: Ref<CharacterConfigTab>
   avatarUploading: Ref<boolean>
   characterForm: CharacterEditorForm
   deleting: Ref<boolean>
+  errorKind: Ref<CharacterProfileErrorKind>
   errorMessage: Ref<string>
   handleAvatarRemove: () => Promise<void>
   handleAvatarUpload: (file: File) => Promise<void>
   handleDelete: () => Promise<void>
   handleSave: () => Promise<void>
   isDirty: ComputedRef<boolean>
+  loadCharacter: () => Promise<void>
+  loading: Ref<boolean>
   profileForm: CharacterProfileEditorForm
   saving: Ref<boolean>
 }
@@ -50,9 +55,11 @@ export function useCharacterProfileEditor(
   options: CharacterProfileEditorOptions
 ): CharacterProfileEditor {
   const activeTab = ref<CharacterConfigTab>('detail')
+  const loading = ref(false)
   const saving = ref(false)
   const deleting = ref(false)
   const avatarUploading = ref(false)
+  const errorKind = ref<CharacterProfileErrorKind>(null)
   const errorMessage = ref('')
   const characterForm = reactive<CharacterEditorForm>(createCharacterEditorForm())
   const profileForm = reactive<CharacterProfileEditorForm>(createCharacterProfileEditorForm())
@@ -78,6 +85,7 @@ export function useCharacterProfileEditor(
 
   function ensureCharacterId(): boolean {
     if (characterId && !Number.isNaN(characterId)) return true
+    errorKind.value = 'load'
     errorMessage.value = '无效的伙伴 ID'
     options.notifyError(errorMessage.value)
     return false
@@ -87,6 +95,7 @@ export function useCharacterProfileEditor(
     if (saving.value || deleting.value || !ensureCharacterId()) return
 
     saving.value = true
+    errorKind.value = null
     errorMessage.value = ''
     try {
       const payload = buildCharacterUpdatePayload(characterForm, profileForm)
@@ -96,6 +105,7 @@ export function useCharacterProfileEditor(
       options.notifySuccess('保存成功')
     } catch (error) {
       const message = getErrorMessage(error, '保存配置失败')
+      errorKind.value = 'save'
       errorMessage.value = message
       options.notifyError(message)
     } finally {
@@ -107,6 +117,7 @@ export function useCharacterProfileEditor(
     if (avatarUploading.value || saving.value || deleting.value || !ensureCharacterId()) return
 
     avatarUploading.value = true
+    errorKind.value = null
     errorMessage.value = ''
     try {
       const updated = await uploadCharacterAvatar(characterId, file)
@@ -114,6 +125,7 @@ export function useCharacterProfileEditor(
       options.notifySuccess('头像已上传')
     } catch (error) {
       const message = getErrorMessage(error, '上传头像失败')
+      errorKind.value = 'avatar'
       errorMessage.value = message
       options.notifyError(message)
     } finally {
@@ -133,6 +145,7 @@ export function useCharacterProfileEditor(
     }
 
     avatarUploading.value = true
+    errorKind.value = null
     errorMessage.value = ''
     try {
       const updated = await deleteCharacterAvatar(characterId)
@@ -140,6 +153,7 @@ export function useCharacterProfileEditor(
       options.notifySuccess('头像已移除')
     } catch (error) {
       const message = getErrorMessage(error, '移除头像失败')
+      errorKind.value = 'avatar'
       errorMessage.value = message
       options.notifyError(message)
     } finally {
@@ -152,6 +166,7 @@ export function useCharacterProfileEditor(
     if (!(await options.confirmDelete())) return
 
     deleting.value = true
+    errorKind.value = null
     errorMessage.value = ''
     try {
       await deleteCharacter(characterId)
@@ -161,6 +176,7 @@ export function useCharacterProfileEditor(
       await options.navigateBack()
     } catch (error) {
       const message = getErrorMessage(error, '删除伙伴失败')
+      errorKind.value = 'delete'
       errorMessage.value = message
       options.notifyError(message)
     } finally {
@@ -169,8 +185,11 @@ export function useCharacterProfileEditor(
   }
 
   async function loadCharacter(): Promise<void> {
-    if (!ensureCharacterId()) return
+    if (loading.value || !ensureCharacterId()) return
 
+    loading.value = true
+    errorKind.value = null
+    errorMessage.value = ''
     try {
       const detail = await getCharacterDetail(characterId)
       const forms = characterEditorFormsFromDetail(detail)
@@ -178,7 +197,10 @@ export function useCharacterProfileEditor(
       Object.assign(profileForm, forms.profile)
       markClean()
     } catch (error) {
+      errorKind.value = 'load'
       errorMessage.value = getErrorMessage(error, '加载伙伴信息失败')
+    } finally {
+      loading.value = false
     }
   }
 
@@ -191,12 +213,15 @@ export function useCharacterProfileEditor(
     avatarUploading,
     characterForm,
     deleting,
+    errorKind,
     errorMessage,
     handleAvatarRemove,
     handleAvatarUpload,
     handleDelete,
     handleSave,
     isDirty,
+    loadCharacter,
+    loading,
     profileForm,
     saving
   }

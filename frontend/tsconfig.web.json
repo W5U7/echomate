@@ -7,8 +7,14 @@
     "src/preload/*.d.ts",
     "src/shared/**/*"
   ],
+  "exclude": [
+    "src/renderer/src/**/*.test.ts",
+    "src/shared/**/*.test.ts"
+  ],
   "compilerOptions": {
     "composite": true,
+    "noImplicitAny": true,
+    "types": ["vite/client"],
     "baseUrl": ".",
     "paths": {
       "@renderer/*": [

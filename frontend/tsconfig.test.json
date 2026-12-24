@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.web.json",
+  "include": [
+    "src/renderer/src/env.d.ts",
+    "src/renderer/src/**/*",
+    "src/renderer/src/**/*.vue",
+    "src/preload/*.d.ts",
+    "src/shared/**/*"
+  ],
+  "exclude": [],
+  "compilerOptions": {
+    "composite": true,
+    "noImplicitAny": true,
+    "types": ["node", "vite/client"]
+  }
+}

@@ -355,6 +355,14 @@ async function confirmRemoveEntry(entry: LorebookEntry): Promise<void> {
   }
   await removeEntry(entry)
 }
+
+function hasUnsavedChanges(): boolean {
+  return isDirty.value || keywordInput.value.trim().length > 0
+}
+
+defineExpose({
+  hasUnsavedChanges
+})
 </script>
 
 <style scoped>

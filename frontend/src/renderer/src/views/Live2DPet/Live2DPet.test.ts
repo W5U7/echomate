@@ -13,6 +13,12 @@ import type { ChatStreamEventName } from '@renderer/types/chatStreamContract'
 import type { Live2DPetCommand, Live2DPetSyncSnapshot } from '@shared/electronIpcContract'
 import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererContract'
 
+const sendConversationMessageMock = vi.fn()
+
+vi.mock('@renderer/services/conversationService', () => ({
+  sendConversationMessageByCharacter: (...args: unknown[]) => sendConversationMessageMock(...args)
+}))
+
 vi.mock('./application/proactiveScheduler', () => ({
   createLive2DProactiveScheduler: () => ({
     start: vi.fn(),
@@ -445,5 +451,122 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
     expect(window.api.live2dPet.openMainChat).not.toHaveBeenCalled()
 
     wrapper.unmount()
+  })
+
+  it('discards stale quick reply after character switch and auto-hides non-live2d quick reply bubbles', async () => {
+    vi.useFakeTimers()
+    sendConversationMessageMock.mockReset()
+
+    const hooks: {
+      streamHandler: ((event: ChatStreamEventName, rawData: string) => void) | null
+      resolveFirstSend: (() => void) | null
+    } = {
+      streamHandler: null,
+      resolveFirstSend: null
+    }
+
+    vi.mocked(window.api.chatStream.onEvent).mockImplementationOnce((cb) => {
+      hooks.streamHandler = cb
+      return () => {
+        hooks.streamHandler = null
+      }
+    })
+
+    sendConversationMessageMock
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            hooks.resolveFirstSend = resolve
+          })
+      )
+      .mockResolvedValueOnce(undefined)
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub
+        }
+      }
+    })
+
+    await Promise.resolve()
+    await nextTick()
+
+    // 1. Open quick reply for character 1 and submit, then switch to character 2 mid-flight
+    commandHandler?.({ type: 'toggle-quick-reply' })
+    await nextTick()
+    const input = wrapper.find('input.quick-reply-input')
+    await input.setValue('发给角色1')
+    await wrapper.find('form.quick-reply-hud').trigger('submit')
+    await nextTick()
+
+    commandHandler?.({
+      type: 'select-character',
+      characterId: 2,
+      modelId: 'pixel-cat',
+      emotion: 'calm'
+    })
+    await nextTick()
+
+    hooks.resolveFirstSend?.()
+    await Promise.resolve()
+    await nextTick()
+    expect(wrapper.find('.pet-bubble').exists()).toBe(false)
+
+    // 2. Submit quick reply for character 2 and receive non-live2d reply_done -> bubble auto-hides
+    commandHandler?.({ type: 'toggle-quick-reply' })
+    await nextTick()
+    await wrapper.find('input.quick-reply-input').setValue('发给角色2')
+    await wrapper.find('form.quick-reply-hud').trigger('submit')
+    await Promise.resolve()
+    await nextTick()
+
+    hooks.streamHandler?.(
+      'reply_done',
+      JSON.stringify({
+        event_id: 'evt-qr-reply',
+        ts: '2026-12-24T10:05:00Z',
+        character_id: 2,
+        conversation_id: 22,
+        merge_history_id: 1,
+        display_target: 'chat',
+        assistant_message_ids: [301],
+        assistant_messages: [
+          {
+            id: 301,
+            conversation_id: 22,
+            sender_type: 2,
+            content: '收到啦！',
+            emotion: 'happy',
+            created_at: '2026-12-24T10:05:00Z'
+          }
+        ]
+      })
+    )
+    await nextTick()
+    expect(wrapper.find('.pet-bubble').exists()).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(5300)
+    await nextTick()
+    expect(wrapper.find('.pet-bubble').exists()).toBe(false)
+
+    // 3. Malformed reply_done payload does not throw unhandled errors
+    expect(() =>
+      hooks.streamHandler?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-qr-bad',
+          ts: '2026-12-24T10:05:05Z',
+          character_id: 2,
+          conversation_id: 22,
+          merge_history_id: 2,
+          assistant_message_ids: [302],
+          assistant_messages: [null]
+        })
+      )
+    ).not.toThrow()
+
+    wrapper.unmount()
+    vi.useRealTimers()
   })
 })

@@ -371,6 +371,9 @@ export async function apiRequest<TResponse, TBody = RequestBody>(
           await refreshAccessToken(authGeneration)
           response = await sendHttpRequest(request)
         } catch (refreshOrRetryError) {
+          if (refreshOrRetryError instanceof Error && refreshOrRetryError.name === 'AbortError') {
+            throw refreshOrRetryError
+          }
           const retryErrorCode =
             refreshOrRetryError instanceof HttpStatusError
               ? extractServerErrorCode(refreshOrRetryError.data)

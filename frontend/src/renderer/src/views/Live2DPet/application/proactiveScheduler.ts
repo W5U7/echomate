@@ -116,6 +116,7 @@ export function createLive2DProactiveScheduler(
   }
   let disposed = true
   let systemPowerPaused = false
+  let terminalErrorStopped = false
   let generation = 0
   let currentCharacterId: number | null = null
   let activeCharacter: CharacterItem | null = null
@@ -125,10 +126,12 @@ export function createLive2DProactiveScheduler(
 
   function start(): void {
     disposed = false
+    terminalErrorStopped = false
   }
 
   function stop(): void {
     disposed = true
+    terminalErrorStopped = false
     generation += 1
     inFlightGeneration = null
     clearProactiveTimer()
@@ -141,8 +144,12 @@ export function createLive2DProactiveScheduler(
       clearProactiveTimer()
       return
     }
-    if (!disposed && activeCharacter) {
-      scheduleProactiveAttempt(PET_PERIODIC_RECHECK_MS)
+    if (!disposed && !terminalErrorStopped) {
+      if (activeCharacter) {
+        scheduleProactiveAttempt(PET_PERIODIC_RECHECK_MS)
+      } else if (currentCharacterId !== null) {
+        scheduleConfigRecheck(PET_PERIODIC_RECHECK_MS)
+      }
     }
   }
 
@@ -151,6 +158,7 @@ export function createLive2DProactiveScheduler(
     const loadGeneration = generation
     currentCharacterId = characterId
     activeCharacter = null
+    terminalErrorStopped = false
     clearProactiveTimer()
 
     if (disposed || !characterId) return
@@ -166,6 +174,7 @@ export function createLive2DProactiveScheduler(
       if (isTerminalSchedulerError(error)) {
         if (isCurrent(loadGeneration, characterId)) {
           activeCharacter = null
+          terminalErrorStopped = true
           clearProactiveTimer()
         }
         return
@@ -184,7 +193,7 @@ export function createLive2DProactiveScheduler(
 
   function scheduleProactiveAttempt(delayMs?: number): void {
     clearProactiveTimer()
-    if (disposed || systemPowerPaused) return
+    if (disposed || systemPowerPaused || terminalErrorStopped) return
 
     const character = activeCharacter
     if (!character) {
@@ -200,7 +209,13 @@ export function createLive2DProactiveScheduler(
     const nextDelayMs = delayMs ?? intervalMs
     const scheduledGeneration = generation
     proactiveTimer = setTimeout(() => {
-      if (!isCurrent(scheduledGeneration, character.id)) return
+      if (
+        systemPowerPaused ||
+        terminalErrorStopped ||
+        !isCurrent(scheduledGeneration, character.id)
+      ) {
+        return
+      }
       void reportProactiveAttempt(scheduledGeneration)
     }, nextDelayMs)
   }
@@ -213,7 +228,7 @@ export function createLive2DProactiveScheduler(
 
   function scheduleConfigRecheck(delayMs = PET_PERIODIC_RECHECK_MS): void {
     const characterId = currentCharacterId
-    if (disposed || !characterId) return
+    if (disposed || systemPowerPaused || terminalErrorStopped || !characterId) return
     scheduleCharacterRefresh(characterId, delayMs, generation)
   }
 
@@ -222,9 +237,17 @@ export function createLive2DProactiveScheduler(
     delayMs: number,
     scheduledGeneration: number
   ): void {
+    clearProactiveTimer()
+    if (disposed || systemPowerPaused || terminalErrorStopped) return
     proactiveTimer = setTimeout(() => {
       proactiveTimer = null
-      if (!isCurrent(scheduledGeneration, characterId)) return
+      if (
+        systemPowerPaused ||
+        terminalErrorStopped ||
+        !isCurrent(scheduledGeneration, characterId)
+      ) {
+        return
+      }
       void setCharacter(characterId)
     }, delayMs)
   }
@@ -290,6 +313,7 @@ export function createLive2DProactiveScheduler(
       }
       if (isTerminalSchedulerError(error)) {
         activeCharacter = null
+        terminalErrorStopped = true
         stopScheduling = true
         return
       }

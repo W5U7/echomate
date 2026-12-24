@@ -52,6 +52,8 @@ export class ChatStreamManager {
   private reconnectAttempts = 0
   private manualClose = false
   private recoveringAuth = false
+  private recoveryEpoch = 0
+  private pendingConnectAfterRecovery = false
   private state: ChatStreamConnectionState = 'idle'
   private listeners = new Set<EventHandler>()
   private stateListeners = new Set<StateChangeHandler>()
@@ -72,15 +74,21 @@ export class ChatStreamManager {
   }
 
   connect(): void {
-    if (this.source || this.state === 'connecting' || this.recoveringAuth) return
     this.manualClose = false
+    if (this.source || this.state === 'connecting') return
+    if (this.recoveringAuth) {
+      this.pendingConnectAfterRecovery = true
+      return
+    }
     this.clearReconnectTimer()
     this.openSource()
   }
 
   disconnect(): void {
     this.manualClose = true
+    this.recoveryEpoch += 1
     this.recoveringAuth = false
+    this.pendingConnectAfterRecovery = false
     this.reconnectAttempts = 0
     this.clearReconnectTimer()
     if (this.source) {
@@ -167,31 +175,44 @@ export class ChatStreamManager {
 
   private async recoverAndReconnect(): Promise<void> {
     if (this.recoveringAuth) return
+    const epoch = ++this.recoveryEpoch
     this.recoveringAuth = true
+    let action: 'none' | 'open' | 'schedule' | 'close' = 'schedule'
     try {
       const outcome = await this.authRecoveryHandler?.()
-      if (this.manualClose) return
-
-      if (outcome === 'expired') {
-        this.setState('closed')
-        return
-      }
-
-      if (outcome === 'recovered') {
-        if (!this.source) {
-          this.openSource()
-        }
-        return
+      if (epoch !== this.recoveryEpoch || this.manualClose) {
+        action = 'none'
+      } else if (outcome === 'expired') {
+        this.pendingConnectAfterRecovery = false
+        action = 'close'
+      } else if (outcome === 'recovered') {
+        this.pendingConnectAfterRecovery = false
+        action = 'open'
       }
     } catch (error) {
-      console.warn('[ChatStream] auth recovery failed', error)
+      if (epoch !== this.recoveryEpoch) {
+        action = 'none'
+      } else {
+        console.warn('[ChatStream] auth recovery failed', error)
+      }
     } finally {
-      this.recoveringAuth = false
+      if (epoch === this.recoveryEpoch) {
+        this.recoveringAuth = false
+      }
     }
 
-    if (!this.manualClose && !this.source) {
-      this.scheduleReconnect()
+    if (epoch !== this.recoveryEpoch || this.manualClose || action === 'none') return
+    if (action === 'close') {
+      this.setState('closed')
+      return
     }
+    if (this.source) return
+    if (action === 'open' || this.pendingConnectAfterRecovery) {
+      this.pendingConnectAfterRecovery = false
+      this.openSource()
+      return
+    }
+    this.scheduleReconnect()
   }
 
   private scheduleReconnect(): void {
@@ -368,7 +389,7 @@ function isReplyDoneData(
     isStringOrMissing(data.request_id) &&
     isStringArrayOrMissing(data.request_ids) &&
     isNumberArray(data.assistant_message_ids) &&
-    Array.isArray(data.assistant_messages) &&
+    isConversationMessageArray(data.assistant_messages) &&
     hasValidDeliveryMetadata(data)
   )
 }
@@ -462,6 +483,23 @@ function isStringArrayOrMissing(value: unknown): value is string[] | undefined {
 
 function isNumberArray(value: unknown): value is number[] {
   return Array.isArray(value) && value.every(isFiniteNumber)
+}
+
+function isConversationMessage(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  return (
+    isFiniteNumber(value.id) &&
+    isFiniteNumber(value.conversation_id) &&
+    (value.sender_type === 1 || value.sender_type === 2) &&
+    typeof value.content === 'string' &&
+    isNullableStringOrMissing(value.emotion) &&
+    isFiniteNumberOrNullOrMissing(value.merge_history_id) &&
+    typeof value.created_at === 'string'
+  )
+}
+
+function isConversationMessageArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isConversationMessage)
 }
 
 function isNullableReplyEmotionOrMissing(value: unknown): boolean {

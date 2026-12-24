@@ -209,4 +209,77 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
 
     wrapper.unmount()
   })
+
+  it('preserves early manual style selection over late initial snapshot hydration and handles toggle fallback errors', async () => {
+    const hooks: { resolveSnapshot: ((value: unknown) => void) | null } = {
+      resolveSnapshot: null
+    }
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        live2dPet: {
+          getSyncSnapshot: vi
+            .fn()
+            .mockImplementationOnce(
+              () =>
+                new Promise((resolve) => {
+                  hooks.resolveSnapshot = resolve
+                })
+            )
+            .mockRejectedValueOnce(new Error('ipc unavailable')),
+          onStateSync: vi.fn().mockReturnValue(() => undefined),
+          setRendererPreferences: vi.fn(),
+          setAlwaysOnTop: vi.fn(),
+          setGravityEnabled: vi.fn(),
+          setScale: vi.fn(),
+          resetPosition: vi.fn(),
+          toggle: vi.fn().mockRejectedValueOnce(new Error('fallback failed')),
+          open: vi.fn()
+        }
+      }
+    })
+
+    const wrapper = mount(Live2DPreview, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          PixelPetThumbnail: true,
+          Monitor: true,
+          RefreshRight: true
+        }
+      }
+    })
+
+    // User clicks slime before initial getSyncSnapshot resolves with default 'dog'
+    const styleTiles = wrapper.findAll('.style-tile')
+    await styleTiles[2].trigger('click')
+    await nextTick()
+    expect(wrapper.find('.pixel-pet-stage-stub').attributes('data-style')).toBe('slime')
+
+    hooks.resolveSnapshot?.({
+      visible: false,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      scaleMultiplier: 1,
+      context: { characterId: null, modelId: 'default', emotion: 'calm' },
+      rendererPreferences: { defaultPixelStyle: 'dog', pixelStyleOverride: null },
+      screenObservationPaused: false
+    })
+    await Promise.resolve()
+    await nextTick()
+    expect(wrapper.find('.pixel-pet-stage-stub').attributes('data-style')).toBe('slime')
+
+    // Failing both getSyncSnapshot and fallback toggle() must not produce an unhandled rejection
+    const summonButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('唤起桌宠'))
+    expect(summonButton).toBeDefined()
+    await summonButton!.trigger('click')
+    await Promise.resolve()
+    await Promise.resolve()
+
+    wrapper.unmount()
+    consoleErrorSpy.mockRestore()
+  })
 })

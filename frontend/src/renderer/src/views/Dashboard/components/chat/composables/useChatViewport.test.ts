@@ -136,4 +136,29 @@ describe('useChatViewport', () => {
     frames.flushNext()
     await expect(detachedPromise).resolves.toBeUndefined()
   })
+
+  it('ignores stale restoreAfterPrepend frames after invalidate', async () => {
+    const el = createFakeScrollElement({
+      scrollHeight: 1600,
+      scrollTop: 0,
+      clientHeight: 400
+    })
+    const frames = createControlledFrames()
+    const viewport = useChatViewport(ref<HTMLElement | null>(el), {
+      afterRender: async () => undefined,
+      requestFrame: frames.requestFrame
+    })
+
+    const staleRestore = viewport.restoreAfterPrepend(1000, 20)
+    await Promise.resolve()
+    expect(frames.pendingCount()).toBe(1)
+
+    // Switching characters invalidates pending scroll restoration
+    viewport.invalidate()
+    el.scrollTop = 900
+    frames.flushNext()
+    await staleRestore
+
+    expect(el.scrollTop).toBe(900)
+  })
 })

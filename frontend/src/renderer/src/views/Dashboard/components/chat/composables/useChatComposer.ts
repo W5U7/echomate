@@ -166,6 +166,7 @@ export function useChatComposer(options: ChatComposerOptions): ChatComposer {
       options.onMessageQueued?.(characterId)
       void options.scrollToBottom()
     } catch (error) {
+      if (disposed) return
       const message = getErrorMessage(error, '发送消息失败')
       if (!isCurrent(operationGeneration)) {
         options.onConnectionError(`消息发送失败：${message}`)

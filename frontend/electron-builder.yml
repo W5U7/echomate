@@ -7,31 +7,56 @@ files:
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json,tsconfig.test.json}'
   - '!tools/**'
   - '!docs/**'
   - '!vitest.config.ts'
   - '!pnpm-workspace.yaml'
   - '!.editorconfig'
+  - '!node_modules/get-windows/Sources/**'
+  - '!node_modules/get-windows/binding.gyp'
+  - '!node_modules/get-windows/readme.md'
 asarUnpack:
   - resources/**
-  - node_modules/get-windows/**
+  - node_modules/get-windows/lib/binding/**
+  - node_modules/get-windows/main
 win:
   icon: resources/icon.ico
   executableName: echomate
+  target:
+    - target: nsis
+      arch:
+        - x64
+  files:
+    - '!node_modules/get-windows/main'
+    - '!node_modules/get-windows/lib/binding/*darwin*/**'
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
+mac:
+  icon: resources/icon.png
+  category: public.app-category.utilities
+  extendInfo:
+    NSScreenCaptureUsageDescription: EchoMate 需要屏幕录制权限以在您主动开启屏幕观察时识别前台应用并生成桌宠互动提示。
+  files:
+    - '!node_modules/get-windows/lib/binding/*win32*/**'
 dmg:
   artifactName: ${name}-${version}.${ext}
 linux:
+  icon: resources/icon.png
   target:
     - AppImage
     - snap
     - deb
   category: Utility
+  files:
+    - '!node_modules/get-windows/main'
+    - '!node_modules/get-windows/lib/binding/**'
+deb:
+  depends:
+    - x11-utils
 appImage:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false

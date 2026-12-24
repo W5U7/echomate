@@ -17,7 +17,6 @@
             type="text"
             class="palette-input"
             placeholder="搜索伙伴、跳转页面或执行快捷操作..."
-            @keydown="handleInputKeydown"
           />
           <kbd class="palette-kbd">Esc</kbd>
         </div>
@@ -34,6 +33,7 @@
               :class="{ active: index === selectedIndex }"
               :aria-selected="index === selectedIndex"
               @mouseenter="selectedIndex = index"
+              @focus="selectedIndex = index"
               @click="executeItem(item)"
             >
               <div class="palette-item-main">
@@ -57,7 +57,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, type ComponentPublicInstance } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue'
 import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import { notify } from '@renderer/utils/uiFeedback'
@@ -283,15 +283,25 @@ watch(filteredItems, (items) => {
 watch(
   () => props.open,
   (isOpen) => {
-    if (!isOpen) return
+    if (!isOpen) {
+      window.removeEventListener('keydown', handleWindowKeydown)
+      return
+    }
     query.value = ''
     selectedIndex.value = 0
+    window.removeEventListener('keydown', handleWindowKeydown)
+    window.addEventListener('keydown', handleWindowKeydown)
     void refreshCharacters()
     void nextTick(() => {
       inputRef.value?.focus()
     })
-  }
+  },
+  { immediate: true }
 )
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleWindowKeydown)
+})
 
 async function executeItem(item: PaletteItem): Promise<void> {
   emit('close')
@@ -303,7 +313,8 @@ async function executeItem(item: PaletteItem): Promise<void> {
   }
 }
 
-function handleInputKeydown(event: KeyboardEvent): void {
+function handleWindowKeydown(event: KeyboardEvent): void {
+  if (!props.open) return
   if (event.key === 'Escape') {
     event.preventDefault()
     emit('close')

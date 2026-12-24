@@ -59,8 +59,8 @@ export class MainWindowController {
       this.pendingOpenMainChat = null
       this.dependencies.onRendererReset?.()
     })
-    window.webContents.on('did-start-navigation', (_event, _url, isInPlace) => {
-      if (!isInPlace) {
+    window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+      if (!isInPlace && isMainFrame !== false) {
         this.dependencies.onRendererReset?.()
       }
     })

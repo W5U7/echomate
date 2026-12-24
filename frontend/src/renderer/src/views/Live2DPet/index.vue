@@ -71,7 +71,7 @@ import type { PetBubbleAnchor } from '@renderer/pet/rendererContract'
 import { createLive2DProactiveScheduler } from './application/proactiveScheduler'
 import Live2DPetBubble from './components/Live2DPetBubble.vue'
 import Live2DPetQuickReply from './components/Live2DPetQuickReply.vue'
-import { useLive2DPetBubble } from './composables/useLive2DPetBubble'
+import { BUBBLE_AUTO_HIDE_MS, useLive2DPetBubble } from './composables/useLive2DPetBubble'
 import { useLive2DPetPointer } from './composables/useLive2DPetPointer'
 import { useLive2DPetStreamDelivery } from './composables/useLive2DPetStreamDelivery'
 import { loadLatestAssistantEmotion } from './live2dPetEmotionHydration'
@@ -104,6 +104,7 @@ let runtimeInitialized = false
 let pendingQuickReplyToggleOnInit = false
 let pendingQuickReplyCharacterId: number | null = null
 let pendingQuickReplyTimer: ReturnType<typeof setTimeout> | null = null
+let quickReplySubmitGeneration = 0
 
 const bubble = useLive2DPetBubble({
   onAutoHide: (meta) => {
@@ -241,9 +242,17 @@ async function handleQuickReplySubmit(message: string): Promise<void> {
   const characterId = petState.characterId
   if (characterId === null || quickReplySending.value) return
 
+  const submitGeneration = ++quickReplySubmitGeneration
   quickReplySending.value = true
   try {
     await sendConversationMessageByCharacter(characterId, { message })
+    if (
+      !mounted ||
+      submitGeneration !== quickReplySubmitGeneration ||
+      petState.characterId !== characterId
+    ) {
+      return
+    }
     quickReplyComponentRef.value?.clear()
     closeQuickReply()
     clearPendingQuickReply()
@@ -254,9 +263,18 @@ async function handleQuickReplySubmit(message: string): Promise<void> {
     }, 60_000)
     bubble.show('已发送，正在等待回复…', 'normal', 4000)
   } catch (error) {
+    if (
+      !mounted ||
+      submitGeneration !== quickReplySubmitGeneration ||
+      petState.characterId !== characterId
+    ) {
+      return
+    }
     bubble.show(getErrorMessage(error, '快捷发送失败，请稍后重试'), 'error', 3600)
   } finally {
-    quickReplySending.value = false
+    if (submitGeneration === quickReplySubmitGeneration) {
+      quickReplySending.value = false
+    }
   }
 }
 
@@ -338,8 +356,11 @@ function handleCommand(command: Live2DPetCommand): void {
     const result = dispatchLive2DPetEvent(command)
     if (result === 'applied') {
       hydrationVersion += 1
+      quickReplySubmitGeneration += 1
+      quickReplySending.value = false
       clearPendingQuickReply()
       closeQuickReply()
+      quickReplyComponentRef.value?.clear()
       bubble.reset()
       pointer.resetGestures()
     }
@@ -368,7 +389,7 @@ function handleStreamEvent(event: ChatStreamEvent): void {
       .filter((text) => text.length > 0)
       .join('\n')
     if (replyText) {
-      bubble.show(replyText, 'normal')
+      bubble.show(replyText, 'normal', BUBBLE_AUTO_HIDE_MS)
     }
   }
 }
@@ -379,6 +400,11 @@ function applySelection(context: Live2DPetCharacterContext): void {
   if (previousCharacterId === context.characterId) return
 
   hydrationVersion += 1
+  quickReplySubmitGeneration += 1
+  quickReplySending.value = false
+  clearPendingQuickReply()
+  closeQuickReply()
+  quickReplyComponentRef.value?.clear()
   bubble.reset()
   pointer.resetGestures()
   if (context.characterId !== null) {
@@ -497,7 +523,11 @@ onMounted(() => {
     }
   })
   unsubscribeChatStream = window.api.chatStream.onEvent((event, rawData) => {
-    handleStreamEvent(parseChatStreamEvent(event, rawData))
+    try {
+      handleStreamEvent(parseChatStreamEvent(event, rawData))
+    } catch (error) {
+      console.warn('[Live2DPet] failed to handle chat stream event', error)
+    }
   })
   void initializePetRuntime()
 })
@@ -506,6 +536,8 @@ onBeforeUnmount(() => {
   mounted = false
   runtimeInitialized = false
   pendingQuickReplyToggleOnInit = false
+  quickReplySubmitGeneration += 1
+  quickReplySending.value = false
   clearPendingQuickReply()
   closeQuickReply()
   window.removeEventListener('resize', handleWindowResize)

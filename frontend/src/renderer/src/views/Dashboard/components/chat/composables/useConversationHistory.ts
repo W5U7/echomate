@@ -102,6 +102,7 @@ export function useConversationHistory(options: ConversationHistoryOptions): Con
 
   async function load(characterId: number): Promise<void> {
     if (disposed) return
+    generation += 1
     const operationGeneration = generation
     loadingMessages.value = true
     loadingOlderMessages.value = false

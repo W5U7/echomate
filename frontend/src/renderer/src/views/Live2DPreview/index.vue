@@ -1358,9 +1358,8 @@ onBeforeUnmount(() => {
 
 @media (max-width: 920px) {
   .workbench-shell {
-    height: auto;
-    min-height: 100%;
-    overflow: auto;
+    height: 100%;
+    overflow: hidden;
   }
 
   .workbench-topbar {
@@ -1369,7 +1368,8 @@ onBeforeUnmount(() => {
 
   .workbench-body {
     grid-template-columns: 1fr;
-    overflow: visible;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
 
   .stage-column {

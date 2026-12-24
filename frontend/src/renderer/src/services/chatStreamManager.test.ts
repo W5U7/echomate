@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ChatStreamManager } from '@renderer/services/chatStreamManager'
+import { ChatStreamManager, parseChatStreamEvent } from '@renderer/services/chatStreamManager'
 
 class FakeEventSource {
   static readonly CONNECTING = 0
@@ -185,5 +185,98 @@ describe('ChatStreamManager auth refresh on reconnect', () => {
     expect(opened).toHaveLength(3)
 
     manager.disconnect()
+  })
+
+  it('ignores stale auth recovery result after disconnect and reconnect, and honors connect during recovery', async () => {
+    const opened: FakeEventSource[] = []
+    const hooks: {
+      resolveFirstRecovery: ((result: 'recovered' | 'expired' | 'transient') => void) | null
+      resolveSecondRecovery: ((result: 'recovered' | 'expired' | 'transient') => void) | null
+    } = {
+      resolveFirstRecovery: null,
+      resolveSecondRecovery: null
+    }
+    const authRecoveryHandler = vi
+      .fn<() => Promise<'recovered' | 'expired' | 'transient'>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            hooks.resolveFirstRecovery = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            hooks.resolveSecondRecovery = resolve
+          })
+      )
+
+    const manager = new ChatStreamManager({
+      openEventSource: () => {
+        const source = new FakeEventSource()
+        opened.push(source)
+        return source as unknown as EventSource
+      },
+      authRecoveryHandler
+    })
+
+    // 1. Trigger recovery, then disconnect + reconnect before first recovery resolves as 'expired'
+    manager.connect()
+    opened[0].triggerClosedError()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(authRecoveryHandler).toHaveBeenCalledTimes(1)
+
+    manager.disconnect()
+    manager.connect()
+    opened[1].triggerOpen()
+    expect(manager.getState()).toBe('open')
+
+    hooks.resolveFirstRecovery?.('expired')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(manager.getState()).toBe('open')
+
+    // 2. While a second recovery is in flight, connect() queues reconnect once transient recovery ends
+    opened[1].triggerClosedError()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(authRecoveryHandler).toHaveBeenCalledTimes(2)
+
+    manager.connect()
+    hooks.resolveSecondRecovery?.('transient')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(opened).toHaveLength(3)
+
+    manager.disconnect()
+  })
+
+  it('rejects malformed reply_done assistant_messages elements during parseChatStreamEvent', () => {
+    const parsedNullItem = parseChatStreamEvent(
+      'reply_done',
+      JSON.stringify({
+        event_id: 'evt-bad-1',
+        ts: '2026-12-24T00:00:00Z',
+        character_id: 1,
+        conversation_id: 1,
+        merge_history_id: 1,
+        assistant_message_ids: [10],
+        assistant_messages: [null]
+      })
+    )
+    expect(parsedNullItem.event).toBe('error')
+
+    const parsedMissingContent = parseChatStreamEvent(
+      'reply_done',
+      JSON.stringify({
+        event_id: 'evt-bad-2',
+        ts: '2026-12-24T00:00:00Z',
+        character_id: 1,
+        conversation_id: 1,
+        merge_history_id: 1,
+        assistant_message_ids: [10],
+        assistant_messages: [{ id: 10, conversation_id: 1, sender_type: 2, created_at: 'now' }]
+      })
+    )
+    expect(parsedMissingContent.event).toBe('error')
   })
 })

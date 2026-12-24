@@ -9,6 +9,7 @@
   ],
   "compilerOptions": {
     "composite": true,
-    "types": ["electron-vite/node"]
+    "noImplicitAny": true,
+    "types": ["node", "electron-vite/node"]
   }
 }

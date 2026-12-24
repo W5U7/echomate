@@ -22,7 +22,8 @@
     "lint": "eslint --cache .",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json --composite false",
-    "typecheck": "pnpm run typecheck:node && pnpm run typecheck:web",
+    "typecheck:test": "vue-tsc --noEmit -p tsconfig.test.json --composite false",
+    "typecheck": "pnpm run typecheck:node && pnpm run typecheck:web && pnpm run typecheck:test",
     "start": "electron-vite preview",
     "dev": "electron-vite dev",
     "build": "pnpm run typecheck && electron-vite build",
@@ -34,21 +35,20 @@
   },
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
-    "@element-plus/icons-vue": "^2.3.2",
-    "get-windows": "9.3.0",
-    "vue": "^3.5.25",
-    "vue-router": "^5.0.3"
+    "get-windows": "9.3.0"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "3.0.0",
     "@electron-toolkit/eslint-config-ts": "^3.1.0",
     "@electron-toolkit/tsconfig": "^2.0.0",
+    "@element-plus/icons-vue": "^2.3.2",
     "@types/node": "^22.19.1",
     "@vitejs/plugin-vue": "^6.0.2",
     "@vue/test-utils": "^2.4.11",
     "electron": "^39.2.6",
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
+    "esbuild": "^0.25.12",
     "eslint": "^9.39.1",
     "eslint-plugin-vue": "^10.6.2",
     "jsdom": "^29.1.1",
@@ -56,7 +56,9 @@
     "typescript": "^5.9.3",
     "vite": "^7.2.6",
     "vitest": "^4.1.10",
+    "vue": "^3.5.25",
     "vue-eslint-parser": "^10.2.0",
+    "vue-router": "^5.0.3",
     "vue-tsc": "^3.1.6"
   }
 }
