@@ -253,6 +253,12 @@ export class PixelPetRendererAdapter {
     if (initialState.powerPaused) {
       this.stateMachine.setPowerPaused(true)
     }
+    if (initialState.desktopPerchSurface !== undefined) {
+      this.stateMachine.setDesktopPerchSurface(initialState.desktopPerchSurface)
+    }
+    if (initialState.desktopWorkRhythm !== undefined) {
+      this.stateMachine.setDesktopWorkRhythm(initialState.desktopWorkRhythm, { suppressCue: true })
+    }
 
     const canvas = document.createElement('canvas')
     canvas.className = 'pixel-pet-canvas'
@@ -313,6 +319,12 @@ export class PixelPetRendererAdapter {
       if (nextState.powerPaused) {
         this.stateMachine.setPowerPaused(true)
       }
+      if (nextState.desktopPerchSurface !== undefined) {
+        this.stateMachine.setDesktopPerchSurface(nextState.desktopPerchSurface)
+      }
+      if (nextState.desktopWorkRhythm !== undefined) {
+        this.stateMachine.setDesktopWorkRhythm(nextState.desktopWorkRhythm, { suppressCue: true })
+      }
     } else {
       // Same-style character change resets session affinity/annoyance without destroying layout
       const characterChanged =
@@ -321,15 +333,38 @@ export class PixelPetRendererAdapter {
         prev.characterKey !== nextState.characterKey
       if (characterChanged) {
         this.stateMachine.resetSession('character-changed')
-      }
-
-      if (
-        nextState.powerPaused !== undefined &&
-        Boolean(prev.powerPaused) !== Boolean(nextState.powerPaused)
-      ) {
-        this.stateMachine.setPowerPaused(Boolean(nextState.powerPaused))
         if (nextState.powerPaused) {
+          this.stateMachine.setPowerPaused(true)
           this.stopRenderLoop()
+        }
+        if (nextState.desktopPerchSurface !== undefined) {
+          this.stateMachine.setDesktopPerchSurface(nextState.desktopPerchSurface)
+        }
+        if (nextState.desktopWorkRhythm !== undefined) {
+          this.stateMachine.setDesktopWorkRhythm(nextState.desktopWorkRhythm, { suppressCue: true })
+        }
+      } else {
+        if (
+          nextState.desktopPerchSurface !== undefined &&
+          nextState.desktopPerchSurface !== prev.desktopPerchSurface
+        ) {
+          this.stateMachine.setDesktopPerchSurface(nextState.desktopPerchSurface)
+        }
+        if (
+          nextState.desktopWorkRhythm !== undefined &&
+          nextState.desktopWorkRhythm !== prev.desktopWorkRhythm
+        ) {
+          this.stateMachine.setDesktopWorkRhythm(nextState.desktopWorkRhythm)
+        }
+
+        if (
+          nextState.powerPaused !== undefined &&
+          Boolean(prev.powerPaused) !== Boolean(nextState.powerPaused)
+        ) {
+          this.stateMachine.setPowerPaused(Boolean(nextState.powerPaused))
+          if (nextState.powerPaused) {
+            this.stopRenderLoop()
+          }
         }
       }
 

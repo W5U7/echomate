@@ -566,4 +566,95 @@ describe('PixelPetRendererAdapter (Phase 3 integration)', () => {
     expect(dw as number).toBeGreaterThan(256)
     expect(dh as number).toBeLessThan(256)
   })
+
+  it('preserves OS-level desktopPerchSurface and desktopWorkRhythm across same-style character switches without re-firing stale stretch cues', () => {
+    const adapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    const rhythm = {
+      enabled: true,
+      state: 'focused' as const,
+      idleSeconds: 2,
+      continuousActiveMinutes: 60,
+      windowSwitchesPerMin: 0.2,
+      sedentaryReminderDue: true
+    }
+    const baseState = createBaseState({
+      pixelStyle: 'cat',
+      characterKey: 'char-1',
+      desktopPerchSurface: 'window-top',
+      desktopWorkRhythm: rhythm
+    })
+    adapter.mount(host, baseState)
+    expect(adapter.getStateMachine().getDesktopPerchSurface()).toBe('window-top')
+    expect(adapter.getStateMachine().getDesktopWorkRhythm()?.state).toBe('focused')
+    // Initial mount suppresses one-shot sedentary cue
+    expect(adapter.getCurrentIdleState()).toBe('base_aloof')
+
+    // Switch to another cat character with identical OS perch & work rhythm props
+    adapter.updateState({
+      ...baseState,
+      characterKey: 'char-2'
+    })
+    expect(adapter.getStateMachine().getDesktopPerchSurface()).toBe('window-top')
+    expect(adapter.getStateMachine().getDesktopWorkRhythm()?.state).toBe('focused')
+    expect(adapter.getCurrentIdleState()).toBe('base_aloof')
+
+    adapter.unmount()
+  })
+
+  it('Phase 3 Bug 4: preserves welcome wake state across synchronous updateState render when idle->active wakes a sleeping happy pet', () => {
+    const adapter = new PixelPetRendererAdapter({
+      rng: () => 0.5,
+      dozeAfterMs: 10_000,
+      napAfterMs: 20_000
+    })
+    const idleRhythm = {
+      enabled: true,
+      state: 'idle' as const,
+      idleSeconds: 180,
+      continuousActiveMinutes: 0,
+      windowSwitchesPerMin: 0,
+      sedentaryReminderDue: false
+    }
+    const baseState = createBaseState({
+      pixelStyle: 'dog',
+      emotion: 'calm',
+      desktopWorkRhythm: idleRhythm
+    })
+    adapter.mount(host, baseState)
+    adapter.stepForTesting(12_000, 14)
+    expect(adapter.getCurrentIdleState()).toBe('dozing')
+
+    // Companion emotion turns happy via background pet_reaction ('none') while sleeping
+    const happySleepingState = {
+      ...baseState,
+      emotion: 'happy' as const,
+      microAction: 'none',
+      reactionSequence: 1
+    }
+    adapter.updateState(happySleepingState)
+    expect(adapter.getCurrentIdleState()).toBe('dozing')
+
+    // User returns (idle -> active): updateState calls renderCurrentFrame(0) synchronously;
+    // dog_happy_panting MUST remain active instead of being aborted on frame 0!
+    adapter.updateState({
+      ...happySleepingState,
+      desktopWorkRhythm: {
+        enabled: true,
+        state: 'active',
+        idleSeconds: 0,
+        continuousActiveMinutes: 0,
+        windowSwitchesPerMin: 1,
+        sedentaryReminderDue: false
+      }
+    })
+    expect(adapter.getCurrentIdleState()).toBe('dog_happy_panting')
+
+    adapter.stepForTesting(400, 14)
+    expect(adapter.getCurrentIdleState()).toBe('dog_happy_panting')
+
+    adapter.stepForTesting(3200, 14)
+    expect(adapter.getCurrentIdleState()).toBe('base_eager')
+
+    adapter.unmount()
+  })
 })

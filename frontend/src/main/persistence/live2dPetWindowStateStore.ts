@@ -109,10 +109,16 @@ export class Live2DPetWindowStateStore {
     runtime: Live2DPetWindowState,
     patch?: Live2DPetWindowState
   ): Live2DPetWindowState {
+    const windowPerchEnabled =
+      patch?.windowPerchEnabled ?? runtime.windowPerchEnabled ?? persisted.windowPerchEnabled
+    const workRhythmEnabled =
+      patch?.workRhythmEnabled ?? runtime.workRhythmEnabled ?? persisted.workRhythmEnabled
     return {
       bounds: patch?.bounds ?? runtime.bounds ?? persisted.bounds,
       alwaysOnTop: patch?.alwaysOnTop ?? runtime.alwaysOnTop ?? persisted.alwaysOnTop,
       gravityEnabled: patch?.gravityEnabled ?? runtime.gravityEnabled ?? persisted.gravityEnabled,
+      ...(windowPerchEnabled !== undefined ? { windowPerchEnabled } : {}),
+      ...(workRhythmEnabled !== undefined ? { workRhythmEnabled } : {}),
       scaleMultiplier:
         patch?.scaleMultiplier ?? runtime.scaleMultiplier ?? persisted.scaleMultiplier,
       rendererPreferences:

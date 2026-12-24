@@ -362,11 +362,51 @@
                   >
                     <span class="grouped-row-copy">
                       <strong>物理重力模式</strong>
-                      <small>拖拽抛掷后受重力落体并在屏幕边缘弹跳</small>
+                      <small>拖拽抛掷后受重力落体，并按真实本体边距在屏幕边缘弹跳</small>
                     </span>
                     <span
                       class="pill-switch"
                       :class="{ active: gravityEnabled }"
+                      aria-hidden="true"
+                    >
+                      <span class="pill-thumb"></span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="grouped-row"
+                    :disabled="savingWindowPerchEnabled"
+                    :aria-pressed="windowPerchEnabled"
+                    @click="toggleWindowPerchEnabled"
+                  >
+                    <span class="grouped-row-copy">
+                      <strong>窗口顶栏栖息</strong>
+                      <small>支持停靠前台窗口顶栏与侧边粘附，自动适配多屏 DPI</small>
+                    </span>
+                    <span
+                      class="pill-switch"
+                      :class="{ active: windowPerchEnabled }"
+                      aria-hidden="true"
+                    >
+                      <span class="pill-thumb"></span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="grouped-row"
+                    :disabled="savingWorkRhythmEnabled"
+                    :aria-pressed="workRhythmEnabled"
+                    @click="toggleWorkRhythmEnabled"
+                  >
+                    <span class="grouped-row-copy">
+                      <strong>系统空闲节拍感知</strong>
+                      <small>零按键钩子，仅按空闲时长与切窗频率触发陪伴微动作</small>
+                    </span>
+                    <span
+                      class="pill-switch"
+                      :class="{ active: workRhythmEnabled }"
                       aria-hidden="true"
                     >
                       <span class="pill-thumb"></span>
@@ -491,6 +531,8 @@ const {
   defaultPixelStyle,
   emotionOptions,
   gravityEnabled,
+  windowPerchEnabled,
+  workRhythmEnabled,
   petVisible,
   pixelStyleOptions,
   pixelStyleOverride,
@@ -499,6 +541,8 @@ const {
   savingAlwaysOnTop,
   savingDefaultStyle,
   savingGravityEnabled,
+  savingWindowPerchEnabled,
+  savingWorkRhythmEnabled,
   savingScale,
   scaleMultiplier,
   scaleOptions,
@@ -511,6 +555,8 @@ const {
   toggleAlwaysOnTop,
   toggleDesktopPet,
   toggleGravityEnabled,
+  toggleWindowPerchEnabled,
+  toggleWorkRhythmEnabled,
   triggerMicroAction
 } = useLive2DPreview()
 

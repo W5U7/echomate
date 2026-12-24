@@ -1543,4 +1543,27 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
     expect(slimePortrait.scaleX).toBe(1)
     expect(slimePortrait.scaleY).toBe(1)
   })
+
+  it('Phase 3 OPT-SH-E6: keeps petGravityPhysics body collision insets mathematically locked to manifest normal_0 silhouettes and pet layout across all 6 scales', async () => {
+    const { resolvePetBodyCollisionInsets } = await import('@shared/petGravityPhysics')
+    const { computePixelPetLayout } = await import('./pixelPetHitMask')
+    const { LIVE2D_PET_SCALE_OPTIONS } = await import('@shared/live2dModelContract')
+
+    for (const option of LIVE2D_PET_SCALE_OPTIONS) {
+      const width = Math.round(360 * option.value)
+      const height = Math.round(520 * option.value)
+      const layout = computePixelPetLayout(width, height, 'pet')
+
+      for (const style of PIXEL_PET_STYLES) {
+        const sil = getPixelPetManifest(style).silhouetteByFrame.normal_0
+        const insets = resolvePetBodyCollisionInsets({ width, height }, style, {
+          platform: 'win32'
+        })
+        expect(insets.left).toBe(layout.spriteLeftCss + sil.left * layout.zoom)
+        expect(insets.right).toBe(width - (layout.spriteLeftCss + (sil.right + 1) * layout.zoom))
+        expect(insets.top).toBe(layout.spriteTopCss + sil.top * layout.zoom)
+        expect(insets.bottom).toBe(height - (layout.spriteTopCss + (sil.bottom + 1) * layout.zoom))
+      }
+    }
+  })
 })

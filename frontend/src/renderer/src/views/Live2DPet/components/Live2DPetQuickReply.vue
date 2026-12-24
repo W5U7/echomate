@@ -5,6 +5,7 @@
       ref="containerRef"
       class="quick-reply-hud"
       :class="{ 'is-compact': isCompactLayout, 'is-micro': isMicroLayout }"
+      :style="hudStyle"
       @pointerdown.stop
       @mousedown.stop
       @submit.prevent="handleSubmit"
@@ -51,19 +52,24 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
+
+import type { Live2DPetViewportInsets } from '@shared/electronIpcContract'
 
 const COMPACT_VIEWPORT_WIDTH_PX = 220
 const MICRO_VIEWPORT_WIDTH_PX = 130
+const VIEWPORT_EDGE_PADDING_PX = 8
 
 const props = withDefaults(
   defineProps<{
     visible: boolean
     sending: boolean
     scaleMultiplier?: number
+    viewportInsets?: Live2DPetViewportInsets | null
   }>(),
   {
-    scaleMultiplier: 1
+    scaleMultiplier: 1,
+    viewportInsets: null
   }
 )
 
@@ -78,18 +84,32 @@ const inputRef = ref<HTMLInputElement | null>(null)
 const draft = ref('')
 const composing = ref(false)
 const viewportWidth = ref<number>(typeof window !== 'undefined' ? window.innerWidth : 360)
+const viewportHeight = ref<number>(typeof window !== 'undefined' ? window.innerHeight : 520)
+
+const safeInsets = computed<Live2DPetViewportInsets>(() => ({
+  left: Math.max(0, Math.round(props.viewportInsets?.left ?? 0)),
+  right: Math.max(0, Math.round(props.viewportInsets?.right ?? 0)),
+  top: Math.max(0, Math.round(props.viewportInsets?.top ?? 0)),
+  bottom: Math.max(0, Math.round(props.viewportInsets?.bottom ?? 0))
+}))
+
+const effectiveViewportWidth = computed(() =>
+  viewportWidth.value > 0
+    ? Math.max(0, viewportWidth.value - safeInsets.value.left - safeInsets.value.right)
+    : 0
+)
 
 const isMicroLayout = computed(
   () =>
     props.scaleMultiplier <= 0.25 ||
-    (viewportWidth.value > 0 && viewportWidth.value < MICRO_VIEWPORT_WIDTH_PX)
+    (effectiveViewportWidth.value > 0 && effectiveViewportWidth.value < MICRO_VIEWPORT_WIDTH_PX)
 )
 
 const isCompactLayout = computed(
   () =>
     isMicroLayout.value ||
     props.scaleMultiplier <= 0.5 ||
-    (viewportWidth.value > 0 && viewportWidth.value < COMPACT_VIEWPORT_WIDTH_PX)
+    (effectiveViewportWidth.value > 0 && effectiveViewportWidth.value < COMPACT_VIEWPORT_WIDTH_PX)
 )
 
 const inputPlaceholder = computed(() => {
@@ -103,9 +123,46 @@ const sendLabel = computed(() => {
   return isMicroLayout.value ? '发' : '发送'
 })
 
+const hudStyle = computed<CSSProperties>(() => {
+  const {
+    left: leftInset,
+    right: rightInset,
+    top: topInset,
+    bottom: bottomInset
+  } = safeInsets.value
+  if (leftInset === 0 && rightInset === 0 && bottomInset === 0) {
+    return {}
+  }
+
+  const basePad = isMicroLayout.value ? 3 : isCompactLayout.value ? 4 : 8
+  const baseBottom = isMicroLayout.value ? 4 : isCompactLayout.value ? 6 : 10
+  const leftPad = leftInset > 0 ? Math.max(basePad, leftInset + VIEWPORT_EDGE_PADDING_PX) : basePad
+  const rightPad =
+    rightInset > 0 ? Math.max(basePad, rightInset + VIEWPORT_EDGE_PADDING_PX) : basePad
+  const offsetPx = (leftPad - rightPad) / 2
+  const style: CSSProperties = {
+    maxWidth: `calc(100% - ${leftPad + rightPad}px)`
+  }
+  if (offsetPx !== 0) {
+    style.left = offsetPx > 0 ? `calc(50% + ${offsetPx}px)` : `calc(50% - ${Math.abs(offsetPx)}px)`
+  }
+  if (bottomInset > 0) {
+    const rawBottom = Math.max(baseBottom, bottomInset + VIEWPORT_EDGE_PADDING_PX)
+    const topFloor = topInset > 0 ? topInset + VIEWPORT_EDGE_PADDING_PX : 8
+    const estimatedHudHeight = isCompactLayout.value ? 56 : 38
+    const maxBottom =
+      viewportHeight.value > 0
+        ? Math.max(baseBottom, viewportHeight.value - topFloor - estimatedHudHeight)
+        : rawBottom
+    style.bottom = `${Math.min(rawBottom, maxBottom)}px`
+  }
+  return style
+})
+
 function syncViewportWidth(): void {
   if (typeof window !== 'undefined') {
     viewportWidth.value = window.innerWidth
+    viewportHeight.value = window.innerHeight
   }
 }
 

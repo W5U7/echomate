@@ -127,4 +127,87 @@ describe('Live2DPetBubble compact & interactive compatibility', () => {
       }
     }
   })
+
+  it('Phase 3 Bug 1: clamps bubble margins and top floor against left, right, and top viewportInsets overhangs with tight-top fallback', async () => {
+    const origInnerWidth = window.innerWidth
+    const origInnerHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 520 })
+
+    try {
+      const wrapper = mount(Live2DPetBubble, {
+        props: {
+          visible: true,
+          text: '休息一下喝口水吧，写代码别忘了抬头看看远处～',
+          compactText: '记得喝口水～',
+          tone: 'normal',
+          interactive: true,
+          maxBottomPx: 280,
+          pixelStyle: 'cat',
+          viewportInsets: { left: 108, right: 0, top: 0, bottom: 24 }
+        }
+      })
+
+      // 1. Left overhang (108px): bubble left margin >= 108 + 8 = 116px
+      let bubbleEl = wrapper.find('.pet-bubble').element as HTMLElement
+      expect(Number.parseInt(bubbleEl.style.left, 10)).toBeGreaterThanOrEqual(116)
+      expect(Number.parseInt(bubbleEl.style.right, 10)).toBeGreaterThanOrEqual(12)
+      expect(wrapper.find('.pet-bubble-close').exists()).toBe(true)
+
+      // 2. Right overhang (80px): bubble right margin >= 80 + 8 = 88px (close button stays inside monitor)
+      await wrapper.setProps({
+        viewportInsets: { left: 0, right: 80, top: 0, bottom: 24 }
+      })
+      bubbleEl = wrapper.find('.pet-bubble').element as HTMLElement
+      expect(Number.parseInt(bubbleEl.style.right, 10)).toBeGreaterThanOrEqual(88)
+      expect(Number.parseInt(bubbleEl.style.left, 10)).toBeGreaterThanOrEqual(12)
+
+      // 3. Moderate top overhang (top = 200 -> topFloor = 208, availableAboveHead = 72px >= 36px & < 110px -> compact above head)
+      await wrapper.setProps({
+        viewportInsets: { left: 0, right: 0, top: 200, bottom: 0 }
+      })
+      bubbleEl = wrapper.find('.pet-bubble').element as HTMLElement
+      expect(wrapper.find('.pet-bubble').classes()).toContain('is-compact')
+      expect(wrapper.find('.pet-bubble').classes()).not.toContain('is-top-fallback')
+      expect(Number.parseInt(bubbleEl.style.top, 10)).toBeGreaterThanOrEqual(208)
+      expect(Number.parseInt(bubbleEl.style.maxHeight, 10)).toBe(72)
+
+      // 4. Severe top overhang (perched near top / macOS menu bar: top = 280 -> availableAboveHead = -8 < 36px)
+      //    Clean fallback keeps bubble strictly inside visible workArea (top >= 288px) with readable compact height!
+      await wrapper.setProps({
+        viewportInsets: { left: 0, right: 80, top: 280, bottom: 0 }
+      })
+      bubbleEl = wrapper.find('.pet-bubble').element as HTMLElement
+      expect(wrapper.find('.pet-bubble').classes()).toContain('is-compact')
+      expect(wrapper.find('.pet-bubble').classes()).toContain('is-top-fallback')
+      expect(wrapper.find('p').text()).toBe('记得喝口水～')
+      expect(Number.parseInt(bubbleEl.style.top, 10)).toBeGreaterThanOrEqual(288)
+      expect(Number.parseInt(bubbleEl.style.right, 10)).toBeGreaterThanOrEqual(88)
+      expect(Number.parseInt(bubbleEl.style.maxHeight, 10)).toBeGreaterThanOrEqual(36)
+      expect(Number.parseInt(bubbleEl.style.maxHeight, 10)).toBeLessThanOrEqual(96)
+
+      // 5. Severe bottom overhang (dragged partway behind taskbar: bottom=260 -> visible bottom = 520 - 268 = 252 < maxBottomPx=280)
+      //    Bubble maxHeight clamps to visible bottom above taskbar (252 - 10 = 242px) instead of clipping behind taskbar!
+      await wrapper.setProps({
+        viewportInsets: { left: 0, right: 0, top: 0, bottom: 260 }
+      })
+      bubbleEl = wrapper.find('.pet-bubble').element as HTMLElement
+      expect(wrapper.find('.pet-bubble').classes()).not.toContain('is-top-fallback')
+      expect(Number.parseInt(bubbleEl.style.maxHeight, 10)).toBe(242)
+
+      // 6. Extreme left overhang (only 42px visible: left=318, right=0): trims overhanging cushion down to >= 318
+      //    while keeping right margin >= 2px so close button isn't jammed to 0px
+      await wrapper.setProps({
+        viewportInsets: { left: 318, right: 0, top: 0, bottom: 0 }
+      })
+      bubbleEl = wrapper.find('.pet-bubble').element as HTMLElement
+      expect(Number.parseInt(bubbleEl.style.left, 10)).toBeGreaterThanOrEqual(318)
+      expect(Number.parseInt(bubbleEl.style.right, 10)).toBeGreaterThanOrEqual(2)
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight })
+    }
+  })
 })

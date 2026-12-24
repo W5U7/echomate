@@ -82,4 +82,31 @@ describe('windowStateContract', () => {
       })
     ).toThrow('INVALID_LIVE2D_PET_RENDERER_PREFERENCES')
   })
+
+  it('round-trips Phase 3 windowPerchEnabled and workRhythmEnabled and rejects non-booleans', () => {
+    const serialized = serializeLive2DPetWindowState({
+      alwaysOnTop: true,
+      gravityEnabled: true,
+      windowPerchEnabled: false,
+      workRhythmEnabled: true,
+      scaleMultiplier: 1
+    })
+
+    expect(parseLive2DPetWindowState(serialized)).toEqual({
+      bounds: undefined,
+      alwaysOnTop: true,
+      gravityEnabled: true,
+      windowPerchEnabled: false,
+      workRhythmEnabled: true,
+      scaleMultiplier: 1,
+      rendererPreferences: undefined
+    })
+
+    expect(() => decodeLive2DPetWindowState({ windowPerchEnabled: 'no' })).toThrow(
+      'INVALID_LIVE2D_PET_WINDOW_PERCH_ENABLED'
+    )
+    expect(() => decodeLive2DPetWindowState({ workRhythmEnabled: 0 })).toThrow(
+      'INVALID_LIVE2D_PET_WORK_RHYTHM_ENABLED'
+    )
+  })
 })

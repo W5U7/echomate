@@ -7,6 +7,7 @@
       {
         'is-error': tone === 'error',
         'is-compact': isCompact,
+        'is-top-fallback': isTopTight,
         'is-interactive': interactive
       },
       pixelStyle ? `style-${pixelStyle}` : ''
@@ -40,11 +41,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch, type CSSProperties } from 'vue'
 
+import type { Live2DPetViewportInsets } from '@shared/electronIpcContract'
 import type { PixelPetStyle } from '@shared/petRendererContract'
 
 import type { Live2DPetBubbleTone } from '../composables/useLive2DPetBubble'
 
 const TOP_FLOOR_PX = 10
+const VIEWPORT_EDGE_PADDING_PX = 8
+const BASE_HORIZONTAL_MARGIN_PX = 12
+const COMPACT_HORIZONTAL_MARGIN_PX = 6
+const MIN_ABOVE_HEAD_HEIGHT_PX = 36
+const MIN_BUBBLE_WIDTH_PX = 36
+const FALLBACK_MAX_HEIGHT_CAP_PX = 96
 const DEFAULT_COMPACT_AVAILABLE_HEIGHT_PX = 110
 const SLIME_COMPACT_AVAILABLE_HEIGHT_PX = 92
 
@@ -63,12 +71,14 @@ const props = withDefaults(
     interactive?: boolean
     maxBottomPx?: number | null
     pixelStyle?: PixelPetStyle | null
+    viewportInsets?: Live2DPetViewportInsets | null
   }>(),
   {
     compactText: null,
     interactive: false,
     maxBottomPx: null,
-    pixelStyle: null
+    pixelStyle: null,
+    viewportInsets: null
   }
 )
 
@@ -82,10 +92,43 @@ const emit = defineEmits<{
 
 const elementRef = ref<HTMLElement | null>(null)
 const bubbleHeight = ref(0)
+const viewportWidth = ref<number>(typeof window !== 'undefined' ? window.innerWidth : 360)
+const viewportHeight = ref<number>(typeof window !== 'undefined' ? window.innerHeight : 520)
 let resizeObserver: ResizeObserver | null = null
+let pendingRafId: number | null = null
+let isMounted = false
 
-const availableBubbleHeight = computed(() =>
-  props.maxBottomPx !== null ? Math.max(0, props.maxBottomPx - TOP_FLOOR_PX) : null
+const safeInsets = computed<Live2DPetViewportInsets>(() => ({
+  left: Math.max(0, Math.round(props.viewportInsets?.left ?? 0)),
+  right: Math.max(0, Math.round(props.viewportInsets?.right ?? 0)),
+  top: Math.max(0, Math.round(props.viewportInsets?.top ?? 0)),
+  bottom: Math.max(0, Math.round(props.viewportInsets?.bottom ?? 0))
+}))
+
+const effectiveTopFloorPx = computed(() =>
+  safeInsets.value.top > 0
+    ? Math.max(TOP_FLOOR_PX, safeInsets.value.top + VIEWPORT_EDGE_PADDING_PX)
+    : TOP_FLOOR_PX
+)
+
+const bottomReservePx = computed(() =>
+  safeInsets.value.bottom > 0 ? safeInsets.value.bottom + VIEWPORT_EDGE_PADDING_PX : TOP_FLOOR_PX
+)
+
+const effectiveMaxBottomPx = computed(() => {
+  if (props.maxBottomPx === null) return null
+  if (viewportHeight.value <= 0) return props.maxBottomPx
+  return Math.min(props.maxBottomPx, viewportHeight.value - bottomReservePx.value)
+})
+
+const availableAboveHeadPx = computed(() =>
+  effectiveMaxBottomPx.value !== null
+    ? effectiveMaxBottomPx.value - effectiveTopFloorPx.value
+    : null
+)
+
+const isTopTight = computed(
+  () => availableAboveHeadPx.value !== null && availableAboveHeadPx.value < MIN_ABOVE_HEAD_HEIGHT_PX
 )
 
 const compactAvailableHeightThreshold = computed(() =>
@@ -96,9 +139,57 @@ const compactAvailableHeightThreshold = computed(() =>
 
 const isCompact = computed(
   () =>
-    availableBubbleHeight.value !== null &&
-    availableBubbleHeight.value < compactAvailableHeightThreshold.value
+    isTopTight.value ||
+    (availableAboveHeadPx.value !== null &&
+      availableAboveHeadPx.value < compactAvailableHeightThreshold.value)
 )
+
+const horizontalMargins = computed(() => {
+  const baseMargin = isCompact.value ? COMPACT_HORIZONTAL_MARGIN_PX : BASE_HORIZONTAL_MARGIN_PX
+  let left =
+    safeInsets.value.left > 0
+      ? Math.max(baseMargin, safeInsets.value.left + VIEWPORT_EDGE_PADDING_PX)
+      : baseMargin
+  let right =
+    safeInsets.value.right > 0
+      ? Math.max(baseMargin, safeInsets.value.right + VIEWPORT_EDGE_PADDING_PX)
+      : baseMargin
+
+  const maxCombined = Math.max(0, viewportWidth.value - MIN_BUBBLE_WIDTH_PX)
+  if (viewportWidth.value > 0 && left + right > maxCombined) {
+    let overflow = left + right - maxCombined
+    if (safeInsets.value.right === 0 && right > 2) {
+      const trim = Math.min(overflow, right - 2)
+      right -= trim
+      overflow -= trim
+    }
+    if (overflow > 0 && safeInsets.value.left === 0 && left > 2) {
+      const trim = Math.min(overflow, left - 2)
+      left -= trim
+      overflow -= trim
+    }
+    if (overflow > 0 && safeInsets.value.left > 0 && left > safeInsets.value.left) {
+      const trim = Math.min(overflow, left - safeInsets.value.left)
+      left -= trim
+      overflow -= trim
+    }
+    if (overflow > 0 && safeInsets.value.right > 0 && right > safeInsets.value.right) {
+      const trim = Math.min(overflow, right - safeInsets.value.right)
+      right -= trim
+      overflow -= trim
+    }
+    if (overflow > 0) {
+      const trimRight = Math.min(overflow, right)
+      right -= trimRight
+      overflow -= trimRight
+    }
+    if (overflow > 0) {
+      left = Math.max(0, left - overflow)
+    }
+  }
+
+  return { left, right }
+})
 
 const displayText = computed(() =>
   isCompact.value && props.compactText ? props.compactText : props.text
@@ -122,23 +213,47 @@ function handleBubbleClick(): void {
 }
 
 const bubbleStyle = computed<CSSProperties>(() => {
-  if (props.maxBottomPx === null) {
+  const { left, right } = horizontalMargins.value
+  const topFloor = effectiveTopFloorPx.value
+  const bottomReserve = bottomReservePx.value
+  const maxBottom = effectiveMaxBottomPx.value
+
+  if (maxBottom === null) {
     return {
-      top: `${TOP_FLOOR_PX}px`,
-      maxHeight: 'calc(100vh - 20px)'
+      top: `${topFloor}px`,
+      left: `${left}px`,
+      right: `${right}px`,
+      maxHeight: `calc(100vh - ${topFloor + bottomReserve}px)`
     }
   }
 
-  const boundedMaxHeight = Math.max(24, Math.round(props.maxBottomPx - TOP_FLOOR_PX))
+  if (isTopTight.value) {
+    const visibleHeight =
+      viewportHeight.value > 0
+        ? Math.max(
+            MIN_ABOVE_HEAD_HEIGHT_PX,
+            Math.round(viewportHeight.value - topFloor - bottomReserve)
+          )
+        : FALLBACK_MAX_HEIGHT_CAP_PX
+    const fallbackMaxHeight = Math.min(FALLBACK_MAX_HEIGHT_CAP_PX, visibleHeight)
+    return {
+      top: `${topFloor}px`,
+      left: `${left}px`,
+      right: `${right}px`,
+      maxHeight: `${fallbackMaxHeight}px`
+    }
+  }
+
+  const boundedMaxHeight = Math.max(24, Math.round(maxBottom - topFloor))
   if (isCompact.value) {
     const measuredCompact =
       bubbleHeight.value > 0 ? Math.min(bubbleHeight.value, boundedMaxHeight) : 0
     const top =
-      measuredCompact > 0
-        ? Math.max(TOP_FLOOR_PX, Math.round(props.maxBottomPx - measuredCompact))
-        : TOP_FLOOR_PX
+      measuredCompact > 0 ? Math.max(topFloor, Math.round(maxBottom - measuredCompact)) : topFloor
     return {
       top: `${top}px`,
+      left: `${left}px`,
+      right: `${right}px`,
       maxHeight: `${boundedMaxHeight}px`
     }
   }
@@ -146,23 +261,41 @@ const bubbleStyle = computed<CSSProperties>(() => {
   const maxHeight = Math.max(56, boundedMaxHeight)
   const measuredHeight = bubbleHeight.value > 0 ? Math.min(bubbleHeight.value, maxHeight) : 0
   const top =
-    measuredHeight > 0
-      ? Math.max(TOP_FLOOR_PX, Math.round(props.maxBottomPx - measuredHeight))
-      : TOP_FLOOR_PX
+    measuredHeight > 0 ? Math.max(topFloor, Math.round(maxBottom - measuredHeight)) : topFloor
 
   return {
     top: `${top}px`,
+    left: `${left}px`,
+    right: `${right}px`,
     maxHeight: `${maxHeight}px`
   }
 })
+
+function syncViewportSize(): void {
+  if (typeof window === 'undefined') return
+  viewportWidth.value = window.innerWidth
+  viewportHeight.value = window.innerHeight
+}
 
 function syncHeight(): void {
   bubbleHeight.value = elementRef.value?.offsetHeight ?? 0
 }
 
-function attachObserver(): void {
+function cancelPendingRaf(): void {
+  if (pendingRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+    cancelAnimationFrame(pendingRafId)
+  }
+  pendingRafId = null
+}
+
+function disconnectObserver(): void {
   resizeObserver?.disconnect()
   resizeObserver = null
+}
+
+function attachObserver(): void {
+  if (!isMounted || !props.visible) return
+  disconnectObserver()
   const el = elementRef.value
   if (!el) return
   syncHeight()
@@ -172,26 +305,71 @@ function attachObserver(): void {
   }
 }
 
-watch(
-  () => [props.visible, props.text, props.compactText, props.maxBottomPx, props.pixelStyle],
-  () => {
-    if (props.visible) {
-      requestAnimationFrame(() => attachObserver())
+function scheduleHeightSync(reattach: boolean): void {
+  cancelPendingRaf()
+  if (typeof requestAnimationFrame === 'undefined') {
+    if (reattach) attachObserver()
+    else syncHeight()
+    return
+  }
+  pendingRafId = requestAnimationFrame(() => {
+    pendingRafId = null
+    if (!isMounted || !props.visible) return
+    if (reattach || !resizeObserver) {
+      attachObserver()
     } else {
-      resizeObserver?.disconnect()
-      resizeObserver = null
+      syncHeight()
+    }
+  })
+}
+
+watch(
+  () => props.visible,
+  (visible) => {
+    if (visible) {
+      scheduleHeightSync(true)
+    } else {
+      cancelPendingRaf()
+      disconnectObserver()
       bubbleHeight.value = 0
     }
   }
 )
 
+watch(
+  () => [
+    props.text,
+    props.compactText,
+    props.maxBottomPx,
+    props.pixelStyle,
+    safeInsets.value.left,
+    safeInsets.value.right,
+    safeInsets.value.top,
+    safeInsets.value.bottom
+  ],
+  () => {
+    if (props.visible) {
+      scheduleHeightSync(false)
+    }
+  }
+)
+
 onMounted(() => {
+  isMounted = true
+  syncViewportSize()
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', syncViewportSize)
+  }
   if (props.visible) attachObserver()
 })
 
 onBeforeUnmount(() => {
-  resizeObserver?.disconnect()
-  resizeObserver = null
+  isMounted = false
+  cancelPendingRaf()
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', syncViewportSize)
+  }
+  disconnectObserver()
 })
 
 defineExpose({

@@ -47,6 +47,10 @@ import { ScreenObservationSettingsRepository } from './persistence/screenObserva
 import { ServerConfigRepository } from './persistence/serverConfigRepository'
 import type { MainWindowCloseBehavior } from './persistence/windowStateContract'
 import {
+  createDesktopEnvironmentService,
+  type DesktopEnvironmentService
+} from './screen/desktopEnvironmentService'
+import {
   createScreenObservationPort,
   type DisposableScreenObservationIpcPort
 } from './screen/screenObservationPort'
@@ -86,6 +90,7 @@ const appWindowIcon = process.platform === 'win32' ? windowsIcon : icon
 let isQuitting = false
 let live2DPetStateStore: Live2DPetWindowStateStore | null = null
 let activeScreenObservationPort: DisposableScreenObservationIpcPort | null = null
+let activeDesktopEnvironmentService: DesktopEnvironmentService | null = null
 let activeTrayController: AppTrayController | null = null
 let activeDesktopApiProtocol: DesktopApiProtocolHandler | null = null
 let showPrimaryWindow: (() => void) | null = null
@@ -224,11 +229,26 @@ function bootstrapMainProcess(): void {
   })
   activeScreenObservationPort = screenObservationPort
 
+  let getPetControllerForSelfIds: () => Live2DPetWindowController | null = () => null
+  const desktopEnvironmentService = createDesktopEnvironmentService({
+    platform: process.platform,
+    selfProcessId: process.pid,
+    getSelfSourceIds: () => {
+      const petController = getPetControllerForSelfIds()
+      return petController ? collectSelfMediaSourceIds(mainWindowController, petController) : []
+    },
+    screen,
+    powerMonitor
+  })
+  activeDesktopEnvironmentService = desktopEnvironmentService
+
   const live2DPetWindowController = new Live2DPetWindowController({
+    platform: process.platform,
     icon: appWindowIcon,
     preloadPath,
     screen,
     persistence: petStateStore,
+    desktopEnvironment: desktopEnvironmentService,
     createBrowserWindow: (options) => new BrowserWindow(options),
     loadRenderer: (window) => loadRendererWindow(window, 'live2d-pet', rendererOptions),
     buildMenu: (template) => Menu.buildFromTemplate(template),
@@ -250,6 +270,7 @@ function bootstrapMainProcess(): void {
     onVisibilityChanged: () => trayController.update(),
     onStateChanged: () => broadcastPetStateSync()
   })
+  getPetControllerForSelfIds = () => live2DPetWindowController
 
   const closeSettings = {
     getCloseBehavior: (): MainWindowCloseBehavior => closeBehavior,
@@ -366,6 +387,8 @@ function bootstrapMainProcess(): void {
     open: (context) => live2DPetWindowController.open(context),
     toggle: () => live2DPetWindowController.toggle(),
     setGravityEnabled: (enabled) => live2DPetWindowController.setGravityEnabled(enabled),
+    setWindowPerchEnabled: (enabled) => live2DPetWindowController.setWindowPerchEnabled(enabled),
+    setWorkRhythmEnabled: (enabled) => live2DPetWindowController.setWorkRhythmEnabled(enabled),
     setScale: (scaleMultiplier) => live2DPetWindowController.setScale(scaleMultiplier),
     setAlwaysOnTop: (alwaysOnTop) => live2DPetWindowController.setAlwaysOnTop(alwaysOnTop),
     resetPosition: () => live2DPetWindowController.resetPosition(),
@@ -481,6 +504,9 @@ function bootstrapMainProcess(): void {
       ? mainWindowController.show()
       : startupWindowController.create()
 
+  screen.on('display-added', () => {
+    live2DPetWindowController.ensureOnVisibleDisplay()
+  })
   screen.on('display-removed', () => {
     live2DPetWindowController.ensureOnVisibleDisplay()
   })
@@ -583,6 +609,8 @@ app.on('before-quit', () => {
   activeTrayController = null
   flushLive2DPetState()
   live2DPetStateStore?.dispose()
+  activeDesktopEnvironmentService?.dispose()
+  activeDesktopEnvironmentService = null
   activeScreenObservationPort?.dispose()
   activeScreenObservationPort = null
 })

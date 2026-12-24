@@ -48,12 +48,15 @@ const { IPC_CHANNELS, DEFAULT_PET_RENDERER_PREFERENCES } = loadSharedContracts()
 
 const CHANNELS = {
   getServerOrigin: IPC_CHANNELS.serverConfig.getOrigin,
+  chatStreamEvent: IPC_CHANNELS.chatStream.event,
   chatStreamReportStatus: IPC_CHANNELS.chatStream.status,
   chatStreamGetStatus: IPC_CHANNELS.chatStream.getStatus,
   completeStartup: IPC_CHANNELS.mainWindow.completeStartup,
   getMainWindowState: IPC_CHANNELS.mainWindow.getState,
   getPetSyncSnapshot: IPC_CHANNELS.live2dPet.getSyncSnapshot,
   setPetGravityEnabled: IPC_CHANNELS.live2dPet.setGravityEnabled,
+  setPetWindowPerchEnabled: IPC_CHANNELS.live2dPet.setWindowPerchEnabled,
+  setPetWorkRhythmEnabled: IPC_CHANNELS.live2dPet.setWorkRhythmEnabled,
   setPetRendererPreferences: IPC_CHANNELS.live2dPet.setRendererPreferences,
   captureAndDiff: IPC_CHANNELS.screenObservation.captureAndDiff,
   clearScreenObservationGrants: IPC_CHANNELS.screenObservation.clearSessionGrants,
@@ -92,6 +95,8 @@ let rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
 let mainChatStreamStatus = 'closed'
 let screenObservationPaused = false
 let gravityEnabled = false
+let windowPerchEnabled = true
+let workRhythmEnabled = true
 let activeDesktopApiProtocolHandler = null
 
 app.enableSandbox()
@@ -175,6 +180,7 @@ function registerIpc() {
     }
     return activeDesktopApiProtocolHandler(request)
   })
+  ipcMain.handle(IPC_CHANNELS.auth.getGeneration, () => 0)
   ipcMain.handle(CHANNELS.getServerOrigin, () => 'http://localhost:8000')
   ipcMain.handle(CHANNELS.chatStreamGetStatus, () => mainChatStreamStatus)
   ipcMain.on(CHANNELS.chatStreamReportStatus, (_event, status) => {
@@ -193,6 +199,8 @@ function registerIpc() {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled,
+      windowPerchEnabled,
+      workRhythmEnabled,
       scaleMultiplier: 1,
       context: { ...live2dContext },
       rendererPreferences: { ...rendererPreferences },
@@ -208,7 +216,36 @@ function registerIpc() {
         enabled: gravityEnabled
       })
     }
-    return { visible: true, alwaysOnTop: true, gravityEnabled, scaleMultiplier: 1 }
+    return {
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled,
+      windowPerchEnabled,
+      workRhythmEnabled,
+      scaleMultiplier: 1
+    }
+  })
+  ipcMain.handle(CHANNELS.setPetWindowPerchEnabled, (_event, enabled) => {
+    windowPerchEnabled = Boolean(enabled)
+    return {
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled,
+      windowPerchEnabled,
+      workRhythmEnabled,
+      scaleMultiplier: 1
+    }
+  })
+  ipcMain.handle(CHANNELS.setPetWorkRhythmEnabled, (_event, enabled) => {
+    workRhythmEnabled = Boolean(enabled)
+    return {
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled,
+      windowPerchEnabled,
+      workRhythmEnabled,
+      scaleMultiplier: 1
+    }
   })
   ipcMain.handle(CHANNELS.setPetRendererPreferences, (_event, patch) => {
     rendererPreferences = {
@@ -356,6 +393,18 @@ async function verifyPreloadAndWindowIpc() {
   const disabledGravity = await mainWindow.webContents.executeJavaScript(
     'window.api.live2dPet.setGravityEnabled(false)'
   )
+  const disabledPerch = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setWindowPerchEnabled(false)'
+  )
+  const enabledPerch = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setWindowPerchEnabled(true)'
+  )
+  const disabledRhythm = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setWorkRhythmEnabled(false)'
+  )
+  const enabledRhythm = await mainWindow.webContents.executeJavaScript(
+    'window.api.live2dPet.setWorkRhythmEnabled(true)'
+  )
 
   const serverOrigin = await mainWindow.webContents.executeJavaScript(
     'window.api.serverConfig.getOrigin()'
@@ -367,17 +416,25 @@ async function verifyPreloadAndWindowIpc() {
       visible: petSnapshot.visible,
       alwaysOnTop: petSnapshot.alwaysOnTop,
       gravityEnabled: petSnapshot.gravityEnabled,
+      windowPerchEnabled: petSnapshot.windowPerchEnabled,
+      workRhythmEnabled: petSnapshot.workRhythmEnabled,
       scaleMultiplier: petSnapshot.scaleMultiplier
     },
     {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
+      windowPerchEnabled: true,
+      workRhythmEnabled: true,
       scaleMultiplier: 1
     }
   )
   assert.equal(enabledGravity.gravityEnabled, true)
   assert.equal(disabledGravity.gravityEnabled, false)
+  assert.equal(disabledPerch.windowPerchEnabled, false)
+  assert.equal(enabledPerch.windowPerchEnabled, true)
+  assert.equal(disabledRhythm.workRhythmEnabled, false)
+  assert.equal(enabledRhythm.workRhythmEnabled, true)
   assert.deepEqual(petSnapshot.rendererPreferences, DEFAULT_RENDERER_PREFERENCES)
   assert.equal(updatedPrefs.defaultPixelStyle, 'dog')
   assert.equal(resetPrefs.defaultPixelStyle, 'cat')
@@ -551,6 +608,158 @@ async function verifyPixelPetRenderer() {
     assert.equal(pixelRuntime.hasHitLayer, true)
     assert.ok(pixelRuntime.canvasWidth > 0)
     assert.ok(pixelRuntime.canvasHeight > 0)
+
+    // Verify real Chromium rendered bounding boxes of bubble, close button, reaction badge,
+    // try-on pill, and QuickReply HUD stay strictly inside visible workArea across overhangs
+    petWindow.webContents.send(CHANNELS.command, {
+      type: 'select-character',
+      characterId: 1,
+      modelId: 'pixel-cat',
+      emotion: 'calm'
+    })
+    petWindow.webContents.send(CHANNELS.command, {
+      type: 'set-renderer-preference',
+      preferences: {
+        defaultPixelStyle: 'cat',
+        pixelStyleOverride: 'slime'
+      }
+    })
+    petWindow.webContents.send(
+      CHANNELS.chatStreamEvent,
+      'pet_reaction',
+      JSON.stringify({
+        event_id: 'evt-smoke-inset-badge',
+        ts: '2026-12-24T16:00:00Z',
+        character_id: 1,
+        interaction_id: 'int-smoke-inset-badge',
+        emotion: 'happy',
+        micro_action: 'cheer',
+        duration_ms: 4000,
+        display_target: 'live2d'
+      })
+    )
+
+    const measureRect = (selector) =>
+      waitForRendererValue(
+        petWindow,
+        '(function () {' +
+          ' const el = document.querySelector(' +
+          JSON.stringify(selector) +
+          ');' +
+          ' if (!el) return null;' +
+          ' const r = el.getBoundingClientRect();' +
+          ' if (r.width <= 0 || r.height <= 0) return null;' +
+          ' return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height, vw: window.innerWidth, vh: window.innerHeight };' +
+          '})()',
+        (v) => Boolean(v)
+      )
+
+    const assertInsideVisible = (rect, insets, label) => {
+      const eps = 1
+      assert.ok(
+        rect.left >= insets.left - eps,
+        `${label} left clipped: ${rect.left} < ${insets.left}`
+      )
+      assert.ok(
+        rect.right <= rect.vw - insets.right + eps,
+        `${label} right clipped: ${rect.right} > ${rect.vw - insets.right}`
+      )
+      assert.ok(rect.top >= insets.top - eps, `${label} top clipped: ${rect.top} < ${insets.top}`)
+      assert.ok(
+        rect.bottom <= rect.vh - insets.bottom + eps,
+        `${label} bottom clipped: ${rect.bottom} > ${rect.vh - insets.bottom}`
+      )
+    }
+
+    // 1. Left + taskbar overhang (108px left, 24px bottom)
+    const leftInsets = { left: 108, right: 0, top: 0, bottom: 24 }
+    petWindow.webContents.send(CHANNELS.command, {
+      type: 'viewport-insets-update',
+      insets: leftInsets
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assertInsideVisible(await measureRect('.pet-tryon-pill'), leftInsets, 'tryon-pill-left')
+    assertInsideVisible(await measureRect('.pet-reaction-badge'), leftInsets, 'reaction-badge-left')
+
+    // 1b. Right + taskbar overhang (80px right, 24px bottom)
+    const rightInsets = { left: 0, right: 80, top: 0, bottom: 24 }
+    petWindow.webContents.send(CHANNELS.command, {
+      type: 'viewport-insets-update',
+      insets: rightInsets
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assertInsideVisible(await measureRect('.pet-tryon-pill'), rightInsets, 'tryon-pill-right')
+    assertInsideVisible(
+      await measureRect('.pet-reaction-badge'),
+      rightInsets,
+      'reaction-badge-right'
+    )
+
+    // 2. Severe top + right overhang (280px top, 80px right) with proactive bubble & close button
+    const topRightInsets = { left: 0, right: 80, top: 280, bottom: 0 }
+    petWindow.webContents.send(CHANNELS.command, {
+      type: 'viewport-insets-update',
+      insets: topRightInsets
+    })
+    petWindow.webContents.send(
+      CHANNELS.chatStreamEvent,
+      'reply_done',
+      JSON.stringify({
+        event_id: 'evt-smoke-inset-bubble',
+        ts: '2026-12-24T16:00:02Z',
+        character_id: 1,
+        conversation_id: 1,
+        merge_history_id: 1,
+        assistant_message_ids: [1001],
+        assistant_messages: [
+          {
+            id: 1001,
+            conversation_id: 1,
+            sender_type: 2,
+            content: '高处风景不错哦，气泡和关闭按钮也绝对不会被屏幕边缘切掉～',
+            emotion: 'calm',
+            created_at: '2026-12-24T16:00:02Z'
+          }
+        ],
+        interaction_id: 'int-smoke-inset-bubble',
+        bubble_text: '高处风景不错哦，气泡和关闭按钮也绝对不会被屏幕边缘切掉～',
+        compact_text: '气泡不会裁切～',
+        display_target: 'live2d',
+        companion_mode: true
+      })
+    )
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    assertInsideVisible(await measureRect('.pet-bubble'), topRightInsets, 'bubble-top-right')
+    assertInsideVisible(
+      await measureRect('.pet-bubble-close'),
+      topRightInsets,
+      'bubble-close-top-right'
+    )
+    assertInsideVisible(
+      await measureRect('.pet-tryon-pill'),
+      topRightInsets,
+      'tryon-pill-top-right'
+    )
+
+    // 3. QuickReply HUD under left + bottom overhang
+    petWindow.webContents.send(CHANNELS.command, {
+      type: 'viewport-insets-update',
+      insets: leftInsets
+    })
+    petWindow.webContents.send(CHANNELS.command, { type: 'toggle-quick-reply' })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    assertInsideVisible(await measureRect('.quick-reply-hud'), leftInsets, 'quick-reply-left')
+    assertInsideVisible(
+      await measureRect('.quick-reply-close'),
+      leftInsets,
+      'quick-reply-close-left'
+    )
+    petWindow.webContents.send(CHANNELS.command, { type: 'toggle-quick-reply' })
+    petWindow.webContents.send(CHANNELS.command, {
+      type: 'viewport-insets-update',
+      insets: { left: 0, right: 0, top: 0, bottom: 0 }
+    })
+
     assert.deepEqual(pageErrors, [])
     checks.push('default-pixel-pet-production-renderer')
   } finally {

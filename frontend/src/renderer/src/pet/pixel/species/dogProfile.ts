@@ -91,8 +91,10 @@ function buildDogBaseOverlay(ctx: OverlayBuildContext): SpeciesBehaviorOverlay {
   const bodyFrameOverride =
     ctx.emotion === 'calm' ? (breathPhase > 0.52 ? 'normal_1' : 'normal_0') : null
 
+  const perchedOnTop = ctx.perchSurface === 'window-top'
   const lookX = ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookX : 0
-  const lookY = ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookY : 0
+  const lookY =
+    ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookY : perchedOnTop && !ctx.isBlinking ? 1 : 0
 
   return {
     ...createNeutralSpeciesOverlay('base_eager'),
@@ -788,14 +790,30 @@ export const dogProfile: SpeciesProfile = {
     const h = ((Math.floor(context.hour) % 24) + 24) % 24
     const isMorning = h >= 6 && h <= 10
     const isLateNight = h >= 23 || h <= 5
+    const rhythm = context.workRhythm?.enabled ? context.workRhythm.state : null
+    const sedentaryDue = Boolean(
+      context.workRhythm?.enabled && context.workRhythm.sedentaryReminderDue
+    )
+    const suppressBegForFocus = rhythm === 'focused' && !sedentaryDue
     const canBeg =
-      !isLateNight && context.inactivityMs >= 45_000 && context.attentionBegCooldownMs <= 0
+      !isLateNight &&
+      !suppressBegForFocus &&
+      context.inactivityMs >= 45_000 &&
+      context.attentionBegCooldownMs <= 0
     const canZoomies = !isLateNight && context.emotion === 'happy'
+    const activePepBoost = rhythm === 'active' ? 0.1 : 0
+    const focusedCuriousBoost = rhythm === 'focused' ? 0.24 : 0
+    const idleSleepBoost = rhythm === 'idle' ? 0.24 : 0
+    const stretchReminderBoost = sedentaryDue ? 0.36 : 0
 
     return [
       {
         state: 'dog_happy_panting',
-        utility: clamp01(isLateNight ? 0.26 : isMorning ? 0.98 : 0.96)
+        utility: clamp01(
+          (isLateNight ? 0.26 : isMorning ? 0.98 : 0.96) +
+            activePepBoost -
+            (rhythm === 'idle' ? 0.16 : 0)
+        )
       },
       {
         state: 'dog_attention_beg',
@@ -807,19 +825,23 @@ export const dogProfile: SpeciesProfile = {
       },
       {
         state: 'dog_head_tilt_curious',
-        utility: clamp01(isLateNight ? 0.44 : isMorning ? 0.58 : 0.62)
+        utility: clamp01((isLateNight ? 0.44 : isMorning ? 0.58 : 0.62) + focusedCuriousBoost)
       },
       {
         state: 'look_full_head',
-        utility: clamp01(isLateNight ? 0.26 : 0.48)
+        utility: clamp01((isLateNight ? 0.26 : 0.48) + activePepBoost)
       },
       {
         state: 'mini_stretch',
-        utility: clamp01(isMorning ? 0.78 : isLateNight ? 0.56 : 0.46)
+        utility: clamp01(
+          (isMorning ? 0.78 : isLateNight ? 0.56 : 0.46) +
+            idleSleepBoost * 0.6 +
+            stretchReminderBoost
+        )
       },
       {
         state: 'yawn',
-        utility: clamp01(isLateNight ? 0.96 : isMorning ? 0.22 : 0.28)
+        utility: clamp01((isLateNight ? 0.96 : isMorning ? 0.22 : 0.28) + idleSleepBoost)
       }
     ]
   },

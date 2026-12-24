@@ -1469,4 +1469,389 @@ describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
     slimeFsm.handleInteraction({ type: 'poke', comboCount: 5 })
     expect(slimeSignals.length).toBe(1)
   })
+
+  it('Phase 3 OPT-SH-E6: resonates with active/focused/idle desktop rhythm, respects cat sulking & dog focus, and keeps slime side-cling inside [0..64]', () => {
+    // 1. Idle work rhythm accelerates doze/nap thresholds gently; active->focused cues curious watch
+    const dog = new SpeciesStateMachine('dog', { rng: () => 0.5 })
+    const baselineDoze = dog.getEffectiveDozeThresholdMs(14)
+    dog.setDesktopWorkRhythm({
+      enabled: true,
+      state: 'idle',
+      idleSeconds: 150,
+      continuousActiveMinutes: 0,
+      windowSwitchesPerMin: 0,
+      sedentaryReminderDue: false
+    })
+    expect(dog.getEffectiveDozeThresholdMs(14)).toBeLessThan(baselineDoze)
+
+    // Transition idle -> active triggers welcome cue (dog_happy_panting)
+    dog.setDesktopWorkRhythm({
+      enabled: true,
+      state: 'active',
+      idleSeconds: 0,
+      continuousActiveMinutes: 1,
+      windowSwitchesPerMin: 1,
+      sedentaryReminderDue: false
+    })
+    expect(dog.getState()).toBe('dog_happy_panting')
+
+    // Return to base_eager, then active -> focused suppresses daytime 45s dog_attention_beg
+    dog.tick({ dtMs: 2600, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(dog.getState()).toBe('base_eager')
+    dog.setDesktopWorkRhythm({
+      enabled: true,
+      state: 'focused',
+      idleSeconds: 2,
+      continuousActiveMinutes: 15,
+      windowSwitchesPerMin: 0.3,
+      sedentaryReminderDue: false
+    })
+    expect(dog.getState()).toBe('dog_head_tilt_curious')
+    // Advance past 45s inactivity while focused -> must NOT interrupt user with dog_attention_beg
+    dog.tick({ dtMs: 3000, emotion: 'calm', activity: 'idle', hour: 14 })
+    dog.tick({ dtMs: 46_000, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(dog.getState()).not.toBe('dog_attention_beg')
+
+    // 60-min sedentary reminder triggers stretch cue gently in base idle
+    const freshDog = new SpeciesStateMachine('dog', { rng: () => 0.5 })
+    freshDog.setDesktopWorkRhythm({
+      enabled: true,
+      state: 'focused',
+      idleSeconds: 1,
+      continuousActiveMinutes: 60,
+      windowSwitchesPerMin: 0,
+      sedentaryReminderDue: true
+    })
+    expect(freshDog.getState()).toBe('mini_stretch')
+
+    // 2. Cat cold-war sulking lock is NEVER broken by desktop work rhythm updates
+    const fakeNow = 200_000
+    const sulkingCat = new SpeciesStateMachine('cat', { rng: () => 0.5, now: () => fakeNow })
+    sulkingCat.handleInteraction({ type: 'poke', comboCount: 2 })
+    sulkingCat.tick({ dtMs: 1450, emotion: 'calm', activity: 'idle', hour: 23 })
+    expect(sulkingCat.getState()).toBe('cat_ignore_turnaway')
+    sulkingCat.setDesktopWorkRhythm({
+      enabled: true,
+      state: 'focused',
+      idleSeconds: 0,
+      continuousActiveMinutes: 60,
+      windowSwitchesPerMin: 0,
+      sedentaryReminderDue: true
+    })
+    expect(sulkingCat.getState()).toBe('cat_ignore_turnaway')
+
+    // 3. Slime side-edge cling produces viscoelastic hug overlay strictly clamped inside [0..64]
+    const slime = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    const slimeManifest = getPixelPetManifest('slime')
+    const slimeBasePlan = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    for (const surface of ['window-side-left', 'window-side-right'] as const) {
+      slime.setDesktopPerchSurface(surface)
+      const overlay = slime.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+      expect(overlay.extraOffsetX).toBe(surface === 'window-side-left' ? 2 : -2)
+      expect(overlay.scaleX).toBeLessThan(1)
+      expect(overlay.scaleY).toBeGreaterThan(1)
+      const plan = applyIdleOverlayToPlan(slimeBasePlan, overlay)
+      const clamped = clampPixelPetTransform(slimeManifest, plan, overlay.scaleX, overlay.scaleY)
+      const sil = slimeManifest.silhouetteByFrame[plan.bodyFrame]
+      const minX = 32 + (sil.left + clamped.offsetX - 32) * clamped.scaleX
+      const maxX = 32 + (sil.right + 1 + clamped.offsetX - 32) * clamped.scaleX
+      const minY = 60 + (sil.top + clamped.offsetY - 60) * clamped.scaleY
+      const maxY = 60 + (sil.bottom + 1 + clamped.offsetY - 60) * clamped.scaleY
+      expect(minX).toBeGreaterThanOrEqual(-0.05)
+      expect(maxX).toBeLessThanOrEqual(64.05)
+      expect(minY).toBeGreaterThanOrEqual(-0.05)
+      expect(maxY).toBeLessThanOrEqual(64.05)
+    }
+  })
+
+  it('Phase 3 Bug 4: scales sleep thresholds for active/focused/idle rhythm and wakes gracefully from doze/nap on idle->active', () => {
+    const expectedWelcome: Record<PixelPetStyle, SpeciesIdleStateId> = {
+      cat: 'cat_ear_twitch_alert',
+      dog: 'dog_happy_panting',
+      slime: 'slime_crown_slip_recover'
+    }
+
+    for (const style of PIXEL_PET_STYLES) {
+      const profile = getSpeciesProfile(style)
+
+      // 1. Sleep threshold multipliers: disabled/null=1.0, active=3.0, focused=2.0, idle=0.75
+      const fsm = new SpeciesStateMachine(style, {
+        rng: () => 0.5,
+        dozeAfterMs: 75_000,
+        napAfterMs: 90_000
+      })
+      const baseDoze = fsm.getEffectiveDozeThresholdMs(14)
+      const baseNap = fsm.getEffectiveNapThresholdMs(14)
+
+      fsm.setDesktopWorkRhythm(
+        {
+          enabled: true,
+          state: 'active',
+          idleSeconds: 0,
+          continuousActiveMinutes: 2,
+          windowSwitchesPerMin: 2,
+          sedentaryReminderDue: false
+        },
+        { suppressCue: true }
+      )
+      expect(fsm.getEffectiveDozeThresholdMs(14)).toBeCloseTo(baseDoze * 3, 5)
+      expect(fsm.getEffectiveNapThresholdMs(14)).toBeCloseTo(baseNap * 3, 5)
+
+      // User actively working for >90s (even past default 75s doze threshold) MUST stay awake!
+      fsm.tick({ dtMs: baseDoze + 20_000, emotion: 'calm', activity: 'idle', hour: 14 })
+      expect(fsm.getState()).not.toBe(profile.roles.doze)
+      expect(fsm.getState()).not.toBe(profile.roles.nap)
+
+      fsm.setDesktopWorkRhythm(
+        {
+          enabled: true,
+          state: 'focused',
+          idleSeconds: 3,
+          continuousActiveMinutes: 15,
+          windowSwitchesPerMin: 0.2,
+          sedentaryReminderDue: false
+        },
+        { suppressCue: true }
+      )
+      expect(fsm.getEffectiveDozeThresholdMs(14)).toBeCloseTo(baseDoze * 2, 5)
+      expect(fsm.getEffectiveNapThresholdMs(14)).toBeCloseTo(baseNap * 2, 5)
+
+      // Focused user working >1.2x baseline stays awake too
+      const focusedFsm = new SpeciesStateMachine(style, {
+        rng: () => 0.5,
+        dozeAfterMs: 75_000,
+        napAfterMs: 90_000
+      })
+      focusedFsm.setDesktopWorkRhythm(
+        {
+          enabled: true,
+          state: 'focused',
+          idleSeconds: 1,
+          continuousActiveMinutes: 10,
+          windowSwitchesPerMin: 0.1,
+          sedentaryReminderDue: false
+        },
+        { suppressCue: true }
+      )
+      focusedFsm.tick({ dtMs: baseDoze * 1.4, emotion: 'calm', activity: 'idle', hour: 14 })
+      expect(focusedFsm.getState()).not.toBe(profile.roles.doze)
+      expect(focusedFsm.getState()).not.toBe(profile.roles.nap)
+
+      // Disabling work rhythm restores 1.0x baseline
+      fsm.setDesktopWorkRhythm(
+        {
+          enabled: false,
+          state: 'active',
+          idleSeconds: 0,
+          continuousActiveMinutes: 0,
+          windowSwitchesPerMin: 0,
+          sedentaryReminderDue: false
+        },
+        { suppressCue: true }
+      )
+      expect(fsm.getEffectiveDozeThresholdMs(14)).toBeCloseTo(baseDoze, 5)
+      expect(fsm.getEffectiveNapThresholdMs(14)).toBeCloseTo(baseNap, 5)
+
+      // 2. Graceful idle -> active wake from BOTH autonomous doze AND deep nap (NOT startled_wake)
+      for (const sleepTarget of ['doze', 'nap'] as const) {
+        const wakeFsm = new SpeciesStateMachine(style, {
+          rng: () => 0.5,
+          dozeAfterMs: 10_000,
+          napAfterMs: 20_000
+        })
+        wakeFsm.setDesktopWorkRhythm(
+          {
+            enabled: true,
+            state: 'idle',
+            idleSeconds: 180,
+            continuousActiveMinutes: 0,
+            windowSwitchesPerMin: 0,
+            sedentaryReminderDue: false
+          },
+          { suppressCue: true }
+        )
+
+        const targetSleepState = sleepTarget === 'doze' ? profile.roles.doze : profile.roles.nap
+        const dozeWaitMs = wakeFsm.getEffectiveDozeThresholdMs(14) + 500
+        const napWaitMs = wakeFsm.getEffectiveNapThresholdMs(14) + 500
+        wakeFsm.tick({ dtMs: dozeWaitMs, emotion: 'calm', activity: 'idle', hour: 14 })
+        if (sleepTarget === 'nap') {
+          wakeFsm.tick({
+            dtMs: Math.max(500, napWaitMs - dozeWaitMs),
+            emotion: 'calm',
+            activity: 'idle',
+            hour: 14
+          })
+        }
+        expect(wakeFsm.getState()).toBe(targetSleepState)
+
+        // Retain sleep via calm/happy background reaction before user returns
+        wakeFsm.handlePetReaction('none', 'happy', 1)
+        expect(wakeFsm.getState()).toBe(targetSleepState)
+
+        // User returns to the computer (idle -> active): wakes gracefully into species welcome state!
+        wakeFsm.setDesktopWorkRhythm({
+          enabled: true,
+          state: 'active',
+          idleSeconds: 0,
+          continuousActiveMinutes: 0,
+          windowSwitchesPerMin: 1,
+          sedentaryReminderDue: false
+        })
+        expect(wakeFsm.getState()).toBe(expectedWelcome[style])
+        expect(wakeFsm.getState()).not.toBe('startled_wake')
+
+        // Even while emotion remains 'happy' (retained across sleep), frame-0 and mid-animation ticks MUST keep playing welcome state!
+        const frame0Overlay = wakeFsm.tick({
+          dtMs: 0,
+          emotion: 'happy',
+          activity: 'idle',
+          hour: 14
+        })
+        expect(frame0Overlay.state).toBe(expectedWelcome[style])
+        const midOverlay = wakeFsm.tick({ dtMs: 400, emotion: 'happy', activity: 'idle', hour: 14 })
+        expect(midOverlay.state).toBe(expectedWelcome[style])
+
+        // After welcome animation finishes, inactivityMs was reset so pet settles awake into base_* (not back into sleep!)
+        wakeFsm.tick({ dtMs: 3500, emotion: 'happy', activity: 'idle', hour: 14 })
+        expect(wakeFsm.getState()).toBe(profile.roles.base)
+      }
+    }
+
+    // 2b. Driving desktopWorkRhythm directly through tick() also wakes gracefully from sleep on idle -> active
+    const tickWakeCat = new SpeciesStateMachine('cat', {
+      rng: () => 0.5,
+      dozeAfterMs: 10_000,
+      napAfterMs: 20_000
+    })
+    tickWakeCat.tick({
+      dtMs: 12_000,
+      emotion: 'calm',
+      activity: 'idle',
+      hour: 14,
+      desktopWorkRhythm: {
+        enabled: true,
+        state: 'idle',
+        idleSeconds: 180,
+        continuousActiveMinutes: 0,
+        windowSwitchesPerMin: 0,
+        sedentaryReminderDue: false
+      }
+    })
+    expect(tickWakeCat.getState()).toBe('dozing')
+    const tickWakeOverlay = tickWakeCat.tick({
+      dtMs: 16,
+      emotion: 'happy',
+      activity: 'idle',
+      hour: 14,
+      desktopWorkRhythm: {
+        enabled: true,
+        state: 'active',
+        idleSeconds: 0,
+        continuousActiveMinutes: 0,
+        windowSwitchesPerMin: 1,
+        sedentaryReminderDue: false
+      }
+    })
+    expect(tickWakeOverlay.state).toBe('cat_ear_twitch_alert')
+
+    // 3. Guards: previewForcedSleep and powerPaused MUST NOT be interrupted by idle -> active
+    const previewNapCat = new SpeciesStateMachine('cat', { rng: () => 0.5 })
+    previewNapCat.setDesktopWorkRhythm(
+      {
+        enabled: true,
+        state: 'idle',
+        idleSeconds: 200,
+        continuousActiveMinutes: 0,
+        windowSwitchesPerMin: 0,
+        sedentaryReminderDue: false
+      },
+      { suppressCue: true }
+    )
+    previewNapCat.handleInteraction({ type: 'preview-action', action: 'napping' })
+    expect(previewNapCat.getState()).toBe('cat_loaf_nap')
+    previewNapCat.setDesktopWorkRhythm({
+      enabled: true,
+      state: 'active',
+      idleSeconds: 0,
+      continuousActiveMinutes: 0,
+      windowSwitchesPerMin: 1,
+      sedentaryReminderDue: false
+    })
+    expect(previewNapCat.getState()).toBe('cat_loaf_nap')
+
+    const pausedDog = new SpeciesStateMachine('dog', {
+      rng: () => 0.5,
+      dozeAfterMs: 5000,
+      napAfterMs: 10_000
+    })
+    pausedDog.setDesktopWorkRhythm(
+      {
+        enabled: true,
+        state: 'idle',
+        idleSeconds: 200,
+        continuousActiveMinutes: 0,
+        windowSwitchesPerMin: 0,
+        sedentaryReminderDue: false
+      },
+      { suppressCue: true }
+    )
+    const dogDozeRole = getSpeciesProfile('dog').roles.doze
+    pausedDog.tick({ dtMs: 12_000, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(pausedDog.getState()).toBe(dogDozeRole)
+    pausedDog.setPowerPaused(true)
+    pausedDog.setDesktopWorkRhythm({
+      enabled: true,
+      state: 'active',
+      idleSeconds: 0,
+      continuousActiveMinutes: 0,
+      windowSwitchesPerMin: 1,
+      sedentaryReminderDue: false
+    })
+    expect(pausedDog.getState()).toBe(dogDozeRole)
+
+    // 4. Autonomous micro-idle slime_doze_puddle also wakes cleanly on idle -> active without microIdlePuddleActive leaking
+    const microPuddleSlime = new SpeciesStateMachine('slime', {
+      rng: () => 0.19,
+      dozeAfterMs: 75_000,
+      napAfterMs: 90_000
+    })
+    microPuddleSlime.setDesktopWorkRhythm(
+      {
+        enabled: true,
+        state: 'idle',
+        idleSeconds: 120,
+        continuousActiveMinutes: 0,
+        windowSwitchesPerMin: 0,
+        sedentaryReminderDue: false
+      },
+      { suppressCue: true }
+    )
+    let enteredMicroPuddle = false
+    for (let i = 0; i < 40; i += 1) {
+      const ov = microPuddleSlime.tick({ dtMs: 1000, emotion: 'calm', activity: 'idle', hour: 14 })
+      if (ov.state === 'slime_doze_puddle') {
+        enteredMicroPuddle = true
+        break
+      }
+    }
+    expect(enteredMicroPuddle).toBe(true)
+    microPuddleSlime.setDesktopWorkRhythm({
+      enabled: true,
+      state: 'active',
+      idleSeconds: 0,
+      continuousActiveMinutes: 0,
+      windowSwitchesPerMin: 1,
+      sedentaryReminderDue: false
+    })
+    expect(microPuddleSlime.getState()).toBe('slime_crown_slip_recover')
+    microPuddleSlime.tick({ dtMs: 3000, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(microPuddleSlime.getState()).toBe('base_jiggle')
+  })
 })

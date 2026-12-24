@@ -9,10 +9,12 @@ import type {
 
 import {
   IPC_CHANNELS,
+  type DesktopPerchSurfaceKind,
   type Live2DPetCharacterContext,
   type Live2DPetCommand,
   type Live2DPetRendererCommand,
   type Live2DPetSyncSnapshot,
+  type Live2DPetViewportInsets,
   type Live2DPetWindowResult
 } from '../../shared/electronIpcContract'
 import {
@@ -33,6 +35,9 @@ import {
 } from '../../shared/petRendererContract'
 import { sendToRenderer } from '../ipc/typedIpc'
 import type { Live2DPetWindowState } from '../persistence/windowStateContract'
+import type { NormalizedForegroundWindowTarget } from '../screen/desktopEnvironmentBounds'
+import type { DesktopEnvironmentService } from '../screen/desktopEnvironmentService'
+import type { DesktopWorkRhythmSnapshot } from '../screen/desktopWorkRhythmMonitor'
 import {
   getDefaultLive2DPetBounds,
   resolveLive2DPetBounds,
@@ -42,17 +47,30 @@ import {
 import {
   DragVelocityTracker,
   GRAVITY_TICK_INTERVAL_MS,
+  computeWindowViewportInsets,
+  findSnapPerchSurface,
   getGravityPhysicsProfile,
   needsGravitySimulation,
   resolveGravityPlayBounds,
+  resolvePetBodyScreenRect,
+  resolveWindowPerchSurfaces,
   stepGravityBody,
   type GravityBodyState,
+  type GravityPerchSurface,
   type GravityPhysicsProfile,
   type GravityPlayBounds
 } from './live2DPetGravityPhysics'
 
 export const LIVE2D_PET_ALWAYS_ON_TOP_LEVEL = 'screen-saver'
 export const LIVE2D_PET_ALWAYS_ON_TOP_RELATIVE_LEVEL = 1
+const GENTLE_PERCH_RELEASE_MAX_SPEED_PX_PER_SEC = 180
+const GRAVITY_GENTLE_PERCH_SNAP_TOLERANCE_PX = 18
+const ZERO_VIEWPORT_INSETS: Readonly<Live2DPetViewportInsets> = {
+  left: 0,
+  right: 0,
+  top: 0,
+  bottom: 0
+}
 
 const PIXEL_STYLE_MENU_LABELS: Readonly<Record<PixelPetStyle, string>> = {
   cat: '像素小猫',
@@ -66,10 +84,12 @@ export interface Live2DPetPersistencePort {
 }
 
 export interface Live2DPetWindowControllerDependencies {
+  platform?: NodeJS.Platform
   icon: BrowserWindowConstructorOptions['icon']
   preloadPath: string
   screen: Live2DPetScreenGeometryPort
   persistence: Live2DPetPersistencePort
+  desktopEnvironment?: DesktopEnvironmentService
   createBrowserWindow(options: BrowserWindowConstructorOptions): BrowserWindow
   loadRenderer(window: BrowserWindow): void
   buildMenu(template: MenuItemConstructorOptions[]): Menu
@@ -87,7 +107,14 @@ interface Live2DPetDragState {
   startBounds: Rectangle
 }
 
+interface ActiveWindowPerchState {
+  handle: string
+  surfaceKind: Exclude<DesktopPerchSurfaceKind, 'none'>
+  hostBounds: Rectangle
+}
+
 export class Live2DPetWindowController {
+  private readonly platform: NodeJS.Platform
   private window: BrowserWindow | null = null
   private mouseEventsIgnored: boolean | null = null
   private context: Live2DPetCharacterContext = {
@@ -97,6 +124,10 @@ export class Live2DPetWindowController {
   }
   private alwaysOnTop = true
   private gravityEnabled = false
+  private windowPerchEnabled = true
+  private workRhythmEnabled = true
+  private hydratedFromPersistence = false
+  private systemPowerPaused = false
   private scaleMultiplier = DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER
   private rendererPreferences: PetRendererPreferences = { ...DEFAULT_PET_RENDERER_PREFERENCES }
   private dragState: Live2DPetDragState | null = null
@@ -106,10 +137,20 @@ export class Live2DPetWindowController {
   private gravityLastTickMs = 0
   private gravityLastPosX = Number.NaN
   private gravityLastPosY = Number.NaN
+  private activePerch: ActiveWindowPerchState | null = null
+  private latestForegroundTarget: NormalizedForegroundWindowTarget | null = null
+  private latestWorkRhythm: DesktopWorkRhythmSnapshot | null = null
+  private lastEmittedViewportInsets: Live2DPetViewportInsets = { ...ZERO_VIEWPORT_INSETS }
   private petRendererReady = false
   private pendingQuickReplyToggle = false
 
-  constructor(private readonly dependencies: Live2DPetWindowControllerDependencies) {}
+  constructor(private readonly dependencies: Live2DPetWindowControllerDependencies) {
+    this.platform = dependencies.platform ?? process.platform
+    this.dependencies.desktopEnvironment?.setListeners({
+      onForegroundTargetChanged: (target) => this.handleForegroundTargetChanged(target),
+      onWorkRhythmChanged: (snapshot) => this.handleWorkRhythmChanged(snapshot)
+    })
+  }
 
   create(): BrowserWindow {
     if (this.window && !this.window.isDestroyed()) {
@@ -121,15 +162,19 @@ export class Live2DPetWindowController {
     }
 
     const persistedState = this.dependencies.persistence.read()
+    this.hydratedFromPersistence = true
     this.scaleMultiplier = persistedState.scaleMultiplier ?? DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER
     this.rendererPreferences = normalizePetRendererPreferences(persistedState.rendererPreferences)
+    this.alwaysOnTop = persistedState.alwaysOnTop ?? true
+    this.gravityEnabled = persistedState.gravityEnabled ?? false
+    this.windowPerchEnabled = persistedState.windowPerchEnabled ?? true
+    this.workRhythmEnabled = persistedState.workRhythmEnabled ?? true
     const bounds = resolveLive2DPetBounds(
       this.dependencies.screen,
       this.scaleMultiplier,
-      persistedState.bounds
+      persistedState.bounds,
+      this.resolveBoundsOptions()
     )
-    this.alwaysOnTop = persistedState.alwaysOnTop ?? true
-    this.gravityEnabled = persistedState.gravityEnabled ?? false
 
     const window = this.dependencies.createBrowserWindow({
       width: bounds.width,
@@ -157,6 +202,7 @@ export class Live2DPetWindowController {
     })
     this.window = window
     this.petRendererReady = false
+    this.lastEmittedViewportInsets = { ...ZERO_VIEWPORT_INSETS }
 
     this.setIgnoreMouseEvents(true)
     this.setAlwaysOnTop(this.alwaysOnTop)
@@ -164,11 +210,13 @@ export class Live2DPetWindowController {
     window.webContents.on('did-start-navigation', (_event, _url, isInPlace) => {
       if (!isInPlace) {
         this.petRendererReady = false
+        this.lastEmittedViewportInsets = { ...ZERO_VIEWPORT_INSETS }
       }
     })
     window.webContents.on('render-process-gone', () => {
       this.petRendererReady = false
       this.pendingQuickReplyToggle = false
+      this.lastEmittedViewportInsets = { ...ZERO_VIEWPORT_INSETS }
     })
     window.on('ready-to-show', () => {
       window.show()
@@ -176,32 +224,41 @@ export class Live2DPetWindowController {
     })
     window.on('show', () => {
       this.raise()
+      this.syncViewportInsets()
+      this.syncDesktopEnvironmentRuntime()
       this.dependencies.onVisibilityChanged()
       this.notifyStateChanged()
     })
     window.on('hide', () => {
       this.stopGravitySimulation(false)
+      this.clearActivePerch()
+      this.syncDesktopEnvironmentRuntime()
       this.dependencies.onVisibilityChanged()
       this.notifyStateChanged()
     })
     window.on('closed', () => {
       if (this.window !== window) return
       this.stopGravitySimulation(false)
+      this.clearActivePerch(false)
       this.window = null
       this.petRendererReady = false
       this.pendingQuickReplyToggle = false
       this.mouseEventsIgnored = null
       this.dragState = null
+      this.lastEmittedViewportInsets = { ...ZERO_VIEWPORT_INSETS }
+      this.syncDesktopEnvironmentRuntime()
       this.dependencies.onVisibilityChanged()
       this.notifyStateChanged()
     })
     window.on('moved', () => {
+      this.syncViewportInsets()
       if (this.gravityTimer !== null) return
       this.dependencies.persistence.scheduleSave(this.persistenceSnapshot())
     })
-    window.on('resized', () =>
+    window.on('resized', () => {
+      this.syncViewportInsets()
       this.dependencies.persistence.scheduleSave(this.persistenceSnapshot())
-    )
+    })
     this.dependencies.loadRenderer(window)
     return window
   }
@@ -248,22 +305,31 @@ export class Live2DPetWindowController {
   }
 
   resetPosition(): Live2DPetWindowResult {
+    this.hydratePersistedStateIfNeeded()
     this.stopGravitySimulation(false)
+    this.clearActivePerch()
     const bounds = getDefaultLive2DPetBounds(this.dependencies.screen, this.scaleMultiplier)
-    if (this.window && !this.window.isDestroyed()) this.window.setBounds(bounds)
+    if (this.window && !this.window.isDestroyed()) {
+      this.window.setBounds(bounds)
+      this.syncViewportInsets()
+    }
     this.saveState({ bounds })
     this.notifyStateChanged()
     return this.result()
   }
 
   ensureOnVisibleDisplay(): void {
+    this.dependencies.desktopEnvironment?.notifyDisplayMetricsChanged()
+    this.latestForegroundTarget = null
     if (!this.window || this.window.isDestroyed()) return
     this.stopGravitySimulation(false)
+    this.clearActivePerch()
     const currentBounds = this.window.getBounds()
     const nextBounds = resolveLive2DPetBounds(
       this.dependencies.screen,
       this.scaleMultiplier,
-      currentBounds
+      currentBounds,
+      this.resolveBoundsOptions()
     )
     if (
       nextBounds.x !== currentBounds.x ||
@@ -274,9 +340,15 @@ export class Live2DPetWindowController {
       this.window.setBounds(nextBounds)
       this.saveState({ bounds: nextBounds })
     }
+    this.syncViewportInsets()
   }
 
   setSystemPowerPaused(paused: boolean): void {
+    this.systemPowerPaused = paused
+    if (paused) {
+      this.stopGravitySimulation(false)
+    }
+    this.dependencies.desktopEnvironment?.setPowerPaused(paused)
     if (!this.window || this.window.isDestroyed() || this.window.webContents.isDestroyed()) return
     sendToRenderer(this.window.webContents, IPC_CHANNELS.live2dPet.command, {
       type: 'system-power-state',
@@ -333,6 +405,7 @@ export class Live2DPetWindowController {
   }
 
   setAlwaysOnTop(alwaysOnTop: boolean): Live2DPetWindowResult {
+    this.hydratePersistedStateIfNeeded()
     this.alwaysOnTop = alwaysOnTop
     if (this.window && !this.window.isDestroyed()) {
       if (alwaysOnTop) {
@@ -348,12 +421,14 @@ export class Live2DPetWindowController {
         this.window.setVisibleOnAllWorkspaces(false)
       }
     }
+    this.reconcileActivePerchForCurrentState()
     this.saveState({ alwaysOnTop })
     this.notifyStateChanged()
     return this.result()
   }
 
   setGravityEnabled(enabled: boolean): Live2DPetWindowResult {
+    this.hydratePersistedStateIfNeeded()
     this.gravityEnabled = enabled
     this.saveState({ gravityEnabled: enabled })
     this.dispatchCommandToPetWindow({ type: 'set-gravity-enabled', enabled })
@@ -370,28 +445,113 @@ export class Live2DPetWindowController {
     return this.result()
   }
 
+  setWindowPerchEnabled(enabled: boolean): Live2DPetWindowResult {
+    this.hydratePersistedStateIfNeeded()
+    this.windowPerchEnabled = enabled
+    this.saveState({ windowPerchEnabled: enabled })
+    this.syncDesktopEnvironmentRuntime()
+
+    if (!enabled) {
+      const wasPerched = this.activePerch !== null
+      this.latestForegroundTarget = null
+      this.clearActivePerch()
+      if (
+        wasPerched &&
+        this.gravityEnabled &&
+        this.window &&
+        !this.window.isDestroyed() &&
+        this.window.isVisible() &&
+        !this.dragState
+      ) {
+        this.startGravitySimulation(0, 0)
+      }
+    }
+
+    this.notifyStateChanged()
+    return this.result()
+  }
+
+  setWorkRhythmEnabled(enabled: boolean): Live2DPetWindowResult {
+    this.hydratePersistedStateIfNeeded()
+    this.workRhythmEnabled = enabled
+    if (!enabled) {
+      this.latestWorkRhythm = null
+    }
+    this.saveState({ workRhythmEnabled: enabled })
+    this.syncDesktopEnvironmentRuntime()
+
+    if (!enabled) {
+      this.dispatchCommandToPetWindow({
+        type: 'desktop-rhythm-update',
+        enabled: false,
+        state: 'active',
+        idleSeconds: 0,
+        continuousActiveMinutes: 0,
+        windowSwitchesPerMin: 0,
+        sedentaryReminderDue: false
+      })
+    }
+
+    this.notifyStateChanged()
+    return this.result()
+  }
+
   getSyncSnapshot(sender?: WebContents): Live2DPetSyncSnapshot {
     const state = this.dependencies.persistence.read()
+    this.hydratedFromPersistence = true
     this.alwaysOnTop = state.alwaysOnTop ?? this.alwaysOnTop
     this.gravityEnabled = state.gravityEnabled ?? this.gravityEnabled
+    this.windowPerchEnabled = state.windowPerchEnabled ?? this.windowPerchEnabled
+    this.workRhythmEnabled = state.workRhythmEnabled ?? this.workRhythmEnabled
     this.scaleMultiplier = state.scaleMultiplier ?? this.scaleMultiplier
     if (state.rendererPreferences) {
       this.rendererPreferences = normalizePetRendererPreferences(state.rendererPreferences)
     }
+    const viewportInsets = this.computeCurrentViewportInsets()
     const snapshot: Live2DPetSyncSnapshot = {
       ...this.result(),
       context: { ...this.context },
       rendererPreferences: { ...this.rendererPreferences },
-      screenObservationPaused: this.dependencies.isScreenObservationPaused?.() ?? false
+      screenObservationPaused: this.dependencies.isScreenObservationPaused?.() ?? false,
+      viewportInsets
     }
     if (sender && this.isCurrentSender(sender)) {
       this.petRendererReady = true
+      this.lastEmittedViewportInsets = { ...viewportInsets }
       if (this.pendingQuickReplyToggle && this.context.characterId !== null) {
         this.pendingQuickReplyToggle = false
         this.dispatchCommandToPetWindow({ type: 'toggle-quick-reply' })
       }
+      if (this.activePerch) {
+        this.dispatchCommandToPetWindow({
+          type: 'desktop-perch-state',
+          perched: true,
+          surface: this.activePerch.surfaceKind
+        })
+      }
+      if (this.workRhythmEnabled && this.latestWorkRhythm) {
+        // Never replay one-shot sedentaryReminderDue on renderer hydration/reconnect
+        this.emitWorkRhythmCommand({
+          ...this.latestWorkRhythm,
+          sedentaryReminderDue: false
+        })
+      }
     }
     return snapshot
+  }
+
+  private hydratePersistedStateIfNeeded(): void {
+    if (this.hydratedFromPersistence) return
+    const state = this.dependencies.persistence.read()
+    this.hydratedFromPersistence = true
+    this.alwaysOnTop = state.alwaysOnTop ?? this.alwaysOnTop
+    this.gravityEnabled = state.gravityEnabled ?? this.gravityEnabled
+    this.windowPerchEnabled = state.windowPerchEnabled ?? this.windowPerchEnabled
+    this.workRhythmEnabled = state.workRhythmEnabled ?? this.workRhythmEnabled
+    this.scaleMultiplier = state.scaleMultiplier ?? this.scaleMultiplier
+    if (state.rendererPreferences) {
+      this.rendererPreferences = normalizePetRendererPreferences(state.rendererPreferences)
+    }
   }
 
   private readRendererPreferences(): PetRendererPreferences {
@@ -403,6 +563,7 @@ export class Live2DPetWindowController {
   }
 
   setRendererPreferences(patch: PetRendererPreferencesPatch): PetRendererPreferences {
+    this.hydratePersistedStateIfNeeded()
     const current = this.readRendererPreferences()
     const next = normalizePetRendererPreferences({
       ...current,
@@ -411,12 +572,16 @@ export class Live2DPetWindowController {
     this.rendererPreferences = next
     this.saveState({ rendererPreferences: next })
     this.dispatchCommandToPetWindow({ type: 'set-renderer-preference', preferences: next })
+    this.reconcileActivePerchForCurrentState()
+    this.syncViewportInsets()
     this.notifyStateChanged()
     return { ...next }
   }
 
   setScale(value: unknown): Live2DPetWindowResult {
+    this.hydratePersistedStateIfNeeded()
     this.stopGravitySimulation(false)
+    this.clearActivePerch()
     const scaleMultiplier = assertLive2DPetScaleMultiplier(value)
     this.scaleMultiplier = scaleMultiplier
 
@@ -424,9 +589,11 @@ export class Live2DPetWindowController {
       const bounds = resolveScaledLive2DPetBounds(
         this.dependencies.screen,
         this.window.getBounds(),
-        scaleMultiplier
+        scaleMultiplier,
+        this.resolveBoundsOptions()
       )
       this.window.setBounds(bounds)
+      this.syncViewportInsets()
       this.saveState({ bounds, scaleMultiplier })
     } else {
       this.saveState({ scaleMultiplier })
@@ -544,6 +711,18 @@ export class Live2DPetWindowController {
         checked: this.gravityEnabled,
         click: () => this.setGravityEnabled(!this.gravityEnabled)
       },
+      {
+        label: '窗口顶栏栖息',
+        type: 'checkbox',
+        checked: this.windowPerchEnabled,
+        click: () => this.setWindowPerchEnabled(!this.windowPerchEnabled)
+      },
+      {
+        label: '系统节拍感知',
+        type: 'checkbox',
+        checked: this.workRhythmEnabled,
+        click: () => this.setWorkRhythmEnabled(!this.workRhythmEnabled)
+      },
       ...observationMenuItems,
       {
         label: '重置位置',
@@ -586,6 +765,7 @@ export class Live2DPetWindowController {
   beginDrag(point: { screenX?: number; screenY?: number }): void {
     if (!this.window || this.window.isDestroyed() || !isFiniteDragPoint(point)) return
     this.stopGravitySimulation(false)
+    this.clearActivePerch()
     const startBounds = this.window.getBounds()
     this.dragState = {
       startScreenX: point.screenX,
@@ -611,6 +791,7 @@ export class Live2DPetWindowController {
       this.dragState.startBounds.y + point.screenY - this.dragState.startScreenY
     )
     this.window.setPosition(nextX, nextY)
+    this.syncViewportInsets()
     this.dragVelocityTracker.record(nextX, nextY, Date.now())
   }
 
@@ -624,8 +805,65 @@ export class Live2DPetWindowController {
     this.dragState = null
 
     if (this.gravityEnabled && this.window && !this.window.isDestroyed()) {
+      const releaseSpeed = Math.hypot(releaseVelocity.vx, releaseVelocity.vy)
+      if (this.windowPerchEnabled && releaseSpeed <= GENTLE_PERCH_RELEASE_MAX_SPEED_PX_PER_SEC) {
+        const currentBounds = this.window.getBounds()
+        const style = this.resolveActivePixelStyle()
+        const workArea = this.getDisplayWorkAreaForPetWindow(currentBounds, style)
+        const playBounds = resolveGravityPlayBounds(workArea, currentBounds, {
+          style,
+          platform: this.platform,
+          alwaysOnTop: this.alwaysOnTop
+        })
+        const perchSurfaces = this.resolveActivePerchSurfaces(currentBounds, workArea, playBounds)
+        const snapped = findSnapPerchSurface(
+          { x: currentBounds.x, y: currentBounds.y },
+          perchSurfaces,
+          GRAVITY_GENTLE_PERCH_SNAP_TOLERANCE_PX
+        )
+        if (snapped && this.latestForegroundTarget) {
+          this.window.setPosition(snapped.x, snapped.y)
+          this.syncViewportInsets()
+          this.setActivePerch({
+            handle: this.latestForegroundTarget.handle,
+            surfaceKind: snapped.surface.kind,
+            hostBounds: { ...snapped.surface.windowBounds }
+          })
+          this.emitPhysicsCommand({ phase: 'land', impactSpeed: 120, vx: 0, vy: 0 })
+          this.saveState()
+          return
+        }
+      }
       this.startGravitySimulation(releaseVelocity.vx, releaseVelocity.vy)
       return
+    }
+
+    if (this.windowPerchEnabled && this.window && !this.window.isDestroyed()) {
+      const currentBounds = this.window.getBounds()
+      const style = this.resolveActivePixelStyle()
+      const workArea = this.getDisplayWorkAreaForPetWindow(currentBounds, style)
+      const playBounds = resolveGravityPlayBounds(workArea, currentBounds, {
+        style,
+        platform: this.platform,
+        alwaysOnTop: this.alwaysOnTop
+      })
+      const perchSurfaces = this.resolveActivePerchSurfaces(currentBounds, workArea, playBounds)
+      const snapped = findSnapPerchSurface(
+        { x: currentBounds.x, y: currentBounds.y },
+        perchSurfaces
+      )
+      if (snapped && this.latestForegroundTarget) {
+        this.window.setPosition(snapped.x, snapped.y)
+        this.syncViewportInsets()
+        this.setActivePerch({
+          handle: this.latestForegroundTarget.handle,
+          surfaceKind: snapped.surface.kind,
+          hostBounds: { ...snapped.surface.windowBounds }
+        })
+        this.emitPhysicsCommand({ phase: 'land', impactSpeed: 120, vx: 0, vy: 0 })
+      } else {
+        this.clearActivePerch()
+      }
     }
 
     this.saveState()
@@ -638,27 +876,290 @@ export class Live2DPetWindowController {
     return target.pixelStyle
   }
 
+  private resolveBoundsOptions(): {
+    style: PixelPetStyle
+    platform: NodeJS.Platform
+    alwaysOnTop: boolean
+  } {
+    return {
+      style: this.resolveActivePixelStyle(),
+      platform: this.platform,
+      alwaysOnTop: this.alwaysOnTop
+    }
+  }
+
+  private computeCurrentViewportInsets(): Live2DPetViewportInsets {
+    if (!this.window || this.window.isDestroyed()) {
+      return { ...ZERO_VIEWPORT_INSETS }
+    }
+    const currentBounds = this.window.getBounds()
+    const style = this.resolveActivePixelStyle()
+    const workArea = this.getDisplayWorkAreaForPetWindow(currentBounds, style)
+    return computeWindowViewportInsets(currentBounds, workArea)
+  }
+
+  private syncViewportInsets(): void {
+    if (!this.window || this.window.isDestroyed()) return
+    const next = this.computeCurrentViewportInsets()
+    if (
+      next.left === this.lastEmittedViewportInsets.left &&
+      next.right === this.lastEmittedViewportInsets.right &&
+      next.top === this.lastEmittedViewportInsets.top &&
+      next.bottom === this.lastEmittedViewportInsets.bottom
+    ) {
+      return
+    }
+    this.lastEmittedViewportInsets = { ...next }
+    this.dispatchCommandToPetWindow({
+      type: 'viewport-insets-update',
+      insets: next
+    })
+  }
+
+  private getDisplayWorkAreaForPetWindow(
+    currentBounds: Rectangle,
+    style: PixelPetStyle
+  ): Rectangle {
+    const bodyRect = resolvePetBodyScreenRect(currentBounds, style, {
+      platform: this.platform,
+      alwaysOnTop: this.alwaysOnTop
+    })
+    return this.dependencies.screen.getDisplayMatching(bodyRect).workArea
+  }
+
+  private resolveActivePerchSurfaces(
+    currentBounds: Rectangle,
+    workArea: Rectangle,
+    playBounds: GravityPlayBounds
+  ): GravityPerchSurface[] {
+    if (!this.windowPerchEnabled || !this.latestForegroundTarget) return []
+    const target = this.latestForegroundTarget
+    if (!rectsIntersect(target.bounds, workArea)) return []
+    return resolveWindowPerchSurfaces(
+      target.bounds,
+      workArea,
+      currentBounds,
+      this.resolveActivePixelStyle(),
+      playBounds,
+      {
+        id: target.handle,
+        platform: this.platform,
+        alwaysOnTop: this.alwaysOnTop
+      }
+    )
+  }
+
+  private reconcileActivePerchForCurrentState(): void {
+    if (!this.window || this.window.isDestroyed()) return
+    const currentBounds = this.window.getBounds()
+    const style = this.resolveActivePixelStyle()
+    const workArea = this.getDisplayWorkAreaForPetWindow(currentBounds, style)
+    const playBounds = resolveGravityPlayBounds(workArea, currentBounds, {
+      style,
+      platform: this.platform,
+      alwaysOnTop: this.alwaysOnTop
+    })
+
+    if (this.activePerch) {
+      const surfaces = this.resolveActivePerchSurfaces(currentBounds, workArea, playBounds)
+      const stillValid = surfaces.some((s) => s.kind === this.activePerch?.surfaceKind)
+      if (stillValid) return
+
+      this.clearActivePerch()
+      if (
+        this.gravityEnabled &&
+        this.window.isVisible() &&
+        !this.dragState &&
+        !this.systemPowerPaused
+      ) {
+        this.startGravitySimulation(0, 0)
+        return
+      }
+    }
+
+    if (this.dragState || this.gravityTimer !== null) return
+    const clampedX = Math.round(clampVal(currentBounds.x, playBounds.minX, playBounds.maxX))
+    const clampedY = Math.round(clampVal(currentBounds.y, playBounds.minY, playBounds.maxY))
+    if (clampedX !== currentBounds.x || clampedY !== currentBounds.y) {
+      this.window.setPosition(clampedX, clampedY)
+      this.syncViewportInsets()
+      this.dependencies.persistence.scheduleSave(this.persistenceSnapshot())
+    }
+  }
+
+  private syncDesktopEnvironmentRuntime(): void {
+    const env = this.dependencies.desktopEnvironment
+    if (!env) return
+    const visible = Boolean(this.window && !this.window.isDestroyed() && this.window.isVisible())
+    env.setConfig({
+      windowPerchEnabled: this.windowPerchEnabled,
+      workRhythmEnabled: this.workRhythmEnabled
+    })
+    env.setActive(visible)
+  }
+
+  private setActivePerch(next: ActiveWindowPerchState): void {
+    const changed =
+      !this.activePerch ||
+      this.activePerch.handle !== next.handle ||
+      this.activePerch.surfaceKind !== next.surfaceKind
+    this.activePerch = next
+    if (changed) {
+      this.dispatchCommandToPetWindow({
+        type: 'desktop-perch-state',
+        perched: true,
+        surface: next.surfaceKind
+      })
+    }
+  }
+
+  private clearActivePerch(notifyRenderer = true): void {
+    if (!this.activePerch) return
+    this.activePerch = null
+    if (notifyRenderer) {
+      this.dispatchCommandToPetWindow({
+        type: 'desktop-perch-state',
+        perched: false,
+        surface: 'none'
+      })
+    }
+  }
+
+  private handleForegroundTargetChanged(target: NormalizedForegroundWindowTarget | null): void {
+    this.latestForegroundTarget = target
+    if (
+      !this.windowPerchEnabled ||
+      !this.window ||
+      this.window.isDestroyed() ||
+      !this.window.isVisible() ||
+      this.dragState
+    ) {
+      return
+    }
+
+    if (!this.activePerch) return
+
+    if (target && target.handle === this.activePerch.handle) {
+      const currentBounds = this.window.getBounds()
+      const workArea = target.workArea
+      const style = this.resolveActivePixelStyle()
+      const playBounds = resolveGravityPlayBounds(workArea, currentBounds, {
+        style,
+        platform: this.platform,
+        alwaysOnTop: this.alwaysOnTop
+      })
+      const surfaces = resolveWindowPerchSurfaces(
+        target.bounds,
+        workArea,
+        currentBounds,
+        style,
+        playBounds,
+        { id: target.handle, platform: this.platform, alwaysOnTop: this.alwaysOnTop }
+      )
+      const matching = surfaces.find((s) => s.kind === this.activePerch?.surfaceKind)
+      if (matching) {
+        const dx = target.bounds.x - this.activePerch.hostBounds.x
+        const dy = target.bounds.y - this.activePerch.hostBounds.y
+        const nextX =
+          matching.kind === 'window-top'
+            ? Math.round(clampVal(currentBounds.x + dx, matching.minX, matching.maxX))
+            : (matching.restX ?? currentBounds.x)
+        const nextY =
+          matching.kind === 'window-top'
+            ? matching.restY
+            : Math.round(
+                clampVal(
+                  currentBounds.y + dy,
+                  matching.minY ?? playBounds.minY,
+                  matching.maxY ?? playBounds.maxY
+                )
+              )
+        this.activePerch = {
+          handle: target.handle,
+          surfaceKind: matching.kind,
+          hostBounds: { ...target.bounds }
+        }
+        if (nextX !== currentBounds.x || nextY !== currentBounds.y) {
+          this.window.setPosition(nextX, nextY)
+          this.syncViewportInsets()
+          this.dependencies.persistence.scheduleSave(this.persistenceSnapshot())
+        }
+        return
+      }
+    }
+
+    // Perched window closed, minimized, switched away, or moved against top bar -> detach & descend
+    this.clearActivePerch()
+    if (this.gravityEnabled && !this.systemPowerPaused) {
+      this.startGravitySimulation(0, 0)
+    }
+  }
+
+  private handleWorkRhythmChanged(snapshot: DesktopWorkRhythmSnapshot): void {
+    this.latestWorkRhythm = snapshot
+    if (!this.workRhythmEnabled) return
+    this.emitWorkRhythmCommand(snapshot)
+  }
+
+  private emitWorkRhythmCommand(snapshot: DesktopWorkRhythmSnapshot): void {
+    this.dispatchCommandToPetWindow({
+      type: 'desktop-rhythm-update',
+      enabled: this.workRhythmEnabled,
+      state: snapshot.state,
+      idleSeconds: snapshot.idleSeconds,
+      continuousActiveMinutes: snapshot.continuousActiveMinutes,
+      windowSwitchesPerMin: snapshot.windowSwitchesPerMin,
+      sedentaryReminderDue: snapshot.sedentaryReminderDue
+    })
+  }
+
   private startGravitySimulation(vx: number, vy: number): void {
     if (!this.window || this.window.isDestroyed()) return
     this.stopGravitySimulation(false)
 
     const currentBounds = this.window.getBounds()
-    const workArea = this.dependencies.screen.getDisplayMatching(currentBounds).workArea
-    const playBounds = resolveGravityPlayBounds(workArea, currentBounds)
-    const profile = getGravityPhysicsProfile(this.resolveActivePixelStyle())
+    const style = this.resolveActivePixelStyle()
+    const workArea = this.getDisplayWorkAreaForPetWindow(currentBounds, style)
+    const playBounds = resolveGravityPlayBounds(workArea, currentBounds, {
+      style,
+      platform: this.platform,
+      alwaysOnTop: this.alwaysOnTop
+    })
+    const profile = getGravityPhysicsProfile(style)
+    const initialPerchSurfaces = this.resolveActivePerchSurfaces(
+      currentBounds,
+      workArea,
+      playBounds
+    )
 
     if (
       !needsGravitySimulation(
         { x: currentBounds.x, y: currentBounds.y, vx, vy },
         playBounds,
-        profile
+        profile,
+        initialPerchSurfaces
       )
     ) {
+      const snapped = findSnapPerchSurface(
+        { x: currentBounds.x, y: currentBounds.y },
+        initialPerchSurfaces,
+        4
+      )
+      if (snapped && this.latestForegroundTarget) {
+        this.setActivePerch({
+          handle: this.latestForegroundTarget.handle,
+          surfaceKind: snapped.surface.kind,
+          hostBounds: { ...snapped.surface.windowBounds }
+        })
+      } else {
+        this.clearActivePerch()
+      }
       this.emitPhysicsCommand({ phase: 'land', impactSpeed: 0, vx: 0, vy: 0 })
       this.saveState()
       return
     }
 
+    this.clearActivePerch()
     this.gravityBody = {
       x: currentBounds.x,
       y: currentBounds.y,
@@ -672,12 +1173,13 @@ export class Live2DPetWindowController {
 
     this.emitPhysicsCommand({ phase: 'fall', impactSpeed: 0, vx, vy })
     this.gravityTimer = setInterval(() => {
-      this.tickGravitySimulation(playBounds, profile)
+      this.tickGravitySimulation(playBounds, workArea, profile)
     }, GRAVITY_TICK_INTERVAL_MS)
   }
 
   private tickGravitySimulation(
     playBounds: GravityPlayBounds,
+    workArea: Rectangle,
     profile: GravityPhysicsProfile
   ): void {
     if (!this.window || this.window.isDestroyed() || !this.gravityBody || !this.gravityEnabled) {
@@ -689,7 +1191,9 @@ export class Live2DPetWindowController {
     const dtSec = Math.max(0.001, (now - this.gravityLastTickMs) / 1000)
     this.gravityLastTickMs = now
 
-    const step = stepGravityBody(this.gravityBody, playBounds, profile, dtSec)
+    const currentBounds = this.window.getBounds()
+    const perchSurfaces = this.resolveActivePerchSurfaces(currentBounds, workArea, playBounds)
+    const step = stepGravityBody(this.gravityBody, playBounds, profile, dtSec, perchSurfaces)
     this.gravityBody = step.body
 
     const nextX = Math.round(step.body.x)
@@ -698,6 +1202,7 @@ export class Live2DPetWindowController {
       this.gravityLastPosX = nextX
       this.gravityLastPosY = nextY
       this.window.setPosition(nextX, nextY)
+      this.syncViewportInsets()
     }
 
     for (const event of step.events) {
@@ -705,6 +1210,15 @@ export class Live2DPetWindowController {
     }
 
     if (step.settled) {
+      if (step.perchedSurface && this.latestForegroundTarget) {
+        this.setActivePerch({
+          handle: this.latestForegroundTarget.handle,
+          surfaceKind: step.perchedSurface.kind,
+          hostBounds: { ...step.perchedSurface.windowBounds }
+        })
+      } else {
+        this.clearActivePerch()
+      }
       this.stopGravitySimulation(true)
     }
   }
@@ -779,6 +1293,9 @@ export class Live2DPetWindowController {
       this.setRendererPreferences({
         pixelStyleOverride: null
       })
+    } else if (command.type === 'select-character' || command.type === 'character-config-changed') {
+      this.reconcileActivePerchForCurrentState()
+      this.syncViewportInsets()
     }
 
     if (shouldHideForDeletedCharacter && this.window && !this.window.isDestroyed()) {
@@ -809,6 +1326,8 @@ export class Live2DPetWindowController {
       visible: !!this.window && !this.window.isDestroyed() && this.window.isVisible(),
       alwaysOnTop: this.alwaysOnTop,
       gravityEnabled: this.gravityEnabled,
+      windowPerchEnabled: this.windowPerchEnabled,
+      workRhythmEnabled: this.workRhythmEnabled,
       scaleMultiplier: this.scaleMultiplier
     }
   }
@@ -826,6 +1345,8 @@ export class Live2DPetWindowController {
       bounds: this.window && !this.window.isDestroyed() ? this.window.getBounds() : undefined,
       alwaysOnTop: this.alwaysOnTop,
       gravityEnabled: this.gravityEnabled,
+      windowPerchEnabled: this.windowPerchEnabled,
+      workRhythmEnabled: this.workRhythmEnabled,
       scaleMultiplier: this.scaleMultiplier,
       rendererPreferences: { ...this.rendererPreferences }
     }
@@ -834,6 +1355,14 @@ export class Live2DPetWindowController {
   private saveState(patch?: Live2DPetWindowState): void {
     this.dependencies.persistence.save(this.persistenceSnapshot(), patch)
   }
+}
+
+function clampVal(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value))
+}
+
+function rectsIntersect(a: Rectangle, b: Rectangle): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y
 }
 
 function isFiniteDragPoint(

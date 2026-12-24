@@ -92,6 +92,8 @@ function createDefaultPetSnapshot(): Live2DPetSyncSnapshot {
     visible: false,
     alwaysOnTop: true,
     gravityEnabled: false,
+    windowPerchEnabled: true,
+    workRhythmEnabled: true,
     scaleMultiplier: DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER,
     context: {
       characterId: null,
@@ -320,6 +322,8 @@ export function createChatWorkspaceStore(options?: {
       visible: snapshot.visible,
       alwaysOnTop: snapshot.alwaysOnTop,
       gravityEnabled: snapshot.gravityEnabled,
+      windowPerchEnabled: snapshot.windowPerchEnabled ?? true,
+      workRhythmEnabled: snapshot.workRhythmEnabled ?? true,
       scaleMultiplier: snapshot.scaleMultiplier,
       context: { ...snapshot.context },
       rendererPreferences: normalizePetRendererPreferences(snapshot.rendererPreferences),

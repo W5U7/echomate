@@ -64,4 +64,35 @@ describe('Live2DPetQuickReply', () => {
     expect(micro.emitted('openChat')).toHaveLength(1)
     micro.unmount()
   })
+
+  it('switches to compact layout and clamps HUD margins when viewportInsets narrow effective visible width', async () => {
+    const origInnerWidth = window.innerWidth
+    const origInnerHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 270 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 390 })
+
+    try {
+      // 0.75x window (270px) overhanging left by 81px -> effective visible width = 189px < 220px -> compact stacked layout
+      const wrapper = mount(Live2DPetQuickReply, {
+        props: {
+          visible: true,
+          sending: false,
+          scaleMultiplier: 0.75,
+          viewportInsets: { left: 81, right: 0, top: 0, bottom: 18 }
+        }
+      })
+
+      const form = wrapper.find('form.quick-reply-hud')
+      expect(form.classes()).toContain('is-compact')
+      const el = form.element as HTMLElement
+      expect(el.style.left).toContain('calc(50% +')
+      expect(el.style.bottom).toBe('26px')
+      expect(el.style.maxWidth).toBe('calc(100% - 93px)')
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight })
+    }
+  })
 })

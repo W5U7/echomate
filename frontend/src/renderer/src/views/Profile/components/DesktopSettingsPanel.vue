@@ -112,9 +112,47 @@
         >
           <span class="toggle-copy">
             <strong>桌宠物理重力模式</strong>
-            <small>拖拽抛掷后受重力自由落体并在屏幕边缘弹性反弹</small>
+            <small>拖拽抛掷后受重力自由落体，并按真实本体轮廓在屏幕边缘弹性反弹</small>
           </span>
           <span class="pill-switch" :class="{ active: petGravityEnabled }" aria-hidden="true">
+            <span class="pill-thumb"></span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          class="grouped-row"
+          :disabled="savingPetOption"
+          :aria-pressed="petWindowPerchEnabled"
+          @click="togglePetWindowPerch"
+        >
+          <span class="toggle-copy">
+            <strong>窗口顶栏栖息</strong>
+            <small>
+              允许桌宠停靠在前台应用窗口顶栏（史莱姆支持贴附侧边），自动适配 Windows / macOS 多屏
+              DPI 并防抖，可随时关闭
+            </small>
+          </span>
+          <span class="pill-switch" :class="{ active: petWindowPerchEnabled }" aria-hidden="true">
+            <span class="pill-thumb"></span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          class="grouped-row"
+          :disabled="savingPetOption"
+          :aria-pressed="petWorkRhythmEnabled"
+          @click="togglePetWorkRhythm"
+        >
+          <span class="toggle-copy">
+            <strong>系统空闲节拍感知（零按键监听）</strong>
+            <small>
+              仅通过系统空闲时长与窗口切换频率感知活跃 / 专注 /
+              休息状态以触发微表情与久坐提醒，严禁任何按键钩子
+            </small>
+          </span>
+          <span class="pill-switch" :class="{ active: petWorkRhythmEnabled }" aria-hidden="true">
             <span class="pill-thumb"></span>
           </span>
         </button>
@@ -249,6 +287,8 @@ const themeMode = computed(() => chatWorkspaceStore.state.themeMode)
 const followChatWithPet = computed(() => chatWorkspaceStore.state.followChatWithPet)
 const petAlwaysOnTop = computed(() => chatWorkspaceStore.state.petState.alwaysOnTop)
 const petGravityEnabled = computed(() => chatWorkspaceStore.state.petState.gravityEnabled)
+const petWindowPerchEnabled = computed(() => chatWorkspaceStore.state.petState.windowPerchEnabled)
+const petWorkRhythmEnabled = computed(() => chatWorkspaceStore.state.petState.workRhythmEnabled)
 const screenObservationPaused = computed(
   () => chatWorkspaceStore.state.petState.screenObservationPaused
 )
@@ -309,6 +349,40 @@ async function togglePetGravity(): Promise<void> {
     notify.success(updated.gravityEnabled ? '已开启重力模式' : '已关闭重力模式')
   } catch (error) {
     notify.error(getErrorMessage(error, '更新重力模式失败'))
+  } finally {
+    savingPetOption.value = false
+  }
+}
+
+async function togglePetWindowPerch(): Promise<void> {
+  if (savingPetOption.value) return
+  savingPetOption.value = true
+  try {
+    const updated = await window.api.live2dPet.setWindowPerchEnabled(!petWindowPerchEnabled.value)
+    chatWorkspaceStore.syncPetState({
+      ...chatWorkspaceStore.state.petState,
+      windowPerchEnabled: updated.windowPerchEnabled
+    })
+    notify.success(updated.windowPerchEnabled ? '已开启窗口顶栏栖息' : '已关闭窗口顶栏栖息')
+  } catch (error) {
+    notify.error(getErrorMessage(error, '更新窗口栖息设置失败'))
+  } finally {
+    savingPetOption.value = false
+  }
+}
+
+async function togglePetWorkRhythm(): Promise<void> {
+  if (savingPetOption.value) return
+  savingPetOption.value = true
+  try {
+    const updated = await window.api.live2dPet.setWorkRhythmEnabled(!petWorkRhythmEnabled.value)
+    chatWorkspaceStore.syncPetState({
+      ...chatWorkspaceStore.state.petState,
+      workRhythmEnabled: updated.workRhythmEnabled
+    })
+    notify.success(updated.workRhythmEnabled ? '已开启系统节拍感知' : '已关闭系统节拍感知')
+  } catch (error) {
+    notify.error(getErrorMessage(error, '更新系统节拍感知失败'))
   } finally {
     savingPetOption.value = false
   }

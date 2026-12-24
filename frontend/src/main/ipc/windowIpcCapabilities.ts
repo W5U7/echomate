@@ -34,6 +34,8 @@ export const WINDOW_IPC_CAPABILITIES = {
     IPC_CHANNELS.live2dPet.open,
     IPC_CHANNELS.live2dPet.toggle,
     IPC_CHANNELS.live2dPet.setGravityEnabled,
+    IPC_CHANNELS.live2dPet.setWindowPerchEnabled,
+    IPC_CHANNELS.live2dPet.setWorkRhythmEnabled,
     IPC_CHANNELS.live2dPet.setScale,
     IPC_CHANNELS.live2dPet.setAlwaysOnTop,
     IPC_CHANNELS.live2dPet.resetPosition,

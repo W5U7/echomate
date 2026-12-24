@@ -370,6 +370,8 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
+      windowPerchEnabled: true,
+      workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 1, modelId: 'pixel-dog', emotion: 'calm' },
       rendererPreferences: {
@@ -872,6 +874,8 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
+      windowPerchEnabled: true,
+      workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 5, modelId: 'pixel-slime', emotion: 'calm' },
       rendererPreferences: {
@@ -1635,6 +1639,8 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
         visible: false,
         alwaysOnTop: true,
         gravityEnabled: false,
+        windowPerchEnabled: true,
+        workRhythmEnabled: true,
         scaleMultiplier: 1,
         context: { characterId: 10, modelId: 'pixel-cat', emotion: 'calm' },
         rendererPreferences: { defaultPixelStyle: 'cat', pixelStyleOverride: null },
@@ -1910,6 +1916,8 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
         visible: false,
         alwaysOnTop: true,
         gravityEnabled: false,
+        windowPerchEnabled: true,
+        workRhythmEnabled: true,
         scaleMultiplier: 0.25,
         context: { characterId: 10, modelId: 'pixel-slime', emotion: 'calm' },
         rendererPreferences: { defaultPixelStyle: 'cat', pixelStyleOverride: null },
@@ -1933,6 +1941,8 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
         visible: false,
         alwaysOnTop: true,
         gravityEnabled: false,
+        windowPerchEnabled: true,
+        workRhythmEnabled: true,
         scaleMultiplier: 0.25,
         context: { characterId: 10, modelId: 'pixel-slime', emotion: 'calm' },
         rendererPreferences: { defaultPixelStyle: 'cat', pixelStyleOverride: null },
@@ -1980,6 +1990,8 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
+      windowPerchEnabled: true,
+      workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 6, modelId: 'pixel-cat', emotion: 'calm' },
       rendererPreferences: {
@@ -2170,6 +2182,8 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
+      windowPerchEnabled: true,
+      workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 7, modelId: 'pixel-cat', emotion: 'calm' },
       rendererPreferences: {
@@ -2258,6 +2272,218 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       wrapper.unmount()
       HTMLCanvasElement.prototype.getContext = origGetContext
       vi.useRealTimers()
+    }
+  })
+
+  it('Phase 3 OPT-SH-E6: handles desktop-rhythm-update sedentary stretch nudge and desktop-perch-state cleanly', async () => {
+    vi.useFakeTimers()
+    const origGetContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      imageSmoothingEnabled: false,
+      fillStyle: '#000000',
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      getImageData: vi.fn(() => ({ data: new Uint8ClampedArray(64 * 64 * 4) }))
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext
+
+    vi.mocked(window.api.live2dPet.getSyncSnapshot).mockResolvedValueOnce({
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      windowPerchEnabled: true,
+      workRhythmEnabled: true,
+      scaleMultiplier: 1,
+      context: { characterId: 12, modelId: 'pixel-dog', emotion: 'calm' },
+      rendererPreferences: { defaultPixelStyle: 'dog', pixelStyleOverride: null },
+      screenObservationPaused: false
+    })
+
+    const wrapper = mount(Live2DPet)
+    try {
+      await Promise.resolve()
+      await nextTick()
+
+      const stageVm = wrapper.findComponent({ name: 'PixelPetStage' }).vm as unknown as {
+        getCurrentIdleState: () => string | null
+      }
+
+      commandHandler?.({
+        type: 'desktop-perch-state',
+        perched: true,
+        surface: 'window-top'
+      })
+      commandHandler?.({
+        type: 'desktop-rhythm-update',
+        enabled: true,
+        state: 'focused',
+        idleSeconds: 2,
+        continuousActiveMinutes: 60,
+        windowSwitchesPerMin: 0.3,
+        sedentaryReminderDue: true
+      })
+      await nextTick()
+
+      expect(stageVm.getCurrentIdleState()).toBe('mini_stretch')
+      expect(wrapper.text()).toContain('汪！已经连续专注满 1 小时啦')
+    } finally {
+      wrapper.unmount()
+      HTMLCanvasElement.prototype.getContext = origGetContext
+      vi.useRealTimers()
+    }
+  })
+
+  it('Phase 3 Bug 1: syncs viewportInsets from getSyncSnapshot and viewport-insets-update to clamp bubble, reaction badge, and try-on pill inside workArea', async () => {
+    const origInnerWidth = window.innerWidth
+    const origInnerHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 520 })
+
+    const hooks: {
+      streamHandler: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = { streamHandler: null }
+
+    vi.mocked(window.api.chatStream.onEvent).mockImplementationOnce((cb) => {
+      hooks.streamHandler = cb
+      return () => {
+        hooks.streamHandler = null
+      }
+    })
+    vi.mocked(window.api.live2dPet.getSyncSnapshot).mockResolvedValueOnce({
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      windowPerchEnabled: true,
+      workRhythmEnabled: true,
+      scaleMultiplier: 1,
+      context: { characterId: 15, modelId: 'pixel-cat', emotion: 'calm' },
+      rendererPreferences: { defaultPixelStyle: 'cat', pixelStyleOverride: 'slime' },
+      screenObservationPaused: false,
+      viewportInsets: { left: 108, right: 0, top: 0, bottom: 24 }
+    })
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          Live2DPetQuickReply: StubElementComponent
+        }
+      }
+    })
+
+    try {
+      await Promise.resolve()
+      await nextTick()
+
+      // 1. Initial snapshot hydrates left=108, bottom=24 -> try-on pill shifts right into visible area & lifts above taskbar
+      const pill = wrapper.find('.pet-tryon-pill').element as HTMLElement
+      expect(pill.style.bottom).toBe('32px')
+      expect(pill.style.left).toContain('calc(50% +')
+      expect(pill.style.maxWidth).toBe('calc(100% - 119px)')
+
+      // 2. Reaction badge arrives while overhanging left=108 -> shifted into visible band
+      hooks.streamHandler?.(
+        'pet_reaction',
+        JSON.stringify({
+          event_id: 'evt-inset-badge',
+          ts: '2026-12-24T16:00:00Z',
+          character_id: 15,
+          interaction_id: 'int-inset-badge',
+          emotion: 'happy',
+          micro_action: 'cheer',
+          duration_ms: 4000,
+          display_target: 'live2d'
+        })
+      )
+      await nextTick()
+      let badge = wrapper.find('.pet-reaction-badge').element as HTMLElement
+      expect(badge.style.left).toContain('calc(50% +')
+      expect(badge.style.maxWidth).toBe('calc(100% - 120px)')
+
+      // 3. Live viewport-insets-update for top overhang (280px, perched near top/menu bar) + right overhang (80px)
+      commandHandler?.({
+        type: 'viewport-insets-update',
+        insets: { left: 0, right: 80, top: 280, bottom: 0 }
+      })
+      await nextTick()
+
+      badge = wrapper.find('.pet-reaction-badge').element as HTMLElement
+      expect(Number.parseInt(badge.style.top, 10)).toBeGreaterThanOrEqual(288)
+      expect(badge.style.left).toContain('calc(50% -')
+      expect(badge.style.maxWidth).toBe('calc(100% - 92px)')
+
+      // Try-on pill shifts left away from right edge
+      const updatedPill = wrapper.find('.pet-tryon-pill').element as HTMLElement
+      expect(updatedPill.style.left).toContain('calc(50% -')
+      expect(updatedPill.style.maxWidth).toBe('calc(100% - 91px)')
+
+      // 4. Proactive bubble arrives while overhanging top=280 & right=80 -> clamped strictly inside visible workArea!
+      hooks.streamHandler?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-inset-bubble',
+          ts: '2026-12-24T16:00:02Z',
+          character_id: 15,
+          conversation_id: 15,
+          merge_history_id: 1,
+          assistant_message_ids: [1501],
+          assistant_messages: [
+            {
+              id: 1501,
+              conversation_id: 15,
+              sender_type: 2,
+              content: '高处风景不错哦，气泡也绝对不会被屏幕顶边切掉～',
+              emotion: 'calm',
+              created_at: '2026-12-24T16:00:02Z'
+            }
+          ],
+          interaction_id: 'int-inset-bubble',
+          bubble_text: '高处风景不错哦，气泡也绝对不会被屏幕顶边切掉～',
+          display_target: 'live2d',
+          companion_mode: true
+        })
+      )
+      await nextTick()
+
+      const bubbleEl = wrapper.find('.pet-bubble').element as HTMLElement
+      expect(Number.parseInt(bubbleEl.style.top, 10)).toBeGreaterThanOrEqual(288)
+      expect(Number.parseInt(bubbleEl.style.right, 10)).toBeGreaterThanOrEqual(88)
+      expect(wrapper.find('.pet-bubble').classes()).toContain('is-top-fallback')
+
+      // 5. Severe bottom overhang clamps reaction badge above taskbar instead of letting it clip off bottom
+      await wrapper.find('.pet-bubble-close').trigger('click')
+      await nextTick()
+      hooks.streamHandler?.(
+        'pet_reaction',
+        JSON.stringify({
+          event_id: 'evt-inset-bottom-badge',
+          ts: '2026-12-24T16:00:04Z',
+          character_id: 15,
+          interaction_id: 'int-inset-bottom-badge',
+          emotion: 'happy',
+          micro_action: 'nod',
+          duration_ms: 4000,
+          display_target: 'live2d'
+        })
+      )
+      commandHandler?.({
+        type: 'viewport-insets-update',
+        insets: { left: 0, right: 0, top: 0, bottom: 420 }
+      })
+      await nextTick()
+      const bottomClampedBadge = wrapper.find('.pet-reaction-badge').element as HTMLElement
+      expect(Number.parseInt(bottomClampedBadge.style.top, 10)).toBeLessThanOrEqual(520 - 420 - 32)
+    } finally {
+      wrapper.unmount()
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight })
     }
   })
 })

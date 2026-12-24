@@ -52,6 +52,8 @@ export const IPC_CHANNELS = {
     open: 'live2d-pet:open',
     toggle: 'live2d-pet:toggle',
     setGravityEnabled: 'live2d-pet:set-gravity-enabled',
+    setWindowPerchEnabled: 'live2d-pet:set-window-perch-enabled',
+    setWorkRhythmEnabled: 'live2d-pet:set-work-rhythm-enabled',
     setScale: 'live2d-pet:set-scale',
     setAlwaysOnTop: 'live2d-pet:set-always-on-top',
     resetPosition: 'live2d-pet:reset-position',
@@ -146,10 +148,27 @@ export type Live2DPetWindowResult = {
   visible: boolean
   alwaysOnTop: boolean
   gravityEnabled: boolean
+  windowPerchEnabled: boolean
+  workRhythmEnabled: boolean
   scaleMultiplier: Live2DPetScaleMultiplier
 }
 
 export type Live2DPetPhysicsPhase = 'fall' | 'bounce' | 'wall-bonk' | 'land'
+
+export type DesktopWorkRhythmState = 'active' | 'focused' | 'idle'
+
+export type DesktopPerchSurfaceKind =
+  | 'none'
+  | 'window-top'
+  | 'window-side-left'
+  | 'window-side-right'
+
+export type Live2DPetViewportInsets = {
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
 
 export type Live2DPetDragPoint = {
   screenX: number
@@ -239,10 +258,13 @@ export type Live2DPetSyncSnapshot = {
   visible: boolean
   alwaysOnTop: boolean
   gravityEnabled: boolean
+  windowPerchEnabled: boolean
+  workRhythmEnabled: boolean
   scaleMultiplier: Live2DPetScaleMultiplier
   context: Live2DPetCharacterContext
   rendererPreferences: PetRendererPreferences
   screenObservationPaused: boolean
+  viewportInsets?: Live2DPetViewportInsets
 }
 
 export type Live2DPetRendererCommand =
@@ -276,6 +298,24 @@ export type Live2DPetMainCommand =
       impactSpeed: number
       vx: number
       vy: number
+    }
+  | {
+      type: 'desktop-rhythm-update'
+      enabled: boolean
+      state: DesktopWorkRhythmState
+      idleSeconds: number
+      continuousActiveMinutes: number
+      windowSwitchesPerMin: number
+      sedentaryReminderDue: boolean
+    }
+  | {
+      type: 'desktop-perch-state'
+      perched: boolean
+      surface: DesktopPerchSurfaceKind
+    }
+  | {
+      type: 'viewport-insets-update'
+      insets: Live2DPetViewportInsets
     }
   | {
       type: 'trigger-manual-proactive'
@@ -350,6 +390,14 @@ export type IpcInvokeContract = {
   }
   [IPC_CHANNELS.live2dPet.toggle]: { args: []; result: Live2DPetWindowResult }
   [IPC_CHANNELS.live2dPet.setGravityEnabled]: {
+    args: [enabled: boolean]
+    result: Live2DPetWindowResult
+  }
+  [IPC_CHANNELS.live2dPet.setWindowPerchEnabled]: {
+    args: [enabled: boolean]
+    result: Live2DPetWindowResult
+  }
+  [IPC_CHANNELS.live2dPet.setWorkRhythmEnabled]: {
     args: [enabled: boolean]
     result: Live2DPetWindowResult
   }
@@ -470,6 +518,8 @@ export type EchoMatePreloadApi = {
     toggle: () => Promise<Live2DPetWindowResult>
     setIgnoreMouseEvents: (ignored: boolean) => void
     setGravityEnabled: (enabled: boolean) => Promise<Live2DPetWindowResult>
+    setWindowPerchEnabled: (enabled: boolean) => Promise<Live2DPetWindowResult>
+    setWorkRhythmEnabled: (enabled: boolean) => Promise<Live2DPetWindowResult>
     setScale: (scaleMultiplier: Live2DPetScaleMultiplier) => Promise<Live2DPetWindowResult>
     setAlwaysOnTop: (alwaysOnTop: boolean) => Promise<Live2DPetWindowResult>
     resetPosition: () => Promise<Live2DPetWindowResult>
@@ -542,16 +592,37 @@ export function isLive2DPetCharacterContext(value: unknown): value is Live2DPetC
   )
 }
 
+export function isLive2DPetViewportInsets(value: unknown): value is Live2DPetViewportInsets {
+  return (
+    isRecord(value) &&
+    typeof value.left === 'number' &&
+    Number.isFinite(value.left) &&
+    value.left >= 0 &&
+    typeof value.right === 'number' &&
+    Number.isFinite(value.right) &&
+    value.right >= 0 &&
+    typeof value.top === 'number' &&
+    Number.isFinite(value.top) &&
+    value.top >= 0 &&
+    typeof value.bottom === 'number' &&
+    Number.isFinite(value.bottom) &&
+    value.bottom >= 0
+  )
+}
+
 export function isLive2DPetSyncSnapshot(value: unknown): value is Live2DPetSyncSnapshot {
   return (
     isRecord(value) &&
     typeof value.visible === 'boolean' &&
     typeof value.alwaysOnTop === 'boolean' &&
     typeof value.gravityEnabled === 'boolean' &&
+    typeof value.windowPerchEnabled === 'boolean' &&
+    typeof value.workRhythmEnabled === 'boolean' &&
     isLive2DPetScaleMultiplier(value.scaleMultiplier) &&
     isLive2DPetCharacterContext(value.context) &&
     isPetRendererPreferences(value.rendererPreferences) &&
-    typeof value.screenObservationPaused === 'boolean'
+    typeof value.screenObservationPaused === 'boolean' &&
+    (value.viewportInsets === undefined || isLive2DPetViewportInsets(value.viewportInsets))
   )
 }
 
@@ -596,6 +667,19 @@ export function isLive2DPetPhysicsPhase(value: unknown): value is Live2DPetPhysi
   return value === 'fall' || value === 'bounce' || value === 'wall-bonk' || value === 'land'
 }
 
+export function isDesktopWorkRhythmState(value: unknown): value is DesktopWorkRhythmState {
+  return value === 'active' || value === 'focused' || value === 'idle'
+}
+
+export function isDesktopPerchSurfaceKind(value: unknown): value is DesktopPerchSurfaceKind {
+  return (
+    value === 'none' ||
+    value === 'window-top' ||
+    value === 'window-side-left' ||
+    value === 'window-side-right'
+  )
+}
+
 export function isLive2DPetRendererCommand(value: unknown): value is Live2DPetRendererCommand {
   if (!isRecord(value)) return false
   if (value.type === 'select-character') return isLive2DPetCharacterContext(value)
@@ -631,6 +715,28 @@ export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
       typeof value.vy === 'number' &&
       Number.isFinite(value.vy)
     )
+  }
+  if (value.type === 'desktop-rhythm-update') {
+    return (
+      typeof value.enabled === 'boolean' &&
+      isDesktopWorkRhythmState(value.state) &&
+      typeof value.idleSeconds === 'number' &&
+      Number.isFinite(value.idleSeconds) &&
+      value.idleSeconds >= 0 &&
+      typeof value.continuousActiveMinutes === 'number' &&
+      Number.isFinite(value.continuousActiveMinutes) &&
+      value.continuousActiveMinutes >= 0 &&
+      typeof value.windowSwitchesPerMin === 'number' &&
+      Number.isFinite(value.windowSwitchesPerMin) &&
+      value.windowSwitchesPerMin >= 0 &&
+      typeof value.sedentaryReminderDue === 'boolean'
+    )
+  }
+  if (value.type === 'desktop-perch-state') {
+    return typeof value.perched === 'boolean' && isDesktopPerchSurfaceKind(value.surface)
+  }
+  if (value.type === 'viewport-insets-update') {
+    return isLive2DPetViewportInsets(value.insets)
   }
   if (value.type === 'apply-style-to-profile') {
     return isPositiveInteger(value.characterId) && isLive2DModelId(value.modelId)

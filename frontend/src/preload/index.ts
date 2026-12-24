@@ -230,6 +230,18 @@ const api = {
       }
       return invokeMain(IPC_CHANNELS.live2dPet.setGravityEnabled, enabled)
     },
+    setWindowPerchEnabled: (enabled: boolean) => {
+      if (typeof enabled !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_WINDOW_PERCH_ENABLED')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.setWindowPerchEnabled, enabled)
+    },
+    setWorkRhythmEnabled: (enabled: boolean) => {
+      if (typeof enabled !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_WORK_RHYTHM_ENABLED')
+      }
+      return invokeMain(IPC_CHANNELS.live2dPet.setWorkRhythmEnabled, enabled)
+    },
     setScale: (scaleMultiplier: Live2DPetScaleMultiplier) => {
       if (!isLive2DPetScaleMultiplier(scaleMultiplier)) {
         throw new Error('INVALID_LIVE2D_PET_SCALE')

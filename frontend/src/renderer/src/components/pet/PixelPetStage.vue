@@ -22,6 +22,7 @@ import { PixelPetRendererAdapter } from '@renderer/pet/pixel/PixelPetRendererAda
 import type {
   CompanionBehaviorSignal,
   CompanionBondHydration,
+  DesktopWorkRhythmPayload,
   PetBodyHitZone,
   PetBubbleAnchor,
   PetInteractionEvent,
@@ -30,6 +31,7 @@ import type {
   PetRenderState,
   PetStageBackdropMode
 } from '@renderer/pet/rendererContract'
+import type { DesktopPerchSurfaceKind } from '@shared/electronIpcContract'
 import type {
   SessionAffinitySnapshot,
   SpeciesIdleStateId
@@ -58,6 +60,8 @@ export interface PixelPetStageProps {
   characterKey?: string | null
   powerPaused?: boolean
   preserveCatSulking?: boolean
+  desktopWorkRhythm?: DesktopWorkRhythmPayload | null
+  desktopPerchSurface?: DesktopPerchSurfaceKind
   stageOffsetX?: number
   stageOffsetY?: number
 }
@@ -85,6 +89,8 @@ const props = withDefaults(defineProps<PixelPetStageProps>(), {
   characterKey: null,
   powerPaused: false,
   preserveCatSulking: false,
+  desktopWorkRhythm: null,
+  desktopPerchSurface: 'none',
   stageOffsetX: 0,
   stageOffsetY: 0
 })
@@ -120,7 +126,9 @@ function buildRenderState(): PetRenderState {
     emotionSyncSequence: props.emotionSyncSequence ?? 0,
     characterKey: props.characterKey ?? null,
     powerPaused: props.powerPaused ?? false,
-    preserveCatSulking: props.preserveCatSulking ?? false
+    preserveCatSulking: props.preserveCatSulking ?? false,
+    desktopWorkRhythm: props.desktopWorkRhythm ?? null,
+    desktopPerchSurface: props.desktopPerchSurface ?? 'none'
   }
 }
 
@@ -149,7 +157,9 @@ watch(
     props.emotionSyncSequence,
     props.characterKey,
     props.powerPaused,
-    props.preserveCatSulking
+    props.preserveCatSulking,
+    props.desktopWorkRhythm,
+    props.desktopPerchSurface
   ],
   () => {
     adapter?.updateState(buildRenderState())

@@ -86,13 +86,19 @@ function buildCatBaseOverlay(ctx: OverlayBuildContext): SpeciesBehaviorOverlay {
   const bodyFrameOverride =
     ctx.emotion === 'calm' ? (breathPhase > 0.62 ? 'normal_1' : 'normal_0') : null
 
+  const perchedOnTop = ctx.perchSurface === 'window-top'
   return {
     ...createNeutralSpeciesOverlay('base_aloof'),
     bodyFrameOverride,
     eyeStyleOverride: ctx.isBlinking ? 'blink' : null,
-    // Aloof feline gaze: eyes track subtly, body stays poised (extraOffsetX = 0)
+    // Aloof feline gaze: eyes track subtly, body stays poised (extraOffsetX = 0); glances down when perched on a window top bar
     pupilOffsetX: ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookX : 0,
-    pupilOffsetY: ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookY : 0,
+    pupilOffsetY:
+      ctx.hasCursorLook && !ctx.isBlinking
+        ? ctx.cursorLookY
+        : perchedOnTop && !ctx.isBlinking
+          ? 1
+          : 0,
     scaleX,
     scaleY
   }
@@ -833,31 +839,56 @@ export const catProfile: SpeciesProfile = {
     const affinityBoost = context.affinity * 0.24
     const annoyed =
       context.annoyance > 0.25 || context.emotion === 'angry' || context.emotion === 'disappointed'
+    const rhythm = context.workRhythm?.enabled ? context.workRhythm.state : null
+    const perchedOnTop = context.perchSurface === 'window-top'
+    const idleSleepBoost = rhythm === 'idle' ? 0.22 : 0
+    const activeAlertBoost = rhythm === 'active' ? 0.16 : 0
+    const focusedCalmBoost = rhythm === 'focused' ? 0.14 : 0
+    const focusedButterflyDamp = rhythm === 'focused' ? -0.18 : 0
+    const perchPoiseBoost = perchedOnTop ? 0.1 : 0
 
     return [
       {
         state: 'yawn',
-        utility: clamp01(isAfternoon ? 0.96 : isDeepNight ? 0.92 : isNocturnalPeak ? 0.32 : 0.54)
+        utility: clamp01(
+          (isAfternoon ? 0.96 : isDeepNight ? 0.92 : isNocturnalPeak ? 0.32 : 0.54) + idleSleepBoost
+        )
       },
       {
         state: 'mini_stretch',
-        utility: clamp01(isAfternoon ? 0.72 : isMorning ? 0.64 : isNocturnalPeak ? 0.38 : 0.46)
+        utility: clamp01(
+          (isAfternoon ? 0.72 : isMorning ? 0.64 : isNocturnalPeak ? 0.38 : 0.46) +
+            idleSleepBoost * 0.7
+        )
       },
       {
         state: 'cat_grooming',
-        utility: clamp01((isAfternoon ? 0.66 : isNocturnalPeak ? 0.62 : 0.68) + affinityBoost)
+        utility: clamp01(
+          (isAfternoon ? 0.66 : isNocturnalPeak ? 0.62 : 0.68) +
+            affinityBoost +
+            focusedCalmBoost +
+            perchPoiseBoost
+        )
       },
       {
         state: 'cat_stalk_butterfly',
-        utility: clamp01(isNocturnalPeak ? 0.86 : isAfternoon ? 0.42 : 0.54)
+        utility: clamp01(
+          (isNocturnalPeak ? 0.86 : isAfternoon ? 0.42 : 0.54) + focusedButterflyDamp
+        )
       },
       {
         state: 'cat_ear_twitch_alert',
-        utility: clamp01(isNocturnalPeak ? 0.94 : isAfternoon ? 0.42 : 0.52)
+        utility: clamp01(
+          (isNocturnalPeak ? 0.94 : isAfternoon ? 0.42 : 0.52) + activeAlertBoost + perchPoiseBoost
+        )
       },
       {
         state: 'look_side_eye',
-        utility: clamp01(isNocturnalPeak ? 0.88 : isAfternoon ? 0.45 : 0.56)
+        utility: clamp01(
+          (isNocturnalPeak ? 0.88 : isAfternoon ? 0.45 : 0.56) +
+            activeAlertBoost +
+            focusedCalmBoost * 0.8
+        )
       },
       {
         state: 'cat_ignore_turnaway',

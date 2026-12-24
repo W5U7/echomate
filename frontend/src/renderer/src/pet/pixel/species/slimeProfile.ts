@@ -77,15 +77,24 @@ function buildSlimeBaseOverlay(ctx: OverlayBuildContext): SpeciesBehaviorOverlay
   const scaleX = applyBreathScale ? 1 / scaleY : 1
   const bodyFrameOverride = ctx.emotion === 'calm' ? (wave > 0.2 ? 'normal_1' : 'normal_0') : null
 
+  const sideCling =
+    ctx.perchSurface === 'window-side-left' || ctx.perchSurface === 'window-side-right'
+  const clingOffsetX =
+    ctx.perchSurface === 'window-side-left' ? 2 : ctx.perchSurface === 'window-side-right' ? -2 : 0
+  const effectiveScaleX = sideCling ? scaleX * 0.92 : scaleX
+  const effectiveScaleY = sideCling ? scaleY * 1.06 : scaleY
+
   return {
     ...createNeutralSpeciesOverlay('base_jiggle'),
     bodyFrameOverride,
     eyeStyleOverride: ctx.isBlinking ? 'blink' : null,
-    // Viscous lag gaze is filtered in SpeciesStateMachine (tau = 120ms); body stays centered
+    // Viscous lag gaze is filtered in SpeciesStateMachine (tau = 120ms); hugs side edge when clinging
     pupilOffsetX: ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookX : 0,
     pupilOffsetY: ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookY : 0,
-    scaleX,
-    scaleY
+    extraOffsetX: clingOffsetX,
+    scaleX: effectiveScaleX,
+    scaleY: effectiveScaleY,
+    ...(sideCling ? { anatomyStateOverride: 'crown-bob:core-glow' } : {})
   }
 }
 
@@ -800,17 +809,24 @@ export const slimeProfile: SpeciesProfile = {
   exclusiveStates: new Set(SLIME_EXCLUSIVE_STATES),
   stateDurationsMs: SLIME_DURATIONS_MS,
   computeIdleUtilities(context: IdleUtilityContext) {
-    // Slime has zero circadian modulation; physical bounce energy boosts belly star pop & melt puddle!
+    // Slime has zero circadian modulation; physical bounce energy & work rhythm bias jelly playfulness!
     const bounceBoost = context.recentBounceEnergy * 0.22
     const happyBoost = context.emotion === 'happy' ? 0.36 : 0
+    const rhythm = context.workRhythm?.enabled ? context.workRhythm.state : null
+    const focusedMeltBoost = rhythm === 'focused' ? 0.14 : 0
+    const activePlayBoost = rhythm === 'active' ? 0.18 : 0
+    const idleMeltBoost = rhythm === 'idle' ? 0.2 : 0
 
     return [
-      { state: 'look_core_drift', utility: 0.9 },
-      { state: 'slime_doze_puddle', utility: clamp01(0.86 + bounceBoost * 0.6) },
-      { state: 'slime_belly_star_pop', utility: clamp01(0.72 + bounceBoost) },
-      { state: 'slime_crown_slip_recover', utility: 0.64 },
+      { state: 'look_core_drift', utility: clamp01(0.9 + focusedMeltBoost * 0.4) },
+      {
+        state: 'slime_doze_puddle',
+        utility: clamp01(0.86 + bounceBoost * 0.6 + focusedMeltBoost + idleMeltBoost)
+      },
+      { state: 'slime_belly_star_pop', utility: clamp01(0.72 + bounceBoost + activePlayBoost) },
+      { state: 'slime_crown_slip_recover', utility: clamp01(0.64 + activePlayBoost) },
       { state: 'slime_bubble_split_preview', utility: clamp01(0.5 + happyBoost) },
-      { state: 'yawn', utility: 0.58 },
+      { state: 'yawn', utility: clamp01(0.58 + idleMeltBoost) },
       { state: 'mini_stretch', utility: 0.58 }
     ]
   },

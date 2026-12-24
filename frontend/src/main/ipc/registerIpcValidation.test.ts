@@ -39,6 +39,8 @@ describe('IPC boundary payload validation (P2-2 & P2-6)', () => {
       open: vi.fn(),
       toggle: vi.fn(),
       setGravityEnabled: vi.fn(),
+      setWindowPerchEnabled: vi.fn(),
+      setWorkRhythmEnabled: vi.fn(),
       setScale: vi.fn(),
       setAlwaysOnTop: vi.fn(),
       resetPosition: vi.fn(),
@@ -62,6 +64,16 @@ describe('IPC boundary payload validation (P2-2 & P2-6)', () => {
     // Main-only commands must be rejected from renderer upstream channel
     for (const forged of [
       { type: 'physics-event', phase: 'fall', impactSpeed: 1, vx: 0, vy: 1 },
+      {
+        type: 'desktop-rhythm-update',
+        enabled: true,
+        state: 'focused',
+        idleSeconds: 0,
+        continuousActiveMinutes: 10,
+        windowSwitchesPerMin: 0.3,
+        sedentaryReminderDue: false
+      },
+      { type: 'desktop-perch-state', perched: true, surface: 'window-top' },
       { type: 'system-power-state', paused: true },
       { type: 'set-gravity-enabled', enabled: true },
       {
@@ -203,5 +215,56 @@ describe('IPC boundary payload validation (P2-2 & P2-6)', () => {
         mainFrame as unknown as Electron.WebFrameMain
       )
     ).toThrow(/IPC_UNAUTHORIZED/)
+  })
+
+  it('validates Phase 3 setWindowPerchEnabled and setWorkRhythmEnabled boolean IPC payloads', () => {
+    const { ipcMain, invokeHandlers, authorizer } = createIpcHarness()
+    const port: Live2DIpcPort = {
+      open: vi.fn(),
+      toggle: vi.fn(),
+      setGravityEnabled: vi.fn(),
+      setWindowPerchEnabled: vi.fn().mockReturnValue({
+        visible: true,
+        alwaysOnTop: true,
+        gravityEnabled: false,
+        windowPerchEnabled: false,
+        workRhythmEnabled: true,
+        scaleMultiplier: 1
+      }),
+      setWorkRhythmEnabled: vi.fn().mockReturnValue({
+        visible: true,
+        alwaysOnTop: true,
+        gravityEnabled: false,
+        windowPerchEnabled: false,
+        workRhythmEnabled: false,
+        scaleMultiplier: 1
+      }),
+      setScale: vi.fn(),
+      setAlwaysOnTop: vi.fn(),
+      resetPosition: vi.fn(),
+      getSyncSnapshot: vi.fn(),
+      setRendererPreferences: vi.fn(),
+      setIgnoreMouseEvents: vi.fn(),
+      showContextMenu: vi.fn(),
+      openChat: vi.fn(),
+      beginDrag: vi.fn(),
+      moveDrag: vi.fn(),
+      endDrag: vi.fn(),
+      handleCommand: vi.fn(),
+      openMainChat: vi.fn()
+    }
+    registerLive2DIpc(ipcMain, authorizer, port)
+
+    const fakeEvent = { sender: {} }
+    const setPerch = invokeHandlers.get(IPC_CHANNELS.live2dPet.setWindowPerchEnabled)!
+    const setRhythm = invokeHandlers.get(IPC_CHANNELS.live2dPet.setWorkRhythmEnabled)!
+
+    expect(() => setPerch(fakeEvent, 'true')).toThrow('INVALID_LIVE2D_PET_WINDOW_PERCH_ENABLED')
+    expect(() => setRhythm(fakeEvent, 1)).toThrow('INVALID_LIVE2D_PET_WORK_RHYTHM_ENABLED')
+
+    expect(setPerch(fakeEvent, false)).toMatchObject({ windowPerchEnabled: false })
+    expect(setRhythm(fakeEvent, false)).toMatchObject({ workRhythmEnabled: false })
+    expect(port.setWindowPerchEnabled).toHaveBeenCalledWith(false)
+    expect(port.setWorkRhythmEnabled).toHaveBeenCalledWith(false)
   })
 })

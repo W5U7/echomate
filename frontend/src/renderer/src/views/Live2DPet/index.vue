@@ -6,6 +6,8 @@
       variant="pet"
       :activity="petState.phase"
       :character-key="characterKey"
+      :desktop-perch-surface="desktopPerchSurface"
+      :desktop-work-rhythm="desktopWorkRhythm"
       :emotion="petState.emotion"
       :emotion-sync-sequence="petState.emotionSyncSequence"
       :micro-action="petState.microAction"
@@ -27,6 +29,7 @@
       :pixel-style="effectivePixelStyle"
       :text="bubbleText"
       :tone="bubbleTone"
+      :viewport-insets="viewportInsets"
       :visible="bubbleVisible"
       @dismiss="handleBubbleDismiss"
       @handoff="handleBubbleHandoff"
@@ -50,6 +53,7 @@
       ref="tryOnPillRef"
       class="pet-tryon-pill"
       :class="{ 'is-compact': isCompactScale }"
+      :style="tryOnPillStyle"
       role="status"
       aria-label="当前处于桌宠外观临时试穿模式"
       title="临时试穿中：点击应用保存为伙伴形态，或点击还原退出试穿"
@@ -80,6 +84,7 @@
       :visible="quickReplyVisible"
       :sending="quickReplySending"
       :scale-multiplier="scaleMultiplier"
+      :viewport-insets="viewportInsets"
       @submit="handleQuickReplySubmit"
       @close="closeQuickReply"
       @open-chat="handleQuickReplyOpenChat"
@@ -108,8 +113,10 @@ import { reportLive2DProactiveFeedbackByCharacter } from '@renderer/services/scr
 import type { ChatStreamEvent } from '@renderer/types/chatStreamContract'
 import { getErrorMessage } from '@renderer/utils'
 import type {
+  DesktopPerchSurfaceKind,
   Live2DPetCharacterContext,
   Live2DPetCommand,
+  Live2DPetViewportInsets,
   ProactiveContextAnchor
 } from '@shared/electronIpcContract'
 import {
@@ -131,6 +138,7 @@ import PixelPetStage, {
 import { getSpeciesGestureProfile } from '@renderer/pet/pixel/speciesGestureProfile'
 import type {
   CompanionBehaviorSignal,
+  DesktopWorkRhythmPayload,
   PetBubbleAnchor,
   PetInteractionEvent,
   PetInteractionOutcome
@@ -162,6 +170,13 @@ const BOND_SYNC_THROTTLE_MS = 10_000
 const SLIME_STRESS_PROACTIVE_COOLDOWN_MS = 5 * 60_000
 const DOG_ATTENTION_WELCOME_COOLDOWN_MS = 30_000
 const RECENT_BUBBLE_HIDE_WINDOW_MS = 60_000
+const SEDENTARY_REMINDER_BUBBLE_COOLDOWN_MS = 55 * 60_000
+
+const SEDENTARY_REMINDER_COPY_BY_STYLE: Readonly<Record<PixelPetStyle, string>> = {
+  cat: '……盯屏幕快一小时了，本喵都看累了，快起来喝口水吧。',
+  dog: '汪！已经连续专注满 1 小时啦，起来伸个懒腰喝口水吧～',
+  slime: '啵唧～核心温度有点高啦，活动一下肩膀放松下吧！'
+}
 
 const REACTION_BADGE_LABELS: Readonly<Record<string, string>> = {
   peek: '👀 静默陪看',
@@ -196,6 +211,10 @@ const tryOnPillRef = ref<HTMLElement | null>(null)
 const gravityEnabled = ref(false)
 const scaleMultiplier = ref<Live2DPetScaleMultiplier>(DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER)
 const systemPowerPaused = ref(false)
+const desktopWorkRhythm = ref<DesktopWorkRhythmPayload | null>(null)
+const desktopPerchSurface = ref<DesktopPerchSurfaceKind>('none')
+const viewportInsets = ref<Live2DPetViewportInsets>({ left: 0, right: 0, top: 0, bottom: 0 })
+const viewportHeight = ref<number>(typeof window !== 'undefined' ? window.innerHeight : 520)
 const bubbleMaxBottomPx = ref<number | null>(null)
 const quickReplyVisible = ref(false)
 const quickReplySending = ref(false)
@@ -224,6 +243,7 @@ let pendingBondPlayDelta = 0
 let pendingBondInteractionKind: string | null = null
 let lastSlimeStressProactiveAtMs = -Infinity
 let lastDogAttentionWelcomeAtMs = -Infinity
+let lastSedentaryBubbleAtMs = -Infinity
 let catSulkingResetTimer: ReturnType<typeof setTimeout> | null = null
 
 const bubble = useLive2DPetBubble({
@@ -278,12 +298,68 @@ const reactionBadgeText = computed(() => {
   const labels = isCompactScale.value ? REACTION_BADGE_COMPACT_LABELS : REACTION_BADGE_LABELS
   return labels[badge.microAction] ?? (isCompactScale.value ? '✨ 陪伴' : '✨ 静默陪伴')
 })
-const reactionBadgeStyle = computed<CSSProperties>(() => {
-  if (bubbleMaxBottomPx.value === null) {
-    return { top: '14px' }
+function normalizeViewportInsets(
+  insets: Live2DPetViewportInsets | undefined
+): Live2DPetViewportInsets {
+  return {
+    left: Math.max(0, Math.round(insets?.left ?? 0)),
+    right: Math.max(0, Math.round(insets?.right ?? 0)),
+    top: Math.max(0, Math.round(insets?.top ?? 0)),
+    bottom: Math.max(0, Math.round(insets?.bottom ?? 0))
   }
-  const top = Math.max(8, Math.round(bubbleMaxBottomPx.value - 26))
-  return { top: `${top}px` }
+}
+
+function buildClampedHorizontalCenterStyle(
+  insets: Live2DPetViewportInsets,
+  baseEdgePx: number
+): Pick<CSSProperties, 'left' | 'maxWidth'> {
+  const leftPad = insets.left > 0 ? Math.max(baseEdgePx, insets.left + 8) : baseEdgePx
+  const rightPad = insets.right > 0 ? Math.max(baseEdgePx, insets.right + 8) : baseEdgePx
+  const offsetPx = (leftPad - rightPad) / 2
+  const left =
+    offsetPx === 0
+      ? '50%'
+      : offsetPx > 0
+        ? `calc(50% + ${offsetPx}px)`
+        : `calc(50% - ${Math.abs(offsetPx)}px)`
+  return {
+    left,
+    maxWidth: `calc(100% - ${leftPad + rightPad}px)`
+  }
+}
+
+const reactionBadgeStyle = computed<CSSProperties>(() => {
+  const insets = viewportInsets.value
+  const topFloor = insets.top > 0 ? Math.max(8, insets.top + 8) : 8
+  const rawTop =
+    bubbleMaxBottomPx.value === null
+      ? Math.max(14, topFloor)
+      : Math.max(topFloor, Math.round(bubbleMaxBottomPx.value - 26))
+  const bottomLimit =
+    insets.bottom > 0 && viewportHeight.value > 0
+      ? Math.max(topFloor, viewportHeight.value - insets.bottom - 8 - 24)
+      : rawTop
+  const top = Math.min(rawTop, bottomLimit)
+  return {
+    top: `${top}px`,
+    ...buildClampedHorizontalCenterStyle(insets, 4)
+  }
+})
+
+const tryOnPillStyle = computed<CSSProperties>(() => {
+  const insets = viewportInsets.value
+  const baseBottom = isCompactScale.value ? 4 : 6
+  const rawBottom = insets.bottom > 0 ? Math.max(baseBottom, insets.bottom + 8) : baseBottom
+  const topFloor = insets.top > 0 ? Math.max(8, insets.top + 8) : 8
+  const maxBottom =
+    viewportHeight.value > 0
+      ? Math.max(baseBottom, viewportHeight.value - topFloor - 26)
+      : rawBottom
+  const bottom = Math.min(rawBottom, maxBottom)
+  return {
+    bottom: `${bottom}px`,
+    ...buildClampedHorizontalCenterStyle(insets, 3)
+  }
 })
 
 const pointer = useLive2DPetPointer({
@@ -922,6 +998,47 @@ function handleCommand(command: Live2DPetCommand): void {
     return
   }
 
+  if (command.type === 'desktop-perch-state') {
+    desktopPerchSurface.value = command.perched ? command.surface : 'none'
+    return
+  }
+
+  if (command.type === 'viewport-insets-update') {
+    viewportInsets.value = normalizeViewportInsets(command.insets)
+    return
+  }
+
+  if (command.type === 'desktop-rhythm-update') {
+    desktopWorkRhythm.value = command.enabled
+      ? {
+          enabled: true,
+          state: command.state,
+          idleSeconds: command.idleSeconds,
+          continuousActiveMinutes: command.continuousActiveMinutes,
+          windowSwitchesPerMin: command.windowSwitchesPerMin,
+          sedentaryReminderDue: command.sedentaryReminderDue
+        }
+      : null
+    if (
+      command.enabled &&
+      command.sedentaryReminderDue &&
+      !bubbleVisible.value &&
+      !quickReplyVisible.value &&
+      !isDragging.value &&
+      !systemPowerPaused.value &&
+      !preserveCatSulking.value &&
+      Date.now() - lastSedentaryBubbleAtMs >= SEDENTARY_REMINDER_BUBBLE_COOLDOWN_MS
+    ) {
+      lastSedentaryBubbleAtMs = Date.now()
+      bubble.show(
+        SEDENTARY_REMINDER_COPY_BY_STYLE[effectivePixelStyle.value],
+        'normal',
+        BUBBLE_AUTO_HIDE_MS
+      )
+    }
+    return
+  }
+
   if (command.type === 'character-deleted') {
     const result = dispatchLive2DPetEvent(command)
     if (result === 'applied') {
@@ -1038,6 +1155,9 @@ async function initializePetRuntime(): Promise<void> {
     if (!mounted) return
     gravityEnabled.value = snapshot.gravityEnabled
     scaleMultiplier.value = snapshot.scaleMultiplier
+    if (snapshot.viewportInsets) {
+      viewportInsets.value = normalizeViewportInsets(snapshot.viewportInsets)
+    }
     lastScreenObservationPaused = Boolean(snapshot.screenObservationPaused)
     lastPetWindowVisible = Boolean(snapshot.visible)
     dispatchLive2DPetEvent({
@@ -1134,6 +1254,9 @@ function syncBubbleAnchor(): void {
 }
 
 function handleWindowResize(): void {
+  if (typeof window !== 'undefined') {
+    viewportHeight.value = window.innerHeight
+  }
   syncBubbleAnchor()
 }
 
@@ -1178,12 +1301,24 @@ watch(
 
 onMounted(() => {
   mounted = true
+  if (typeof window !== 'undefined') {
+    viewportHeight.value = window.innerHeight
+  }
   pointer.start()
   window.addEventListener('resize', handleWindowResize)
   removeCommandListener = window.api.live2dPet.onCommand(handleCommand)
   removeStateSyncListener = window.api.live2dPet.onStateSync((snapshot) => {
     gravityEnabled.value = snapshot.gravityEnabled
     scaleMultiplier.value = snapshot.scaleMultiplier
+    if (snapshot.viewportInsets) {
+      viewportInsets.value = normalizeViewportInsets(snapshot.viewportInsets)
+    }
+    if (snapshot.windowPerchEnabled === false) {
+      desktopPerchSurface.value = 'none'
+    }
+    if (snapshot.workRhythmEnabled === false) {
+      desktopWorkRhythm.value = null
+    }
 
     const nextVisible = Boolean(snapshot.visible)
     const nextPaused = Boolean(snapshot.screenObservationPaused)
@@ -1247,6 +1382,9 @@ onBeforeUnmount(() => {
   quickReplySending.value = false
   clearPendingBondSync()
   setCatSulkingWindow(0)
+  desktopWorkRhythm.value = null
+  desktopPerchSurface.value = 'none'
+  viewportInsets.value = { left: 0, right: 0, top: 0, bottom: 0 }
   lastShownBubbleForHideFeedback = null
   clearPendingQuickReply()
   closeQuickReply()
@@ -1307,6 +1445,7 @@ onBeforeUnmount(() => {
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
+  box-sizing: border-box;
   max-width: calc(100% - 8px);
   padding: 3px 10px;
   border-radius: 999px;
@@ -1351,11 +1490,13 @@ onBeforeUnmount(() => {
   left: 50%;
   transform: translateX(-50%);
   z-index: 32;
+  box-sizing: border-box;
   max-width: calc(100% - 6px);
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 3px 7px;
+  overflow: hidden;
   border-radius: 999px;
   border: 1px solid rgba(82, 119, 255, 0.45);
   background: rgba(255, 255, 255, 0.94);
@@ -1380,10 +1521,14 @@ onBeforeUnmount(() => {
 }
 
 .pet-tryon-label {
+  min-width: 0;
   padding-left: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pet-tryon-btn {
+  flex-shrink: 0;
   border: 1px solid rgba(114, 134, 172, 0.35);
   border-radius: 999px;
   background: rgba(242, 246, 255, 0.95);

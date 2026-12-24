@@ -1,9 +1,22 @@
-import type { Live2DPetPhysicsPhase } from '@shared/electronIpcContract'
+import type {
+  DesktopPerchSurfaceKind,
+  DesktopWorkRhythmState,
+  Live2DPetPhysicsPhase
+} from '@shared/electronIpcContract'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 export type PetStageBackdropMode = 'studio' | 'dark' | 'checker'
 
 export type PetBodyHitZone = 'crown_ear' | 'head_cheek' | 'belly' | 'tail_rear'
+
+export interface DesktopWorkRhythmPayload {
+  enabled: boolean
+  state: DesktopWorkRhythmState
+  idleSeconds: number
+  continuousActiveMinutes: number
+  windowSwitchesPerMin: number
+  sedentaryReminderDue: boolean
+}
 
 export interface PetBubbleAnchor {
   /** Horizontal center ratio in viewport [0..1] */
@@ -50,6 +63,10 @@ export interface PetRenderState {
   powerPaused?: boolean
   /** True when a cat cold-war sulking lock should resist interruption by routine background bubbles */
   preserveCatSulking?: boolean
+  /** Optional zero-privacy-risk desktop work rhythm snapshot (active | focused | idle) */
+  desktopWorkRhythm?: DesktopWorkRhythmPayload | null
+  /** Optional active foreground window perch / side-cling surface */
+  desktopPerchSurface?: DesktopPerchSurfaceKind
 }
 
 export type CompanionBehaviorSignal =

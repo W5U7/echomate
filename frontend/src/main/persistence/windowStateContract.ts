@@ -29,6 +29,8 @@ export type Live2DPetWindowState = {
   bounds?: PersistedWindowBounds
   alwaysOnTop?: boolean
   gravityEnabled?: boolean
+  windowPerchEnabled?: boolean
+  workRhythmEnabled?: boolean
   scaleMultiplier?: Live2DPetScaleMultiplier
   rendererPreferences?: PetRendererPreferences
 }
@@ -59,20 +61,37 @@ export function serializeMainWindowSettings(settings: MainWindowSettings): strin
   )
 }
 
+const LIVE2D_PET_WINDOW_STATE_KEYS = [
+  'bounds',
+  'alwaysOnTop',
+  'gravityEnabled',
+  'windowPerchEnabled',
+  'workRhythmEnabled',
+  'scaleMultiplier',
+  'rendererPreferences'
+] as const
+
 export function decodeLive2DPetWindowState(value: unknown): Live2DPetWindowState {
   if (!isRecord(value)) {
     throw new Error('INVALID_LIVE2D_PET_WINDOW_STATE')
   }
-  assertExactKeys(
-    value,
-    ['bounds', 'alwaysOnTop', 'gravityEnabled', 'scaleMultiplier', 'rendererPreferences'],
-    'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS'
+  assertExactKeys(value, LIVE2D_PET_WINDOW_STATE_KEYS, 'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS')
+
+  const windowPerchEnabled = readPersistedBooleanFlag(
+    value.windowPerchEnabled,
+    'INVALID_LIVE2D_PET_WINDOW_PERCH_ENABLED'
+  )
+  const workRhythmEnabled = readPersistedBooleanFlag(
+    value.workRhythmEnabled,
+    'INVALID_LIVE2D_PET_WORK_RHYTHM_ENABLED'
   )
 
   return {
     bounds: readPersistedWindowBounds(value.bounds),
     alwaysOnTop: readPersistedAlwaysOnTop(value.alwaysOnTop),
     gravityEnabled: readPersistedGravityEnabled(value.gravityEnabled),
+    ...(windowPerchEnabled !== undefined ? { windowPerchEnabled } : {}),
+    ...(workRhythmEnabled !== undefined ? { workRhythmEnabled } : {}),
     scaleMultiplier: readPersistedScaleMultiplier(value.scaleMultiplier),
     rendererPreferences: readPersistedRendererPreferences(value.rendererPreferences)
   }
@@ -83,13 +102,17 @@ export function parseLive2DPetWindowState(json: string): Live2DPetWindowState {
 }
 
 export function serializeLive2DPetWindowState(state: Live2DPetWindowState): string {
-  assertExactKeys(
-    state,
-    ['bounds', 'alwaysOnTop', 'gravityEnabled', 'scaleMultiplier', 'rendererPreferences'],
-    'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS'
-  )
+  assertExactKeys(state, LIVE2D_PET_WINDOW_STATE_KEYS, 'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS')
   const bounds = state.bounds ? readPersistedWindowBounds(state.bounds) : undefined
   const gravityEnabled = readPersistedGravityEnabled(state.gravityEnabled)
+  const windowPerchEnabled = readPersistedBooleanFlag(
+    state.windowPerchEnabled,
+    'INVALID_LIVE2D_PET_WINDOW_PERCH_ENABLED'
+  )
+  const workRhythmEnabled = readPersistedBooleanFlag(
+    state.workRhythmEnabled,
+    'INVALID_LIVE2D_PET_WORK_RHYTHM_ENABLED'
+  )
   const rendererPreferences = readPersistedRendererPreferences(state.rendererPreferences)
 
   return JSON.stringify(
@@ -97,6 +120,8 @@ export function serializeLive2DPetWindowState(state: Live2DPetWindowState): stri
       bounds,
       alwaysOnTop: state.alwaysOnTop,
       gravityEnabled,
+      ...(windowPerchEnabled !== undefined ? { windowPerchEnabled } : {}),
+      ...(workRhythmEnabled !== undefined ? { workRhythmEnabled } : {}),
       scaleMultiplier: state.scaleMultiplier,
       rendererPreferences
     },
@@ -127,9 +152,13 @@ function readPersistedAlwaysOnTop(value: unknown): boolean | undefined {
 }
 
 function readPersistedGravityEnabled(value: unknown): boolean | undefined {
+  return readPersistedBooleanFlag(value, 'INVALID_LIVE2D_PET_GRAVITY_ENABLED')
+}
+
+function readPersistedBooleanFlag(value: unknown, errorCode: string): boolean | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'boolean') {
-    throw new Error('INVALID_LIVE2D_PET_GRAVITY_ENABLED')
+    throw new Error(errorCode)
   }
   return value
 }

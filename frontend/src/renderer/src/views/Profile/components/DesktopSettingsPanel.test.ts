@@ -23,12 +23,30 @@ import DesktopSettingsPanel from './DesktopSettingsPanel.vue'
 
 describe('DesktopSettingsPanel observation_paused deduplication', () => {
   const setPausedMock = vi.fn()
+  const setWindowPerchEnabledMock = vi.fn()
+  const setWorkRhythmEnabledMock = vi.fn()
 
   beforeEach(() => {
     reportFeedbackMock.mockClear()
     notifySuccessMock.mockClear()
     notifyErrorMock.mockClear()
     setPausedMock.mockReset().mockResolvedValue(true)
+    setWindowPerchEnabledMock.mockReset().mockResolvedValue({
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      windowPerchEnabled: false,
+      workRhythmEnabled: true,
+      scaleMultiplier: 1
+    })
+    setWorkRhythmEnabledMock.mockReset().mockResolvedValue({
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      windowPerchEnabled: true,
+      workRhythmEnabled: false,
+      scaleMultiplier: 1
+    })
     chatWorkspaceStore.reset()
   })
 
@@ -45,6 +63,8 @@ describe('DesktopSettingsPanel observation_paused deduplication', () => {
             visible: petVisible,
             alwaysOnTop: true,
             gravityEnabled: false,
+            windowPerchEnabled: true,
+            workRhythmEnabled: true,
             scaleMultiplier: 1,
             context: { characterId: 15, modelId: 'pixel-cat', emotion: 'calm' },
             rendererPreferences: { defaultPixelStyle: 'cat', pixelStyleOverride: null },
@@ -52,6 +72,8 @@ describe('DesktopSettingsPanel observation_paused deduplication', () => {
           }),
           setAlwaysOnTop: vi.fn(),
           setGravityEnabled: vi.fn(),
+          setWindowPerchEnabled: (...args: unknown[]) => setWindowPerchEnabledMock(...args),
+          setWorkRhythmEnabled: (...args: unknown[]) => setWorkRhythmEnabledMock(...args),
           resetPosition: vi.fn()
         },
         screenObservation: {
@@ -113,6 +135,42 @@ describe('DesktopSettingsPanel observation_paused deduplication', () => {
 
     expect(setPausedMock).toHaveBeenCalledWith(true)
     expect(reportFeedbackMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('Phase 3 OPT-SH-E6: exposes user-closable toggles for window perch and zero-keyhook work rhythm', async () => {
+    installMockApi(true)
+    const wrapper = mount(DesktopSettingsPanel, {
+      global: {
+        stubs: {
+          ScreenObservationWindowPicker: true,
+          ServerConnectionForm: true
+        }
+      }
+    })
+    await flushPromises()
+
+    const perchBtn = wrapper
+      .findAll('button.grouped-row')
+      .find((btn) => btn.text().includes('窗口顶栏栖息'))
+    const rhythmBtn = wrapper
+      .findAll('button.grouped-row')
+      .find((btn) => btn.text().includes('系统空闲节拍感知'))
+
+    expect(perchBtn).toBeDefined()
+    expect(rhythmBtn).toBeDefined()
+    expect(rhythmBtn!.text()).toContain('严禁任何按键钩子')
+    expect(perchBtn!.attributes('aria-pressed')).toBe('true')
+    expect(rhythmBtn!.attributes('aria-pressed')).toBe('true')
+
+    await perchBtn!.trigger('click')
+    await flushPromises()
+    expect(setWindowPerchEnabledMock).toHaveBeenCalledWith(false)
+
+    await rhythmBtn!.trigger('click')
+    await flushPromises()
+    expect(setWorkRhythmEnabledMock).toHaveBeenCalledWith(false)
+
     wrapper.unmount()
   })
 })

@@ -34,6 +34,8 @@ export interface Live2DIpcPort {
   open(context: Live2DPetCharacterContext): MaybePromise<Live2DPetWindowResult>
   toggle(): MaybePromise<Live2DPetWindowResult>
   setGravityEnabled(enabled: boolean): MaybePromise<Live2DPetWindowResult>
+  setWindowPerchEnabled(enabled: boolean): MaybePromise<Live2DPetWindowResult>
+  setWorkRhythmEnabled(enabled: boolean): MaybePromise<Live2DPetWindowResult>
   setScale(scaleMultiplier: Live2DPetScaleMultiplier): MaybePromise<Live2DPetWindowResult>
   setAlwaysOnTop(alwaysOnTop: boolean): MaybePromise<Live2DPetWindowResult>
   resetPosition(): MaybePromise<Live2DPetWindowResult>
@@ -72,6 +74,30 @@ export function registerLive2DIpc(
         throw new Error('INVALID_LIVE2D_PET_GRAVITY_ENABLED')
       }
       return port.setGravityEnabled(enabled)
+    }
+  )
+
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.live2dPet.setWindowPerchEnabled,
+    (_event, enabled) => {
+      if (typeof enabled !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_WINDOW_PERCH_ENABLED')
+      }
+      return port.setWindowPerchEnabled(enabled)
+    }
+  )
+
+  registerInvokeHandler(
+    ipcMain,
+    authorizer,
+    IPC_CHANNELS.live2dPet.setWorkRhythmEnabled,
+    (_event, enabled) => {
+      if (typeof enabled !== 'boolean') {
+        throw new Error('INVALID_LIVE2D_PET_WORK_RHYTHM_ENABLED')
+      }
+      return port.setWorkRhythmEnabled(enabled)
     }
   )
 

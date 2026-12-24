@@ -1,10 +1,12 @@
 import type {
   CompanionBehaviorSignal,
   CompanionBondHydration,
+  DesktopWorkRhythmPayload,
   PetBodyHitZone,
   PetInteractionEvent,
   PetInteractionOutcome
 } from '@renderer/pet/rendererContract'
+import type { DesktopPerchSurfaceKind } from '@shared/electronIpcContract'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 import {
@@ -46,6 +48,10 @@ export interface SpeciesStateTickInput {
   reactionSequence?: number
   /** When true for cat, non-urgent background proactive bubbles do not break back-facing turnaway */
   preserveCatSulking?: boolean
+  /** Optional zero-privacy-risk desktop work rhythm snapshot */
+  desktopWorkRhythm?: DesktopWorkRhythmPayload | null
+  /** Optional active foreground window perch surface */
+  desktopPerchSurface?: DesktopPerchSurfaceKind
 }
 
 export interface SpeciesStateMachineOptions {
@@ -140,6 +146,10 @@ export class SpeciesStateMachine {
   private powerPaused = false
   private powerPausedAtMs: number | null = null
   private hiddenAtMs: number | null = null
+
+  // Phase 3 Desktop environment resonance (zero-privacy-risk work rhythm + window perch)
+  private desktopWorkRhythm: DesktopWorkRhythmPayload | null = null
+  private desktopPerchSurface: DesktopPerchSurfaceKind = 'none'
 
   // Cursor Look-At (raw target + viscous filtered state)
   private hasCursorLook = false
@@ -272,12 +282,112 @@ export class SpeciesStateMachine {
     return this.powerPaused
   }
 
+  getDesktopPerchSurface(): DesktopPerchSurfaceKind {
+    return this.desktopPerchSurface
+  }
+
+  getDesktopWorkRhythm(): DesktopWorkRhythmPayload | null {
+    return this.desktopWorkRhythm ? { ...this.desktopWorkRhythm } : null
+  }
+
+  setDesktopPerchSurface(surface: DesktopPerchSurfaceKind): void {
+    this.desktopPerchSurface = surface
+  }
+
+  /**
+   * Applies zero-privacy-risk desktop work rhythm (`active` | `focused` | `idle`)
+   * and triggers gentle non-intrusive species micro-cues in base idle (or wakes gracefully
+   * from autonomous doze/nap when the user returns via `idle -> active`).
+   */
+  setDesktopWorkRhythm(
+    next: DesktopWorkRhythmPayload | null,
+    options: { suppressCue?: boolean } = {}
+  ): void {
+    const prev = this.desktopWorkRhythm
+    this.desktopWorkRhythm = next && next.enabled ? { ...next } : null
+    if (!this.desktopWorkRhythm || options.suppressCue) return
+
+    // Strictly non-intrusive: never interrupt power pause or cat cold-war sulking!
+    if (this.powerPaused || (this.profile.style === 'cat' && this.isSulkingLocked())) return
+
+    const style = this.profile.style
+    const prevState = prev?.enabled ? prev.state : null
+    const nextState = this.desktopWorkRhythm.state
+
+    // Graceful wake when user returns to the computer (`idle -> active`) while pet dozed/napped
+    if (
+      prevState === 'idle' &&
+      nextState === 'active' &&
+      isSleepState(this.state) &&
+      !this.previewForcedSleep
+    ) {
+      this.inactivityMs = 0
+      this.sleepRetainedThroughEmotion = false
+      this.microIdlePuddleActive = false
+      this.sleepMicroAction = null
+      this.sleepMicroActionElapsedMs = 0
+      const welcomeState: SpeciesIdleStateId =
+        style === 'cat'
+          ? 'cat_ear_twitch_alert'
+          : style === 'dog'
+            ? 'dog_happy_panting'
+            : 'slime_crown_slip_recover'
+      this.enterState(welcomeState, { explicit: true })
+      return
+    }
+
+    // Never interrupt physical motion, direct interactions, active speech, or sleep for other cues
+    if (!isBaseIdleState(this.state)) return
+
+    if (this.desktopWorkRhythm.sedentaryReminderDue) {
+      const stretchState: SpeciesIdleStateId =
+        style === 'slime' ? 'slime_belly_star_pop' : 'mini_stretch'
+      this.enterState(stretchState, { explicit: true })
+      return
+    }
+
+    if (prevState === 'idle' && nextState === 'active') {
+      this.inactivityMs = 0
+      const welcomeState: SpeciesIdleStateId =
+        style === 'cat'
+          ? 'cat_ear_twitch_alert'
+          : style === 'dog'
+            ? 'dog_happy_panting'
+            : 'slime_crown_slip_recover'
+      this.enterState(welcomeState, { explicit: true })
+    } else if (prevState === 'active' && nextState === 'focused') {
+      const focusState: SpeciesIdleStateId =
+        style === 'cat'
+          ? 'look_side_eye'
+          : style === 'dog'
+            ? 'dog_head_tilt_curious'
+            : 'look_core_drift'
+      this.enterState(focusState, { explicit: true })
+    }
+  }
+
+  private resolveWorkRhythmSleepMultiplier(): number {
+    if (!this.desktopWorkRhythm?.enabled) return 1
+    if (this.desktopWorkRhythm.state === 'active') return 3
+    if (this.desktopWorkRhythm.state === 'focused') return 2
+    if (this.desktopWorkRhythm.state === 'idle') return 0.75
+    return 1
+  }
+
   getEffectiveDozeThresholdMs(hour: number): number {
-    return this.dozeAfterMs * resolveCircadianMultiplier(this.profile.motion.circadian, hour)
+    return (
+      this.dozeAfterMs *
+      resolveCircadianMultiplier(this.profile.motion.circadian, hour) *
+      this.resolveWorkRhythmSleepMultiplier()
+    )
   }
 
   getEffectiveNapThresholdMs(hour: number): number {
-    return this.napAfterMs * resolveCircadianMultiplier(this.profile.motion.circadian, hour)
+    return (
+      this.napAfterMs *
+      resolveCircadianMultiplier(this.profile.motion.circadian, hour) *
+      this.resolveWorkRhythmSleepMultiplier()
+    )
   }
 
   /** Direct Boltzmann micro-idle sampler (exposed for deterministic statistical testing) */
@@ -289,7 +399,9 @@ export class SpeciesStateMachine {
       affinity: this.affinity,
       annoyance: this.annoyance,
       recentBounceEnergy: this.recentBounceEnergy,
-      attentionBegCooldownMs: this.attentionBegCooldownMs
+      attentionBegCooldownMs: this.attentionBegCooldownMs,
+      workRhythm: this.desktopWorkRhythm,
+      perchSurface: this.desktopPerchSurface
     })
     return sampleModifiedBoltzmann(
       candidates,
@@ -951,6 +1063,8 @@ export class SpeciesStateMachine {
     this.powerPaused = false
     this.powerPausedAtMs = null
     this.hiddenAtMs = null
+    this.desktopWorkRhythm = null
+    this.desktopPerchSurface = 'none'
     this.hasCursorLook = false
     this.targetLookX = 0
     this.targetLookY = 0
@@ -972,6 +1086,22 @@ export class SpeciesStateMachine {
   tick(input: SpeciesStateTickInput): SpeciesBehaviorOverlay {
     const dt = Math.max(0, input.dtMs)
     this.lastEmotion = input.emotion
+
+    if (input.desktopPerchSurface !== undefined) {
+      this.desktopPerchSurface = input.desktopPerchSurface
+    }
+    if (input.desktopWorkRhythm !== undefined) {
+      const prevState = this.desktopWorkRhythm?.enabled ? this.desktopWorkRhythm.state : null
+      const nextEnabled = Boolean(input.desktopWorkRhythm?.enabled)
+      const nextState = nextEnabled ? input.desktopWorkRhythm!.state : null
+      const newlySedentary =
+        nextEnabled &&
+        Boolean(input.desktopWorkRhythm!.sedentaryReminderDue) &&
+        !this.desktopWorkRhythm?.sedentaryReminderDue
+      this.setDesktopWorkRhythm(input.desktopWorkRhythm, {
+        suppressCue: input.activity !== 'idle' || (prevState === nextState && !newlySedentary)
+      })
+    }
 
     if (
       input.reactionSequence !== undefined &&
@@ -1365,10 +1495,16 @@ export class SpeciesStateMachine {
     }
 
     // Dog daytime proactive attention-beg (>= 45s without click, 30s cooldown)
+    // Suppressed during sustained deep focus unless a 60-min sedentary stretch reminder is due.
     const safeHour = ((Math.floor(localHour) % 24) + 24) % 24
+    const dogFocusSuppressed =
+      this.desktopWorkRhythm?.enabled === true &&
+      this.desktopWorkRhythm.state === 'focused' &&
+      !this.desktopWorkRhythm.sedentaryReminderDue
     if (
       this.profile.style === 'dog' &&
       allowsAutoMicroIdles &&
+      !dogFocusSuppressed &&
       safeHour >= 6 &&
       safeHour <= 22 &&
       this.inactivityMs >= DOG_ATTENTION_BEG_AFTER_MS &&
@@ -1760,6 +1896,8 @@ export class SpeciesStateMachine {
       lastHeadpatZone: this.lastHeadpatZone,
       lastPokeZone: this.lastPokeZone,
       affinity: this.getAffinitySnapshot(),
+      workRhythm: this.desktopWorkRhythm,
+      perchSurface: this.desktopPerchSurface,
       spawnOnce: (key, particle) => {
         if (this.spawnedOnceKeys.has(key)) return
         this.spawnedOnceKeys.add(key)
