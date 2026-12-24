@@ -143,21 +143,51 @@ function buildCatOverlay(
   }
 
   if (state === 'cat_ignore_turnaway') {
-    const isBackTurned = elapsedMs < 1500
+    // OPT-CAT-P2: 3-stage aloof sulk -> over-the-shoulder side-glance peek -> reluctant front turnback
+    if (elapsedMs < 1150) {
+      // Pure back-turned sulk: zero dead front-face overrides!
+      return {
+        ...neutral,
+        bodyFrameOverride: 'action_0',
+        eyeStyleOverride: null,
+        browStyleOverride: null,
+        mouthStyleOverride: null,
+        pupilOffsetX: 0,
+        extraOffsetX: 0,
+        scaleX: 1.01,
+        scaleY: 0.99,
+        suppressAmbientVfx: true,
+        anatomyStateOverride: 'ears-airplane:whiskers-droop:pupil-sharp'
+      }
+    }
+    if (elapsedMs < 1600) {
+      // Half-turned over-the-shoulder side-glance peek transition
+      return {
+        ...neutral,
+        bodyFrameOverride: 'action_0',
+        eyeStyleOverride: null,
+        browStyleOverride: null,
+        mouthStyleOverride: null,
+        pupilOffsetX: -1,
+        extraOffsetX: 0,
+        scaleX: 1.0,
+        scaleY: 1.0,
+        suppressAmbientVfx: true,
+        anatomyStateOverride: 'ears-twitch:whiskers-droop:pupil-sharp:side-glance'
+      }
+    }
     return {
       ...neutral,
-      bodyFrameOverride: isBackTurned ? 'action_0' : 'disappointed',
-      eyeStyleOverride: isBackTurned ? 'disappointed' : 'glance-flat',
+      bodyFrameOverride: 'disappointed',
+      eyeStyleOverride: 'glance-flat',
       browStyleOverride: ctx.affinity.annoyance > 0.35 ? 'angry' : 'disappointed',
       mouthStyleOverride: 'flat',
       pupilOffsetX: -1,
-      extraOffsetX: isBackTurned ? 0 : -1,
+      extraOffsetX: -1,
       scaleX: 1.01,
       scaleY: 0.99,
       suppressAmbientVfx: true,
-      anatomyStateOverride: isBackTurned
-        ? 'ears-airplane:whiskers-droop:pupil-sharp'
-        : 'ears-droop:whiskers-droop:pupil-sharp'
+      anatomyStateOverride: 'ears-droop:whiskers-droop:pupil-sharp'
     }
   }
 
@@ -278,13 +308,14 @@ function buildCatOverlay(
   if (state === 'cat_stalk_butterfly') {
     // Nintendo-inspired 3-stage feline hunting chain:
     // Stage 1 (0..850ms): Stop & stare -> Stage 2 (850..1800ms): Crouch stalk -> Stage 3 (1800..2900ms): Pounce!
+    // OPT-CAT-P3: Spawn high in safe sky (y=3) so butterfly arcs cleanly above perked cat ear tips!
     ctx.spawnOnce('butterfly_fx', {
       kind: 'butterfly',
       x: 6,
-      y: 8,
-      vx: 18,
-      vy: -0.4,
-      maxAgeMs: 2600
+      y: 3,
+      vx: 17,
+      vy: 0.15,
+      maxAgeMs: 2500
     })
 
     if (elapsedMs < 850) {
@@ -340,19 +371,23 @@ function buildCatOverlay(
   if (state === 'headpat_purr') {
     const wobble = Math.sin(elapsedMs / 160)
     const deepened = ctx.headpatSustainedMs >= 800
+    const isChinScratch = ctx.lastHeadpatZone === 'head_cheek'
     return {
       ...neutral,
       bodyFrameOverride: deepened ? 'happy_0' : 'normal_0',
       eyeStyleOverride: 'happy',
       mouthStyleOverride: 'cat-w',
       showCheeksOverride: true,
-      extraOffsetY: 1,
-      scaleX: (deepened ? 1.09 : 1.06) + wobble * 0.015,
-      scaleY: (deepened ? 0.91 : 0.94) - wobble * 0.015,
+      // OPT-CAT-P4: Chin/cheek scratch lifts chin proudly (-1px, soft relaxed ears) vs crown pat (+1px purr squish)
+      extraOffsetY: isChinScratch ? -1 : 1,
+      scaleX: isChinScratch ? 0.98 + wobble * 0.012 : (deepened ? 1.09 : 1.06) + wobble * 0.015,
+      scaleY: isChinScratch ? 1.03 - wobble * 0.012 : (deepened ? 0.91 : 0.94) - wobble * 0.015,
       suppressAmbientVfx: true,
-      anatomyStateOverride: deepened
-        ? 'ears-perked:whiskers-up:pupil-dilated'
-        : 'ears-perked:whiskers-up:pupil-slit'
+      anatomyStateOverride: isChinScratch
+        ? 'ears-droop:whiskers-up:pupil-slit'
+        : deepened
+          ? 'ears-perked:whiskers-up:pupil-dilated'
+          : 'ears-perked:whiskers-up:pupil-slit'
     }
   }
 
@@ -471,19 +506,21 @@ function buildCatOverlay(
     }
     const speedRatio = Math.min(1, Math.abs(ctx.physicsVy) / 1100)
     const stretch = 0.04 + speedRatio * 0.06
+    // OPT-CAT-P4: Feline Air-Righting Reflex uses outstretched 4-paw action_1 + airborne lift + airplane ears
     return {
       ...neutral,
-      bodyFrameOverride: 'happy_0',
+      bodyFrameOverride: 'action_1',
       eyeStyleOverride: 'error-wide',
       mouthStyleOverride: 'small-o',
       pupilOffsetX: Math.abs(ctx.physicsVx) < 90 ? 0 : ctx.physicsVx > 0 ? 1 : -1,
       pupilOffsetY: ctx.physicsVy < -140 ? -1 : 1,
       extraOffsetX: Math.max(-2, Math.min(2, Math.round(ctx.physicsVx / 480))),
+      extraOffsetY: -2,
       scaleX: 1 - stretch * 0.7,
       scaleY: 1 + stretch,
       suppressAmbientVfx: true,
       suppressReactionVfx: true,
-      anatomyStateOverride: 'ears-airplane:whiskers-bristle:pupil-dilated'
+      anatomyStateOverride: 'ears-airplane:whiskers-bristle:pupil-dilated:air-righting'
     }
   }
 

@@ -297,4 +297,16 @@ describe('pixelPetAnimation', () => {
       pausedSamples.filter((m) => m !== 'talk-closed').length / pausedSamples.length
     expect(pausedActiveRatio).toBeLessThan(0.3)
   })
+
+  it('OPT-DOG-P1: uses native dog thinking bodyFrame instead of bypassing to special_0', () => {
+    const dogThinking = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'calm',
+      activity: 'thinking',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    expect(dogThinking.bodyFrame).toBe('thinking')
+    expect(dogThinking.primaryVfx).toBe('thought_1')
+  })
 })

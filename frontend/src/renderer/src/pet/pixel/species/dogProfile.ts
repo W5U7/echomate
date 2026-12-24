@@ -266,16 +266,17 @@ function buildDogOverlay(
     if (elapsedMs >= 400) {
       ctx.spawnOnce('pant_sparkle', { kind: 'sparkle', x: 48, y: 12 })
     }
-    const wag = Math.floor(elapsedMs / 140) % 2 === 0
+    // OPT-DOG-P4: Poised upbeat sitting pant & wag (clearly differentiated from headpat_lean_in!)
+    const wag = Math.floor(elapsedMs / 170) % 2 === 0
     return {
       ...neutral,
-      bodyFrameOverride: wag ? 'special_1' : 'happy_0',
+      bodyFrameOverride: wag ? 'happy_0' : 'normal_1',
       eyeStyleOverride: 'happy',
-      mouthStyleOverride: wag ? 'tongue' : 'dog-pant',
+      mouthStyleOverride: 'dog-pant',
       showCheeksOverride: true,
-      extraOffsetY: wag ? -1 : 0,
-      scaleX: wag ? 0.96 : 1.04,
-      scaleY: wag ? 1.05 : 0.96,
+      extraOffsetY: 0,
+      scaleX: wag ? 0.97 : 1.03,
+      scaleY: wag ? 1.03 : 0.97,
       suppressAmbientVfx: true,
       overrideBaseOffset: true,
       anatomyStateOverride: 'shiba-ears-perk:beans-high:nose-wag'
@@ -330,8 +331,9 @@ function buildDogOverlay(
   }
 
   if (state === 'headpat_lean_in') {
-    const wag = Math.floor(elapsedMs / 130) % 2 === 0
-    const wobble = Math.sin(elapsedMs / 120)
+    // OPT-DOG-P4: Blissful faster-wag lean-in with extra rosy cheeks & soft ear fold (distinct from happy_panting)
+    const wag = Math.floor(elapsedMs / 105) % 2 === 0
+    const wobble = Math.sin(elapsedMs / 115)
     return {
       ...neutral,
       bodyFrameOverride: wag ? 'happy_0' : 'special_1',
@@ -340,10 +342,12 @@ function buildDogOverlay(
       showCheeksOverride: true,
       extraOffsetX: ctx.hasCursorLook ? ctx.cursorLookX : 0,
       extraOffsetY: 1,
-      scaleX: 1.07 + wobble * 0.025,
-      scaleY: 0.93 - wobble * 0.025,
+      scaleX: 1.08 + wobble * 0.025,
+      scaleY: 0.92 - wobble * 0.025,
       suppressAmbientVfx: true,
-      anatomyStateOverride: 'shiba-ears-perk:beans-high:nose-wag'
+      anatomyStateOverride: wag
+        ? 'shiba-ears-twitch:beans-high:nose-wag:headpat-bliss'
+        : 'shiba-ears-perk:beans-high:nose-wag:headpat-bliss'
     }
   }
 
@@ -398,22 +402,24 @@ function buildDogOverlay(
   }
 
   if (state === 'drag_paddle') {
-    // Silly happy air-paddling every 160ms with tongue out!
-    const paddleFrame = Math.floor(elapsedMs / 160) % 2 === 0 ? 'happy_0' : 'special_1'
+    // OPT-DOG-P4: Real airborne front-paw paddling overlay on airborne happy_1 base (zero double paws!)
+    const paddleA = Math.floor(elapsedMs / 150) % 2 === 0
     const swing = Math.sin(elapsedMs / 140) * 0.75
     return {
       ...neutral,
-      bodyFrameOverride: paddleFrame,
+      bodyFrameOverride: 'happy_1',
       eyeStyleOverride: 'happy',
       mouthStyleOverride: 'tongue',
       showCheeksOverride: true,
       extraOffsetX: Math.round(ctx.dragSwayX + swing),
-      extraOffsetY: -2,
+      extraOffsetY: paddleA ? -2 : -1,
       scaleX: 0.95,
       scaleY: 1.06,
       suppressAmbientVfx: true,
       suppressReactionVfx: true,
-      anatomyStateOverride: 'shiba-ears-perk:beans-high:nose-wag'
+      anatomyStateOverride: paddleA
+        ? 'shiba-ears-perk:beans-high:nose-wag:paws-paddle-a'
+        : 'shiba-ears-twitch:beans-high:nose-wag:paws-paddle-b'
     }
   }
 
@@ -569,14 +575,17 @@ function buildDogOverlay(
 
   if (state === 'dog_dream_run') {
     const deepBreath = 0.5 + 0.5 * Math.sin(elapsedMs / 640)
-    // Rhythmic bone-chasing leg twitch cycles during sleep!
-    const dreamBurst = elapsedMs % 3600 > 3150
-    const twitch = dreamBurst ? (Math.floor(elapsedMs / 75) % 2 === 0 ? 1 : -1) : 0
+    // OPT-DOG-P4: Local alternating paw micro-twitch + dreamy bone particle instead of sliding whole body horizontally!
+    const dreamBurst = elapsedMs % 3600 > 2900
+    const pawPhaseA = Math.floor(elapsedMs / 110) % 2 === 0
     const isHappy = ctx.emotion === 'happy'
     const isSad = ctx.emotion === 'sad'
     const isAngry = ctx.emotion === 'angry'
     if (isSad) {
       ctx.spawnOnce('sad_nap_tear', { kind: 'tear', x: 18, y: 31 })
+    }
+    if (dreamBurst) {
+      ctx.spawnOnce(`dream_bone_${Math.floor(elapsedMs / 3600)}`, { kind: 'bone', x: 10, y: 16 })
     }
     return {
       ...neutral,
@@ -585,11 +594,15 @@ function buildDogOverlay(
       browStyleOverride: isAngry ? 'angry' : isSad ? 'sad' : null,
       mouthStyleOverride: isHappy ? 'dog-smile' : deepBreath > 0.65 ? 'dog-muzzle-o' : 'flat',
       showCheeksOverride: isHappy ? true : null,
-      extraOffsetX: twitch,
+      extraOffsetX: 0,
       scaleX: 1 + deepBreath * 0.042,
       scaleY: 1 - deepBreath * 0.042,
       suppressAmbientVfx: true,
-      anatomyStateOverride: 'shiba-ears-droop:beans-low:nose-gloss'
+      anatomyStateOverride: dreamBurst
+        ? pawPhaseA
+          ? 'shiba-ears-droop-twitch:beans-low:nose-gloss:dream-paw-a'
+          : 'shiba-ears-droop:beans-low:nose-gloss:dream-paw-b'
+        : 'shiba-ears-droop:beans-low:nose-gloss'
     }
   }
 

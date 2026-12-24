@@ -285,20 +285,38 @@ function buildSlimeOverlay(
   }
 
   if (state === 'slime_bubble_split_preview') {
-    // High-arousal twin droplet internal ripple without constant particle pool spam
+    // OPT-SLIME-P4: True budding twin-core separation + orbiting mini gel sub-droplets (0 particles at t=0 entry!)
     const pulse = Math.sin(elapsedMs / 170)
-    const beat = Math.floor(elapsedMs / 300) % 2 === 0
+    const beat = Math.floor(elapsedMs / 280) % 2 === 0
+    if (elapsedMs >= 450) {
+      ctx.spawnOnce('split_drop_l', {
+        kind: 'gel_drop',
+        x: 13,
+        y: 36,
+        vx: -4.2,
+        vy: -9.5,
+        maxAgeMs: 650
+      })
+      ctx.spawnOnce('split_drop_r', {
+        kind: 'gel_drop',
+        x: 49,
+        y: 36,
+        vx: 4.2,
+        vy: -9.5,
+        maxAgeMs: 650
+      })
+    }
     return {
       ...neutral,
       bodyFrameOverride: beat ? 'happy_0' : 'happy_1',
       eyeStyleOverride: 'happy',
       mouthStyleOverride: 'slime-grin',
       showCheeksOverride: true,
-      scaleX: 1 + pulse * 0.06,
-      scaleY: 1 - pulse * 0.06,
+      scaleX: 1.04 + pulse * 0.06,
+      scaleY: 0.96 - pulse * 0.06,
       suppressAmbientVfx: false,
       overrideBaseOffset: true,
-      anatomyStateOverride: 'crown-bob:core-droplets'
+      anatomyStateOverride: beat ? 'crown-bob:core-split-a' : 'crown-bob:core-split-b'
     }
   }
 

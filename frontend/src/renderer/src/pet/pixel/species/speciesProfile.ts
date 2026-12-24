@@ -2,6 +2,7 @@ import type {
   PixelPetBodyFrameKey,
   PixelPetStyleManifest
 } from '@renderer/assets/pixel-pets/pixelPetManifest'
+import type { PetBodyHitZone } from '@renderer/pet/rendererContract'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 import type {
@@ -198,6 +199,8 @@ export interface OverlayBuildContext {
   /** Effective duration (ms) of post-impact settle state (scaled by wall impulse for slime) */
   physicsSettleDurationMs: number
   headpatSustainedMs: number
+  lastHeadpatZone: PetBodyHitZone | null
+  lastPokeZone: PetBodyHitZone | null
   affinity: SessionAffinitySnapshot
   /** Helper to spawn one-shot particles per state entry using string keys */
   spawnOnce: (key: string, input: SpawnPixelParticleInput) => void

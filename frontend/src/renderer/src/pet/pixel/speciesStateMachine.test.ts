@@ -1158,4 +1158,158 @@ describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
     talkingSlime.tick({ dtMs: 560, emotion: 'calm', activity: 'idle', hour: 14 })
     expect(talkingSlime.getState()).toBe('base_jiggle')
   })
+
+  it('Phase 1 species upgrades: cat side-glance/air-righting/3-zone touch, dog air-paddle/dream-run/happy differentiation, and slime split-preview/crown poke', () => {
+    // 1. OPT-CAT-P2: cat_ignore_turnaway cleans dead back-face overrides (0..1150ms), plays side-glance peek (1150..1600ms), then reluctant turnback (1600..2200ms)
+    const catTurn = new SpeciesStateMachine('cat', { rng: () => 0.5 })
+    catTurn.triggerBehavior('cat_ignore_turnaway')
+    const pureBack = catTurn.tick({ dtMs: 300, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(pureBack.bodyFrameOverride).toBe('action_0')
+    expect(pureBack.eyeStyleOverride).toBeNull()
+    expect(pureBack.mouthStyleOverride).toBeNull()
+    expect(pureBack.anatomyStateOverride).not.toContain('side-glance')
+
+    const sideGlance = catTurn.tick({ dtMs: 1000, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(sideGlance.bodyFrameOverride).toBe('action_0')
+    expect(sideGlance.anatomyStateOverride).toContain('side-glance')
+    // Rendering side-glance draws the peeking eye on action_0 while keeping pure back action_0 eye-free
+    const catManifest = getPixelPetManifest('cat')
+    const baseCatPlan = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const glanceColors: string[] = []
+    let glanceFillStyle = '#000'
+    const glanceCtx = {
+      imageSmoothingEnabled: false,
+      get fillStyle() {
+        return glanceFillStyle
+      },
+      set fillStyle(value: string) {
+        glanceFillStyle = value
+      },
+      globalAlpha: 1,
+      save: () => undefined,
+      restore: () => undefined,
+      translate: () => undefined,
+      scale: () => undefined,
+      drawImage: () => undefined,
+      fillRect() {
+        glanceColors.push(glanceFillStyle)
+      }
+    } as unknown as CanvasRenderingContext2D
+    renderPixelPetToContext(glanceCtx, {
+      manifest: catManifest,
+      plan: applyIdleOverlayToPlan(baseCatPlan, sideGlance),
+      destX: 0,
+      destY: 0,
+      scale: 1,
+      spriteSheet: { complete: true, naturalWidth: 832, naturalHeight: 64 } as HTMLImageElement,
+      vfxSheet: { complete: true, naturalWidth: 128, naturalHeight: 16 } as HTMLImageElement
+    })
+    expect(glanceColors).toContain(catManifest.palette.eye)
+
+    const turnBack = catTurn.tick({ dtMs: 500, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(turnBack.bodyFrameOverride).toBe('disappointed')
+    expect(turnBack.eyeStyleOverride).toBe('glance-flat')
+
+    // 2. OPT-CAT-P3: butterfly spawns in high safe sky (y <= 5) clearing perked cat ears
+    const catHunt = new SpeciesStateMachine('cat', { rng: () => 0.5 })
+    catHunt.triggerBehavior('cat_stalk_butterfly')
+    catHunt.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+    const butterfly = catHunt.getParticles().find((p) => p.kind === 'butterfly')
+    expect(butterfly).toBeDefined()
+    expect(butterfly!.y).toBeLessThanOrEqual(5)
+
+    // 3. OPT-CAT-P4: airborne physics_fall uses action_1 air-righting + 3-zone tactile touch (crown vs chin vs tail)
+    const catFall = new SpeciesStateMachine('cat', { rng: () => 0.5 })
+    catFall.handleInteraction({
+      type: 'physics-event',
+      phase: 'fall',
+      impactSpeed: 0,
+      vx: 120,
+      vy: 420
+    })
+    const fallOv = catFall.tick({ dtMs: 50, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(fallOv.bodyFrameOverride).toBe('action_1')
+    expect(fallOv.extraOffsetY).toBeLessThan(0)
+    expect(fallOv.anatomyStateOverride).toContain('air-righting')
+
+    const catTouch = new SpeciesStateMachine('cat', { rng: () => 0.5 })
+    catTouch.handleInteraction({ type: 'headpat', hitZone: 'crown_ear' })
+    const crownPat = catTouch.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(crownPat.extraOffsetY).toBe(1)
+    expect(crownPat.anatomyStateOverride).toContain('ears-perked')
+
+    catTouch.handleInteraction({ type: 'headpat', hitZone: 'head_cheek' })
+    const chinScratch = catTouch.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(chinScratch.extraOffsetY).toBe(-1)
+    expect(chinScratch.anatomyStateOverride).toContain('ears-droop')
+
+    // Touching sensitive tail even at comboCount=1 immediately bristles into poke_hiss!
+    catTouch.reset()
+    const tailPoke = catTouch.handleInteraction({
+      type: 'poke',
+      comboCount: 1,
+      hitZone: 'tail_rear'
+    })
+    expect(tailPoke.resultingState).toBe('poke_hiss')
+    expect(tailPoke.sentiment).toBe('negative')
+
+    // 4. OPT-DOG-P4: drag_paddle alternates air-paddling paws; dog_dream_run twitches paws locally (extraOffsetX===0); happy_panting vs headpat_lean_in differentiated
+    const dogPaddle = new SpeciesStateMachine('dog', { rng: () => 0.5 })
+    dogPaddle.handleInteraction({ type: 'drag-start' })
+    const padA = dogPaddle.tick({ dtMs: 50, emotion: 'calm', activity: 'idle', hour: 14 })
+    const padB = dogPaddle.tick({ dtMs: 150, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(padA.bodyFrameOverride).toBe('happy_1')
+    expect(padB.bodyFrameOverride).toBe('happy_1')
+    expect(padA.anatomyStateOverride).toContain('paws-paddle-a')
+    expect(padB.anatomyStateOverride).toContain('paws-paddle-b')
+
+    const dogDream = new SpeciesStateMachine('dog', { rng: () => 0.5 })
+    dogDream.triggerBehavior('dog_dream_run')
+    let sawDreamPaw = false
+    for (let i = 0; i < 40; i += 1) {
+      const ov = dogDream.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+      expect(ov.extraOffsetX).toBe(0)
+      expect(ov.anatomyStateOverride).toContain('shiba-ears-droop')
+      if (ov.anatomyStateOverride?.includes('dream-paw-')) sawDreamPaw = true
+    }
+    expect(sawDreamPaw).toBe(true)
+    expect(dogDream.getParticles().some((p) => p.kind === 'bone')).toBe(true)
+
+    const dogHappy = new SpeciesStateMachine('dog', { rng: () => 0.5 })
+    dogHappy.triggerBehavior('dog_happy_panting')
+    const happyOv = dogHappy.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+    dogHappy.reset()
+    dogHappy.handleInteraction({ type: 'headpat', hitZone: 'crown_ear' })
+    const headpatOv = dogHappy.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+    expect(happyOv.extraOffsetY).toBe(0)
+    expect(headpatOv.extraOffsetY).toBe(1)
+    expect(headpatOv.anatomyStateOverride).toContain('headpat-bliss')
+    expect(happyOv.anatomyStateOverride).not.toContain('headpat-bliss')
+
+    // 5. OPT-SLIME-P4 & crown tap: slime_bubble_split_preview alternates twin budding cores and spawns orbiting gel_drop beads after 450ms; tapping crown triggers crown slip recover
+    const slimeSplit = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    slimeSplit.triggerBehavior('slime_bubble_split_preview')
+    const splitStart = slimeSplit.tick({ dtMs: 50, emotion: 'happy', activity: 'idle', hour: 14 })
+    expect(splitStart.anatomyStateOverride).toContain('core-split-a')
+    expect(slimeSplit.getParticles().length).toBe(0)
+    const splitMid = slimeSplit.tick({ dtMs: 280, emotion: 'happy', activity: 'idle', hour: 14 })
+    expect(splitMid.anatomyStateOverride).toContain('core-split-b')
+    slimeSplit.tick({ dtMs: 250, emotion: 'happy', activity: 'idle', hour: 14 })
+    expect(slimeSplit.getParticles().filter((p) => p.kind === 'gel_drop').length).toBe(2)
+
+    const slimeCrown = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    const crownTap = slimeCrown.handleInteraction({
+      type: 'poke',
+      comboCount: 1,
+      hitZone: 'crown_ear'
+    })
+    expect(crownTap.resultingState).toBe('slime_crown_slip_recover')
+    expect(crownTap.sentiment).toBe('neutral')
+  })
 })

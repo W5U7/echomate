@@ -753,7 +753,10 @@ function handleStagePointerMove(event: PointerEvent): void {
     })
   }
   if (result.headpatTriggered) {
-    viewportRef.value?.handleInteraction({ type: 'headpat' })
+    const hitZone = viewportRef.value?.resolveHitZone?.(localX, localY) ?? null
+    viewportRef.value?.handleInteraction(
+      hitZone ? { type: 'headpat', hitZone } : { type: 'headpat' }
+    )
   }
 }
 
@@ -811,7 +814,10 @@ function handleStageClick(event: MouseEvent): void {
   if (!viewportRef.value?.hitTest(localX, localY)) return
 
   const comboCount = gestureTracker.recordPoke(performance.now())
-  viewportRef.value?.handleInteraction({ type: 'poke', comboCount })
+  const hitZone = viewportRef.value?.resolveHitZone?.(localX, localY) ?? null
+  viewportRef.value?.handleInteraction(
+    hitZone ? { type: 'poke', comboCount, hitZone } : { type: 'poke', comboCount }
+  )
 }
 
 onBeforeUnmount(() => {

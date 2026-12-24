@@ -3,14 +3,18 @@ import { describe, expect, it } from 'vitest'
 import { getPixelPetManifest } from '@renderer/assets/pixel-pets/pixelPetManifest'
 
 import {
+  PIXEL_HIT_MASK_ALPHA_THRESHOLD,
+  buildMaskFromRgbaAlpha,
   buildMaskFromSilhouetteRect,
   computePixelInteractiveBounds,
   computePixelPetBubbleAnchor,
   computePixelPetLayout,
   computeTransformedTopRow,
   dilatePixelMask,
-  hitTestPixelPet
+  hitTestPixelPet,
+  mapClientPointToSpriteGrid
 } from './pixelPetHitMask'
+import { resolveSpeciesHitZone } from './speciesGestureProfile'
 
 describe('pixelPetHitMask', () => {
   it('computes integer pixel zoom cleanly across pet window scales (0.25x..1.5x)', () => {
@@ -116,5 +120,45 @@ describe('pixelPetHitMask', () => {
     )
     expect(meltedBounds.gridTop).toBe(baseBounds.gridTop)
     expect(meltedBounds.gridBottom).toBe(baseBounds.gridBottom)
+  })
+
+  it('OPT-SH-P1 & OPT-SH-P3: enforces alpha >= 128 hit-mask threshold and maps inverse-transformed points into 4 anatomical sub-zones', () => {
+    // Low-alpha Sel-Out fringe (< 128) is ignored while translucent slime gel (>= 232) is included
+    const rgba = new Uint8ClampedArray(64 * 64 * 4)
+    rgba[(10 * 64 + 10) * 4 + 3] = PIXEL_HIT_MASK_ALPHA_THRESHOLD - 1 // 127 -> ignored
+    rgba[(20 * 64 + 20) * 4 + 3] = 232 // translucent slime gel -> included
+    const { mask, topNonEmptyRow } = buildMaskFromRgbaAlpha(rgba)
+    expect(mask[10 * 64 + 10]).toBe(0)
+    expect(mask[20 * 64 + 20]).toBe(1)
+    expect(topNonEmptyRow).toBe(20)
+
+    // Inverse-transform client point mapping & 4-region classification across all 3 species
+    const layout = computePixelPetLayout(360, 520, 'pet')
+    const clientAt = (gx: number, gy: number): [number, number] => [
+      layout.spriteLeftCss + (gx + 0.5) * layout.zoom,
+      layout.spriteTopCss + (gy + 0.5) * layout.zoom
+    ]
+    const [cx, cy] = clientAt(32, 16)
+    expect(mapClientPointToSpriteGrid(cx, cy, layout)).toEqual({ gridX: 32, gridY: 16 })
+
+    // Cat 4 sub-zones (front normal_0 & back action_0 flipped left tail)
+    expect(resolveSpeciesHitZone('cat', 20, 14)).toBe('crown_ear')
+    expect(resolveSpeciesHitZone('cat', 32, 32)).toBe('head_cheek')
+    expect(resolveSpeciesHitZone('cat', 32, 50)).toBe('belly')
+    expect(resolveSpeciesHitZone('cat', 54, 42)).toBe('tail_rear')
+    expect(resolveSpeciesHitZone('cat', 8, 42, { bodyFrame: 'action_0', yShift: 2 })).toBe(
+      'tail_rear'
+    )
+
+    // Dog & Slime 4 sub-zones
+    expect(resolveSpeciesHitZone('dog', 18, 15)).toBe('crown_ear')
+    expect(resolveSpeciesHitZone('dog', 32, 30)).toBe('head_cheek')
+    expect(resolveSpeciesHitZone('dog', 32, 50)).toBe('belly')
+    expect(resolveSpeciesHitZone('dog', 54, 42)).toBe('tail_rear')
+
+    expect(resolveSpeciesHitZone('slime', 32, 24)).toBe('crown_ear')
+    expect(resolveSpeciesHitZone('slime', 32, 42)).toBe('head_cheek')
+    expect(resolveSpeciesHitZone('slime', 32, 55)).toBe('belly')
+    expect(resolveSpeciesHitZone('slime', 54, 50)).toBe('tail_rear')
   })
 })

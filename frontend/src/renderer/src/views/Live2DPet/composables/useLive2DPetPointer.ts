@@ -1,6 +1,10 @@
 import { nextTick, ref, type Ref } from 'vue'
 
-import type { PetInteractionEvent, PetInteractiveBounds } from '@renderer/pet/rendererContract'
+import type {
+  PetBodyHitZone,
+  PetInteractionEvent,
+  PetInteractiveBounds
+} from '@renderer/pet/rendererContract'
 import type { PixelPetStyle } from '@shared/petRendererContract'
 
 import {
@@ -24,6 +28,7 @@ interface UseLive2DPetPointerOptions {
   getBubbleElement: () => HTMLElement | null
   getExtraInteractiveElements?: () => ReadonlyArray<HTMLElement | null>
   hitTestPet: (clientX: number, clientY: number) => boolean
+  resolveHitZone?: (clientX: number, clientY: number) => PetBodyHitZone | null
   getInteractiveBounds?: () => PetInteractiveBounds | null
   getPixelStyle?: () => PixelPetStyle | undefined
   isGravityEnabled?: () => boolean
@@ -241,7 +246,8 @@ export function useLive2DPetPointer(
       })
     }
     if (hoverResult.headpatTriggered && interactive) {
-      options.onInteraction?.({ type: 'headpat' })
+      const hitZone = options.resolveHitZone?.(point.clientX, point.clientY) ?? null
+      options.onInteraction?.(hitZone ? { type: 'headpat', hitZone } : { type: 'headpat' })
     }
   }
 
@@ -361,7 +367,10 @@ export function useLive2DPetPointer(
     } else if (!press.startedOnBubble && event.type === 'pointerup') {
       syncGestureStyle()
       const comboCount = gestureTracker.recordPoke(performance.now())
-      options.onInteraction?.({ type: 'poke', comboCount })
+      const hitZone = options.resolveHitZone?.(event.clientX, event.clientY) ?? null
+      options.onInteraction?.(
+        hitZone ? { type: 'poke', comboCount, hitZone } : { type: 'poke', comboCount }
+      )
     }
 
     setMouseEventsIgnored(!isInteractivePoint(event.clientX, event.clientY))

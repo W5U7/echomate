@@ -3,6 +3,8 @@ import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRenderer
 
 export type PetStageBackdropMode = 'studio' | 'dark' | 'checker'
 
+export type PetBodyHitZone = 'crown_ear' | 'head_cheek' | 'belly' | 'tail_rear'
+
 export interface PetBubbleAnchor {
   /** Horizontal center ratio in viewport [0..1] */
   centerXRatio: number
@@ -18,10 +20,14 @@ export interface PetInteractiveBounds {
   top: number
   right: number
   bottom: number
+  /** Optional 64x64 sprite grid left/right columns covered by [left, right] */
+  gridLeft?: number
+  gridRight?: number
   /** Optional 64x64 sprite grid top/bottom rows covered by [top, bottom] */
   gridTop?: number
   gridBottom?: number
-  /** Optional facial anchor Y shift for the active body frame in 64x64 grid coordinates */
+  /** Optional facial anchor X/Y shift for the active body frame in 64x64 grid coordinates */
+  faceXShift?: number
   faceYShift?: number
 }
 
@@ -57,8 +63,8 @@ export type PetPreviewAction =
 export type PetInteractionEvent =
   | { type: 'pointer-look'; dx: number; dy: number }
   | { type: 'pointer-clear' }
-  | { type: 'headpat' }
-  | { type: 'poke'; comboCount: number }
+  | { type: 'headpat'; hitZone?: PetBodyHitZone }
+  | { type: 'poke'; comboCount: number; hitZone?: PetBodyHitZone }
   | { type: 'drag-start' }
   | { type: 'drag-move'; velocityX: number }
   | { type: 'drag-end' }

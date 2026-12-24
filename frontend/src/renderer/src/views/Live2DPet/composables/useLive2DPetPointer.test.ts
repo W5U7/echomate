@@ -257,4 +257,66 @@ describe('useLive2DPetPointer multi-pointer and blur safety', () => {
 
     controller.stop()
   })
+
+  it('forwards resolved anatomical hitZone onto poke and headpat interactions when resolveHitZone is provided', () => {
+    const onInteraction = vi.fn()
+    const bounds = { kind: 'rect' as const, left: 100, top: 200, right: 260, bottom: 400 }
+    const rafCallbacks: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
+    const controller = useLive2DPetPointer({
+      getBubbleElement: () => null,
+      hitTestPet: () => true,
+      resolveHitZone: (_x, y) => (y > 300 ? 'tail_rear' : 'head_cheek'),
+      getInteractiveBounds: () => bounds,
+      getPixelStyle: () => 'cat',
+      onInteraction
+    })
+    controller.start()
+
+    // Tap lower tail region -> forwards hitZone: 'tail_rear'
+    const down = new MouseEvent('pointerdown', {
+      button: 0,
+      clientX: 230,
+      clientY: 340,
+      screenX: 230,
+      screenY: 340
+    }) as PointerEvent
+    Object.defineProperty(down, 'pointerId', { value: 1 })
+    controller.handlePointerDown(down)
+    const up = new MouseEvent('pointerup', {
+      button: 0,
+      clientX: 230,
+      clientY: 340,
+      screenX: 230,
+      screenY: 340
+    }) as PointerEvent
+    Object.defineProperty(up, 'pointerId', { value: 1 })
+    window.dispatchEvent(up)
+    expect(onInteraction).toHaveBeenCalledWith({
+      type: 'poke',
+      comboCount: 1,
+      hitZone: 'tail_rear'
+    })
+
+    // Hover stroke on head/cheek -> forwards hitZone: 'head_cheek'
+    onInteraction.mockClear()
+    const flushHover = (clientX: number, clientY: number): void => {
+      window.dispatchEvent(new MouseEvent('mousemove', { clientX, clientY }))
+      const cb = rafCallbacks.shift()
+      cb?.(performance.now())
+    }
+    flushHover(150, 230)
+    flushHover(190, 230)
+    expect(onInteraction).toHaveBeenCalledWith({
+      type: 'headpat',
+      hitZone: 'head_cheek'
+    })
+
+    controller.stop()
+  })
 })

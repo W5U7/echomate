@@ -158,6 +158,8 @@ const pointer = useLive2DPetPointer({
   getBubbleElement: () => bubbleComponentRef.value?.getElement() ?? null,
   getExtraInteractiveElements: () => [quickReplyComponentRef.value?.getElement() ?? null],
   hitTestPet: (clientX, clientY) => characterComponentRef.value?.hitTest(clientX, clientY) ?? false,
+  resolveHitZone: (clientX, clientY) =>
+    characterComponentRef.value?.resolveHitZone?.(clientX, clientY) ?? null,
   getInteractiveBounds: () => characterComponentRef.value?.getInteractiveBounds() ?? null,
   getPixelStyle: () => effectivePixelStyle.value,
   isGravityEnabled: () => gravityEnabled.value,

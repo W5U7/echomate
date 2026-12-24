@@ -20,6 +20,7 @@ import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue
 
 import { PixelPetRendererAdapter } from '@renderer/pet/pixel/PixelPetRendererAdapter'
 import type {
+  PetBodyHitZone,
   PetBubbleAnchor,
   PetInteractionEvent,
   PetInteractionOutcome,
@@ -56,6 +57,7 @@ export interface PixelPetStageProps {
 
 export interface PixelPetStageExposed {
   hitTest: (clientX: number, clientY: number) => boolean
+  resolveHitZone?: (clientX: number, clientY: number) => PetBodyHitZone | null
   getInteractiveBounds: () => PetInteractiveBounds | null
   getBubbleAnchor: () => PetBubbleAnchor
   handleInteraction: (event: PetInteractionEvent) => PetInteractionOutcome | null
@@ -146,6 +148,10 @@ function hitTest(clientX: number, clientY: number): boolean {
   return adapter?.hitTest(clientX, clientY) ?? false
 }
 
+function resolveHitZone(clientX: number, clientY: number): PetBodyHitZone | null {
+  return adapter?.resolveHitZone(clientX, clientY) ?? null
+}
+
 function getInteractiveBounds(): PetInteractiveBounds | null {
   return adapter?.getInteractiveBounds() ?? null
 }
@@ -174,6 +180,7 @@ function resetSession(reason?: 'character-changed' | 'style-changed' | 'manual')
 
 defineExpose<PixelPetStageExposed>({
   hitTest,
+  resolveHitZone,
   getInteractiveBounds,
   getBubbleAnchor,
   handleInteraction,

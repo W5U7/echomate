@@ -7,6 +7,9 @@ import { describe, expect, it } from 'vitest'
 import {
   PIXEL_BODY_FRAME_KEYS,
   PIXEL_PET_GRID_SIZE,
+  PIXEL_VFX_CELL_KEYS,
+  PIXEL_VFX_CELL_SIZE,
+  PIXEL_VFX_INDEX_BY_KEY,
   getPixelPetManifest
 } from '@renderer/assets/pixel-pets/pixelPetManifest'
 import { LIVE2D_ACTIVITIES, LIVE2D_EMOTIONS } from '@shared/live2dModelContract'
@@ -24,9 +27,19 @@ import {
   clampPixelPetTransform,
   renderPixelPetThumbnail,
   renderPixelPetToContext,
-  resolvePixelPetThumbnailPose
+  resolveAdaptiveVfxPosition,
+  resolveEffectivePalette,
+  resolvePixelPetThumbnailPose,
+  resolveQuantizedRenderTransform,
+  resolveSpeciesAdaptedVfxSheet
 } from './pixelPetDraw'
-import { drawBaseSpeciesAttachmentsForMask } from './pixelPetExpressionPrimitives'
+import {
+  drawBaseSpeciesAttachmentsForMask,
+  drawEyePair,
+  drawMouth,
+  drawSpeciesAnatomyLayer,
+  resolveFaceAnchors
+} from './pixelPetExpressionPrimitives'
 import {
   MAX_PIXEL_PARTICLES,
   pushPixelParticle,
@@ -927,5 +940,607 @@ describe('pixelPetDraw core rendering & bounds invariants', () => {
     } finally {
       ;(globalThis as unknown as { document: unknown }).document = origDocument
     }
+  })
+})
+
+function relativeLuminance(hex: string): number {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return 0
+  const n = Number.parseInt(m[1], 16)
+  const toLinear = (channel: number): number => {
+    const s = channel / 255
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)
+  }
+  const r = toLinear((n >> 16) & 0xff)
+  const g = toLinear((n >> 8) & 0xff)
+  const b = toLinear(n & 0xff)
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function wcagContrastRatio(hexA: string, hexB: string): number {
+  const la = relativeLuminance(hexA)
+  const lb = relativeLuminance(hexB)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
+describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
+  const pngs = {
+    cat: decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'cat.png')),
+    dog: decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'dog.png')),
+    slime: decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'slime.png'))
+  }
+  const vfxPng = decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'vfx-sheet.png'))
+
+  it('METRIC-P1 & METRIC-P2: enforces zero redundant dead frames and meaningful non-tail body/head/limb pose differentiation', () => {
+    for (const style of PIXEL_PET_STYLES) {
+      const png = pngs[style]
+      const manifest = getPixelPetManifest(style)
+      const count = PIXEL_BODY_FRAME_KEYS.length
+
+      // METRIC-P1: 0 pairs of 100% identical frames across all 78 cell pairs per species
+      for (let i = 0; i < count; i += 1) {
+        const cellA = manifest.frameIndexByKey[PIXEL_BODY_FRAME_KEYS[i]]
+        for (let j = i + 1; j < count; j += 1) {
+          const cellB = manifest.frameIndexByKey[PIXEL_BODY_FRAME_KEYS[j]]
+          let diffPx = 0
+          for (let y = 0; y < PIXEL_PET_GRID_SIZE; y += 1) {
+            for (let x = 0; x < PIXEL_PET_GRID_SIZE; x += 1) {
+              const idxA = (y * png.width + (cellA * PIXEL_PET_GRID_SIZE + x)) * 4
+              const idxB = (y * png.width + (cellB * PIXEL_PET_GRID_SIZE + x)) * 4
+              if (
+                png.rgba[idxA] !== png.rgba[idxB] ||
+                png.rgba[idxA + 1] !== png.rgba[idxB + 1] ||
+                png.rgba[idxA + 2] !== png.rgba[idxB + 2] ||
+                png.rgba[idxA + 3] !== png.rgba[idxB + 3]
+              ) {
+                diffPx += 1
+              }
+            }
+          }
+          expect(
+            diffPx,
+            `${style} ${PIXEL_BODY_FRAME_KEYS[i]} vs ${PIXEL_BODY_FRAME_KEYS[j]} must not be identical`
+          ).toBeGreaterThanOrEqual(120)
+        }
+      }
+
+      // METRIC-P2: Core action/emotion frames must genuinely change in torso/head/limb zone (x=10..46), not just tail tips
+      const normalCell = manifest.frameIndexByKey.normal_0
+      const coreFrames = [
+        'normal_1',
+        'happy_0',
+        'sad',
+        'thinking',
+        'special_0',
+        'sleep',
+        'action_0',
+        'action_1'
+      ] as const
+      for (const frame of coreFrames) {
+        const cell = manifest.frameIndexByKey[frame]
+        let torsoDiff = 0
+        for (let y = 0; y < PIXEL_PET_GRID_SIZE; y += 1) {
+          for (let x = 10; x <= 46; x += 1) {
+            const idxA = (y * png.width + (normalCell * PIXEL_PET_GRID_SIZE + x)) * 4
+            const idxB = (y * png.width + (cell * PIXEL_PET_GRID_SIZE + x)) * 4
+            if (
+              png.rgba[idxA] !== png.rgba[idxB] ||
+              png.rgba[idxA + 1] !== png.rgba[idxB + 1] ||
+              png.rgba[idxA + 2] !== png.rgba[idxB + 2] ||
+              png.rgba[idxA + 3] !== png.rgba[idxB + 3]
+            ) {
+              torsoDiff += 1
+            }
+          }
+        }
+        expect(
+          torsoDiff,
+          `${style}:${frame} must differ substantially in torso/head/limbs (x=10..46)`
+        ).toBeGreaterThanOrEqual(150)
+      }
+    }
+  })
+
+  it('METRIC-P3: verifies native 1x1 pixel resolution across all 39 cells, low-zoom anti-crawl quantization, and species VFX outline adaptation', () => {
+    for (const style of PIXEL_PET_STYLES) {
+      const png = pngs[style]
+      const manifest = getPixelPetManifest(style)
+      for (const frame of PIXEL_BODY_FRAME_KEYS) {
+        const cell = manifest.frameIndexByKey[frame]
+        let nonEmptyBlocks = 0
+        let nonUniformBlocks = 0
+        for (let by = 0; by < PIXEL_PET_GRID_SIZE; by += 2) {
+          for (let bx = 0; bx < PIXEL_PET_GRID_SIZE; bx += 2) {
+            const keys = new Set<string>()
+            let hasOpaque = false
+            for (let dy = 0; dy < 2; dy += 1) {
+              for (let dx = 0; dx < 2; dx += 1) {
+                const idx = ((by + dy) * png.width + (cell * PIXEL_PET_GRID_SIZE + bx + dx)) * 4
+                const a = png.rgba[idx + 3]
+                if (a > 0) hasOpaque = true
+                keys.add(`${png.rgba[idx]},${png.rgba[idx + 1]},${png.rgba[idx + 2]},${a}`)
+              }
+            }
+            if (hasOpaque) {
+              nonEmptyBlocks += 1
+              if (keys.size > 1) nonUniformBlocks += 1
+            }
+          }
+        }
+        const nonUniformRatio = nonUniformBlocks / Math.max(1, nonEmptyBlocks)
+        expect(
+          nonUniformRatio,
+          `${style}:${frame} must be genuine native 1x1 art (non-2x2-uniform >= 25%)`
+        ).toBeGreaterThanOrEqual(0.25)
+      }
+    }
+
+    // Low-zoom (scale <= 2) micro-breathing snaps to (1,1) to eliminate nearest-neighbor pixel crawling
+    const lowZoomBreath = resolveQuantizedRenderTransform(
+      { offsetX: 0, offsetY: 0, scaleX: 0.99, scaleY: 1.018 },
+      2
+    )
+    expect(lowZoomBreath.scaleX).toBe(1)
+    expect(lowZoomBreath.scaleY).toBe(1)
+    expect(lowZoomBreath.antiCrawlSnapped).toBe(true)
+
+    // Large intentional deformation (slime pancake 1.22 / 0.72) is preserved & quantized cleanly at both low & high zoom
+    const lowZoomSquish = resolveQuantizedRenderTransform(
+      { offsetX: 0, offsetY: 0, scaleX: 1.22, scaleY: 0.72 },
+      2
+    )
+    expect(lowZoomSquish.scaleX).toBeGreaterThan(1.18)
+    expect(lowZoomSquish.scaleX).toBeLessThanOrEqual(1.22)
+    expect(lowZoomSquish.scaleY).toBeLessThan(0.76)
+    expect(lowZoomSquish.scaleY).toBeGreaterThanOrEqual(0.72)
+
+    const highZoomBreath = resolveQuantizedRenderTransform(
+      { offsetX: 0, offsetY: 0, scaleX: 0.985, scaleY: 1.022 },
+      4
+    )
+    expect(highZoomBreath.scaleY).toBeGreaterThan(1)
+    expect(highZoomBreath.scaleY).toBeLessThanOrEqual(1.022)
+    expect(highZoomBreath.antiCrawlSnapped).toBe(false)
+
+    // Species VFX outline recoloring replaces #252B3B with target species outline color (#35212B / #382016)
+    const fakeVfx = {
+      complete: true,
+      naturalWidth: vfxPng.width,
+      naturalHeight: vfxPng.height
+    } as unknown as HTMLImageElement
+    const rgbaCopy = new Uint8ClampedArray(vfxPng.rgba)
+    const origDocument = globalThis.document
+    ;(globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: vfxPng.width,
+        height: vfxPng.height,
+        getContext: () => ({
+          imageSmoothingEnabled: false,
+          clearRect: () => undefined,
+          drawImage: () => undefined,
+          getImageData: () => ({ data: rgbaCopy }),
+          putImageData(imgData: { data: Uint8ClampedArray }) {
+            rgbaCopy.set(imgData.data)
+          }
+        })
+      })
+    }
+    try {
+      const catOutline = getPixelPetManifest('cat').palette.outline
+      const adapted = resolveSpeciesAdaptedVfxSheet(fakeVfx, catOutline)
+      expect(adapted).not.toBe(fakeVfx)
+      // Verify #252B3B pixels were recolored to cat outline #35212B (53, 33, 43)
+      let catOutlineHits = 0
+      let remainingSlateHits = 0
+      for (let i = 0; i < rgbaCopy.length; i += 4) {
+        if (rgbaCopy[i + 3] === 0) continue
+        if (rgbaCopy[i] === 0x35 && rgbaCopy[i + 1] === 0x21 && rgbaCopy[i + 2] === 0x2b) {
+          catOutlineHits += 1
+        }
+        if (rgbaCopy[i] === 0x25 && rgbaCopy[i + 1] === 0x2b && rgbaCopy[i + 2] === 0x3b) {
+          remainingSlateHits += 1
+        }
+      }
+      expect(catOutlineHits).toBeGreaterThan(100)
+      expect(remainingSlateHits).toBe(0)
+    } finally {
+      ;(globalThis as unknown as { document: unknown }).document = origDocument
+    }
+  })
+
+  it('METRIC-P5: guarantees 0 px overlap between Layer 4 VFX badges and body+ears/crown across all 39 frames x all anatomy poses x all 8 VFX cells', () => {
+    const anatomyPosesByStyle = {
+      cat: [
+        'ears-upright:whiskers-level:pupil-slit',
+        'ears-twitch:whiskers-level:pupil-slit',
+        'ears-perked:whiskers-up:pupil-dilated',
+        'ears-airplane:whiskers-bristle:pupil-sharp',
+        'ears-droop:whiskers-droop:pupil-slit'
+      ],
+      dog: [
+        'shiba-ears-up:beans-neutral:nose-gloss',
+        'shiba-ears-twitch:beans-lift:nose-sniff',
+        'shiba-ears-tilt:beans-tilt:nose-sniff',
+        'shiba-ears-perk:beans-high:nose-wag',
+        'shiba-ears-droop:beans-sad:nose-gloss',
+        'shiba-ears-pin:beans-angry:nose-gloss'
+      ],
+      slime: [
+        'crown-seated:core-float',
+        'crown-bob:core-droplets',
+        'crown-tilt:core-spark',
+        'crown-pop:core-jitter',
+        'crown-slip:core-float',
+        'crown-low:core-sink'
+      ]
+    } as const
+
+    for (const style of PIXEL_PET_STYLES) {
+      const manifest = getPixelPetManifest(style)
+      const png = pngs[style]
+      const basePlan = resolvePixelPetFramePlan({
+        style,
+        emotion: 'calm',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      })
+
+      for (const frame of PIXEL_BODY_FRAME_KEYS) {
+        const cell = manifest.frameIndexByKey[frame]
+        const baseMask = new Uint8Array(PIXEL_PET_GRID_SIZE * PIXEL_PET_GRID_SIZE)
+        for (let y = 0; y < PIXEL_PET_GRID_SIZE; y += 1) {
+          for (let x = 0; x < PIXEL_PET_GRID_SIZE; x += 1) {
+            if (png.rgba[(y * png.width + (cell * PIXEL_PET_GRID_SIZE + x)) * 4 + 3] > 0) {
+              baseMask[y * PIXEL_PET_GRID_SIZE + x] = 1
+            }
+          }
+        }
+
+        for (const anatomyState of anatomyPosesByStyle[style]) {
+          const combinedMask = new Uint8Array(baseMask)
+          const testPlan: PixelPetFramePlan = {
+            ...basePlan,
+            bodyFrame: frame,
+            bodyOffsetX: 0,
+            bodyOffsetY: 0,
+            anatomyState
+          }
+          const anchors = resolveFaceAnchors(manifest, frame)
+          drawSpeciesAnatomyLayer(
+            (x, y, w, h) => {
+              for (let yy = Math.floor(y); yy < Math.ceil(y + h); yy += 1) {
+                for (let xx = Math.floor(x); xx < Math.ceil(x + w); xx += 1) {
+                  if (xx >= 0 && xx < PIXEL_PET_GRID_SIZE && yy >= 0 && yy < PIXEL_PET_GRID_SIZE) {
+                    combinedMask[yy * PIXEL_PET_GRID_SIZE + xx] = 1
+                  }
+                }
+              }
+            },
+            manifest,
+            testPlan,
+            anchors
+          )
+
+          for (const vfxBobY of [-1, 0]) {
+            const bobPlan: PixelPetFramePlan = { ...testPlan, vfxBobY }
+            for (const slot of ['primary', 'secondary'] as const) {
+              const pos = resolveAdaptiveVfxPosition(manifest, bobPlan, slot)
+              for (const vfxKey of PIXEL_VFX_CELL_KEYS) {
+                const vfxIdx = PIXEL_VFX_INDEX_BY_KEY[vfxKey]
+                let overlapPx = 0
+                for (let vy = 0; vy < PIXEL_VFX_CELL_SIZE; vy += 1) {
+                  const gy = pos.y + vy
+                  if (gy < 0 || gy >= PIXEL_PET_GRID_SIZE) continue
+                  for (let vx = 0; vx < PIXEL_VFX_CELL_SIZE; vx += 1) {
+                    const gx = pos.x + vx
+                    if (gx < 0 || gx >= PIXEL_PET_GRID_SIZE) continue
+                    const vfxAlpha =
+                      vfxPng.rgba[(vy * vfxPng.width + (vfxIdx * PIXEL_VFX_CELL_SIZE + vx)) * 4 + 3]
+                    if (vfxAlpha > 0 && combinedMask[gy * PIXEL_PET_GRID_SIZE + gx] === 1) {
+                      overlapPx += 1
+                    }
+                  }
+                }
+                expect(
+                  overlapPx,
+                  `${style}:${frame} (${anatomyState}) bob=${vfxBobY} ${slot} ${vfxKey} at (${pos.x},${pos.y}) overlapped body/ears`
+                ).toBe(0)
+              }
+            }
+          }
+        }
+      }
+
+      // Also verify all 60 live animated (style x emotion x activity) plans with real bodyOffsetX/Y & scale transforms!
+      for (const emotion of LIVE2D_EMOTIONS) {
+        for (const activity of LIVE2D_ACTIVITIES) {
+          for (const elapsedMs of [0, 100, 200, 400]) {
+            const livePlan = resolvePixelPetFramePlan({
+              style,
+              emotion,
+              activity,
+              elapsedMs,
+              lipSyncRemainingMs: activity === 'talking' ? 240 : 0
+            })
+            if (!livePlan.primaryVfx && !livePlan.secondaryVfx) continue
+            const clamped = clampPixelPetTransform(
+              manifest,
+              livePlan,
+              livePlan.bodyScaleX ?? 1,
+              livePlan.bodyScaleY ?? 1
+            )
+            const ox = Math.round(clamped.offsetX)
+            const oy = Math.round(clamped.offsetY)
+            const cell = manifest.frameIndexByKey[livePlan.bodyFrame]
+            const shiftedMask = new Uint8Array(PIXEL_PET_GRID_SIZE * PIXEL_PET_GRID_SIZE)
+            const markPixel = (x: number, y: number): void => {
+              const tx = Math.round(32 + (x + ox - 32) * clamped.scaleX)
+              const ty = Math.round(60 + (y + oy - 60) * clamped.scaleY)
+              if (tx >= 0 && tx < PIXEL_PET_GRID_SIZE && ty >= 0 && ty < PIXEL_PET_GRID_SIZE) {
+                shiftedMask[ty * PIXEL_PET_GRID_SIZE + tx] = 1
+              }
+            }
+            for (let y = 0; y < PIXEL_PET_GRID_SIZE; y += 1) {
+              for (let x = 0; x < PIXEL_PET_GRID_SIZE; x += 1) {
+                if (png.rgba[(y * png.width + (cell * PIXEL_PET_GRID_SIZE + x)) * 4 + 3] > 0) {
+                  markPixel(x, y)
+                }
+              }
+            }
+            drawSpeciesAnatomyLayer(
+              (x, y, w, h) => {
+                for (let yy = Math.floor(y); yy < Math.ceil(y + h); yy += 1) {
+                  for (let xx = Math.floor(x); xx < Math.ceil(x + w); xx += 1) {
+                    markPixel(xx, yy)
+                  }
+                }
+              },
+              manifest,
+              livePlan,
+              resolveFaceAnchors(manifest, livePlan.bodyFrame)
+            )
+
+            const slots: Array<
+              readonly ['primary' | 'secondary', (typeof PIXEL_VFX_CELL_KEYS)[number]]
+            > = []
+            if (livePlan.primaryVfx) slots.push(['primary', livePlan.primaryVfx])
+            if (livePlan.secondaryVfx) slots.push(['secondary', livePlan.secondaryVfx])
+            for (const [slot, vfxKey] of slots) {
+              const pos = resolveAdaptiveVfxPosition(manifest, livePlan, slot, {
+                offsetX: clamped.offsetX,
+                offsetY: clamped.offsetY,
+                scaleX: clamped.scaleX,
+                scaleY: clamped.scaleY
+              })
+              const vfxIdx = PIXEL_VFX_INDEX_BY_KEY[vfxKey]
+              let overlapPx = 0
+              for (let vy = 0; vy < PIXEL_VFX_CELL_SIZE; vy += 1) {
+                const gy = pos.y + vy
+                if (gy < 0 || gy >= PIXEL_PET_GRID_SIZE) continue
+                for (let vx = 0; vx < PIXEL_VFX_CELL_SIZE; vx += 1) {
+                  const gx = pos.x + vx
+                  if (gx < 0 || gx >= PIXEL_PET_GRID_SIZE) continue
+                  const vfxAlpha =
+                    vfxPng.rgba[(vy * vfxPng.width + (vfxIdx * PIXEL_VFX_CELL_SIZE + vx)) * 4 + 3]
+                  if (vfxAlpha > 0 && shiftedMask[gy * PIXEL_PET_GRID_SIZE + gx] === 1) {
+                    overlapPx += 1
+                  }
+                }
+              }
+              expect(
+                overlapPx,
+                `live ${style}:${emotion}:${activity}@${elapsedMs}ms ${slot} ${vfxKey} at (${pos.x},${pos.y}) overlapped shifted pet`
+              ).toBe(0)
+            }
+          }
+        }
+      }
+    }
+  })
+
+  it('METRIC-P6 & METRIC-P7: enforces angry slime contrast >= 3:1, clean special_1 core separation, dog action_0 eyes/tongue clearance, slime sleep mouth clearance, action_1 crown fit, and clean slime thumbnail', () => {
+    // 1. Angry slime cheek, mouth, mouthOpen, and eye contrast >= 3.0:1 against coral-red body #FF737C
+    const slimeManifest = getPixelPetManifest('slime')
+    const angrySlimePalette = resolveEffectivePalette(slimeManifest, 'angry', 'angry')
+    const angryBodyHex = '#FF737C'
+    expect(wcagContrastRatio(angrySlimePalette.cheek, angryBodyHex)).toBeGreaterThanOrEqual(3.0)
+    expect(wcagContrastRatio(angrySlimePalette.mouthOpen, angryBodyHex)).toBeGreaterThanOrEqual(3.0)
+    expect(wcagContrastRatio(angrySlimePalette.eye, angryBodyHex)).toBeGreaterThanOrEqual(3.0)
+    expect(wcagContrastRatio(angrySlimePalette.mouth, angryBodyHex)).toBeGreaterThanOrEqual(3.0)
+
+    const angryTalkRects: RecordedRect[] = []
+    drawMouth(
+      (x, y, w, h, color) => angryTalkRects.push({ x, y, w, h, color }),
+      'talk-angry-open',
+      31,
+      48,
+      angrySlimePalette.mouth,
+      angrySlimePalette.mouthOpen,
+      false,
+      'slime'
+    )
+    expect(angryTalkRects.some((r) => r.color === angrySlimePalette.mouthOpen)).toBe(true)
+    expect(angryTalkRects.some((r) => r.color === '#E04652')).toBe(false)
+
+    // 2. Slime special_1 has zero hardcoded yellow star residue (#FFE066 / #E39A28) and zero core-to-eye collision
+    const slimePng = pngs.slime
+    const special1Cell = slimeManifest.frameIndexByKey.special_1
+    let starResiduePx = 0
+    for (let y = 0; y < PIXEL_PET_GRID_SIZE; y += 1) {
+      for (let x = 0; x < PIXEL_PET_GRID_SIZE; x += 1) {
+        const idx = (y * slimePng.width + (special1Cell * PIXEL_PET_GRID_SIZE + x)) * 4
+        const r = slimePng.rgba[idx]
+        const g = slimePng.rgba[idx + 1]
+        const b = slimePng.rgba[idx + 2]
+        if (
+          slimePng.rgba[idx + 3] > 0 &&
+          ((r === 0xff && g === 0xe0 && b === 0x66) || (r === 0xe3 && g === 0x9a && b === 0x28))
+        ) {
+          starResiduePx += 1
+        }
+      }
+    }
+    expect(starResiduePx).toBe(0)
+
+    const special1Anchors = resolveFaceAnchors(slimeManifest, 'special_1')
+    const eyeMask = new Set<string>()
+    drawEyePair(
+      (x, y, w, h) => {
+        for (let yy = y; yy < y + h; yy += 1) {
+          for (let xx = x; xx < x + w; xx += 1) eyeMask.add(`${xx},${yy}`)
+        }
+      },
+      'slime',
+      'normal',
+      special1Anchors.lx,
+      special1Anchors.rx,
+      special1Anchors.ey,
+      slimeManifest.palette.eye
+    )
+    for (const corePose of [
+      'crown-bob:core-droplets',
+      'crown-bob:core-spark',
+      'crown-bob:core-split-a',
+      'crown-bob:core-split-b'
+    ]) {
+      const basePlan = resolvePixelPetFramePlan({
+        style: 'slime',
+        emotion: 'happy',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      })
+      const coreHits: string[] = []
+      drawSpeciesAnatomyLayer(
+        (x, y, w, h) => {
+          for (let yy = y; yy < y + h; yy += 1) {
+            for (let xx = x; xx < x + w; xx += 1) {
+              if (eyeMask.has(`${xx},${yy}`)) coreHits.push(`${xx},${yy}`)
+            }
+          }
+        },
+        slimeManifest,
+        { ...basePlan, bodyFrame: 'special_1', anatomyState: corePose },
+        special1Anchors
+      )
+      expect(coreHits, `slime special_1 ${corePose} must not collide with eyes`).toEqual([])
+    }
+
+    // 3. Dog action_0 (Play-Bow): both 4x4 eyes land 100% on cream cheek #FFF5E6 AND pantExtended tongue has 0px bandana contact
+    const dogManifest = getPixelPetManifest('dog')
+    const dogPng = pngs.dog
+    const dogAction0Cell = dogManifest.frameIndexByKey.action_0
+    const dogA0Anchors = resolveFaceAnchors(dogManifest, 'action_0')
+    for (const ex of [dogA0Anchors.lx, dogA0Anchors.rx]) {
+      for (let y = dogA0Anchors.ey; y < dogA0Anchors.ey + 4; y += 1) {
+        for (let x = ex; x < ex + 4; x += 1) {
+          const idx = (y * dogPng.width + (dogAction0Cell * PIXEL_PET_GRID_SIZE + x)) * 4
+          expect(
+            [dogPng.rgba[idx], dogPng.rgba[idx + 1], dogPng.rgba[idx + 2]],
+            `dog action_0 eye pixel (${x},${y}) must sit cleanly on cream cheek #FFF5E6`
+          ).toEqual([0xff, 0xf5, 0xe6])
+        }
+      }
+    }
+    const dogPantRects: RecordedRect[] = []
+    drawMouth(
+      (x, y, w, h, color) => dogPantRects.push({ x, y, w, h, color }),
+      'dog-pant',
+      dogA0Anchors.mx,
+      dogA0Anchors.my,
+      dogManifest.palette.mouth,
+      dogManifest.palette.mouthOpen,
+      true,
+      'dog'
+    )
+    for (const rect of dogPantRects) {
+      for (let y = rect.y; y < rect.y + rect.h; y += 1) {
+        for (let x = rect.x; x < rect.x + rect.w; x += 1) {
+          const idx = (y * dogPng.width + (dogAction0Cell * PIXEL_PET_GRID_SIZE + x)) * 4
+          // Every tongue/mouth pixel + 1px row directly below must remain strictly on cream chin (not green/outline bandana!)
+          expect([dogPng.rgba[idx], dogPng.rgba[idx + 1], dogPng.rgba[idx + 2]]).toEqual([
+            0xff, 0xf5, 0xe6
+          ])
+        }
+      }
+    }
+    const maxTongueY = Math.max(...dogPantRects.map((r) => r.y + r.h - 1))
+    // Row directly beneath extended tongue tip is still clean cream chin (0px bandana touching!)
+    const beneathIdx =
+      ((maxTongueY + 1) * dogPng.width + (dogAction0Cell * PIXEL_PET_GRID_SIZE + dogA0Anchors.mx)) *
+      4
+    expect([
+      dogPng.rgba[beneathIdx],
+      dogPng.rgba[beneathIdx + 1],
+      dogPng.rgba[beneathIdx + 2]
+    ]).toEqual([0xff, 0xf5, 0xe6])
+
+    // 4. Slime sleep mouth stays strictly inside bright gel well above bottom deep shadow band (#1E6BC9)
+    const slimeSleepCell = slimeManifest.frameIndexByKey.sleep
+    const slimeSleepAnchors = resolveFaceAnchors(slimeManifest, 'sleep')
+    const sleepMouthRects: RecordedRect[] = []
+    drawMouth(
+      (x, y, w, h, color) => sleepMouthRects.push({ x, y, w, h, color }),
+      'slime-o-jelly',
+      slimeSleepAnchors.mx,
+      slimeSleepAnchors.my,
+      slimeManifest.palette.mouth,
+      slimeManifest.palette.mouthOpen,
+      false,
+      'slime'
+    )
+    const maxSleepMouthY = Math.max(...sleepMouthRects.map((r) => r.y + r.h - 1))
+    expect(maxSleepMouthY).toBeLessThanOrEqual(56)
+    for (const rect of sleepMouthRects) {
+      for (let y = rect.y; y < rect.y + rect.h; y += 1) {
+        for (let x = rect.x; x < rect.x + rect.w; x += 1) {
+          const idx = (y * slimePng.width + (slimeSleepCell * PIXEL_PET_GRID_SIZE + x)) * 4
+          // Must NOT be dark shadow #1E6BC9 (30, 107, 201) or outline #14336B (20, 51, 107)
+          expect(slimePng.rgba[idx] > 40).toBe(true)
+        }
+      }
+    }
+
+    // 5. Slime action_1 crown fits snugly on teardrop apex without right-side overhang
+    const slimeA1Cell = slimeManifest.frameIndexByKey.action_1
+    let domeSeatMinX = 64
+    let domeSeatMaxX = -1
+    for (let x = 0; x < PIXEL_PET_GRID_SIZE; x += 1) {
+      // Check gel shoulder at y=25..26 where crown base sits
+      if (
+        slimePng.rgba[(25 * slimePng.width + (slimeA1Cell * PIXEL_PET_GRID_SIZE + x)) * 4 + 3] >
+          0 ||
+        slimePng.rgba[(26 * slimePng.width + (slimeA1Cell * PIXEL_PET_GRID_SIZE + x)) * 4 + 3] > 0
+      ) {
+        if (x < domeSeatMinX) domeSeatMinX = x
+        if (x > domeSeatMaxX) domeSeatMaxX = x
+      }
+    }
+    const crownRects: RecordedRect[] = []
+    const a1BasePlan = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    drawSpeciesAnatomyLayer(
+      (x, y, w, h, color) => crownRects.push({ x, y, w, h, color }),
+      slimeManifest,
+      { ...a1BasePlan, bodyFrame: 'action_1', anatomyState: 'crown-slip:core-float' },
+      resolveFaceAnchors(slimeManifest, 'action_1')
+    )
+    const crownOnlyRects = crownRects.filter((r) => r.y <= 26)
+    const crownMinX = Math.min(...crownOnlyRects.map((r) => r.x))
+    const crownMaxX = Math.max(...crownOnlyRects.map((r) => r.x + r.w - 1))
+    expect(crownMinX).toBeGreaterThanOrEqual(domeSeatMinX)
+    expect(crownMaxX).toBeLessThanOrEqual(domeSeatMaxX)
+
+    // 6. METRIC-P7: Slime portrait thumbnail has zero (47, 22) decorative bubble noise and exact 1:1 scale
+    const slimePortrait = resolvePixelPetThumbnailPose('slime', { signaturePose: 'portrait' })
+    expect(slimePortrait.particles).toEqual([])
+    expect(slimePortrait.scaleX).toBe(1)
+    expect(slimePortrait.scaleY).toBe(1)
   })
 })

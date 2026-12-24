@@ -8,6 +8,7 @@ import {
   type PixelRect
 } from '@renderer/assets/pixel-pets/pixelPetManifest'
 import type {
+  PetBodyHitZone,
   PetBubbleAnchor,
   PetInteractionEvent,
   PetInteractionOutcome,
@@ -28,7 +29,10 @@ import {
   ensureImageLoaded,
   getLoadedPixelImage,
   renderPixelPetToContext,
+  resolveAdaptiveVfxPosition,
+  resolveFaceXShift,
   resolveFaceYShift,
+  resolveQuantizedRenderTransform,
   type ClampedPixelPetTransform
 } from './pixelPetDraw'
 import { drawBaseSpeciesAttachmentsForMask } from './pixelPetExpressionPrimitives'
@@ -43,8 +47,10 @@ import {
   computeTransformedTopRow,
   dilatePixelMask,
   hitTestPixelPet,
+  mapClientPointToSpriteGrid,
   type PixelPetLayout
 } from './pixelPetHitMask'
+import { resolveSpeciesHitZone } from './speciesGestureProfile'
 import {
   isBaseIdleState,
   isDirectInteractionState,
@@ -410,20 +416,31 @@ export class PixelPetRendererAdapter {
 
     const vfxRects: PixelRect[] = []
     if (this.currentPlan.primaryVfx) {
+      const pos = resolveAdaptiveVfxPosition(manifest, this.currentPlan, 'primary', {
+        offsetX: this.currentTransform.offsetX,
+        offsetY: this.currentTransform.offsetY,
+        scaleX: this.currentTransform.scaleX,
+        scaleY: this.currentTransform.scaleY
+      })
       vfxRects.push({
-        left: manifest.faceAnchor.vfxPrimaryX,
-        top: manifest.faceAnchor.vfxPrimaryY + this.currentPlan.vfxBobY,
-        right: manifest.faceAnchor.vfxPrimaryX + PIXEL_VFX_CELL_SIZE - 1,
-        bottom: manifest.faceAnchor.vfxPrimaryY + this.currentPlan.vfxBobY + PIXEL_VFX_CELL_SIZE - 1
+        left: pos.x,
+        top: pos.y,
+        right: pos.x + PIXEL_VFX_CELL_SIZE - 1,
+        bottom: pos.y + PIXEL_VFX_CELL_SIZE - 1
       })
     }
     if (this.currentPlan.secondaryVfx) {
+      const pos = resolveAdaptiveVfxPosition(manifest, this.currentPlan, 'secondary', {
+        offsetX: this.currentTransform.offsetX,
+        offsetY: this.currentTransform.offsetY,
+        scaleX: this.currentTransform.scaleX,
+        scaleY: this.currentTransform.scaleY
+      })
       vfxRects.push({
-        left: manifest.faceAnchor.vfxSecondaryX,
-        top: manifest.faceAnchor.vfxSecondaryY - this.currentPlan.vfxBobY,
-        right: manifest.faceAnchor.vfxSecondaryX + PIXEL_VFX_CELL_SIZE - 1,
-        bottom:
-          manifest.faceAnchor.vfxSecondaryY - this.currentPlan.vfxBobY + PIXEL_VFX_CELL_SIZE - 1
+        left: pos.x,
+        top: pos.y,
+        right: pos.x + PIXEL_VFX_CELL_SIZE - 1,
+        bottom: pos.y + PIXEL_VFX_CELL_SIZE - 1
       })
     }
 
@@ -437,6 +454,41 @@ export class PixelPetRendererAdapter {
     )
   }
 
+  /**
+   * Resolves which anatomical sub-zone (crown_ear, head_cheek, belly, tail_rear) was hit at
+   * viewport coordinates (clientX, clientY) using exact inverse-transformed sprite coordinates.
+   * Returns null when the click only hit a floating VFX badge outside the dilated body mask.
+   */
+  resolveHitZone(clientX: number, clientY: number): PetBodyHitZone | null {
+    if (!this.state || !this.currentPlan) return null
+    const style = this.state.pixelStyle
+    const manifest = getPixelPetManifest(style)
+    const frame = this.currentPlan.bodyFrame
+    const maskEntry =
+      this.currentMaskEntry ??
+      resolveHitMaskForFrame(manifest, frame, getLoadedPixelImage(manifest.spriteSheetUrl))
+    const { gridX, gridY } = mapClientPointToSpriteGrid(
+      clientX,
+      clientY,
+      this.layout,
+      this.currentTransform
+    )
+    if (
+      gridX < 0 ||
+      gridX >= PIXEL_PET_GRID_SIZE ||
+      gridY < 0 ||
+      gridY >= PIXEL_PET_GRID_SIZE ||
+      maskEntry.dilatedMask[gridY * PIXEL_PET_GRID_SIZE + gridX] !== 1
+    ) {
+      return null
+    }
+    return resolveSpeciesHitZone(style, gridX, gridY, {
+      bodyFrame: frame,
+      xShift: resolveFaceXShift(style, frame),
+      yShift: resolveFaceYShift(style, frame)
+    })
+  }
+
   getInteractiveBounds(): PetInteractiveBounds {
     const style = this.state?.pixelStyle ?? 'cat'
     const manifest = getPixelPetManifest(style)
@@ -445,7 +497,8 @@ export class PixelPetRendererAdapter {
       this.layout,
       manifest.silhouetteByFrame[frame],
       resolveFaceYShift(style, frame),
-      this.currentTransform
+      this.currentTransform,
+      resolveFaceXShift(style, frame)
     )
   }
 
@@ -688,7 +741,8 @@ export class PixelPetRendererAdapter {
 
     const rawSx = idleOverlay.scaleX * (plan.bodyScaleX ?? 1)
     const rawSy = idleOverlay.scaleY * (plan.bodyScaleY ?? 1)
-    this.currentTransform = clampPixelPetTransform(manifest, plan, rawSx, rawSy)
+    const clampedTransform = clampPixelPetTransform(manifest, plan, rawSx, rawSy)
+    this.currentTransform = resolveQuantizedRenderTransform(clampedTransform, this.layout.zoom)
 
     const spriteSheet = getLoadedPixelImage(manifest.spriteSheetUrl)
     const vfxSheet = getLoadedPixelImage(PIXEL_VFX_SHEET_URL)

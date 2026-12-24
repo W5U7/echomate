@@ -1,4 +1,8 @@
-import type { PetInteractionEvent, PetInteractionOutcome } from '@renderer/pet/rendererContract'
+import type {
+  PetBodyHitZone,
+  PetInteractionEvent,
+  PetInteractionOutcome
+} from '@renderer/pet/rendererContract'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 import {
@@ -88,6 +92,8 @@ export class SpeciesStateMachine {
   private headpatSustainedMs = 0
   private headpatSinceLastPatMs = Infinity
   private headpatPatCount = 0
+  private lastHeadpatZone: PetBodyHitZone | null = null
+  private lastPokeZone: PetBodyHitZone | null = null
   private attentionBegCooldownMs = 0
 
   // Cat turnaway hysteresis thawing tracker
@@ -249,6 +255,8 @@ export class SpeciesStateMachine {
     this.headpatSustainedMs = 0
     this.headpatSinceLastPatMs = Infinity
     this.headpatPatCount = 0
+    this.lastHeadpatZone = null
+    this.lastPokeZone = null
     this.attentionBegCooldownMs = 0
     this.activeMicroAction = null
     this.sleepMicroAction = null
@@ -677,6 +685,7 @@ export class SpeciesStateMachine {
         this.headpatPatCount += 1
       }
       this.headpatSinceLastPatMs = 0
+      this.lastHeadpatZone = event.hitZone ?? null
       this.enterState(this.profile.roles.headpat)
       if (!alreadyPatting || this.headpatHeartCooldownMs <= 0) {
         this.profile.spawnHeadpatParticles(
@@ -704,11 +713,14 @@ export class SpeciesStateMachine {
         return this.buildInteractionOutcome(false)
       }
 
+      this.lastPokeZone = event.hitZone ?? null
       const angryThreshold = this.profile.gesture.pokeAngryComboThreshold
-      const isAngry = event.comboCount >= angryThreshold
+      // OPT-CAT-P4: Touching a cat's sensitive tail immediately bristles into poke_hiss!
+      const isTailEscalation = this.profile.style === 'cat' && event.hitZone === 'tail_rear'
+      const isAngry = event.comboCount >= angryThreshold || isTailEscalation
 
       if (isAngry) {
-        this.annoyance = clamp01(this.annoyance + 0.55)
+        this.annoyance = clamp01(this.annoyance + (isTailEscalation ? 0.45 : 0.55))
         this.affinity = clamp01(this.affinity - 0.12)
         if (this.profile.style === 'slime') {
           this.recentBounceEnergy = 1
@@ -722,9 +734,16 @@ export class SpeciesStateMachine {
         )
       } else {
         let sentiment: PetInteractionOutcome['sentiment'] = 'neutral'
+        if (this.profile.style === 'slime' && event.hitZone === 'crown_ear') {
+          // Tapping slime's miniature crown makes it slip and pop cleanly back into place!
+          this.recentBounceEnergy = clamp01(this.recentBounceEnergy + 0.25)
+          this.enterState('slime_crown_slip_recover', { explicit: true })
+          this.profile.spawnPokeParticles(false, (p) => this.spawnParticle(p))
+          return this.buildInteractionOutcome(true, 'neutral')
+        }
         if (this.profile.style === 'dog') {
-          // Dog treats combos 1..3 as positive playful invitations!
-          this.affinity = clamp01(this.affinity + 0.08)
+          // Dog treats combos 1..3 as positive playful invitations (extra boost on belly rubs!)
+          this.affinity = clamp01(this.affinity + (event.hitZone === 'belly' ? 0.12 : 0.08))
           sentiment = 'positive'
         } else if (this.profile.style === 'cat') {
           this.annoyance = clamp01(this.annoyance + 0.25)
@@ -835,6 +854,8 @@ export class SpeciesStateMachine {
     this.headpatSustainedMs = 0
     this.headpatSinceLastPatMs = Infinity
     this.headpatPatCount = 0
+    this.lastHeadpatZone = null
+    this.lastPokeZone = null
     this.attentionBegCooldownMs = 0
     this.ignoreThawAccumMs = 0
     this.ignoreThawSinceLastPatMs = Infinity
@@ -1476,7 +1497,7 @@ export class SpeciesStateMachine {
     const stretch = Math.min(0.14, 0.04 + (Math.abs(this.previewDropVy) / 110) * 0.09)
     return {
       ...neutral,
-      bodyFrameOverride: style === 'slime' ? 'action_1' : 'happy_0',
+      bodyFrameOverride: style === 'slime' || style === 'cat' ? 'action_1' : 'happy_0',
       eyeStyleOverride: 'error-wide',
       mouthStyleOverride:
         style === 'dog' ? 'dog-muzzle-o' : style === 'slime' ? 'slime-o-jelly' : 'small-o',
@@ -1484,7 +1505,10 @@ export class SpeciesStateMachine {
       extraOffsetY: Math.round(this.previewDropY),
       scaleX: 1 - stretch * 0.7,
       scaleY: 1 + stretch,
-      suppressAmbientVfx: true
+      suppressAmbientVfx: true,
+      ...(style === 'cat'
+        ? { anatomyStateOverride: 'ears-airplane:whiskers-bristle:pupil-dilated:air-righting' }
+        : {})
     }
   }
 
@@ -1588,6 +1612,8 @@ export class SpeciesStateMachine {
       physicsWallSide: effectiveWallSide,
       physicsSettleDurationMs: this.resolvePostImpactSettleDurationMs(),
       headpatSustainedMs: this.headpatSustainedMs,
+      lastHeadpatZone: this.lastHeadpatZone,
+      lastPokeZone: this.lastPokeZone,
       affinity: this.getAffinitySnapshot(),
       spawnOnce: (key, particle) => {
         if (this.spawnedOnceKeys.has(key)) return

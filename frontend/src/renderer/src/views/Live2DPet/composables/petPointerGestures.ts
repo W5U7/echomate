@@ -3,12 +3,18 @@ import { PIXEL_HIT_MASK_DILATION_RADIUS } from '@renderer/pet/pixel/pixelPetHitM
 import {
   SPECIES_GESTURE_PROFILES,
   getSpeciesGestureProfile,
+  resolveSpeciesHitZone,
   type SpeciesGestureProfile
 } from '@renderer/pet/pixel/speciesGestureProfile'
-import type { PetInteractiveBounds } from '@renderer/pet/rendererContract'
+import type { PetBodyHitZone, PetInteractiveBounds } from '@renderer/pet/rendererContract'
 import type { PixelPetStyle } from '@shared/petRendererContract'
 
-export { SPECIES_GESTURE_PROFILES, getSpeciesGestureProfile, type SpeciesGestureProfile }
+export {
+  SPECIES_GESTURE_PROFILES,
+  getSpeciesGestureProfile,
+  resolveSpeciesHitZone,
+  type SpeciesGestureProfile
+}
 
 export const PET_DRAG_THRESHOLD_PX = 4
 export const PET_POKE_COMBO_WINDOW_MS = 3000
@@ -22,8 +28,11 @@ export interface RectBounds {
   top: number
   right: number
   bottom: number
+  gridLeft?: number
+  gridRight?: number
   gridTop?: number
   gridBottom?: number
+  faceXShift?: number
   faceYShift?: number
 }
 
@@ -36,8 +45,11 @@ export function resolveBoundsRect(
     top: bounds.top,
     right: bounds.right,
     bottom: bounds.bottom,
+    gridLeft: bounds.gridLeft,
+    gridRight: bounds.gridRight,
     gridTop: bounds.gridTop,
     gridBottom: bounds.gridBottom,
+    faceXShift: bounds.faceXShift,
     faceYShift: bounds.faceYShift
   }
 }
@@ -95,6 +107,50 @@ export function isPointInHeadZone(
   return (
     clientX >= rect.left && clientX <= rect.right && clientY >= headTop && clientY <= headBottom
   )
+}
+
+/**
+ * Projects a client pointer coordinate inside InteractiveBounds into normalized 64x64 sprite grid
+ * coordinates and resolves which of the 4 species anatomical hit zones was touched.
+ */
+export function resolvePointHitZone(
+  clientX: number,
+  clientY: number,
+  rect: RectBounds | null,
+  style?: PixelPetStyle
+): PetBodyHitZone | null {
+  if (!rect || !style) return null
+  const width = rect.right - rect.left
+  const height = rect.bottom - rect.top
+  if (width <= 0 || height <= 0) return null
+  if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
+    return null
+  }
+
+  const silhouette = getPixelPetManifest(style).silhouetteByFrame.normal_0
+  const gridLeft =
+    rect.gridLeft !== undefined && Number.isFinite(rect.gridLeft)
+      ? rect.gridLeft
+      : silhouette.left - PIXEL_HIT_MASK_DILATION_RADIUS
+  const gridRight =
+    rect.gridRight !== undefined && Number.isFinite(rect.gridRight)
+      ? rect.gridRight
+      : silhouette.right + 1 + PIXEL_HIT_MASK_DILATION_RADIUS
+  const gridTop =
+    rect.gridTop !== undefined && Number.isFinite(rect.gridTop)
+      ? rect.gridTop
+      : silhouette.top - PIXEL_HIT_MASK_DILATION_RADIUS
+  const gridBottom =
+    rect.gridBottom !== undefined && Number.isFinite(rect.gridBottom)
+      ? rect.gridBottom
+      : silhouette.bottom + 1 + PIXEL_HIT_MASK_DILATION_RADIUS
+
+  const gridX = gridLeft + ((clientX - rect.left) / width) * (gridRight - gridLeft)
+  const gridY = gridTop + ((clientY - rect.top) / height) * (gridBottom - gridTop)
+  return resolveSpeciesHitZone(style, Math.floor(gridX), Math.floor(gridY), {
+    xShift: rect.faceXShift !== undefined && Number.isFinite(rect.faceXShift) ? rect.faceXShift : 0,
+    yShift: rect.faceYShift !== undefined && Number.isFinite(rect.faceYShift) ? rect.faceYShift : 0
+  })
 }
 
 export function computeNormalizedLookVector(

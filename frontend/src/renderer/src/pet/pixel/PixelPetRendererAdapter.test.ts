@@ -6,6 +6,7 @@ import type { PetBubbleAnchor, PetRenderState } from '@renderer/pet/rendererCont
 import { isPointInHeadZone } from '@renderer/views/Live2DPet/composables/petPointerGestures'
 
 import { computePixelPetLayout } from './pixelPetHitMask'
+import { renderPixelPetToContext } from './pixelPetDraw'
 import { PixelPetRendererAdapter, applyIdleOverlayToPlan } from './PixelPetRendererAdapter'
 import { resolvePixelPetFramePlan } from './pixelPetAnimation'
 
@@ -472,5 +473,97 @@ describe('PixelPetRendererAdapter (Phase 3 integration)', () => {
     slimeMicroAdapter.stepForTesting(350, 14)
     expect(slimeMicroAdapter.getCurrentIdleState()).toBe('slime_bubble_split_preview')
     slimeMicroAdapter.unmount()
+  })
+
+  it('OPT-SH-P3: resolves inverse-transformed 4-region hit zones accurately on mounted adapter', () => {
+    const adapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    adapter.mount(host, createBaseState({ pixelStyle: 'cat' }))
+    const layout = computePixelPetLayout(360, 520, 'pet')
+    const clientAt = (gx: number, gy: number): [number, number] => [
+      layout.spriteLeftCss + (gx + 0.5) * layout.zoom,
+      layout.spriteTopCss + (gy + 0.5) * layout.zoom
+    ]
+
+    expect(adapter.resolveHitZone(...clientAt(20, 14))).toBe('crown_ear')
+    expect(adapter.resolveHitZone(...clientAt(32, 32))).toBe('head_cheek')
+    expect(adapter.resolveHitZone(...clientAt(32, 50))).toBe('belly')
+    expect(adapter.resolveHitZone(...clientAt(54, 42))).toBe('tail_rear')
+    expect(adapter.resolveHitZone(2, 2)).toBeNull()
+
+    // Clicking an ambient VFX badge outside the dilated body mask (x=62, y=10) still hits the pet window,
+    // but must return null from resolveHitZone so it never mis-triggers tail-hiss escalation
+    adapter.updateState(createBaseState({ pixelStyle: 'cat', emotion: 'happy' }))
+    expect(adapter.hitTest(...clientAt(62, 10))).toBe(true)
+    expect(adapter.resolveHitZone(...clientAt(62, 10))).toBeNull()
+
+    // Slime crown tap resolution
+    adapter.updateState(createBaseState({ pixelStyle: 'slime' }))
+    expect(adapter.resolveHitZone(...clientAt(32, 24))).toBe('crown_ear')
+    expect(adapter.resolveHitZone(...clientAt(32, 42))).toBe('head_cheek')
+    adapter.unmount()
+  })
+
+  it('OPT-SH-P1: uses integer-aligned 64x64 offscreen composite blit without fractional ctx.scale at high zoom >= 3', () => {
+    const manifest = getPixelPetManifest('slime')
+    const plan = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const fakeSheet = {
+      complete: true,
+      naturalWidth: 832,
+      naturalHeight: 64
+    } as unknown as HTMLImageElement
+    const dangerScratch = document.createElement('canvas')
+    dangerScratch.width = 64
+    dangerScratch.height = 64
+
+    const mainDrawCalls: unknown[][] = []
+    const mainScaleSpy = vi.fn()
+    const mainCtx = {
+      imageSmoothingEnabled: true,
+      fillStyle: '#000000',
+      globalAlpha: 1,
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: (...args: unknown[]) => {
+        mainDrawCalls.push(args)
+      },
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: mainScaleSpy
+    } as unknown as CanvasRenderingContext2D
+
+    renderPixelPetToContext(mainCtx, {
+      manifest,
+      plan,
+      destX: 16,
+      destY: 24,
+      scale: 4,
+      spriteSheet: fakeSheet,
+      vfxSheet: null,
+      scaleX: 1.08,
+      scaleY: 0.84,
+      scratchCanvas: dangerScratch
+    })
+
+    // Zero floating-point ctx.scale on main context; single integer-aligned blit from 64x64 composite canvas
+    expect(mainScaleSpy).not.toHaveBeenCalled()
+    expect(mainCtx.imageSmoothingEnabled).toBe(false)
+    expect(mainDrawCalls.length).toBe(1)
+    const [srcCanvas, sx, sy, sw, sh, dx, dy, dw, dh] = mainDrawCalls[0]
+    expect(srcCanvas).toBeInstanceOf(HTMLCanvasElement)
+    expect(srcCanvas).not.toBe(dangerScratch)
+    expect([sx, sy, sw, sh]).toEqual([0, 0, 64, 64])
+    expect(Number.isInteger(dx)).toBe(true)
+    expect(Number.isInteger(dy)).toBe(true)
+    expect(Number.isInteger(dw)).toBe(true)
+    expect(Number.isInteger(dh)).toBe(true)
+    expect(dw as number).toBeGreaterThan(256)
+    expect(dh as number).toBeLessThan(256)
   })
 })

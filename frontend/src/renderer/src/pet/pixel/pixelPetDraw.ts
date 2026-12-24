@@ -4,11 +4,13 @@ import {
   PIXEL_VFX_INDEX_BY_KEY,
   PIXEL_VFX_SHEET_URL,
   getPixelPetManifest,
+  type PixelPetBodyFrameKey,
   type PixelPetStyleManifest,
+  type PixelPetStylePalette,
   type PixelVfxCellKey
 } from '@renderer/assets/pixel-pets/pixelPetManifest'
 import type { PetRenderState } from '@renderer/pet/rendererContract'
-import type { PixelPetStyle } from '@shared/petRendererContract'
+import type { PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 import {
   computeVisualSignature,
@@ -17,11 +19,13 @@ import {
 } from './pixelPetAnimation'
 import {
   drawBrowPair,
+  drawCatSideGlanceOverlay,
   drawEyePair,
   drawMouth,
   drawSpeciesAnatomyLayer,
   drawSpeciesCheeks,
   isBackFacingFrame,
+  isSideGlanceFrame,
   resolveFaceAnchors,
   resolveFaceXShift,
   resolveFaceYShift,
@@ -30,20 +34,41 @@ import {
 } from './pixelPetExpressionPrimitives'
 import { renderPixelParticles, type PixelParticle } from './pixelPetParticles'
 
-export { resolveFaceYShift }
+export { resolveFaceXShift, resolveFaceYShift }
+
+export const PIXEL_VFX_SAFE_OVERFLOW_PX = 8
+const VFX_SOURCE_OUTLINE_RGB: readonly [number, number, number] = [0x25, 0x2b, 0x3b]
 
 const loadedImageCache = new Map<string, HTMLImageElement>()
 const pendingImageLoads = new Map<string, Set<() => void>>()
-let sharedDangerTintScratchSurface: ScratchSurface | null = null
-let sharedThumbnailUpscaleSurface: ScratchSurface | null = null
+let sharedDangerTintScratchSurface: CachedScratchSurface | null = null
+let sharedCompositeScratchSurface: CachedScratchSurface | null = null
+let sharedThumbnailUpscaleSurface: CachedScratchSurface | null = null
 let lastFailedCanvasProbe: { createElement: unknown; getContext: unknown } | null = null
+const adaptedVfxSheetCache = new WeakMap<HTMLImageElement, Map<string, HTMLCanvasElement>>()
 
 interface ScratchSurface {
   canvas: HTMLCanvasElement
   ctx: CanvasRenderingContext2D
 }
 
-function createCanvasSurface(width: number, height: number): ScratchSurface | null {
+interface CachedScratchSurface extends ScratchSurface {
+  createElement: unknown
+  getContext: unknown
+}
+
+function isScratchSurfaceFresh(
+  surface: CachedScratchSurface | null
+): surface is CachedScratchSurface {
+  if (!surface || typeof document === 'undefined') return false
+  const currentGetContext =
+    typeof HTMLCanvasElement !== 'undefined' ? HTMLCanvasElement.prototype.getContext : null
+  return (
+    surface.createElement === document.createElement && surface.getContext === currentGetContext
+  )
+}
+
+function createCanvasSurface(width: number, height: number): CachedScratchSurface | null {
   if (typeof document === 'undefined') return null
   const currentCreateElement = document.createElement
   const currentGetContext =
@@ -68,7 +93,12 @@ function createCanvasSurface(width: number, height: number): ScratchSurface | nu
       return null
     }
     lastFailedCanvasProbe = null
-    return { canvas, ctx }
+    return {
+      canvas,
+      ctx,
+      createElement: currentCreateElement,
+      getContext: currentGetContext
+    }
   } catch {
     lastFailedCanvasProbe = {
       createElement: currentCreateElement,
@@ -91,7 +121,7 @@ function resolveDangerTintScratchSurface(
       return null
     }
   }
-  if (!sharedDangerTintScratchSurface) {
+  if (!isScratchSurfaceFresh(sharedDangerTintScratchSurface)) {
     const created = createCanvasSurface(PIXEL_PET_GRID_SIZE, PIXEL_PET_GRID_SIZE)
     if (!created) return null
     sharedDangerTintScratchSurface = created
@@ -99,8 +129,17 @@ function resolveDangerTintScratchSurface(
   return sharedDangerTintScratchSurface
 }
 
+function resolveCompositeScratchSurface(): ScratchSurface | null {
+  if (!isScratchSurfaceFresh(sharedCompositeScratchSurface)) {
+    const created = createCanvasSurface(PIXEL_PET_GRID_SIZE, PIXEL_PET_GRID_SIZE)
+    if (!created) return null
+    sharedCompositeScratchSurface = created
+  }
+  return sharedCompositeScratchSurface
+}
+
 function resolveThumbnailUpscaleSurface(size: number): ScratchSurface | null {
-  if (!sharedThumbnailUpscaleSurface) {
+  if (!isScratchSurfaceFresh(sharedThumbnailUpscaleSurface)) {
     const created = createCanvasSurface(size, size)
     if (!created) return null
     sharedThumbnailUpscaleSurface = created
@@ -112,6 +151,105 @@ function resolveThumbnailUpscaleSurface(size: number): ScratchSurface | null {
     sharedThumbnailUpscaleSurface.canvas.height = size
   }
   return sharedThumbnailUpscaleSurface
+}
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!match) return null
+  const num = Number.parseInt(match[1], 16)
+  return [(num >> 16) & 0xff, (num >> 8) & 0xff, num & 0xff]
+}
+
+/**
+ * Dynamically recolors vfx-sheet.png's neutral slate outline (#252B3B) to match the active
+ * species' Hue-Shifted outline palette (OPT-SH-P1), caching 1 tiny 128x16 canvas per color.
+ */
+export function resolveSpeciesAdaptedVfxSheet(
+  vfxSheet: HTMLImageElement,
+  outlineHex: string
+): HTMLImageElement | HTMLCanvasElement {
+  const rgb = parseHexRgb(outlineHex)
+  if (!rgb) return vfxSheet
+  if (
+    rgb[0] === VFX_SOURCE_OUTLINE_RGB[0] &&
+    rgb[1] === VFX_SOURCE_OUTLINE_RGB[1] &&
+    rgb[2] === VFX_SOURCE_OUTLINE_RGB[2]
+  ) {
+    return vfxSheet
+  }
+
+  let byColor = adaptedVfxSheetCache.get(vfxSheet)
+  const cached = byColor?.get(outlineHex)
+  if (cached) return cached
+
+  const w = vfxSheet.naturalWidth
+  const h = vfxSheet.naturalHeight
+  if (w <= 0 || h <= 0) return vfxSheet
+
+  const surface = createCanvasSurface(w, h)
+  if (!surface || typeof surface.ctx.getImageData !== 'function') {
+    return vfxSheet
+  }
+
+  try {
+    surface.ctx.imageSmoothingEnabled = false
+    surface.ctx.clearRect(0, 0, w, h)
+    surface.ctx.drawImage(vfxSheet, 0, 0, w, h)
+    const imageData = surface.ctx.getImageData(0, 0, w, h)
+    const data = imageData.data
+    let replaced = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (
+        data[i + 3] > 0 &&
+        data[i] === VFX_SOURCE_OUTLINE_RGB[0] &&
+        data[i + 1] === VFX_SOURCE_OUTLINE_RGB[1] &&
+        data[i + 2] === VFX_SOURCE_OUTLINE_RGB[2]
+      ) {
+        data[i] = rgb[0]
+        data[i + 1] = rgb[1]
+        data[i + 2] = rgb[2]
+        replaced += 1
+      }
+    }
+    if (replaced === 0) return vfxSheet
+    surface.ctx.putImageData(imageData, 0, 0)
+    if (!byColor) {
+      byColor = new Map()
+      adaptedVfxSheetCache.set(vfxSheet, byColor)
+    }
+    byColor.set(outlineHex, surface.canvas)
+    return surface.canvas
+  } catch {
+    return vfxSheet
+  }
+}
+
+/**
+ * Merges emotion-specific palette overrides (e.g., coral-red angry slime dark berry cheeks & deep
+ * wine mouth cavity) so facial features always keep crisp contrast against color-shifted frames.
+ */
+export function resolveEffectivePalette(
+  manifest: PixelPetStyleManifest,
+  emotion: PetEmotion,
+  bodyFrame: PixelPetBodyFrameKey
+): PixelPetStylePalette {
+  const overrides = manifest.emotionPaletteOverrides
+  if (!overrides) return manifest.palette
+  const moodKey: PetEmotion | null =
+    bodyFrame === 'angry' || emotion === 'angry'
+      ? 'angry'
+      : bodyFrame === 'sad' || emotion === 'sad'
+        ? 'sad'
+        : bodyFrame === 'disappointed' || emotion === 'disappointed'
+          ? 'disappointed'
+          : null
+  if (!moodKey) return manifest.palette
+  const patch = overrides[moodKey]
+  if (!patch) return manifest.palette
+  return {
+    ...manifest.palette,
+    ...patch
+  }
 }
 
 export function drawGroundContactShadow(
@@ -208,6 +346,8 @@ export interface PixelPetRenderOptions {
   particles?: readonly PixelParticle[]
   /** Optional reusable 64x64 offscreen canvas for contour-clipped dangerTint */
   scratchCanvas?: HTMLCanvasElement | null
+  /** Allow Layer 4 VFX badges to use the +/-8 logical px safe outer buffer (default true; false for tight thumbnails) */
+  allowVfxOverflow?: boolean
 }
 
 export interface ClampedPixelPetTransform {
@@ -215,6 +355,341 @@ export interface ClampedPixelPetTransform {
   offsetY: number
   scaleX: number
   scaleY: number
+}
+
+export interface QuantizedPixelPetTransform extends ClampedPixelPetTransform {
+  /** True when micro-breathing scale was snapped to unit scale (1, 1) at low zoom <= 2 to prevent pixel crawling */
+  antiCrawlSnapped: boolean
+}
+
+/**
+ * Eliminates nearest-neighbor "pixel crawling" under fractional ctx.scale (OPT-SH-P1):
+ * - At low zoom (scale <= 2), subtle breathing micro-scales (|s - 1| <= 0.04) snap cleanly to
+ *   unit scale (1, 1) while larger intentional squash/stretch quantizes to integer pixel increments.
+ * - At high zoom (scale >= 3), squash/stretch snaps conservatively toward 1.0 onto 1/(32*scale)
+ *   device-pixel grid steps so transformed bounds never exceed clamped limits.
+ */
+export function resolveQuantizedRenderTransform(
+  clamped: ClampedPixelPetTransform,
+  scale: number
+): QuantizedPixelPetTransform {
+  const safeScale = Math.max(1, Math.floor(scale))
+  const isLowZoom = scale <= 2
+  const isSubtleMicroBreath =
+    Math.abs(clamped.scaleX - 1) <= 0.04 && Math.abs(clamped.scaleY - 1) <= 0.04
+
+  if (isLowZoom && isSubtleMicroBreath) {
+    return {
+      offsetX: Math.round(clamped.offsetX),
+      offsetY: Math.round(clamped.offsetY),
+      scaleX: 1,
+      scaleY: 1,
+      antiCrawlSnapped: Math.abs(clamped.scaleX - 1) > 0.001 || Math.abs(clamped.scaleY - 1) > 0.001
+    }
+  }
+
+  const quantStep = 1 / (32 * safeScale)
+  const snapTowardUnit = (val: number): number => {
+    if (Math.abs(val - 1) <= 0.001) return 1
+    if (val > 1) {
+      return Math.max(1, Math.floor(val / quantStep) * quantStep)
+    }
+    return Math.min(1, Math.ceil(val / quantStep) * quantStep)
+  }
+
+  return {
+    offsetX: clamped.offsetX,
+    offsetY: clamped.offsetY,
+    scaleX: snapTowardUnit(clamped.scaleX),
+    scaleY: snapTowardUnit(clamped.scaleY),
+    antiCrawlSnapped: false
+  }
+}
+
+interface UpperObstacleBounds {
+  /** Rightmost solid pixel in upper VFX band (y <= 26) */
+  upperRight: number
+  /** Leftmost solid pixel in upper VFX band (y <= 26) */
+  upperLeft: number
+  /** Topmost pixel of the right-side ear/crown obstacle */
+  rightObstacleTop: number
+  /** Topmost pixel of the left-side ear/crown obstacle */
+  leftObstacleTop: number
+  /** Topmost pixel of any high-reaching tail on the right side (64 if none reaches upper band) */
+  rightTailTop: number
+  /** Topmost pixel of the slime dome (or head top) directly under VFX columns */
+  domeTop: number
+}
+
+function estimateUpperObstacleBounds(
+  manifest: PixelPetStyleManifest,
+  plan: PixelPetFramePlan,
+  offsetX = plan.bodyOffsetX,
+  offsetY = plan.bodyOffsetY,
+  scaleX = plan.bodyScaleX ?? 1,
+  scaleY = plan.bodyScaleY ?? 1
+): UpperObstacleBounds {
+  const sil = manifest.silhouetteByFrame[plan.bodyFrame]
+  const tokens = plan.anatomyState ? plan.anatomyState.split(':') : []
+  const xShift = resolveFaceXShift(manifest.style, plan.bodyFrame)
+  const yShift = resolveFaceYShift(manifest.style, plan.bodyFrame)
+  const headTop = 16 + yShift
+  const projX = (x: number): number => 32 + (x + offsetX - 32) * scaleX
+  const projY = (y: number): number => 60 + (y + offsetY - 60) * scaleY
+
+  const applyTransform = (obs: UpperObstacleBounds): UpperObstacleBounds => ({
+    upperRight: Math.ceil(projX(obs.upperRight)),
+    upperLeft: Math.floor(projX(obs.upperLeft)),
+    rightObstacleTop: Math.floor(projY(obs.rightObstacleTop)),
+    leftObstacleTop: Math.floor(projY(obs.leftObstacleTop)),
+    rightTailTop: Math.floor(projY(obs.rightTailTop)),
+    domeTop: Math.floor(projY(obs.domeTop))
+  })
+
+  if (manifest.style === 'slime') {
+    const baseCrownY = resolveSlimeCrownY(manifest.faceAnchor.crownY ?? 20, plan.bodyFrame)
+    let crownLeft = 23
+    let crownRight = 40
+    let crownTop = baseCrownY
+    if (plan.bodyFrame === 'action_1') {
+      crownLeft = 25
+      crownRight = 38
+      crownTop = tokens.includes('crown-pop')
+        ? Math.max(4, baseCrownY - 2)
+        : tokens.includes('crown-slip')
+          ? baseCrownY + 2
+          : tokens.includes('crown-bob')
+            ? Math.max(4, baseCrownY - 1)
+            : baseCrownY + 1
+    } else if (tokens.includes('crown-slip')) {
+      crownLeft = 26
+      crownRight = 43
+      crownTop = baseCrownY + 2
+    } else if (tokens.includes('crown-tilt')) {
+      crownLeft = 24
+      crownRight = 41
+      crownTop = baseCrownY
+    } else if (tokens.includes('crown-pop')) {
+      crownTop = Math.max(4, baseCrownY - 2)
+    } else if (tokens.includes('crown-bob')) {
+      crownTop = plan.bodyFrame === 'happy_0' ? Math.max(4, baseCrownY - 1) : baseCrownY
+    } else if (tokens.includes('crown-low')) {
+      crownTop = baseCrownY + 2
+    }
+
+    const domeTopByFrame: Record<PixelPetBodyFrameKey, number> = {
+      normal_0: 30,
+      normal_1: 32,
+      happy_0: 24,
+      happy_1: 34,
+      sad: 38,
+      angry: 28,
+      disappointed: 36,
+      thinking: 28,
+      special_0: 31,
+      special_1: 29,
+      sleep: 40,
+      action_0: 36,
+      action_1: 24
+    }
+    const domeTop = domeTopByFrame[plan.bodyFrame]
+    return applyTransform({
+      upperRight: crownRight,
+      upperLeft: crownLeft,
+      rightObstacleTop: crownTop,
+      leftObstacleTop: crownTop,
+      rightTailTop: domeTop,
+      domeTop
+    })
+  }
+
+  if (manifest.style === 'cat') {
+    let upperLeft = 14 + xShift
+    let upperRight = 49 + xShift
+    let leftObstacleTop = Math.max(4, headTop - 6)
+    let rightObstacleTop = Math.max(4, headTop - 6)
+
+    if (tokens.includes('ears-airplane')) {
+      upperLeft = Math.min(upperLeft, 9 + xShift)
+      upperRight = Math.max(upperRight, 53 + xShift)
+      leftObstacleTop = headTop - 1
+      rightObstacleTop = headTop - 1
+    } else if (tokens.includes('ears-droop')) {
+      upperLeft = Math.min(upperLeft, 8 + xShift)
+      upperRight = Math.max(upperRight, 55 + xShift)
+      leftObstacleTop = headTop + 2
+      rightObstacleTop = headTop + 2
+    } else {
+      const leftLift = tokens.includes('ears-perked') ? 2 : 0
+      const rightLift = tokens.includes('ears-perked') || tokens.includes('ears-twitch') ? 2 : 0
+      leftObstacleTop = Math.max(4, headTop - 6 - leftLift)
+      rightObstacleTop = Math.max(4, headTop - 6 - rightLift)
+      upperLeft = Math.min(upperLeft, 15 + xShift)
+      upperRight = Math.max(upperRight, 48 + xShift)
+    }
+
+    if (plan.bodyFrame === 'angry') {
+      upperLeft = Math.min(upperLeft, 10)
+      upperRight = Math.max(upperRight, 52)
+    }
+    if (plan.bodyFrame === 'action_0') {
+      upperLeft = Math.min(upperLeft, sil.left)
+    }
+
+    const rightTailTop =
+      plan.bodyFrame === 'angry'
+        ? 22
+        : plan.bodyFrame === 'happy_0' || plan.bodyFrame === 'happy_1'
+          ? 23
+          : plan.bodyFrame === 'special_1'
+            ? 26
+            : 29
+
+    return applyTransform({
+      upperRight,
+      upperLeft,
+      rightObstacleTop,
+      leftObstacleTop,
+      rightTailTop,
+      domeTop: headTop
+    })
+  }
+
+  // Dog
+  let upperLeft = 12 + xShift
+  let upperRight = 50 + xShift
+  let leftObstacleTop = Math.max(5, headTop - 5)
+  let rightObstacleTop = Math.max(5, headTop - 5)
+
+  if (tokens.includes('shiba-ears-pin')) {
+    upperLeft = Math.min(upperLeft, 9 + xShift)
+    upperRight = Math.max(upperRight, 53 + xShift)
+    leftObstacleTop = headTop
+    rightObstacleTop = headTop
+  } else if (tokens.includes('shiba-ears-droop') || tokens.includes('shiba-ears-droop-twitch')) {
+    upperLeft = Math.min(upperLeft, 8 + xShift)
+    upperRight = Math.max(upperRight, 55 + xShift)
+    leftObstacleTop = headTop + 2
+    rightObstacleTop = tokens.includes('shiba-ears-droop-twitch') ? headTop + 1 : headTop + 2
+  } else {
+    const leftLift = tokens.includes('shiba-ears-perk')
+      ? 2
+      : tokens.includes('shiba-ears-tilt')
+        ? -1
+        : 0
+    const rightLift =
+      tokens.includes('shiba-ears-perk') ||
+      tokens.includes('shiba-ears-tilt') ||
+      tokens.includes('shiba-ears-twitch')
+        ? 2
+        : 0
+    const leftOut = tokens.includes('shiba-ears-tilt') ? -2 : 0
+    leftObstacleTop = Math.max(5, headTop - 5 - leftLift)
+    rightObstacleTop = Math.max(5, headTop - 5 - rightLift)
+    upperLeft = Math.min(upperLeft, 11 + xShift + leftOut)
+    upperRight = Math.max(upperRight, 51 + xShift)
+  }
+
+  const rightTailTop =
+    plan.bodyFrame === 'action_0'
+      ? 21
+      : plan.bodyFrame === 'special_1'
+        ? 26
+        : plan.bodyFrame === 'happy_1'
+          ? 28
+          : 31
+
+  return applyTransform({
+    upperRight,
+    upperLeft,
+    rightObstacleTop,
+    leftObstacleTop,
+    rightTailTop,
+    domeTop: headTop
+  })
+}
+
+/**
+ * Dynamically computes zero-collision Layer 4 VFX badge coordinates for the active bodyFrame and
+ * anatomyState (OPT-SH-P3, OPT-CAT-P3, OPT-DOG-P2, METRIC-P5). Uses the +/-8 logical px safe outer
+ * buffer around the 64x64 pet body so badges never overlap ears, crowns, heads, or raised tails.
+ */
+export function resolveAdaptiveVfxPosition(
+  manifest: PixelPetStyleManifest,
+  plan: PixelPetFramePlan,
+  slot: 'primary' | 'secondary',
+  options?: {
+    allowOverflow?: boolean
+    offsetX?: number
+    offsetY?: number
+    scaleX?: number
+    scaleY?: number
+  }
+): { x: number; y: number } {
+  const allowOverflow = options?.allowOverflow ?? true
+  const minCoord = allowOverflow ? -PIXEL_VFX_SAFE_OVERFLOW_PX : 0
+  const maxCoord = allowOverflow
+    ? PIXEL_PET_GRID_SIZE + PIXEL_VFX_SAFE_OVERFLOW_PX - PIXEL_VFX_CELL_SIZE
+    : PIXEL_PET_GRID_SIZE - PIXEL_VFX_CELL_SIZE
+
+  const clampCoord = (val: number): number =>
+    Math.max(minCoord, Math.min(maxCoord, Math.round(val)))
+  const obs = estimateUpperObstacleBounds(
+    manifest,
+    plan,
+    options?.offsetX ?? plan.bodyOffsetX,
+    options?.offsetY ?? plan.bodyOffsetY,
+    options?.scaleX ?? plan.bodyScaleX ?? 1,
+    options?.scaleY ?? plan.bodyScaleY ?? 1
+  )
+  const bobY = slot === 'primary' ? plan.vfxBobY : -plan.vfxBobY
+
+  if (manifest.style === 'slime') {
+    const baseY =
+      (slot === 'primary' ? manifest.faceAnchor.vfxPrimaryY : manifest.faceAnchor.vfxSecondaryY) +
+      bobY
+    // Keep strictly above the gel dome top and strictly clear of the crown sides
+    const safeY = Math.min(baseY, obs.domeTop - PIXEL_VFX_CELL_SIZE)
+    if (slot === 'primary') {
+      const safeX = Math.max(manifest.faceAnchor.vfxPrimaryX, obs.upperRight + 2)
+      return { x: clampCoord(safeX), y: clampCoord(safeY) }
+    }
+    const safeX = Math.min(
+      manifest.faceAnchor.vfxSecondaryX,
+      obs.upperLeft - PIXEL_VFX_CELL_SIZE - 1
+    )
+    return { x: clampCoord(safeX), y: clampCoord(safeY) }
+  }
+
+  // Cat & Dog: push cleanly outside ears & head horizontally OR strictly above both ear & head crown, always clear of tails
+  if (slot === 'primary') {
+    const baseY = manifest.faceAnchor.vfxPrimaryY + bobY
+    const clearOfTailY = Math.min(baseY, obs.rightTailTop - PIXEL_VFX_CELL_SIZE)
+    const overheadClearY = Math.min(obs.rightObstacleTop, obs.domeTop) - PIXEL_VFX_CELL_SIZE
+    if (obs.rightObstacleTop >= 16 && overheadClearY >= minCoord) {
+      const aboveEarY = Math.min(clearOfTailY, overheadClearY)
+      const x = Math.max(manifest.faceAnchor.vfxPrimaryX, 48)
+      return { x: clampCoord(x), y: clampCoord(aboveEarY) }
+    }
+    const sideX = Math.max(manifest.faceAnchor.vfxPrimaryX, obs.upperRight + 1)
+    return { x: clampCoord(sideX), y: clampCoord(clearOfTailY) }
+  }
+
+  const baseY = manifest.faceAnchor.vfxSecondaryY + bobY
+  const clearOfLeftBodyY =
+    plan.bodyFrame === 'action_0' && manifest.style === 'cat'
+      ? Math.min(baseY, 13)
+      : Math.min(baseY, obs.domeTop - 2)
+  const overheadLeftClearY = Math.min(obs.leftObstacleTop, obs.domeTop) - PIXEL_VFX_CELL_SIZE
+  if (obs.leftObstacleTop >= 16 && overheadLeftClearY >= minCoord) {
+    const aboveEarY = Math.min(clearOfLeftBodyY, overheadLeftClearY)
+    return {
+      x: clampCoord(Math.min(manifest.faceAnchor.vfxSecondaryX, 2)),
+      y: clampCoord(aboveEarY)
+    }
+  }
+  const sideX = Math.min(manifest.faceAnchor.vfxSecondaryX, obs.upperLeft - PIXEL_VFX_CELL_SIZE)
+  return { x: clampCoord(sideX), y: clampCoord(clearOfLeftBodyY) }
 }
 
 /**
@@ -232,6 +707,7 @@ export function clampPixelPetTransform(
   const tokens = plan.anatomyState ? plan.anatomyState.split(':') : []
   const xShift = resolveFaceXShift(manifest.style, plan.bodyFrame)
   const yShift = resolveFaceYShift(manifest.style, plan.bodyFrame)
+  const headTop = 16 + yShift
 
   let left = sil.left
   let right = sil.right
@@ -240,30 +716,37 @@ export function clampPixelPetTransform(
 
   if (manifest.style === 'cat') {
     if (tokens.includes('ears-droop')) {
-      left = Math.min(left, 6 + xShift)
-      right = Math.max(right, 57 + xShift)
-    } else if (tokens.includes('ears-airplane')) {
       left = Math.min(left, 8 + xShift)
       right = Math.max(right, 55 + xShift)
-      top = Math.min(top, Math.max(0, 14 + yShift))
+    } else if (tokens.includes('ears-airplane')) {
+      left = Math.min(left, 9 + xShift)
+      right = Math.max(right, 53 + xShift)
+      top = Math.min(top, Math.max(0, headTop - 1))
     } else if (tokens.includes('ears-perked') || tokens.includes('ears-twitch')) {
-      top = Math.min(top, Math.max(4, 8 + yShift))
+      top = Math.min(top, Math.max(4, headTop - 8))
+    }
+    if (tokens.includes('side-glance')) {
+      right = Math.max(right, 50 + xShift)
+    }
+    if (tokens.includes('air-righting')) {
+      left = Math.min(left, 10)
+      right = Math.max(right, 56)
     }
   } else if (manifest.style === 'dog') {
-    if (tokens.includes('shiba-ears-droop')) {
-      left = Math.min(left, 6 + xShift)
-      right = Math.max(right, 57 + xShift)
-    } else if (tokens.includes('shiba-ears-pin')) {
+    if (tokens.includes('shiba-ears-droop') || tokens.includes('shiba-ears-droop-twitch')) {
       left = Math.min(left, 8 + xShift)
       right = Math.max(right, 55 + xShift)
+    } else if (tokens.includes('shiba-ears-pin')) {
+      left = Math.min(left, 9 + xShift)
+      right = Math.max(right, 53 + xShift)
     } else if (
       tokens.includes('shiba-ears-perk') ||
       tokens.includes('shiba-ears-twitch') ||
       tokens.includes('shiba-ears-tilt')
     ) {
-      top = Math.min(top, Math.max(4, 10 + yShift))
+      top = Math.min(top, Math.max(5, headTop - 7))
       if (tokens.includes('shiba-ears-tilt')) {
-        left = Math.min(left, 8 + xShift)
+        left = Math.min(left, 10 + xShift)
       }
     }
     if (tokens.includes('nose-wag') && plan.activity !== 'error' && plan.bodyFrame !== 'action_0') {
@@ -276,7 +759,9 @@ export function clampPixelPetTransform(
     } else if (tokens.includes('crown-bob')) {
       top = Math.min(top, Math.max(4, baseCrownY - (plan.bodyFrame === 'happy_0' ? 1 : 0)))
     } else if (tokens.includes('crown-tilt')) {
-      top = Math.min(top, Math.max(0, baseCrownY - 1))
+      top = Math.min(top, Math.max(0, baseCrownY))
+    } else if (tokens.includes('crown-slip')) {
+      top = Math.min(top, Math.max(0, baseCrownY + 1))
     }
   }
 
@@ -316,12 +801,14 @@ export function renderPixelPetToContext(
   const rawSx = (options.scaleX ?? 1) * (plan.bodyScaleX ?? 1)
   const rawSy = (options.scaleY ?? 1) * (plan.bodyScaleY ?? 1)
   const clamped = clampPixelPetTransform(manifest, plan, rawSx, rawSy)
-  const sx = clamped.scaleX
-  const sy = clamped.scaleY
+  const quantized = resolveQuantizedRenderTransform(clamped, scale)
+  const sx = quantized.scaleX
+  const sy = quantized.scaleY
   const pupilOffsetX = options.pupilOffsetX ?? 0
   const pupilOffsetY = options.pupilOffsetY ?? 0
-  const ox = destX + clamped.offsetX * scale
-  const oy = destY + clamped.offsetY * scale
+  const ox = destX + quantized.offsetX * scale
+  const oy = destY + quantized.offsetY * scale
+  const effectivePalette = resolveEffectivePalette(manifest, plan.emotion, plan.bodyFrame)
 
   ctx.imageSmoothingEnabled = false
 
@@ -333,12 +820,173 @@ export function renderPixelPetToContext(
     scale,
     plan.shadowScaleX,
     sx,
-    clamped.offsetY,
-    clamped.offsetX
+    quantized.offsetY,
+    quantized.offsetX
   )
 
   // Layers 2 & 3: Base body + Anatomy & Facial expression with bottom-center anchored squash & stretch
   const needsSquashTransform = Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001
+  const useIntegerCompositeBlit =
+    needsSquashTransform &&
+    scale >= 3 &&
+    Boolean(spriteSheet && spriteSheet.complete && spriteSheet.naturalWidth > 0)
+
+  if (useIntegerCompositeBlit) {
+    const composite = resolveCompositeScratchSurface()
+    if (composite && composite.canvas !== options.scratchCanvas) {
+      composite.ctx.imageSmoothingEnabled = false
+      composite.ctx.clearRect(0, 0, PIXEL_PET_GRID_SIZE, PIXEL_PET_GRID_SIZE)
+      drawBodySpriteLayer(
+        composite.ctx,
+        manifest,
+        plan,
+        0,
+        0,
+        1,
+        spriteSheet,
+        options.scratchCanvas
+      )
+      drawFacialExpressionLayer(
+        composite.ctx,
+        manifest,
+        plan,
+        effectivePalette,
+        0,
+        0,
+        1,
+        pupilOffsetX,
+        pupilOffsetY
+      )
+      const pivotX = destX + 32 * scale
+      const pivotY = destY + 60 * scale
+      const baseDrawSize = PIXEL_PET_GRID_SIZE * scale
+      const leftPx = Math.round(pivotX + (ox - pivotX) * sx)
+      const rightPx = Math.round(pivotX + (ox + baseDrawSize - pivotX) * sx)
+      const topPx = Math.round(pivotY + (oy - pivotY) * sy)
+      const bottomPx = Math.round(pivotY + (oy + baseDrawSize - pivotY) * sy)
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(
+        composite.canvas,
+        0,
+        0,
+        PIXEL_PET_GRID_SIZE,
+        PIXEL_PET_GRID_SIZE,
+        leftPx,
+        topPx,
+        Math.max(1, rightPx - leftPx),
+        Math.max(1, bottomPx - topPx)
+      )
+    } else {
+      renderBodyAndFaceDirect(
+        ctx,
+        manifest,
+        plan,
+        effectivePalette,
+        destX,
+        destY,
+        ox,
+        oy,
+        scale,
+        sx,
+        sy,
+        needsSquashTransform,
+        spriteSheet,
+        pupilOffsetX,
+        pupilOffsetY,
+        options.scratchCanvas
+      )
+    }
+  } else {
+    renderBodyAndFaceDirect(
+      ctx,
+      manifest,
+      plan,
+      effectivePalette,
+      destX,
+      destY,
+      ox,
+      oy,
+      scale,
+      sx,
+      sy,
+      needsSquashTransform,
+      spriteSheet,
+      pupilOffsetX,
+      pupilOffsetY,
+      options.scratchCanvas
+    )
+  }
+
+  // Layer 4: Activity & emotion VFX overlay layer with adaptive zero-collision anchors & species-matched outlines
+  const allowVfxOverflow = options.allowVfxOverflow ?? true
+  const adaptedVfxSheet =
+    vfxSheet && vfxSheet.complete && vfxSheet.naturalWidth > 0
+      ? resolveSpeciesAdaptedVfxSheet(vfxSheet, effectivePalette.outline)
+      : null
+
+  if (plan.primaryVfx) {
+    const pos = resolveAdaptiveVfxPosition(manifest, plan, 'primary', {
+      allowOverflow: allowVfxOverflow,
+      offsetX: quantized.offsetX,
+      offsetY: quantized.offsetY,
+      scaleX: sx,
+      scaleY: sy
+    })
+    drawVfxBadge(
+      ctx,
+      plan.primaryVfx,
+      adaptedVfxSheet,
+      destX + pos.x * scale,
+      destY + pos.y * scale,
+      scale,
+      destX,
+      destY
+    )
+  }
+  if (plan.secondaryVfx) {
+    const pos = resolveAdaptiveVfxPosition(manifest, plan, 'secondary', {
+      allowOverflow: allowVfxOverflow,
+      offsetX: quantized.offsetX,
+      offsetY: quantized.offsetY,
+      scaleX: sx,
+      scaleY: sy
+    })
+    drawVfxBadge(
+      ctx,
+      plan.secondaryVfx,
+      adaptedVfxSheet,
+      destX + pos.x * scale,
+      destY + pos.y * scale,
+      scale,
+      destX,
+      destY
+    )
+  }
+
+  // Layer 5: Lightweight pixel particles (Zzz, tears, hearts, bubbles, sparkles, paw_note, gel_drop)
+  if (options.particles && options.particles.length > 0) {
+    renderPixelParticles(ctx, options.particles, destX, destY, scale)
+  }
+}
+
+function renderBodyAndFaceDirect(
+  ctx: CanvasRenderingContext2D,
+  manifest: PixelPetStyleManifest,
+  plan: PixelPetFramePlan,
+  effectivePalette: PixelPetStylePalette,
+  destX: number,
+  destY: number,
+  ox: number,
+  oy: number,
+  scale: number,
+  sx: number,
+  sy: number,
+  needsSquashTransform: boolean,
+  spriteSheet: HTMLImageElement | null,
+  pupilOffsetX: number,
+  pupilOffsetY: number,
+  scratchCanvas?: HTMLCanvasElement | null
+): void {
   if (needsSquashTransform) {
     const pivotX = destX + 32 * scale
     const pivotY = destY + 60 * scale
@@ -349,10 +997,38 @@ export function renderPixelPetToContext(
     ctx.imageSmoothingEnabled = false
   }
 
-  // Layer 2: Modular base body & posture sprite (ears, bean brows, dog nose, slime crown stripped)
+  drawBodySpriteLayer(ctx, manifest, plan, ox, oy, scale, spriteSheet, scratchCanvas)
+  drawFacialExpressionLayer(
+    ctx,
+    manifest,
+    plan,
+    effectivePalette,
+    ox,
+    oy,
+    scale,
+    pupilOffsetX,
+    pupilOffsetY
+  )
+
+  if (needsSquashTransform) {
+    ctx.restore()
+    ctx.imageSmoothingEnabled = false
+  }
+}
+
+function drawBodySpriteLayer(
+  ctx: CanvasRenderingContext2D,
+  manifest: PixelPetStyleManifest,
+  plan: PixelPetFramePlan,
+  ox: number,
+  oy: number,
+  scale: number,
+  spriteSheet: HTMLImageElement | null,
+  scratchCanvas?: HTMLCanvasElement | null
+): void {
   if (spriteSheet && spriteSheet.complete && spriteSheet.naturalWidth > 0) {
     const cellIndex = manifest.frameIndexByKey[plan.bodyFrame]
-    const scratch = plan.dangerTint ? resolveDangerTintScratchSurface(options.scratchCanvas) : null
+    const scratch = plan.dangerTint ? resolveDangerTintScratchSurface(scratchCanvas) : null
     if (scratch) {
       // Contour-clipped dangerTint: composite red tint strictly onto opaque sprite pixels via source-atop
       scratch.ctx.globalCompositeOperation = 'source-over'
@@ -409,41 +1085,6 @@ export function renderPixelPetToContext(
         Math.max(1, sil.bottom - sil.top - 4) * scale
       )
     }
-  }
-
-  // Layer 3: Species anatomy attachments + Facial expression & mouth layer
-  drawFacialExpressionLayer(ctx, manifest, plan, ox, oy, scale, pupilOffsetX, pupilOffsetY)
-
-  if (needsSquashTransform) {
-    ctx.restore()
-    ctx.imageSmoothingEnabled = false
-  }
-
-  // Layer 4: Activity & emotion VFX overlay layer
-  if (plan.primaryVfx) {
-    drawVfxBadge(
-      ctx,
-      plan.primaryVfx,
-      vfxSheet,
-      destX + manifest.faceAnchor.vfxPrimaryX * scale,
-      destY + (manifest.faceAnchor.vfxPrimaryY + plan.vfxBobY) * scale,
-      scale
-    )
-  }
-  if (plan.secondaryVfx) {
-    drawVfxBadge(
-      ctx,
-      plan.secondaryVfx,
-      vfxSheet,
-      destX + manifest.faceAnchor.vfxSecondaryX * scale,
-      destY + (manifest.faceAnchor.vfxSecondaryY - plan.vfxBobY) * scale,
-      scale
-    )
-  }
-
-  // Layer 5: Lightweight pixel particles (Zzz, tears, hearts, bubbles, sparkles, paw_note, gel_drop)
-  if (options.particles && options.particles.length > 0) {
-    renderPixelParticles(ctx, options.particles, destX, destY, scale)
   }
 }
 
@@ -535,7 +1176,7 @@ export function resolvePixelPetThumbnailPose(
     }
   }
 
-  // Slime: Q-bouncy slightly squished crystal pose (happy_1) + crescent grin + single crystal bubble
+  // OPT-SLIME-P4 & METRIC-P7: Clean crisp 1:1 crystal portrait (no hardcoded (47,22) noise dot or fractional scale!)
   const anatomyState = 'crown-bob:core-droplets'
   const merged = {
     ...basePlan,
@@ -545,27 +1186,16 @@ export function resolvePixelPetThumbnailPose(
     showCheeks: true,
     anatomyState
   }
-  const decorativeBubble: PixelParticle = {
-    id: 0,
-    kind: 'bubble',
-    x: 47,
-    y: 22,
-    vx: 0,
-    vy: 0,
-    ageMs: 360,
-    maxAgeMs: 1450,
-    phase: 0
-  }
   return {
     plan: {
       ...merged,
       visualSignature: computeVisualSignature(merged)
     },
-    scaleX: 1.04,
-    scaleY: 0.96,
+    scaleX: 1,
+    scaleY: 1,
     pupilOffsetX: 0,
     pupilOffsetY: 0,
-    particles: [decorativeBubble]
+    particles: []
   }
 }
 
@@ -614,7 +1244,8 @@ export function renderPixelPetThumbnail(
         scaleY: pose.scaleY,
         pupilOffsetX: pose.pupilOffsetX,
         pupilOffsetY: pose.pupilOffsetY,
-        particles: pose.particles
+        particles: pose.particles,
+        allowVfxOverflow: false
       })
       const drawSize = minDim
       const destX = Math.floor((canvas.width - drawSize) / 2)
@@ -657,7 +1288,8 @@ export function renderPixelPetThumbnail(
     scaleY: pose.scaleY,
     pupilOffsetX: pose.pupilOffsetX,
     pupilOffsetY: pose.pupilOffsetY,
-    particles: pose.particles
+    particles: pose.particles,
+    allowVfxOverflow: false
   })
 }
 
@@ -677,9 +1309,9 @@ function drawProceduralBodyFallback(
 
   // Crisp silhouette fallback so jsdom and first-paint never show an empty frame
   px(
-    sil.left - 2,
+    Math.max(0, sil.left - 1),
     sil.top,
-    sil.right - sil.left + 4,
+    Math.min(PIXEL_PET_GRID_SIZE - Math.max(0, sil.left - 1), sil.right - sil.left + 2),
     sil.bottom - sil.top,
     manifest.palette.outline
   )
@@ -697,13 +1329,13 @@ function drawFacialExpressionLayer(
   ctx: CanvasRenderingContext2D,
   manifest: PixelPetStyleManifest,
   plan: PixelPetFramePlan,
+  palette: PixelPetStylePalette,
   ox: number,
   oy: number,
   scale: number,
   pupilOffsetX = 0,
   pupilOffsetY = 0
 ): void {
-  const { palette } = manifest
   const anchors = resolveFaceAnchors(manifest, plan.bodyFrame)
 
   const px: PixelPlotter = (x, y, w, h, color) => {
@@ -714,13 +1346,16 @@ function drawFacialExpressionLayer(
   // Species anatomical attachments (dynamic ears, whiskers, dog bean brows & nose, slime crown & gel core)
   drawSpeciesAnatomyLayer(px, manifest, plan, anchors, pupilOffsetX, pupilOffsetY)
 
-  // Back-turned poses (e.g. cat back-turned refusal action_0) render only back-view anatomy and omit front facial features
+  // Back-turned poses (cat action_0): omit full front face; render subtle side-glance peek when transitioning (OPT-CAT-P2)
   if (isBackFacingFrame(manifest.style, plan.bodyFrame)) {
+    if (isSideGlanceFrame(manifest.style, plan.bodyFrame, plan.anatomyState)) {
+      drawCatSideGlanceOverlay(px, anchors, palette)
+    }
     return
   }
 
   // Soft pixel blush cheeks
-  drawSpeciesCheeks(px, manifest, plan, anchors)
+  drawSpeciesCheeks(px, manifest, plan, anchors, palette)
 
   // Eyes (supports discrete pixel pupil look-at offset and species pupil/slit/droplet geometry)
   drawEyePair(
@@ -766,13 +1401,15 @@ function drawFacialExpressionLayer(
 function drawVfxBadge(
   ctx: CanvasRenderingContext2D,
   cellKey: PixelVfxCellKey,
-  vfxSheet: HTMLImageElement | null,
+  vfxSheet: HTMLImageElement | HTMLCanvasElement | null,
   x: number,
   y: number,
-  scale: number
+  scale: number,
+  destX: number,
+  destY: number
 ): void {
   const drawSize = PIXEL_VFX_CELL_SIZE * scale
-  if (vfxSheet && vfxSheet.complete && vfxSheet.naturalWidth > 0) {
+  if (vfxSheet) {
     const index = PIXEL_VFX_INDEX_BY_KEY[cellKey]
     ctx.drawImage(
       vfxSheet,
@@ -788,7 +1425,9 @@ function drawVfxBadge(
     return
   }
 
-  // Minimal deterministic fallback VFX indicator
+  // Minimal deterministic fallback VFX indicator clamped inside [0..64] when sprite sheet is absent
+  const clampedX = Math.max(destX, Math.min(destX + (PIXEL_PET_GRID_SIZE - 12) * scale, x))
+  const clampedY = Math.max(destY, Math.min(destY + (PIXEL_PET_GRID_SIZE - 12) * scale, y))
   const color =
     cellKey === 'error_bang' || cellKey === 'angry_vein'
       ? '#E04652'
@@ -798,5 +1437,5 @@ function drawVfxBadge(
           ? '#4BD2FF'
           : '#5277FF'
   ctx.fillStyle = color
-  ctx.fillRect(x + 4 * scale, y + 4 * scale, 8 * scale, 8 * scale)
+  ctx.fillRect(clampedX + 2 * scale, clampedY + 2 * scale, 10 * scale, 10 * scale)
 }

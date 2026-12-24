@@ -2,6 +2,7 @@ import { PIXEL_PET_GRID_SIZE, type PixelRect } from '@renderer/assets/pixel-pets
 import type { PetBubbleAnchor, PetInteractiveBounds } from '@renderer/pet/rendererContract'
 
 export const PIXEL_HIT_MASK_DILATION_RADIUS = 2
+export const PIXEL_HIT_MASK_ALPHA_THRESHOLD = 128
 export const PIXEL_VFX_HIT_MARGIN_CSS = 4
 export const PIXEL_PET_SCALE_PIVOT_X = 32
 export const PIXEL_PET_SCALE_PIVOT_Y = 60
@@ -84,7 +85,8 @@ export function buildMaskFromSilhouetteRect(rect: PixelRect): Uint8Array {
 
 export function buildMaskFromRgbaAlpha(
   rgba: Uint8ClampedArray,
-  gridSize: number = PIXEL_PET_GRID_SIZE
+  gridSize: number = PIXEL_PET_GRID_SIZE,
+  alphaThreshold: number = PIXEL_HIT_MASK_ALPHA_THRESHOLD
 ): { mask: Uint8Array; topNonEmptyRow: number } {
   const mask = new Uint8Array(gridSize * gridSize)
   let topNonEmptyRow = gridSize - 1
@@ -92,7 +94,7 @@ export function buildMaskFromRgbaAlpha(
     const rowOffset = y * gridSize
     for (let x = 0; x < gridSize; x += 1) {
       const alpha = rgba[(rowOffset + x) * 4 + 3]
-      if (alpha > 0) {
+      if (alpha >= alphaThreshold) {
         mask[rowOffset + x] = 1
         if (y < topNonEmptyRow) topNonEmptyRow = y
       }
@@ -132,14 +134,16 @@ export function dilatePixelMask(
   return out
 }
 
-export function hitTestPixelPet(
+/**
+ * Inverse-projects a viewport client coordinate into integer 64x64 sprite grid coordinates,
+ * accurately undoing active squash/stretch and body offset transforms around pivot (32, 60).
+ */
+export function mapClientPointToSpriteGrid(
   clientX: number,
   clientY: number,
   layout: PixelPetLayout,
-  dilatedMask: Uint8Array,
-  activeVfxRects: readonly PixelRect[] = [],
   transform?: PixelPetHitTransform
-): boolean {
+): { gridX: number; gridY: number } {
   const localX = clientX - layout.spriteLeftCss
   const localY = clientY - layout.spriteTopCss
 
@@ -159,8 +163,21 @@ export function hitTestPixelPet(
       transform.offsetY
   }
 
-  const gridX = Math.floor(rawGridX)
-  const gridY = Math.floor(rawGridY)
+  return {
+    gridX: Math.floor(rawGridX),
+    gridY: Math.floor(rawGridY)
+  }
+}
+
+export function hitTestPixelPet(
+  clientX: number,
+  clientY: number,
+  layout: PixelPetLayout,
+  dilatedMask: Uint8Array,
+  activeVfxRects: readonly PixelRect[] = [],
+  transform?: PixelPetHitTransform
+): boolean {
+  const { gridX, gridY } = mapClientPointToSpriteGrid(clientX, clientY, layout, transform)
 
   if (
     gridX >= 0 &&
@@ -206,7 +223,8 @@ export function computePixelInteractiveBounds(
   layout: PixelPetLayout,
   silhouette: PixelRect,
   faceYShift?: number,
-  transform?: PixelPetHitTransform
+  transform?: PixelPetHitTransform,
+  faceXShift?: number
 ): PetInteractiveBounds {
   const gridLeft = silhouette.left - PIXEL_HIT_MASK_DILATION_RADIUS
   const gridRight = silhouette.right + 1 + PIXEL_HIT_MASK_DILATION_RADIUS
@@ -238,8 +256,11 @@ export function computePixelInteractiveBounds(
     top: projectY(gridTop),
     right: projectX(gridRight),
     bottom: projectY(gridBottom),
+    gridLeft,
+    gridRight,
     gridTop,
     gridBottom,
+    ...(faceXShift !== undefined ? { faceXShift } : {}),
     ...(faceYShift !== undefined ? { faceYShift } : {})
   }
 }

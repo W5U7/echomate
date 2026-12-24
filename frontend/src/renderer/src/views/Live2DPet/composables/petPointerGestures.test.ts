@@ -14,7 +14,8 @@ import {
   computeNormalizedLookVector,
   hasExceededDragThreshold,
   isPointInHeadZone,
-  resolveBoundsRect
+  resolveBoundsRect,
+  resolvePointHitZone
 } from './petPointerGestures'
 
 describe('petPointerGestures (Phase 2)', () => {
@@ -192,5 +193,22 @@ describe('petPointerGestures (Phase 2)', () => {
     expect(lazyTracker.recordPoke(1200)).toBe(2)
     lazyTracker.recordHoverMove(180, dogHeadY, dogBounds, 1300, 'dog')
     expect(lazyTracker.recordPoke(1400)).toBe(1)
+  })
+
+  it('OPT-SH-P3: resolves 4 anatomical hit sub-zones from normalized InteractiveBounds coordinates', () => {
+    const layout = computePixelPetLayout(360, 520, 'pet')
+    const catBounds = resolveBoundsRect(
+      computePixelInteractiveBounds(layout, getPixelPetManifest('cat').silhouetteByFrame.normal_0)
+    )!
+    const px = (gx: number): number => layout.spriteLeftCss + (gx + 0.5) * layout.zoom
+    const py = (gy: number): number => layout.spriteTopCss + (gy + 0.5) * layout.zoom
+
+    expect(resolvePointHitZone(px(20), py(14), catBounds, 'cat')).toBe('crown_ear')
+    expect(resolvePointHitZone(px(32), py(32), catBounds, 'cat')).toBe('head_cheek')
+    expect(isPointInHeadZone(px(32), py(36), catBounds, 'cat')).toBe(true)
+    expect(resolvePointHitZone(px(32), py(36), catBounds, 'cat')).toBe('head_cheek')
+    expect(resolvePointHitZone(px(32), py(52), catBounds, 'cat')).toBe('belly')
+    expect(resolvePointHitZone(px(54), py(42), catBounds, 'cat')).toBe('tail_rear')
+    expect(resolvePointHitZone(5, 5, catBounds, 'cat')).toBeNull()
   })
 })

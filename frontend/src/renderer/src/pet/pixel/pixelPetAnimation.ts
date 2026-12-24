@@ -577,7 +577,7 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
       // Cat stays poised with minimal thoughtful shift
       bodyOffsetX = thinkStep % 4 === 1 ? 1 : 0
     } else if (style === 'dog') {
-      // Dog tilts head curiously in special_0 posture with subtle lean
+      // Dog tilts head pensively in native thinking posture with subtle lean
       bodyOffsetX = thinkStep % 2 === 0 ? 1 : 0
     } else {
       // Slime floats gently up and down with subtle gel breath elasticity
@@ -709,7 +709,7 @@ function resolveBodyFrame(
   if (emotion === 'disappointed') return 'disappointed'
 
   if (activity === 'thinking' && emotion === 'calm') {
-    return style === 'dog' ? 'special_0' : 'thinking'
+    return 'thinking'
   }
 
   if (emotion === 'happy') {
