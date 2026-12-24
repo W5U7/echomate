@@ -34,6 +34,128 @@ export { resolveFaceYShift }
 
 const loadedImageCache = new Map<string, HTMLImageElement>()
 const pendingImageLoads = new Map<string, Set<() => void>>()
+let sharedDangerTintScratchSurface: ScratchSurface | null = null
+let sharedThumbnailUpscaleSurface: ScratchSurface | null = null
+let lastFailedCanvasProbe: { createElement: unknown; getContext: unknown } | null = null
+
+interface ScratchSurface {
+  canvas: HTMLCanvasElement
+  ctx: CanvasRenderingContext2D
+}
+
+function createCanvasSurface(width: number, height: number): ScratchSurface | null {
+  if (typeof document === 'undefined') return null
+  const currentCreateElement = document.createElement
+  const currentGetContext =
+    typeof HTMLCanvasElement !== 'undefined' ? HTMLCanvasElement.prototype.getContext : null
+  if (
+    lastFailedCanvasProbe &&
+    lastFailedCanvasProbe.createElement === currentCreateElement &&
+    lastFailedCanvasProbe.getContext === currentGetContext
+  ) {
+    return null
+  }
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      lastFailedCanvasProbe = {
+        createElement: currentCreateElement,
+        getContext: currentGetContext
+      }
+      return null
+    }
+    lastFailedCanvasProbe = null
+    return { canvas, ctx }
+  } catch {
+    lastFailedCanvasProbe = {
+      createElement: currentCreateElement,
+      getContext: currentGetContext
+    }
+    return null
+  }
+}
+
+function resolveDangerTintScratchSurface(
+  providedCanvas?: HTMLCanvasElement | null
+): ScratchSurface | null {
+  if (providedCanvas) {
+    if (providedCanvas.width !== PIXEL_PET_GRID_SIZE) providedCanvas.width = PIXEL_PET_GRID_SIZE
+    if (providedCanvas.height !== PIXEL_PET_GRID_SIZE) providedCanvas.height = PIXEL_PET_GRID_SIZE
+    try {
+      const ctx = providedCanvas.getContext('2d')
+      return ctx ? { canvas: providedCanvas, ctx } : null
+    } catch {
+      return null
+    }
+  }
+  if (!sharedDangerTintScratchSurface) {
+    const created = createCanvasSurface(PIXEL_PET_GRID_SIZE, PIXEL_PET_GRID_SIZE)
+    if (!created) return null
+    sharedDangerTintScratchSurface = created
+  }
+  return sharedDangerTintScratchSurface
+}
+
+function resolveThumbnailUpscaleSurface(size: number): ScratchSurface | null {
+  if (!sharedThumbnailUpscaleSurface) {
+    const created = createCanvasSurface(size, size)
+    if (!created) return null
+    sharedThumbnailUpscaleSurface = created
+  }
+  if (sharedThumbnailUpscaleSurface.canvas.width !== size) {
+    sharedThumbnailUpscaleSurface.canvas.width = size
+  }
+  if (sharedThumbnailUpscaleSurface.canvas.height !== size) {
+    sharedThumbnailUpscaleSurface.canvas.height = size
+  }
+  return sharedThumbnailUpscaleSurface
+}
+
+export function drawGroundContactShadow(
+  ctx: CanvasRenderingContext2D,
+  destX: number,
+  destY: number,
+  scale: number,
+  shadowScaleX: number,
+  sx: number,
+  offsetY: number,
+  offsetX = 0
+): void {
+  const airborneLift = Math.max(0, -offsetY)
+  const liftWidthFactor = Math.max(0.55, 1 - airborneLift * 0.035)
+  const liftAlphaFactor = Math.max(0.45, 1 - airborneLift * 0.05)
+
+  const midGridW = Math.min(
+    PIXEL_PET_GRID_SIZE - 4,
+    Math.max(8, Math.round(32 * shadowScaleX * sx * liftWidthFactor))
+  )
+  const capGridW = Math.max(4, midGridW - 4)
+  const coreGridW = Math.max(4, midGridW - 8)
+  const horizontalShift = Math.round(offsetX)
+
+  const drawBand = (gridW: number, gridY: number, alpha: number): void => {
+    const clampedW = Math.min(PIXEL_PET_GRID_SIZE, Math.max(1, gridW))
+    const gridLeft = Math.max(
+      0,
+      Math.min(
+        PIXEL_PET_GRID_SIZE - clampedW,
+        Math.round((PIXEL_PET_GRID_SIZE - clampedW) / 2) + horizontalShift
+      )
+    )
+    const bandHeight = Math.max(1, Math.round(scale))
+    ctx.fillStyle = `rgba(24, 34, 64, ${(alpha * liftAlphaFactor).toFixed(3)})`
+    ctx.fillRect(destX + gridLeft * scale, destY + gridY * scale, clampedW * scale, bandHeight)
+  }
+
+  // 3-stepped pixel ellipse: soft rounded caps (y=60,62), mid rim (y=61), deeper center core (y=61)
+  drawBand(capGridW, 60, 0.09)
+  drawBand(midGridW, 61, 0.14)
+  drawBand(capGridW, 62, 0.09)
+  drawBand(coreGridW, 61, 0.1)
+}
 
 export function getLoadedPixelImage(url: string): HTMLImageElement | null {
   return loadedImageCache.get(url) ?? null
@@ -84,6 +206,8 @@ export interface PixelPetRenderOptions {
   pupilOffsetX?: number
   pupilOffsetY?: number
   particles?: readonly PixelParticle[]
+  /** Optional reusable 64x64 offscreen canvas for contour-clipped dangerTint */
+  scratchCanvas?: HTMLCanvasElement | null
 }
 
 export interface ClampedPixelPetTransform {
@@ -201,13 +325,17 @@ export function renderPixelPetToContext(
 
   ctx.imageSmoothingEnabled = false
 
-  // Layer 1: Ground contact shadow (fixed at base Y, scales width with bounce/squash)
-  const shadowWidth = Math.round(32 * plan.shadowScaleX * sx * scale)
-  const shadowHeight = Math.max(1, Math.round(3 * scale))
-  const shadowLeft = destX + Math.round((PIXEL_PET_GRID_SIZE * scale - shadowWidth) / 2)
-  const shadowTop = destY + Math.round(60 * scale)
-  ctx.fillStyle = 'rgba(24, 34, 64, 0.18)'
-  ctx.fillRect(shadowLeft, shadowTop, shadowWidth, shadowHeight)
+  // Layer 1: 3-stepped pixel ellipse ground contact shadow (responds to jump lift, horizontal offset & squash)
+  drawGroundContactShadow(
+    ctx,
+    destX,
+    destY,
+    scale,
+    plan.shadowScaleX,
+    sx,
+    clamped.offsetY,
+    clamped.offsetX
+  )
 
   // Layers 2 & 3: Base body + Anatomy & Facial expression with bottom-center anchored squash & stretch
   const needsSquashTransform = Math.abs(sx - 1) > 0.001 || Math.abs(sy - 1) > 0.001
@@ -224,31 +352,63 @@ export function renderPixelPetToContext(
   // Layer 2: Modular base body & posture sprite (ears, bean brows, dog nose, slime crown stripped)
   if (spriteSheet && spriteSheet.complete && spriteSheet.naturalWidth > 0) {
     const cellIndex = manifest.frameIndexByKey[plan.bodyFrame]
-    ctx.drawImage(
-      spriteSheet,
-      cellIndex * manifest.cellSize,
-      0,
-      manifest.cellSize,
-      manifest.cellSize,
-      ox,
-      oy,
-      PIXEL_PET_GRID_SIZE * scale,
-      PIXEL_PET_GRID_SIZE * scale
-    )
+    const scratch = plan.dangerTint ? resolveDangerTintScratchSurface(options.scratchCanvas) : null
+    if (scratch) {
+      // Contour-clipped dangerTint: composite red tint strictly onto opaque sprite pixels via source-atop
+      scratch.ctx.globalCompositeOperation = 'source-over'
+      scratch.ctx.imageSmoothingEnabled = false
+      scratch.ctx.clearRect(0, 0, PIXEL_PET_GRID_SIZE, PIXEL_PET_GRID_SIZE)
+      scratch.ctx.drawImage(
+        spriteSheet,
+        cellIndex * manifest.cellSize,
+        0,
+        manifest.cellSize,
+        manifest.cellSize,
+        0,
+        0,
+        PIXEL_PET_GRID_SIZE,
+        PIXEL_PET_GRID_SIZE
+      )
+      scratch.ctx.globalCompositeOperation = 'source-atop'
+      scratch.ctx.fillStyle = 'rgba(198, 66, 66, 0.22)'
+      scratch.ctx.fillRect(0, 0, PIXEL_PET_GRID_SIZE, PIXEL_PET_GRID_SIZE)
+      scratch.ctx.globalCompositeOperation = 'source-over'
+      ctx.drawImage(
+        scratch.canvas,
+        0,
+        0,
+        PIXEL_PET_GRID_SIZE,
+        PIXEL_PET_GRID_SIZE,
+        ox,
+        oy,
+        PIXEL_PET_GRID_SIZE * scale,
+        PIXEL_PET_GRID_SIZE * scale
+      )
+    } else {
+      ctx.drawImage(
+        spriteSheet,
+        cellIndex * manifest.cellSize,
+        0,
+        manifest.cellSize,
+        manifest.cellSize,
+        ox,
+        oy,
+        PIXEL_PET_GRID_SIZE * scale,
+        PIXEL_PET_GRID_SIZE * scale
+      )
+    }
   } else {
     drawProceduralBodyFallback(ctx, manifest, plan, ox, oy, scale)
-  }
-
-  // Danger tint accent overlay on error glitch burst frames
-  if (plan.dangerTint) {
-    const sil = manifest.silhouetteByFrame[plan.bodyFrame]
-    ctx.fillStyle = 'rgba(198, 66, 66, 0.18)'
-    ctx.fillRect(
-      ox + sil.left * scale,
-      oy + sil.top * scale,
-      (sil.right - sil.left) * scale,
-      (sil.bottom - sil.top) * scale
-    )
+    if (plan.dangerTint) {
+      const sil = manifest.silhouetteByFrame[plan.bodyFrame]
+      ctx.fillStyle = 'rgba(198, 66, 66, 0.18)'
+      ctx.fillRect(
+        ox + sil.left * scale,
+        oy + (sil.top + 2) * scale,
+        (sil.right - sil.left) * scale,
+        Math.max(1, sil.bottom - sil.top - 4) * scale
+      )
+    }
   }
 
   // Layer 3: Species anatomy attachments + Facial expression & mouth layer
@@ -431,7 +591,56 @@ export function renderPixelPetThumbnail(
   })
 
   ctx.clearRect(0, 0, canvas.width, canvas.height)
-  const scale = Math.max(0.5, Math.min(canvas.width, canvas.height) / PIXEL_PET_GRID_SIZE)
+  const minDim = Math.min(canvas.width, canvas.height)
+  const isExactIntegerMultiple = minDim >= PIXEL_PET_GRID_SIZE && minDim % PIXEL_PET_GRID_SIZE === 0
+
+  if (!isExactIntegerMultiple && minDim > 0) {
+    // Render first onto a crisp integer-scaled offscreen buffer so 1px lines (whiskers/brows/highlights)
+    // survive non-integer fractional thumbnail sizing without nearest-neighbor pixel dropping.
+    const integerScale = Math.max(2, Math.ceil(minDim / PIXEL_PET_GRID_SIZE))
+    const bufferSize = PIXEL_PET_GRID_SIZE * integerScale
+    const upscaleSurface = resolveThumbnailUpscaleSurface(bufferSize)
+    if (upscaleSurface) {
+      upscaleSurface.ctx.clearRect(0, 0, bufferSize, bufferSize)
+      renderPixelPetToContext(upscaleSurface.ctx, {
+        manifest,
+        plan: pose.plan,
+        destX: 0,
+        destY: 0,
+        scale: integerScale,
+        spriteSheet,
+        vfxSheet,
+        scaleX: pose.scaleX,
+        scaleY: pose.scaleY,
+        pupilOffsetX: pose.pupilOffsetX,
+        pupilOffsetY: pose.pupilOffsetY,
+        particles: pose.particles
+      })
+      const drawSize = minDim
+      const destX = Math.floor((canvas.width - drawSize) / 2)
+      const destY = Math.floor((canvas.height - drawSize) / 2)
+      ctx.save()
+      ctx.imageSmoothingEnabled = true
+      if ('imageSmoothingQuality' in ctx) {
+        ctx.imageSmoothingQuality = 'high'
+      }
+      ctx.drawImage(
+        upscaleSurface.canvas,
+        0,
+        0,
+        bufferSize,
+        bufferSize,
+        destX,
+        destY,
+        drawSize,
+        drawSize
+      )
+      ctx.restore()
+      return
+    }
+  }
+
+  const scale = Math.max(0.5, minDim / PIXEL_PET_GRID_SIZE)
   const drawSize = PIXEL_PET_GRID_SIZE * scale
   const destX = Math.floor((canvas.width - drawSize) / 2)
   const destY = Math.floor((canvas.height - drawSize) / 2)

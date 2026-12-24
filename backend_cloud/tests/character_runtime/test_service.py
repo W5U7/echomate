@@ -349,3 +349,107 @@ async def test_character_runtime_matches_lorebook_without_retrieving_memory_for_
     assert result.prompt_report.included_memory_refs == []
     assert "Icy is a mobile nail artist" not in llm.structured_calls[0]["messages"][0].content
     assert "Icy is a mobile nail artist" in llm.structured_calls[0]["messages"][-1].content
+
+
+@pytest.mark.asyncio
+async def test_character_runtime_differentiates_prompt_by_model_id_across_chat_and_screen_observe() -> None:
+    from app.character_runtime.service import ScreenProactiveRuntimeInput
+    from app.contracts.runtime import CharacterReplyContext
+    from app.llm_output.schemas import ScreenProactiveReply
+
+    # 1. Chat / proactive text runtime prompt differentiation
+    chat_system_prompts: dict[str, str] = {}
+    for model_id in ("pixel-cat", "pixel-dog", "pixel-slime"):
+        llm = FakeStructuredLLMClient(structured_response=make_structured_response("你好"))
+        service = CharacterRuntimeService(llm_client=llm)
+        await _run_reply(
+            service,
+            make_batch(),
+            character_context=CharacterReplyContext(
+                system_prompt="你是伙伴",
+                personality_traits="友善",
+                speaking_style="短句",
+                model_id=model_id,
+            ),
+        )
+        chat_system_prompts[model_id] = llm.structured_calls[0]["messages"][0].content
+
+    assert len(set(chat_system_prompts.values())) == 3
+    assert "三花小猫" in chat_system_prompts["pixel-cat"]
+    assert "元气豆柴" in chat_system_prompts["pixel-dog"]
+    assert "史莱姆" in chat_system_prompts["pixel-slime"]
+
+    # 2. Screen observation VLM system prompt differentiation + frame-to-frame byte stability
+    screen_system_prompts: dict[str, str] = {}
+    for model_id in ("pixel-cat", "pixel-dog", "pixel-slime"):
+        reply = ScreenProactiveReply(
+            action="silent",
+            change_level="unchanged",
+            activity="coding",
+            confidence=80,
+            scene_summary="写代码",
+        )
+        vlm = FakeStructuredLLMClient(
+            structured_response=StructuredLLMResponse(
+                parsed=reply,
+                raw_content=reply.model_dump_json(),
+            )
+        )
+        service = CharacterRuntimeService(llm_client=vlm)
+        for idx, app_name in enumerate(("Code.exe", "Chrome.exe")):
+            await service.observe_screen(
+                ScreenProactiveRuntimeInput(
+                    user_id=1,
+                    character_id=10,
+                    conversation_id=100,
+                    trace_id=f"trace-{model_id}-{idx}",
+                    observation_id=f"obs-{model_id}-{idx}",
+                    current_image_data_url="data:image/webp;base64,AAAA",
+                    app_name=app_name,
+                    character_name="星见",
+                    model_id=model_id,
+                )
+            )
+        # Same species across different dynamic frames must keep byte-identical system prompt for KV-cache
+        assert vlm.structured_calls[0]["messages"][0].content == vlm.structured_calls[1]["messages"][0].content
+        screen_system_prompts[model_id] = vlm.structured_calls[0]["messages"][0].content
+
+    assert len(set(screen_system_prompts.values())) == 3
+    assert "像素小猫" in screen_system_prompts["pixel-cat"]
+    assert "像素小狗" in screen_system_prompts["pixel-dog"]
+    assert "像素史莱姆" in screen_system_prompts["pixel-slime"]
+
+    # 3. Invalid runtime_input.model_id falls back to normalized character_context.model_id
+    fallback_reply = ScreenProactiveReply(
+        action="silent",
+        change_level="unchanged",
+        activity="coding",
+        confidence=80,
+        scene_summary="写代码",
+    )
+    fallback_vlm = FakeStructuredLLMClient(
+        structured_response=StructuredLLMResponse(
+            parsed=fallback_reply,
+            raw_content=fallback_reply.model_dump_json(),
+        )
+    )
+    fallback_service = CharacterRuntimeService(llm_client=fallback_vlm)
+    await fallback_service.observe_screen(
+        ScreenProactiveRuntimeInput(
+            user_id=1,
+            character_id=10,
+            conversation_id=100,
+            trace_id="trace-fallback-species",
+            observation_id="obs-fallback-species",
+            current_image_data_url="data:image/webp;base64,AAAA",
+            character_name="星见",
+            character_context=CharacterReplyContext(
+                system_prompt="你是伙伴",
+                personality_traits="友善",
+                speaking_style="短句",
+                model_id="pixel-cat",
+            ),
+            model_id="invalid-unknown-pet",  # type: ignore[arg-type]
+        )
+    )
+    assert "像素小猫" in fallback_vlm.structured_calls[0]["messages"][0].content

@@ -38,6 +38,44 @@ async def test_character_context_resolver_returns_validated_profile_context(
     assert context.system_prompt == "Be concise."
     assert context.personality_traits == "calm"
     assert context.speaking_style == "gentle"
+    assert context.model_id == "default"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raw_model_id", "expected_model_id"),
+    [
+        ("pixel-cat", "pixel-cat"),
+        ("pixel-dog", "pixel-dog"),
+        ("pixel-slime", "pixel-slime"),
+        ("  pixel-cat  ", "pixel-cat"),
+        ("unknown-pet", "default"),
+        (None, "default"),
+    ],
+)
+async def test_character_context_resolver_propagates_normalized_live2d_model_id(
+    monkeypatch: pytest.MonkeyPatch,
+    raw_model_id: object,
+    expected_model_id: str,
+) -> None:
+    profile = SimpleNamespace(
+        system_prompt="Be concise.",
+        personality_traits="calm",
+        speaking_style="gentle",
+        reply_strategy={"live2d": {"model_id": raw_model_id}},
+    )
+
+    async def fake_get_profile(*, db: object, character_id: int) -> object:
+        return profile
+
+    monkeypatch.setattr(context_resolver_module, "get_profile_by_character_id", fake_get_profile)
+
+    context = await CharacterContextResolver().resolve(
+        db=object(),  # type: ignore[arg-type]
+        character_id=10,
+    )
+
+    assert context.model_id == expected_model_id
 
 
 @pytest.mark.asyncio

@@ -36,7 +36,15 @@
         <div
           ref="stageContainerRef"
           class="stage-viewport-wrap"
+          :class="{
+            'sandbox-active': sandbox.sandboxActive.value,
+            'sandbox-dragging': sandbox.isDragging.value
+          }"
+          @pointerdown="handleStagePointerDown"
           @pointermove="handleStagePointerMove"
+          @pointerup="handleStagePointerUp"
+          @pointercancel="handleStagePointerCancel"
+          @lostpointercapture="handleStageLostPointerCapture"
           @pointerleave="handleStagePointerLeave"
           @click="handleStageClick"
         >
@@ -46,10 +54,29 @@
             :activity="previewState.activity"
             :backdrop-mode="stageBackdrop"
             :emotion="previewState.emotion"
+            :micro-action="previewState.microAction"
             :pixel-style="previewState.pixelStyle"
+            :reaction-sequence="previewState.reactionSequence"
+            :stage-offset-x="sandbox.offsetX.value"
+            :stage-offset-y="sandbox.offsetY.value"
             :talking-sequence="previewState.talkingSequence"
             variant="preview"
           />
+
+          <div
+            v-if="sandbox.sandboxActive.value"
+            class="sandbox-arena-frame"
+            :class="[
+              { 'on-dark': stageBackdrop === 'dark' },
+              sandbox.wallFlash.value ? `hit-${sandbox.wallFlash.value}` : ''
+            ]"
+            aria-hidden="true"
+          >
+            <span class="sandbox-telemetry-pill">
+              2D 碰撞沙盒 · 弹跳 {{ sandbox.stats.value.bounces }} · 撞墙
+              {{ sandbox.stats.value.wallBonks }}
+            </span>
+          </div>
         </div>
 
         <div class="stage-hud-top">
@@ -209,6 +236,68 @@
                 </div>
               </section>
 
+              <section class="inspector-section">
+                <div class="section-header">
+                  <span class="section-title">微动作调试</span>
+                </div>
+                <div class="recessed-track cols-4" role="toolbar" aria-label="微动作调试">
+                  <button
+                    v-for="option in microActionOptions"
+                    :key="option.value"
+                    type="button"
+                    class="micro-action-btn"
+                    :class="{ active: previewState.microAction === option.value }"
+                    :aria-pressed="previewState.microAction === option.value"
+                    @click="triggerMicroAction(option.value)"
+                  >
+                    {{ option.label }}
+                  </button>
+                </div>
+              </section>
+
+              <section class="inspector-section">
+                <div class="section-header">
+                  <span class="section-title">2D 物理碰撞沙盒</span>
+                  <button
+                    type="button"
+                    class="inline-sync-btn sandbox-toggle-btn"
+                    :class="{ synced: sandbox.sandboxActive.value }"
+                    :aria-pressed="sandbox.sandboxActive.value"
+                    @click="sandbox.toggleSandbox()"
+                  >
+                    {{ sandbox.sandboxActive.value ? '退出沙盒' : '开启拖拽' }}
+                  </button>
+                </div>
+                <div class="recessed-track cols-3" role="toolbar" aria-label="2D 物理碰撞沙盒">
+                  <button
+                    type="button"
+                    class="sandbox-action-btn"
+                    @click="sandbox.launchThrow('toss_left')"
+                  >
+                    左斜抛
+                  </button>
+                  <button
+                    type="button"
+                    class="sandbox-action-btn"
+                    @click="sandbox.launchThrow('toss_right')"
+                  >
+                    右斜抛
+                  </button>
+                  <button
+                    type="button"
+                    class="sandbox-action-btn"
+                    :disabled="
+                      !sandbox.sandboxActive.value &&
+                      sandbox.offsetX.value === 0 &&
+                      sandbox.offsetY.value === 0
+                    "
+                    @click="handleResetSandbox"
+                  >
+                    复位
+                  </button>
+                </div>
+              </section>
+
               <div class="inspector-tip-box">
                 <strong>舞台支持直接互动</strong>
                 <p>
@@ -335,7 +424,8 @@ import {
 } from '@renderer/views/Live2DPet/composables/petPointerGestures'
 import type { Live2DEmotion } from '@shared/live2dModelContract'
 
-import { useLive2DPreview } from './useLive2DPreview'
+import { useLive2DPreview, type Live2DPreviewMicroAction } from './useLive2DPreview'
+import { usePreviewPhysicsSandbox } from './usePreviewPhysicsSandbox'
 
 type InspectorTab = 'appearance' | 'window'
 
@@ -368,6 +458,13 @@ const emotionEmojis: Readonly<Record<Live2DEmotion, string>> = {
   angry: '😠',
   disappointed: '😔'
 }
+
+const microActionOptions: ReadonlyArray<{ value: Live2DPreviewMicroAction; label: string }> = [
+  { value: 'nod', label: '点头' },
+  { value: 'peek', label: '偷看' },
+  { value: 'cheer', label: '欢呼' },
+  { value: 'sigh', label: '叹气' }
+]
 
 const previewActions: ReadonlyArray<{ value: PetPreviewAction; label: string; emoji: string }> = [
   { value: 'headpat', label: '摸头', emoji: '✨' },
@@ -413,15 +510,90 @@ const {
   statusText,
   toggleAlwaysOnTop,
   toggleDesktopPet,
-  toggleGravityEnabled
+  toggleGravityEnabled,
+  triggerMicroAction
 } = useLive2DPreview()
 
 const gestureTracker = new PetGestureTracker(previewState.pixelStyle)
+let suppressNextStageClick = false
+let suppressClickResetTimer: ReturnType<typeof setTimeout> | null = null
+let activeDragPointerId: number | null = null
+let windowDragListenersAttached = false
+let lastProcessedDragMoveEvent: Event | null = null
+
+function clearSuppressedStageClick(): void {
+  suppressNextStageClick = false
+  if (suppressClickResetTimer !== null) {
+    clearTimeout(suppressClickResetTimer)
+    suppressClickResetTimer = null
+  }
+}
+
+function armSuppressedStageClick(): void {
+  clearSuppressedStageClick()
+  suppressNextStageClick = true
+  suppressClickResetTimer = setTimeout(() => {
+    suppressNextStageClick = false
+    suppressClickResetTimer = null
+  }, 0)
+}
+
+function isPointInsideStage(clientX: number, clientY: number): boolean {
+  const host = stageContainerRef.value
+  if (!host) return false
+  const rect = host.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return false
+  return (
+    clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom
+  )
+}
+
+const sandbox = usePreviewPhysicsSandbox({
+  getPixelStyle: () => previewState.pixelStyle,
+  getArenaSize: () => {
+    const rect = stageContainerRef.value?.getBoundingClientRect()
+    return {
+      width: rect && rect.width > 0 ? rect.width : 420,
+      height: rect && rect.height > 0 ? rect.height : 420
+    }
+  },
+  onBeforeLaunch: () => {
+    clearSuppressedStageClick()
+    if (previewState.activity !== 'idle') {
+      setActivity('idle')
+    }
+  },
+  onInteraction: (event) => {
+    viewportRef.value?.handleInteraction(event)
+  }
+})
 
 watch(
   () => previewState.pixelStyle,
   (nextStyle) => {
+    clearSuppressedStageClick()
     gestureTracker.setPixelStyle(nextStyle)
+    sandbox.resetSandbox()
+  },
+  { flush: 'sync' }
+)
+
+watch(
+  () => sandbox.sandboxActive.value,
+  (active) => {
+    if (!active) {
+      clearSuppressedStageClick()
+    }
+  },
+  { flush: 'sync' }
+)
+
+watch(
+  () => sandbox.isDragging.value,
+  (dragging) => {
+    if (!dragging) {
+      cleanupDragCaptureAndListeners()
+    }
   },
   { flush: 'sync' }
 )
@@ -465,6 +637,10 @@ function markActionTriggered(action: PetPreviewAction): void {
 
 function triggerPreviewAction(action: PetPreviewAction): void {
   markActionTriggered(action)
+  if (action === 'gravity_drop') {
+    sandbox.launchThrow('drop')
+    return
+  }
   if (previewState.activity !== 'idle') {
     setActivity('idle')
   }
@@ -473,14 +649,100 @@ function triggerPreviewAction(action: PetPreviewAction): void {
   })
 }
 
+function handleResetSandbox(): void {
+  clearSuppressedStageClick()
+  sandbox.resetSandbox()
+}
+
+function releaseStagePointerCapture(pointerId: number): void {
+  try {
+    if (stageContainerRef.value?.hasPointerCapture?.(pointerId)) {
+      stageContainerRef.value.releasePointerCapture(pointerId)
+    }
+  } catch {
+    // Ignore pointer capture errors for synthetic or already released pointers
+  }
+}
+
+function handleWindowPointerMove(event: PointerEvent): void {
+  if (!sandbox.isDragging.value) return
+  if (lastProcessedDragMoveEvent === event) return
+  lastProcessedDragMoveEvent = event
+  sandbox.handlePointerMove(event)
+}
+
+function handleWindowPointerUp(event: PointerEvent): void {
+  handleStagePointerUp(event)
+}
+
+function handleWindowPointerCancel(event: PointerEvent): void {
+  handleStagePointerCancel(event)
+}
+
+function handleWindowBlur(): void {
+  if (!sandbox.isDragging.value) return
+  clearSuppressedStageClick()
+  sandbox.cancelActiveDrag()
+  cleanupDragCaptureAndListeners()
+}
+
+function attachWindowDragListeners(): void {
+  if (windowDragListenersAttached || typeof window === 'undefined') return
+  windowDragListenersAttached = true
+  window.addEventListener('pointermove', handleWindowPointerMove)
+  window.addEventListener('pointerup', handleWindowPointerUp)
+  window.addEventListener('pointercancel', handleWindowPointerCancel)
+  window.addEventListener('blur', handleWindowBlur)
+}
+
+function detachWindowDragListeners(): void {
+  if (!windowDragListenersAttached || typeof window === 'undefined') return
+  windowDragListenersAttached = false
+  window.removeEventListener('pointermove', handleWindowPointerMove)
+  window.removeEventListener('pointerup', handleWindowPointerUp)
+  window.removeEventListener('pointercancel', handleWindowPointerCancel)
+  window.removeEventListener('blur', handleWindowBlur)
+}
+
+function cleanupDragCaptureAndListeners(pointerId?: number | null): void {
+  const targetPointerId = pointerId ?? activeDragPointerId
+  activeDragPointerId = null
+  lastProcessedDragMoveEvent = null
+  detachWindowDragListeners()
+  if (targetPointerId !== null) {
+    releaseStagePointerCapture(targetPointerId)
+  }
+}
+
+function handleStagePointerDown(event: PointerEvent): void {
+  clearSuppressedStageClick()
+  if (!sandbox.sandboxActive.value) return
+  if (sandbox.handlePointerDown(event)) {
+    activeDragPointerId = event.pointerId
+    attachWindowDragListeners()
+    try {
+      stageContainerRef.value?.setPointerCapture?.(event.pointerId)
+    } catch {
+      // Ignore synthetic pointerId capture errors
+    }
+  }
+}
+
 function handleStagePointerMove(event: PointerEvent): void {
+  if (sandbox.isDragging.value) {
+    if (lastProcessedDragMoveEvent !== event) {
+      lastProcessedDragMoveEvent = event
+      sandbox.handlePointerMove(event)
+    }
+    return
+  }
   const host = stageContainerRef.value
   if (!host) return
   const rect = host.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return
 
-  const localX = event.clientX - rect.left
-  const localY = event.clientY - rect.top
+  const localX = event.clientX - rect.left - sandbox.offsetX.value
+  const localY = event.clientY - rect.top - sandbox.offsetY.value
   const bounds = resolveBoundsRect(viewportRef.value?.getInteractiveBounds())
   const result = gestureTracker.recordHoverMove(localX, localY, bounds, performance.now())
   if (result.look) {
@@ -495,19 +757,57 @@ function handleStagePointerMove(event: PointerEvent): void {
   }
 }
 
+function handleStagePointerUp(event: PointerEvent): void {
+  if (!sandbox.handlePointerUp(event)) return
+  cleanupDragCaptureAndListeners(event.pointerId)
+  if (isPointInsideStage(event.clientX, event.clientY)) {
+    armSuppressedStageClick()
+  } else {
+    clearSuppressedStageClick()
+  }
+}
+
+function handleStagePointerCancel(event: PointerEvent): void {
+  clearSuppressedStageClick()
+  if (sandbox.handlePointerCancel(event)) {
+    cleanupDragCaptureAndListeners(event.pointerId)
+  }
+}
+
+function handleStageLostPointerCapture(event: PointerEvent): void {
+  if (!sandbox.isDragging.value) return
+  clearSuppressedStageClick()
+  sandbox.handlePointerCancel(event)
+  cleanupDragCaptureAndListeners(event.pointerId)
+}
+
 function handleStagePointerLeave(): void {
+  if (sandbox.isDragging.value) return
   gestureTracker.resetHeadStroke()
   viewportRef.value?.handleInteraction({ type: 'pointer-clear' })
 }
 
 function handleStageClick(event: MouseEvent): void {
+  if (suppressNextStageClick) {
+    clearSuppressedStageClick()
+    return
+  }
+  if (sandbox.isDragging.value) return
   const host = stageContainerRef.value
   if (!host) return
   const rect = host.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return
+  if (
+    event.clientX < rect.left ||
+    event.clientX > rect.right ||
+    event.clientY < rect.top ||
+    event.clientY > rect.bottom
+  ) {
+    return
+  }
 
-  const localX = event.clientX - rect.left
-  const localY = event.clientY - rect.top
+  const localX = event.clientX - rect.left - sandbox.offsetX.value
+  const localY = event.clientY - rect.top - sandbox.offsetY.value
   if (!viewportRef.value?.hitTest(localX, localY)) return
 
   const comboCount = gestureTracker.recordPoke(performance.now())
@@ -515,6 +815,9 @@ function handleStageClick(event: MouseEvent): void {
 }
 
 onBeforeUnmount(() => {
+  clearSuppressedStageClick()
+  cleanupDragCaptureAndListeners()
+  sandbox.dispose()
   gestureTracker.resetAll()
   if (triggeredActionTimer !== null) {
     clearTimeout(triggeredActionTimer)
@@ -697,6 +1000,70 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   cursor: pointer;
+}
+
+.stage-viewport-wrap.sandbox-active {
+  cursor: grab;
+  touch-action: none;
+}
+
+.stage-viewport-wrap.sandbox-dragging {
+  cursor: grabbing;
+}
+
+.sandbox-arena-frame {
+  position: absolute;
+  inset: 12px 12px 16px;
+  z-index: 4;
+  border: 1.5px dashed color-mix(in srgb, var(--em-accent) 42%, transparent);
+  border-radius: var(--em-radius-md);
+  pointer-events: none;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.sandbox-arena-frame.on-dark {
+  border-color: rgba(168, 186, 232, 0.32);
+}
+
+.sandbox-arena-frame.hit-left {
+  border-left-color: var(--em-accent);
+  box-shadow: inset 6px 0 14px -8px var(--em-accent);
+}
+
+.sandbox-arena-frame.hit-right {
+  border-right-color: var(--em-accent);
+  box-shadow: inset -6px 0 14px -8px var(--em-accent);
+}
+
+.sandbox-arena-frame.hit-top {
+  border-top-color: var(--em-accent);
+  box-shadow: inset 0 6px 14px -8px var(--em-accent);
+}
+
+.sandbox-arena-frame.hit-bottom {
+  border-bottom-color: var(--em-accent);
+  box-shadow: inset 0 -6px 14px -8px var(--em-accent);
+}
+
+.sandbox-telemetry-pill {
+  position: absolute;
+  left: 10px;
+  bottom: 58px;
+  padding: 3px 9px;
+  border-radius: var(--em-radius-pill);
+  border: 1px solid var(--em-border);
+  background: color-mix(in srgb, var(--em-panel) 84%, transparent);
+  color: var(--em-text-soft);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.sandbox-arena-frame.on-dark .sandbox-telemetry-pill {
+  border-color: rgba(168, 186, 232, 0.22);
+  background: rgba(20, 26, 42, 0.78);
+  color: #e4ecff;
 }
 
 .stage-viewport {
@@ -1081,6 +1448,10 @@ onBeforeUnmount(() => {
   background: var(--em-panel-soft);
 }
 
+.recessed-track.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .recessed-track.cols-4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
@@ -1107,6 +1478,11 @@ onBeforeUnmount(() => {
 
 .recessed-track button:hover:not(:disabled) {
   color: var(--em-text);
+}
+
+.recessed-track button:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .recessed-track button.active {

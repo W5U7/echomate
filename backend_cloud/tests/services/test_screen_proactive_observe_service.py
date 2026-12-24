@@ -753,3 +753,164 @@ async def test_proactive_observe_compresses_live2d_history_and_skips_report_when
     assert compressed_calls[0]["conversation_id"] == 41
     assert compressed_calls[0]["character_id"] == 3
     assert compressed_calls[0]["user_id"] == 2
+
+
+@pytest.mark.asyncio
+async def test_proactive_observe_propagates_character_model_id_to_vlm_system_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system_prompts: dict[str, str] = {}
+    for model_id in ("pixel-cat", "pixel-dog", "pixel-slime"):
+        reply = ScreenProactiveReply(
+            action="react_only",
+            change_level="minor",
+            activity="coding",
+            confidence=85,
+            scene_summary="调试代码",
+            emotion="calm",
+            micro_action="peek",
+        )
+        llm_client = FakeVLMClient(reply)
+        executor, _, state = wire_proactive_observe_harness(monkeypatch, llm_client=llm_client)
+        state["profile"].reply_strategy["live2d"]["model_id"] = model_id  # type: ignore[index]
+
+        accepted = await executor.accept_proactive_observe(
+            db=TrackingTxDb(),  # type: ignore[arg-type]
+            user_id=2,
+            character_id=3,
+            trace_id=f"trace-species-{model_id}",
+            current_image=BytesUpload(make_webp_bytes()),
+            candidate_id=f"cand-species-{model_id}",
+            source_name="VS Code",
+            app_name="Code.exe",
+            width=320,
+            height=180,
+        )
+        assert accepted.status == "accepted"
+        await executor.wait_for_idle(timeout_seconds=5.0)
+        assert len(llm_client.calls) == 1
+        system_prompts[model_id] = llm_client.calls[0]["messages"][0].content  # type: ignore[index]
+
+    assert len(set(system_prompts.values())) == 3
+    assert "像素小猫" in system_prompts["pixel-cat"]
+    assert "像素小狗" in system_prompts["pixel-dog"]
+    assert "像素史莱姆" in system_prompts["pixel-slime"]
+
+
+@pytest.mark.asyncio
+async def test_proactive_observe_and_text_trigger_share_identical_aimd_backoff_and_positive_recovery(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.live2d_proactive.application import proactive_trigger as trigger_module
+    from app.live2d_proactive.application.proactive_trigger import Live2DProactiveTriggerExecutor
+    from app.live2d_proactive.domain.policies import Live2DProactiveDecider
+
+    reply = ScreenProactiveReply(
+        action="silent",
+        change_level="unchanged",
+        activity="coding",
+        confidence=70,
+        scene_summary="写代码",
+    )
+    observe_executor, _, state = wire_proactive_observe_harness(
+        monkeypatch,
+        llm_client=FakeVLMClient(reply),
+    )
+    profile = state["profile"]
+    profile.reply_strategy["live2d"]["proactive_frequency"] = {  # type: ignore[index]
+        "mode": "custom",
+        "interval_minutes": 10,
+        "probability": 100,
+    }
+
+    async def fake_assert_owned(**_kwargs: object) -> None:
+        return None
+
+    async def fake_get_profile(*, db: object, character_id: int, for_update: bool = False) -> object:
+        return profile
+
+    monkeypatch.setattr(trigger_module, "assert_character_owned", fake_assert_owned)
+    monkeypatch.setattr(trigger_module, "get_profile_by_character_id", fake_get_profile)
+    text_executor = Live2DProactiveTriggerExecutor(decider=Live2DProactiveDecider())
+
+    # 1. Report N=3 negative feedback signals through record_proactive_feedback -> base(600s) * 2^3 = 4800s
+    for idx, signal in enumerate(("bubble_ignored", "bubble_dismiss", "bubble_ignored")):
+        resp = await observe_executor.record_proactive_feedback(
+            db=TrackingTxDb(),  # type: ignore[arg-type]
+            user_id=2,
+            character_id=3,
+            payload=Live2DProactiveFeedbackRequest(
+                interaction_id=f"int_neg_{idx}",
+                signal_type=signal,
+                topic_tag="coding",
+            ),
+        )
+    assert resp.consecutive_ignores == 3
+    assert resp.effective_interval_seconds == 4800
+
+    # Simulate a proactive trigger 20 minutes ago (1200s): exceeds base 600s, within backed-off 4800s
+    profile.proactive_policy_state["last_screen_triggered_at"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=1200)
+    ).isoformat()
+
+    screen_blocked = await observe_executor.accept_proactive_observe(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-aimd-screen-blocked",
+        current_image=BytesUpload(make_webp_bytes()),
+        candidate_id="cand-aimd-screen-blocked",
+        source_name="VS Code",
+        app_name="Code.exe",
+        width=320,
+        height=180,
+    )
+    text_blocked = await text_executor.trigger(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-aimd-text-blocked",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+
+    assert screen_blocked.status == "skipped_cooldown"
+    assert screen_blocked.skip_reason == "frequency_cooldown"
+    assert text_blocked.status == "skipped"
+    assert text_blocked.skip_reason == "frequency_cooldown"
+    assert screen_blocked.retry_after_seconds is not None
+    assert text_blocked.retry_after_seconds is not None
+    # Both screen observation and timed text paths enforce the exact same 4800s backoff window
+    assert abs(screen_blocked.retry_after_seconds - text_blocked.retry_after_seconds) <= 2
+    assert screen_blocked.retry_after_seconds > 3500
+
+    # 2. Positive feedback (bubble_positive) resets effective_interval_seconds to base 600s for both paths
+    pos_resp = await observe_executor.record_proactive_feedback(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        payload=Live2DProactiveFeedbackRequest(
+            interaction_id="int_pos_1",
+            signal_type="bubble_positive",
+            topic_tag="coding",
+        ),
+    )
+    assert pos_resp.consecutive_ignores == 0
+    assert pos_resp.effective_interval_seconds == 600
+
+    # At 1200s elapsed (> 600s base), screen observe accepts again immediately
+    screen_recovered = await observe_executor.accept_proactive_observe(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        trace_id="trace-aimd-screen-ok",
+        current_image=BytesUpload(make_webp_bytes()),
+        candidate_id="cand-aimd-screen-ok",
+        source_name="VS Code",
+        app_name="Code.exe",
+        width=320,
+        height=180,
+    )
+    assert screen_recovered.status == "accepted"
+    assert screen_recovered.next_check_after_seconds == 600
+    await observe_executor.wait_for_idle(timeout_seconds=5.0)

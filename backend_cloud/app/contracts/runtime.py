@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Literal, TypeAlias
 
 from app.llm_output.schemas import ReplyEmotion
+from app.contracts.live2d import DEFAULT_LIVE2D_MODEL_ID, Live2DModelId
 from app.contracts.message import MessageTurnKind, ProactiveRuntimeContext
 from app.contracts.prompting import (
     LorebookReference,
@@ -21,6 +22,7 @@ class CharacterReplyContext:
     system_prompt: str | None
     personality_traits: str | None
     speaking_style: str | None
+    model_id: Live2DModelId = DEFAULT_LIVE2D_MODEL_ID
 
 
 @dataclass(slots=True)
@@ -55,6 +57,7 @@ class CharacterRuntimeState:
     system_prompt: str | None = None
     personality_traits: str | None = None
     speaking_style: str | None = None
+    model_id: Live2DModelId = DEFAULT_LIVE2D_MODEL_ID
     history_messages: list[ConversationHistoryItem] | None = None
     retrieved_memories: list["RetrievedMemory"] | None = None
     triggered_lorebook_entries: list["TriggeredLorebookEntry"] | None = None

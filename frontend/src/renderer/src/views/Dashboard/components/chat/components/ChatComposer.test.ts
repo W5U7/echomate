@@ -73,9 +73,110 @@ describe('ChatComposer IME and keyboard behavior', () => {
       }
     })
 
-    expect(wrapper.text()).toContain('桌宠屏幕提示')
+    expect(wrapper.get('.quote-card-label').text()).toBe('桌宠屏幕提示')
+    expect(wrapper.get('button.quote-card-dismiss').attributes('aria-label')).toBe(
+      '取消桌宠屏幕提示引用'
+    )
     expect(wrapper.text()).toContain('你在看代码呀')
     await wrapper.get('textarea').trigger('keydown', { key: 'Escape' })
     expect(wrapper.emitted('clearProactiveAnchor')).toHaveLength(1)
+  })
+
+  it('distinguishes proactive anchor labels across screen observation, timed proactive message, and quick reply channels', async () => {
+    const wrapper = mount(ChatComposer, {
+      props: {
+        modelValue: '',
+        disabled: false,
+        pending: false,
+        proactiveAnchor: {
+          characterId: 7,
+          interactionId: 'int-text-1',
+          bubbleText: '起来喝口水伸个懒腰吧！',
+          proactiveMessageId: 120,
+          observationId: null,
+          topicTag: 'periodic_checkin',
+          appCategory: null
+        }
+      }
+    })
+
+    // Timed/manual text proactive (observationId: null)
+    expect(wrapper.get('.quote-card-label').text()).toBe('桌宠主动消息')
+    expect(wrapper.get('button.quote-card-dismiss').attributes('aria-label')).toBe(
+      '取消桌宠主动消息引用'
+    )
+
+    // Quick reply bubble handoff (topicTag: 'quick_reply')
+    await wrapper.setProps({
+      proactiveAnchor: {
+        characterId: 7,
+        interactionId: null,
+        bubbleText: '今晚吃番茄鸡蛋面吧！',
+        proactiveMessageId: null,
+        observationId: null,
+        topicTag: 'quick_reply',
+        appCategory: null
+      }
+    })
+    expect(wrapper.get('.quote-card-label').text()).toBe('桌宠快捷回复')
+    expect(wrapper.get('button.quote-card-dismiss').attributes('aria-label')).toBe(
+      '取消桌宠快捷回复引用'
+    )
+
+    // Whitespace-only observationId falls back to 桌宠主动消息 instead of 桌宠屏幕提示
+    await wrapper.setProps({
+      proactiveAnchor: {
+        characterId: 7,
+        interactionId: 'int-text-2',
+        bubbleText: '稍作休息一下吧',
+        proactiveMessageId: 121,
+        observationId: '   ',
+        topicTag: 'manual_nudge',
+        appCategory: null
+      }
+    })
+    expect(wrapper.get('.quote-card-label').text()).toBe('桌宠主动消息')
+
+    // Screen observation with VLM-generated topicTag 'quick_reply' STILL renders 桌宠屏幕提示
+    await wrapper.setProps({
+      proactiveAnchor: {
+        characterId: 7,
+        interactionId: 'int-obs-2',
+        bubbleText: '你正在回复快捷消息呀',
+        proactiveMessageId: 122,
+        observationId: 'obs-2',
+        topicTag: 'quick_reply',
+        appCategory: 'chat_app'
+      }
+    })
+    expect(wrapper.get('.quote-card-label').text()).toBe('桌宠屏幕提示')
+
+    // Timed/manual text proactive with interactionId and topicTag 'quick_reply' STILL renders 桌宠主动消息
+    await wrapper.setProps({
+      proactiveAnchor: {
+        characterId: 7,
+        interactionId: 'int-text-3',
+        bubbleText: '顺手提醒你喝水啦',
+        proactiveMessageId: 123,
+        observationId: null,
+        topicTag: 'quick_reply',
+        appCategory: null
+      }
+    })
+    expect(wrapper.get('.quote-card-label').text()).toBe('桌宠主动消息')
+
+    // Case-insensitive & whitespace-padded quick_reply without observationId/interactionId renders 桌宠快捷回复
+    await wrapper.setProps({
+      proactiveAnchor: {
+        characterId: 7,
+        interactionId: '   ',
+        bubbleText: '晚上一起散步吧',
+        proactiveMessageId: null,
+        observationId: '   ',
+        topicTag: ' QUICK_REPLY ',
+        appCategory: null
+      }
+    })
+    expect(wrapper.get('.quote-card-label').text()).toBe('桌宠快捷回复')
   })
 })

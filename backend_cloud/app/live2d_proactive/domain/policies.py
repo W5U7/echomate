@@ -55,16 +55,22 @@ def resolve_next_check_after_seconds(
     frequency_config: Live2DProactiveFrequencyConfig | None,
     trigger_type: Live2DProactiveTriggerType,
     source: Live2DProactiveSource,
+    effective_interval_seconds: int | None = None,
 ) -> int | None:
     if decision.retry_after_seconds is not None:
         return max(1, int(decision.retry_after_seconds))
     if frequency_config is None or not frequency_config.enabled:
         return None
+    resolved_interval_seconds = (
+        max(1, int(effective_interval_seconds))
+        if effective_interval_seconds is not None
+        else frequency_config.interval_seconds
+    )
     is_periodic_frequency_attempt = trigger_type == "schedule" and source == "system_nudge"
     if decision.should_enqueue and is_periodic_frequency_attempt:
-        return frequency_config.interval_seconds
+        return resolved_interval_seconds
     if decision.reason == "probability_missed":
-        return frequency_config.interval_seconds
+        return resolved_interval_seconds
     return None
 
 
@@ -78,6 +84,7 @@ class Live2DProactiveDecider:
         source: Live2DProactiveSource,
         frequency_config: Live2DProactiveFrequencyConfig | None = None,
         last_frequency_attempt_at: datetime | None = None,
+        effective_interval_seconds: int | None = None,
         now: datetime | None = None,
     ) -> Live2DProactiveDecision:
         checked_at = as_aware_utc(now or datetime.now(timezone.utc))
@@ -98,6 +105,7 @@ class Live2DProactiveDecider:
             source=source,
             frequency_config=frequency_config,
             last_frequency_attempt_at=last_frequency_attempt_at,
+            effective_interval_seconds=effective_interval_seconds,
             checked_at=checked_at,
         )
         if not frequency_decision.should_enqueue:
@@ -112,16 +120,22 @@ class Live2DProactiveDecider:
         source: Live2DProactiveSource,
         frequency_config: Live2DProactiveFrequencyConfig | None,
         last_frequency_attempt_at: datetime | None,
+        effective_interval_seconds: int | None,
         checked_at: datetime,
     ) -> Live2DProactiveDecision:
         if trigger_type != "schedule" or source != "system_nudge" or frequency_config is None:
             return Live2DProactiveDecision(True)
         if not frequency_config.enabled:
             return Live2DProactiveDecision(False, reason="proactive_silent")
+        cooldown_seconds = (
+            max(1, int(effective_interval_seconds))
+            if effective_interval_seconds is not None
+            else frequency_config.interval_seconds
+        )
         retry_after = self.remaining_cooldown(
             last_frequency_attempt_at,
             checked_at,
-            frequency_config.interval_seconds,
+            cooldown_seconds,
         )
         if retry_after is not None:
             return Live2DProactiveDecision(

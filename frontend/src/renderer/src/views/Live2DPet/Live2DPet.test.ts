@@ -14,9 +14,20 @@ import type { Live2DPetCommand, Live2DPetSyncSnapshot } from '@shared/electronIp
 import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererContract'
 
 const sendConversationMessageMock = vi.fn()
+const triggerManualProactiveMock = vi.fn().mockResolvedValue({ status: 'queued' })
+const reportFeedbackMock = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@renderer/services/conversationService', () => ({
   sendConversationMessageByCharacter: (...args: unknown[]) => sendConversationMessageMock(...args)
+}))
+
+vi.mock('@renderer/services/live2dProactiveService', () => ({
+  triggerLive2DProactiveMessageByCharacter: (...args: unknown[]) =>
+    triggerManualProactiveMock(...args)
+}))
+
+vi.mock('@renderer/services/screenObservationService', () => ({
+  reportLive2DProactiveFeedbackByCharacter: (...args: unknown[]) => reportFeedbackMock(...args)
 }))
 
 vi.mock('./application/proactiveScheduler', () => ({
@@ -49,6 +60,7 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       emotion: { type: String, default: 'calm' },
       microAction: { type: String, default: null },
       reactionSequence: { type: Number, default: 0 },
+      emotionSyncSequence: { type: Number, default: 0 },
       talkingSequence: { type: Number, default: 0 },
       characterKey: { type: String, default: null },
       powerPaused: { type: Boolean, default: false },
@@ -94,6 +106,9 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
   beforeEach(() => {
     interactionEvents.length = 0
     commandHandler = null
+    reportFeedbackMock.mockClear()
+    triggerManualProactiveMock.mockReset()
+    triggerManualProactiveMock.mockResolvedValue({ status: 'queued' })
 
     Object.defineProperty(window, 'api', {
       configurable: true,
@@ -568,5 +583,841 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
 
     wrapper.unmount()
     vi.useRealTimers()
+  })
+
+  it('reports bubble_positive (not bubble_ignored) on dog playful pokes 1..3, dismisses on 4th angry poke, and wires QuickReply anchor + main-chat emotion sync', async () => {
+    vi.useFakeTimers()
+    sendConversationMessageMock.mockReset().mockResolvedValue(undefined)
+
+    const hooks: {
+      streamHandler: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = { streamHandler: null }
+
+    vi.mocked(window.api.chatStream.onEvent).mockImplementationOnce((cb) => {
+      hooks.streamHandler = cb
+      return () => {
+        hooks.streamHandler = null
+      }
+    })
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub
+        }
+      }
+    })
+    await Promise.resolve()
+    await nextTick()
+
+    const hitLayer = wrapper.find('.pet-hit-layer')
+    let pointerSeq = 100
+    const tapPet = async (): Promise<void> => {
+      const pointerId = pointerSeq++
+      const down = new MouseEvent('pointerdown', {
+        button: 0,
+        clientX: 180,
+        clientY: 320,
+        screenX: 180,
+        screenY: 320,
+        bubbles: true
+      }) as PointerEvent
+      Object.defineProperty(down, 'pointerId', { value: pointerId })
+      hitLayer.element.dispatchEvent(down)
+
+      const up = new MouseEvent('pointerup', {
+        button: 0,
+        clientX: 180,
+        clientY: 320,
+        screenX: 180,
+        screenY: 320
+      }) as PointerEvent
+      Object.defineProperty(up, 'pointerId', { value: pointerId })
+      window.dispatchEvent(up)
+      await nextTick()
+    }
+
+    // 1. Dog proactive bubble arrives with interaction_id
+    hooks.streamHandler?.(
+      'reply_done',
+      JSON.stringify({
+        event_id: 'evt-dog-proactive-1',
+        ts: '2026-12-24T12:00:00Z',
+        character_id: 1,
+        conversation_id: 11,
+        merge_history_id: 10,
+        assistant_message_ids: [401],
+        assistant_messages: [
+          {
+            id: 401,
+            conversation_id: 11,
+            sender_type: 2,
+            content: '汪！要一起散步吗？',
+            emotion: 'happy',
+            created_at: '2026-12-24T12:00:00Z'
+          }
+        ],
+        interaction_id: 'int_dog_play_1',
+        topic_tag: 'walk_break',
+        display_target: 'live2d',
+        source: 'system_nudge',
+        companion_mode: true
+      })
+    )
+    await nextTick()
+    expect(wrapper.find('.pet-bubble').exists()).toBe(true)
+
+    // Playful pokes 1..3 on dog report bubble_positive ONCE (deduped) and suppress bubble_ignored on auto-hide
+    await tapPet()
+    await tapPet()
+    await tapPet()
+    expect(reportFeedbackMock).toHaveBeenCalledTimes(1)
+    expect(reportFeedbackMock).toHaveBeenCalledWith(1, {
+      interaction_id: 'int_dog_play_1',
+      observation_id: null,
+      signal_type: 'bubble_positive',
+      topic_tag: 'walk_break',
+      app_category: null
+    })
+
+    await vi.advanceTimersByTimeAsync(6000)
+    await nextTick()
+    expect(wrapper.find('.pet-bubble').exists()).toBe(false)
+    expect(reportFeedbackMock).toHaveBeenCalledTimes(1) // NO false bubble_ignored!
+
+    // 2. Second proactive bubble: 4th consecutive poke on dog enters poke_flustered -> closes bubble with bubble_dismiss
+    reportFeedbackMock.mockClear()
+    hooks.streamHandler?.(
+      'reply_done',
+      JSON.stringify({
+        event_id: 'evt-dog-proactive-2',
+        ts: '2026-12-24T12:00:10Z',
+        character_id: 1,
+        conversation_id: 11,
+        merge_history_id: 11,
+        assistant_message_ids: [402],
+        assistant_messages: [
+          {
+            id: 402,
+            conversation_id: 11,
+            sender_type: 2,
+            content: '再来玩接球呀！',
+            emotion: 'happy',
+            created_at: '2026-12-24T12:00:10Z'
+          }
+        ],
+        interaction_id: 'int_dog_play_2',
+        topic_tag: 'fetch_game',
+        display_target: 'live2d',
+        source: 'system_nudge',
+        companion_mode: true
+      })
+    )
+    await nextTick()
+    await tapPet()
+    await tapPet()
+    await tapPet()
+    await tapPet()
+    expect(wrapper.find('.pet-bubble').exists()).toBe(false)
+    expect(reportFeedbackMock).toHaveBeenLastCalledWith(1, {
+      interaction_id: 'int_dog_play_2',
+      observation_id: null,
+      signal_type: 'bubble_dismiss',
+      topic_tag: 'fetch_game',
+      app_category: null
+    })
+
+    // 3. Main-chat reply_done syncs emotion & emotionSyncSequence to PixelPetStage without showing pet bubble
+    const stage = wrapper.findComponent(PixelPetStageStub)
+    const prevEmotionSyncSeq = Number(stage.props('emotionSyncSequence'))
+    hooks.streamHandler?.(
+      'reply_done',
+      JSON.stringify({
+        event_id: 'evt-main-chat-happy',
+        ts: '2026-12-24T12:01:00Z',
+        character_id: 1,
+        conversation_id: 10,
+        merge_history_id: 50,
+        assistant_message_ids: [501],
+        assistant_messages: [
+          {
+            id: 501,
+            conversation_id: 10,
+            sender_type: 2,
+            content: '夸得我尾巴都要摇飞啦！',
+            emotion: 'happy',
+            created_at: '2026-12-24T12:01:00Z'
+          }
+        ],
+        display_target: 'chat'
+      })
+    )
+    await nextTick()
+    expect(stage.props('emotion')).toBe('happy')
+    expect(Number(stage.props('emotionSyncSequence'))).toBe(prevEmotionSyncSeq + 1)
+    expect(wrapper.find('.pet-bubble').exists()).toBe(false)
+
+    // 4. QuickReply reply_done attaches safe ProactiveContextAnchor (proactiveMessageId=null) for main chat handoff
+    reportFeedbackMock.mockClear()
+    commandHandler?.({ type: 'toggle-quick-reply' })
+    await nextTick()
+    await wrapper.find('input.quick-reply-input').setValue('晚饭吃什么？')
+    await wrapper.find('form.quick-reply-hud').trigger('submit')
+    await Promise.resolve()
+    await nextTick()
+
+    hooks.streamHandler?.(
+      'reply_done',
+      JSON.stringify({
+        event_id: 'evt-qr-anchor',
+        ts: '2026-12-24T12:02:00Z',
+        character_id: 1,
+        conversation_id: 10,
+        merge_history_id: 51,
+        assistant_message_ids: [502],
+        assistant_messages: [
+          {
+            id: 502,
+            conversation_id: 10,
+            sender_type: 2,
+            content: '今晚吃热乎乎的番茄鸡蛋面吧！',
+            emotion: 'happy',
+            created_at: '2026-12-24T12:02:00Z'
+          }
+        ],
+        display_target: 'chat'
+      })
+    )
+    await nextTick()
+    const qrBubble = wrapper.find('.pet-bubble')
+    expect(qrBubble.exists()).toBe(true)
+    await qrBubble.trigger('click')
+    expect(window.api.live2dPet.openMainChat).toHaveBeenCalledWith({
+      characterId: 1,
+      proactiveMessageId: null,
+      observationId: null,
+      interactionId: null,
+      bubbleText: '今晚吃热乎乎的番茄鸡蛋面吧！',
+      topicTag: 'quick_reply',
+      appCategory: null
+    })
+    expect(reportFeedbackMock).not.toHaveBeenCalled()
+
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
+
+  it('disambiguates QuickReply by request_id, collapses multiline compactText, surfaces QuickReply SSE errors, and gates sulking cat/slime via real PixelPetStage', async () => {
+    vi.useFakeTimers()
+    sendConversationMessageMock.mockReset()
+    reportFeedbackMock.mockClear()
+
+    // Mock Canvas2D so REAL PixelPetStage + SpeciesStateMachine mounts cleanly in jsdom
+    const origGetContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      imageSmoothingEnabled: false,
+      fillStyle: '#000000',
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      drawImage: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      getImageData: vi.fn(() => ({ data: new Uint8ClampedArray(64 * 64 * 4) }))
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext
+
+    const hooks: {
+      streamHandler: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = { streamHandler: null }
+
+    vi.mocked(window.api.chatStream.onEvent).mockImplementationOnce((cb) => {
+      hooks.streamHandler = cb
+      return () => {
+        hooks.streamHandler = null
+      }
+    })
+    vi.mocked(window.api.live2dPet.getSyncSnapshot).mockResolvedValueOnce({
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      scaleMultiplier: 1,
+      context: { characterId: 5, modelId: 'pixel-slime', emotion: 'calm' },
+      rendererPreferences: {
+        defaultPixelStyle: 'slime',
+        pixelStyleOverride: null
+      },
+      screenObservationPaused: false
+    })
+
+    // Mount with REAL PixelPetStage (NO PixelPetStage stub!)
+    const wrapper = mount(Live2DPet)
+    try {
+      await Promise.resolve()
+      await nextTick()
+
+      // 1. Real PixelPetStage slime rapid pokes -> poke_pancake_burst returns neutral sentiment (must NOT dismiss bubble!)
+      hooks.streamHandler?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-slime-proactive-1',
+          ts: '2026-12-24T13:00:00Z',
+          character_id: 5,
+          conversation_id: 55,
+          merge_history_id: 1,
+          assistant_message_ids: [701],
+          assistant_messages: [
+            {
+              id: 701,
+              conversation_id: 55,
+              sender_type: 2,
+              content: '啵唧！来捏捏我解压吧~',
+              emotion: 'happy',
+              created_at: '2026-12-24T13:00:00Z'
+            }
+          ],
+          interaction_id: 'int_slime_1',
+          display_target: 'live2d',
+          companion_mode: true
+        })
+      )
+      await nextTick()
+      expect(wrapper.find('.pet-bubble').exists()).toBe(true)
+
+      const hitLayer = wrapper.find('.pet-hit-layer')
+      const stageVm = wrapper.findComponent({ name: 'PixelPetStage' }).vm as unknown as {
+        hitTest: (x: number, y: number) => boolean
+        getInteractiveBounds: () => PetInteractiveBounds
+      }
+      const bounds = stageVm.getInteractiveBounds()
+      const cx = Math.round((bounds.left + bounds.right) / 2)
+      const cy = Math.round((bounds.top + bounds.bottom) / 2)
+      let pointerIdSeq = 500
+      for (let i = 0; i < 4; i += 1) {
+        const pid = pointerIdSeq++
+        const down = new MouseEvent('pointerdown', {
+          button: 0,
+          clientX: cx,
+          clientY: cy,
+          screenX: cx,
+          screenY: cy,
+          bubbles: true
+        }) as PointerEvent
+        Object.defineProperty(down, 'pointerId', { value: pid })
+        hitLayer.element.dispatchEvent(down)
+        const up = new MouseEvent('pointerup', {
+          button: 0,
+          clientX: cx,
+          clientY: cy,
+          screenX: cx,
+          screenY: cy
+        }) as PointerEvent
+        Object.defineProperty(up, 'pointerId', { value: pid })
+        window.dispatchEvent(up)
+        await nextTick()
+      }
+      // Slime burst is neutral (never negative anger), so bubble remains visible and NO bubble_dismiss is sent
+      expect(wrapper.find('.pet-bubble').exists()).toBe(true)
+      expect(reportFeedbackMock).not.toHaveBeenCalled()
+
+      // 2. QuickReply request_id disambiguation + multiline compactText collapse
+      sendConversationMessageMock.mockResolvedValueOnce({ request_id: 'req-qr-2' })
+      commandHandler?.({ type: 'toggle-quick-reply' })
+      await nextTick()
+      await wrapper.find('input.quick-reply-input').setValue('今晚吃啥')
+      await wrapper.find('form.quick-reply-hud').trigger('submit')
+      await Promise.resolve()
+      await nextTick()
+
+      // Earlier unrelated main-chat reply_done ('req-chat-1') must NOT hijack QuickReply bubble
+      hooks.streamHandler?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-chat-old',
+          request_id: 'req-chat-1',
+          request_ids: ['req-chat-1'],
+          ts: '2026-12-24T13:01:00Z',
+          character_id: 5,
+          conversation_id: 50,
+          merge_history_id: 2,
+          assistant_message_ids: [702],
+          assistant_messages: [
+            {
+              id: 702,
+              conversation_id: 50,
+              sender_type: 2,
+              content: '旧主窗消息不应抢占快捷回复',
+              emotion: 'calm',
+              created_at: '2026-12-24T13:01:00Z'
+            }
+          ],
+          display_target: 'chat'
+        })
+      )
+      await nextTick()
+      expect(wrapper.find('.pet-bubble').text()).not.toContain('旧主窗消息')
+
+      // Matching QuickReply reply_done ('req-qr-2') displays multiline reply with single-line compactText
+      hooks.streamHandler?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-qr-match',
+          request_id: 'req-qr-2',
+          request_ids: ['req-qr-2'],
+          ts: '2026-12-24T13:01:02Z',
+          character_id: 5,
+          conversation_id: 50,
+          merge_history_id: 3,
+          assistant_message_ids: [703],
+          assistant_messages: [
+            {
+              id: 703,
+              conversation_id: 50,
+              sender_type: 2,
+              content: '第一行\n\n第二行去吃火锅吧！',
+              emotion: 'happy',
+              created_at: '2026-12-24T13:01:02Z'
+            }
+          ],
+          display_target: 'chat'
+        })
+      )
+      await nextTick()
+      expect(wrapper.find('.pet-bubble').text()).toContain('第一行')
+
+      // 3. QuickReply SSE error surfaces clearly to user as error bubble
+      sendConversationMessageMock.mockResolvedValueOnce({ request_id: 'req-qr-err' })
+      commandHandler?.({ type: 'toggle-quick-reply' })
+      await nextTick()
+      await wrapper.find('input.quick-reply-input').setValue('会失败的消息')
+      await wrapper.find('form.quick-reply-hud').trigger('submit')
+      await Promise.resolve()
+      await nextTick()
+
+      hooks.streamHandler?.(
+        'error',
+        JSON.stringify({
+          event_id: 'evt-qr-err',
+          request_id: 'req-qr-err',
+          request_ids: ['req-qr-err'],
+          ts: '2026-12-24T13:02:00Z',
+          character_id: 5,
+          display_target: 'chat',
+          code: 'LLM_ERROR',
+          message: '模型暂时超时'
+        })
+      )
+      await nextTick()
+      const errBubble = wrapper.find('.pet-bubble')
+      expect(errBubble.exists()).toBe(true)
+      expect(errBubble.classes()).toContain('is-error')
+      expect(errBubble.text()).toContain('模型暂时超时')
+
+      // 4. Real PixelPetStage sulking cat (cat_ignore_turnaway): brief headpat (<600ms) returns handled=false and MUST NOT report bubble_positive
+      reportFeedbackMock.mockClear()
+      commandHandler?.({
+        type: 'select-character',
+        characterId: 6,
+        modelId: 'pixel-cat',
+        emotion: 'calm'
+      })
+      await nextTick()
+
+      const catBounds = stageVm.getInteractiveBounds()
+      const catCx = Math.round((catBounds.left + catBounds.right) / 2)
+      const catCy = Math.round((catBounds.top + catBounds.bottom) / 2)
+      // Two pokes on cat trigger poke_hiss (1400ms) -> cat_ignore_turnaway (2200ms)
+      for (let i = 0; i < 2; i += 1) {
+        const pid = pointerIdSeq++
+        const down = new MouseEvent('pointerdown', {
+          button: 0,
+          clientX: catCx,
+          clientY: catCy,
+          screenX: catCx,
+          screenY: catCy,
+          bubbles: true
+        }) as PointerEvent
+        Object.defineProperty(down, 'pointerId', { value: pid })
+        hitLayer.element.dispatchEvent(down)
+        const up = new MouseEvent('pointerup', {
+          button: 0,
+          clientX: catCx,
+          clientY: catCy,
+          screenX: catCx,
+          screenY: catCy
+        }) as PointerEvent
+        Object.defineProperty(up, 'pointerId', { value: pid })
+        window.dispatchEvent(up)
+        await nextTick()
+      }
+      // Advance 1500ms so cat finishes poke_hiss and enters cat_ignore_turnaway
+      await vi.advanceTimersByTimeAsync(1500)
+      await nextTick()
+
+      // Show a proactive bubble while cat is sulking in cat_ignore_turnaway
+      hooks.streamHandler?.(
+        'reply_done',
+        JSON.stringify({
+          event_id: 'evt-cat-sulking-bubble',
+          ts: '2026-12-24T13:05:00Z',
+          character_id: 6,
+          conversation_id: 66,
+          merge_history_id: 1,
+          assistant_message_ids: [801],
+          assistant_messages: [
+            {
+              id: 801,
+              conversation_id: 66,
+              sender_type: 2,
+              content: '哼，才不想理你。',
+              emotion: 'calm',
+              created_at: '2026-12-24T13:05:00Z'
+            }
+          ],
+          interaction_id: 'int_cat_sulk_1',
+          display_target: 'live2d',
+          companion_mode: true
+        })
+      )
+      await nextTick()
+
+      // Brief single headpat stroke (< 600ms) while sulking -> SpeciesStateMachine returns handled: false
+      const catHeadY = Math.round(catBounds.top + (catBounds.bottom - catBounds.top) * 0.28)
+      const strokeHead = async (xs: number[]): Promise<void> => {
+        for (const x of xs) {
+          window.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: catHeadY }))
+          await vi.advanceTimersByTimeAsync(32)
+        }
+      }
+      await strokeHead([catCx - 35, catCx + 35, catCx - 35, catCx + 35])
+      await nextTick()
+      expect(reportFeedbackMock).not.toHaveBeenCalled()
+
+      // Sustained headpat (>= 600ms) thaws cat_ignore_turnaway -> returns handled: true, sentiment: 'positive' -> reports bubble_positive ONCE
+      for (let round = 0; round < 6; round += 1) {
+        await strokeHead([catCx - 35, catCx + 35, catCx - 35, catCx + 35])
+      }
+      await nextTick()
+      expect(reportFeedbackMock).toHaveBeenCalledTimes(1)
+      expect(reportFeedbackMock).toHaveBeenCalledWith(6, {
+        interaction_id: 'int_cat_sulk_1',
+        observation_id: null,
+        signal_type: 'bubble_positive',
+        topic_tag: null,
+        app_category: null
+      })
+    } finally {
+      wrapper.unmount()
+      HTMLCanvasElement.prototype.getContext = origGetContext
+      vi.useRealTimers()
+    }
+  })
+
+  it('resets streamDelivery active stream state and timers on character switch and character deletion', async () => {
+    vi.useFakeTimers()
+
+    const hooks: {
+      streamHandler: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = { streamHandler: null }
+
+    vi.mocked(window.api.chatStream.onEvent).mockImplementationOnce((cb) => {
+      hooks.streamHandler = cb
+      return () => {
+        hooks.streamHandler = null
+      }
+    })
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          Live2DPetBubble: StubElementComponent,
+          Live2DPetQuickReply: StubElementComponent
+        }
+      }
+    })
+
+    try {
+      await Promise.resolve()
+      await nextTick()
+      const stage = wrapper.findComponent(PixelPetStageStub)
+      expect(stage.props('characterKey')).toBe('1')
+
+      // 1. Character 1 starts in-flight live2d processing (sets activeStreamTarget='live2d' & 45s watchdog)
+      hooks.streamHandler?.(
+        'processing',
+        JSON.stringify({
+          event_id: 'evt-sw-proc-1',
+          ts: '2026-12-24T14:00:00Z',
+          batch_count: 1,
+          conversation_id: 11,
+          character_id: 1,
+          request_id: 'req-sw-1',
+          display_target: 'live2d'
+        })
+      )
+      await nextTick()
+      expect(stage.props('activity')).toBe('thinking')
+
+      // Advance 30s into Character 1's old 45s watchdog, then switch to Character 2 and back to Character 1
+      await vi.advanceTimersByTimeAsync(30_000)
+      commandHandler?.({
+        type: 'select-character',
+        characterId: 2,
+        modelId: 'pixel-cat',
+        emotion: 'calm'
+      })
+      await nextTick()
+      commandHandler?.({
+        type: 'select-character',
+        characterId: 1,
+        modelId: 'pixel-dog',
+        emotion: 'calm'
+      })
+      await nextTick()
+      expect(stage.props('activity')).toBe('idle')
+
+      // Main-chat processing for Character 1 MUST NOT be blocked by stale live2d in-flight tracking,
+      // and advancing 20s (past the old 45s watchdog deadline) must NOT reset the new thinking phase
+      hooks.streamHandler?.(
+        'processing',
+        JSON.stringify({
+          event_id: 'evt-sw-chat-proc-1',
+          ts: '2026-12-24T14:00:01Z',
+          batch_count: 1,
+          conversation_id: 10,
+          character_id: 1,
+          request_id: 'req-sw-chat-1',
+          display_target: 'chat'
+        })
+      )
+      await nextTick()
+      expect(stage.props('activity')).toBe('thinking')
+      await vi.advanceTimersByTimeAsync(20_000)
+      await nextTick()
+      expect(stage.props('activity')).toBe('thinking')
+
+      // 2. Active reaction timer on Character 1 is cancelled on switch (A -> B -> A)
+      hooks.streamHandler?.(
+        'pet_reaction',
+        JSON.stringify({
+          event_id: 'evt-sw-react-old',
+          ts: '2026-12-24T14:00:02Z',
+          character_id: 1,
+          interaction_id: 'int_sw_old',
+          observation_id: 'obs_sw_old',
+          emotion: 'happy',
+          micro_action: 'cheer',
+          duration_ms: 1200,
+          display_target: 'live2d'
+        })
+      )
+      await nextTick()
+      expect(stage.props('microAction')).toBe('cheer')
+
+      await vi.advanceTimersByTimeAsync(900)
+      commandHandler?.({
+        type: 'select-character',
+        characterId: 2,
+        modelId: 'pixel-cat',
+        emotion: 'calm'
+      })
+      commandHandler?.({
+        type: 'select-character',
+        characterId: 1,
+        modelId: 'pixel-dog',
+        emotion: 'calm'
+      })
+      await nextTick()
+
+      // Trigger new reaction (2400ms); advancing 500ms (past old 1200ms timer) must NOT clear it
+      hooks.streamHandler?.(
+        'pet_reaction',
+        JSON.stringify({
+          event_id: 'evt-sw-react-new',
+          ts: '2026-12-24T14:00:03Z',
+          character_id: 1,
+          interaction_id: 'int_sw_new',
+          observation_id: 'obs_sw_new',
+          emotion: 'happy',
+          micro_action: 'nod',
+          duration_ms: 2400,
+          display_target: 'live2d'
+        })
+      )
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(500)
+      await nextTick()
+      expect(stage.props('microAction')).toBe('nod')
+
+      // 3. character-deleted clears in-flight live2d stream & reaction timer cleanly
+      hooks.streamHandler?.(
+        'processing',
+        JSON.stringify({
+          event_id: 'evt-del-proc-1',
+          ts: '2026-12-24T14:00:10Z',
+          batch_count: 1,
+          conversation_id: 11,
+          character_id: 1,
+          request_id: 'req-del-1',
+          display_target: 'live2d'
+        })
+      )
+      await nextTick()
+      expect(stage.props('activity')).toBe('thinking')
+
+      commandHandler?.({ type: 'character-deleted', characterId: 1 })
+      await nextTick()
+      expect(stage.props('characterKey')).toBe('default')
+
+      // Re-selecting character 1 later must accept main-chat events without stale live2d interference
+      commandHandler?.({
+        type: 'select-character',
+        characterId: 1,
+        modelId: 'pixel-dog',
+        emotion: 'calm'
+      })
+      await nextTick()
+
+      hooks.streamHandler?.(
+        'processing',
+        JSON.stringify({
+          event_id: 'evt-after-del-chat',
+          ts: '2026-12-24T14:00:11Z',
+          batch_count: 1,
+          conversation_id: 10,
+          character_id: 1,
+          request_id: 'req-after-del-chat',
+          display_target: 'chat'
+        })
+      )
+      await nextTick()
+      expect(stage.props('activity')).toBe('thinking')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('discards stale in-flight triggerManualProactive responses across character switch/deletion and avoids overwriting live reply text', async () => {
+    vi.useFakeTimers()
+
+    const hooks: {
+      streamHandler: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = { streamHandler: null }
+
+    vi.mocked(window.api.chatStream.onEvent).mockImplementationOnce((cb) => {
+      hooks.streamHandler = cb
+      return () => {
+        hooks.streamHandler = null
+      }
+    })
+
+    const pendingManual: {
+      resolveChar1: ((value: { status: string }) => void) | null
+      resolveChar2: ((value: { status: string }) => void) | null
+      rejectChar2: ((reason?: unknown) => void) | null
+    } = {
+      resolveChar1: null,
+      resolveChar2: null,
+      rejectChar2: null
+    }
+    triggerManualProactiveMock
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            pendingManual.resolveChar1 = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            pendingManual.resolveChar2 = resolve
+          })
+      )
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub,
+          Live2DPetQuickReply: StubElementComponent
+        }
+      }
+    })
+
+    try {
+      await Promise.resolve()
+      await nextTick()
+
+      // 1. Trigger manual proactive on Character 1 -> switch to Character 2 before HTTP resolves
+      commandHandler?.({ type: 'trigger-manual-proactive' })
+      expect(triggerManualProactiveMock).toHaveBeenCalledTimes(1)
+
+      commandHandler?.({
+        type: 'select-character',
+        characterId: 2,
+        modelId: 'pixel-cat',
+        emotion: 'calm'
+      })
+      await nextTick()
+
+      // Character 1's stale response resolves after switch -> must NOT pollute Character 2's bubble
+      pendingManual.resolveChar1?.({ status: 'queued' })
+      await Promise.resolve()
+      await nextTick()
+      expect(wrapper.find('.pet-bubble').exists()).toBe(false)
+
+      // Character 2 is NOT blocked by Character 1's in-flight lock
+      commandHandler?.({ type: 'trigger-manual-proactive' })
+      expect(triggerManualProactiveMock).toHaveBeenCalledTimes(2)
+
+      // 2. If SSE reply_chunk already streamed live text for Character 2 before HTTP resolves,
+      //    the late { status: 'queued' } response must NOT overwrite the live reply bubble
+      hooks.streamHandler?.(
+        'reply_chunk',
+        JSON.stringify({
+          event_id: 'evt-manual-live-chunk',
+          request_id: 'req-manual-2',
+          character_id: 2,
+          conversation_id: 20,
+          chunk_index: 0,
+          chunk_total: 1,
+          chunk_text: '我早就想好跟你说什么啦！',
+          emotion: 'happy',
+          display_target: 'live2d',
+          ts: '2026-12-24T14:05:00Z'
+        })
+      )
+      await nextTick()
+      expect(wrapper.find('.pet-bubble').text()).toContain('我早就想好跟你说什么啦！')
+
+      pendingManual.resolveChar2?.({ status: 'queued' })
+      await Promise.resolve()
+      await nextTick()
+      expect(wrapper.find('.pet-bubble').text()).toContain('我早就想好跟你说什么啦！')
+      expect(wrapper.find('.pet-bubble').text()).not.toContain('正在想跟你说什么')
+
+      // 3. Stale manual proactive rejection after character-deleted must NOT show an error bubble
+      triggerManualProactiveMock.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            pendingManual.rejectChar2 = reject
+          })
+      )
+      commandHandler?.({ type: 'trigger-manual-proactive' })
+      commandHandler?.({ type: 'character-deleted', characterId: 2 })
+      await nextTick()
+      pendingManual.rejectChar2?.(new Error('network lost'))
+      await Promise.resolve()
+      await Promise.resolve()
+      await nextTick()
+      expect(wrapper.find('.pet-bubble').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
   })
 })

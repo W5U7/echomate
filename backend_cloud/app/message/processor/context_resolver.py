@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.character_config.public import resolve_live2d_model_id
 from app.contracts.runtime import CharacterReplyContext
 from app.core.errors import ValidationError
 from app.crud.character import get_profile_by_character_id
@@ -28,6 +29,7 @@ class CharacterContextResolver:
             system_prompt=_require_optional_str(profile.system_prompt, "profile.system_prompt"),
             personality_traits=_require_optional_str(profile.personality_traits, "profile.personality_traits"),
             speaking_style=_require_optional_str(profile.speaking_style, "profile.speaking_style"),
+            model_id=resolve_live2d_model_id(getattr(profile, "reply_strategy", None)),
         )
 
 

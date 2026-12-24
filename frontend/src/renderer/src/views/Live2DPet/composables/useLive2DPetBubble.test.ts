@@ -62,4 +62,50 @@ describe('useLive2DPetBubble hover pause and resume', () => {
     expect(bubble.text.value).toBe('第一段第二段')
     expect(bubble.compactText.value).toBe('紧凑首段')
   })
+
+  it('deduplicates positive feedback, extends auto-hide timer, suppresses onAutoHide, and resets on next bubble', () => {
+    const onAutoHide = vi.fn()
+    const bubble = useLive2DPetBubble({ onAutoHide })
+    bubble.show('汪！陪我玩一会儿嘛', 'normal', 5200, '陪我玩嘛', {
+      characterId: 1,
+      interactionId: 'int-dog-1',
+      observationId: null,
+      proactiveMessageId: 11,
+      bubbleText: '汪！陪我玩一会儿嘛',
+      compactText: '陪我玩嘛',
+      topicTag: 'periodic_checkin',
+      appCategory: null
+    })
+
+    vi.advanceTimersByTime(4000)
+    expect(bubble.acknowledgePositiveFeedback(5200)).toBe(true)
+    expect(bubble.acknowledgePositiveFeedback(5200)).toBe(false)
+    expect(bubble.hasPositiveFeedback()).toBe(true)
+
+    // Extended countdown keeps bubble alive past original 5200ms deadline
+    vi.advanceTimersByTime(3000)
+    expect(bubble.visible.value).toBe(true)
+
+    // Once extended timer finishes, bubble hides WITHOUT firing onAutoHide (no false bubble_ignored!)
+    vi.advanceTimersByTime(2500)
+    expect(bubble.visible.value).toBe(false)
+    expect(onAutoHide).not.toHaveBeenCalled()
+
+    // Next fresh bubble resets acknowledgment and reports onAutoHide normally if ignored
+    bubble.show('下一条主动提醒', 'normal', 2000, null, {
+      characterId: 1,
+      interactionId: 'int-dog-2',
+      observationId: null,
+      proactiveMessageId: 12,
+      bubbleText: '下一条主动提醒',
+      compactText: null,
+      topicTag: 'periodic_checkin',
+      appCategory: null
+    })
+    expect(bubble.hasPositiveFeedback()).toBe(false)
+    vi.advanceTimersByTime(2100)
+    expect(bubble.visible.value).toBe(false)
+    expect(onAutoHide).toHaveBeenCalledTimes(1)
+    expect(onAutoHide.mock.calls[0][0]?.interactionId).toBe('int-dog-2')
+  })
 })

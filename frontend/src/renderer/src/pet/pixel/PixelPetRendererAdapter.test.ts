@@ -360,4 +360,117 @@ describe('PixelPetRendererAdapter (Phase 3 integration)', () => {
     adapter.unmount()
     catAdapter.unmount()
   })
+
+  it('keeps continuous lip-sync active in preview variant, cues happy zoomies/split on emotion sync, and returns structured interaction outcomes', () => {
+    // 1. Preview continuous lip-sync stays active well past the 420ms single-chunk window
+    const previewAdapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    previewAdapter.mount(
+      host,
+      createBaseState({
+        variant: 'preview',
+        pixelStyle: 'dog',
+        emotion: 'happy',
+        activity: 'talking',
+        talkingSequence: 1
+      })
+    )
+    previewAdapter.stepForTesting(600, 14) // past 420ms lip-sync window
+    let nonClosed = 0
+    for (let i = 0; i < 16; i += 1) {
+      const plan = previewAdapter.stepForTesting(55, 14)
+      if (plan && plan.mouthStyle !== 'talk-closed') nonClosed += 1
+    }
+    expect(nonClosed / 16).toBeGreaterThanOrEqual(0.5)
+    previewAdapter.unmount()
+
+    // 2. Dog cross-channel happy emotion sync promptly unlocks dog_spin_zoomies & reports poke_play_bow vs poke_flustered outcomes
+    const dogAdapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    const dogBase = createBaseState({ pixelStyle: 'dog', emotion: 'calm', emotionSyncSequence: 0 })
+    dogAdapter.mount(host, dogBase)
+
+    const playBowOutcome = dogAdapter.handleInteraction({ type: 'poke', comboCount: 2 })
+    expect(playBowOutcome).toEqual({
+      handled: true,
+      style: 'dog',
+      resultingState: 'poke_play_bow',
+      sentiment: 'positive'
+    })
+    const flusteredOutcome = dogAdapter.handleInteraction({ type: 'poke', comboCount: 4 })
+    expect(flusteredOutcome).toEqual({
+      handled: true,
+      style: 'dog',
+      resultingState: 'poke_flustered',
+      sentiment: 'negative'
+    })
+    dogAdapter.stepForTesting(2000, 14)
+    expect(dogAdapter.getCurrentIdleState()).toBe('base_eager')
+
+    dogAdapter.updateState({
+      ...dogBase,
+      emotion: 'happy',
+      emotionSyncSequence: 1
+    })
+    dogAdapter.stepForTesting(350, 14)
+    expect(dogAdapter.getCurrentIdleState()).toBe('dog_spin_zoomies')
+    dogAdapter.unmount()
+
+    // 3. Slime cross-channel happy emotion sync promptly unlocks slime_bubble_split_preview
+    const slimeAdapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    const slimeBase = createBaseState({
+      pixelStyle: 'slime',
+      emotion: 'calm',
+      emotionSyncSequence: 0
+    })
+    slimeAdapter.mount(host, slimeBase)
+    slimeAdapter.updateState({
+      ...slimeBase,
+      emotion: 'happy',
+      emotionSyncSequence: 1
+    })
+    slimeAdapter.stepForTesting(350, 14)
+    expect(slimeAdapter.getCurrentIdleState()).toBe('slime_bubble_split_preview')
+
+    // 4. Slime rapid pokes (poke_pancake_burst) are stress-relief neutral, NEVER negative anger
+    const slimeBurstOutcome = slimeAdapter.handleInteraction({ type: 'poke', comboCount: 4 })
+    expect(slimeBurstOutcome).toEqual({
+      handled: true,
+      style: 'slime',
+      resultingState: 'poke_pancake_burst',
+      sentiment: 'neutral'
+    })
+    slimeAdapter.unmount()
+
+    // 5. Happy proactive reply_done carrying BOTH microAction ('nod') AND emotionSyncSequence still cues split preview right after micro_reaction ends
+    const slimeMicroAdapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
+    const slimeMicroBase = createBaseState({
+      pixelStyle: 'slime',
+      emotion: 'calm',
+      emotionSyncSequence: 0,
+      microAction: null,
+      reactionSequence: 0
+    })
+    slimeMicroAdapter.mount(host, slimeMicroBase)
+    expect(slimeMicroAdapter.getCurrentIdleState()).toBe('base_jiggle')
+
+    slimeMicroAdapter.updateState({
+      ...slimeMicroBase,
+      emotion: 'happy',
+      emotionSyncSequence: 1,
+      microAction: 'nod',
+      reactionSequence: 1
+    })
+    expect(slimeMicroAdapter.getCurrentIdleState()).toBe('micro_reaction')
+
+    // Clear micro_action after 1800ms decay -> cues slime_bubble_split_preview promptly (not waiting 10-22s!)
+    slimeMicroAdapter.updateState({
+      ...slimeMicroBase,
+      emotion: 'happy',
+      emotionSyncSequence: 1,
+      microAction: null,
+      reactionSequence: 1
+    })
+    slimeMicroAdapter.stepForTesting(350, 14)
+    expect(slimeMicroAdapter.getCurrentIdleState()).toBe('slime_bubble_split_preview')
+    slimeMicroAdapter.unmount()
+  })
 })

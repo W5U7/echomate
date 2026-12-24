@@ -16,6 +16,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.character_config.public import resolve_live2d_model_id
 from app.character_runtime.service import (
     CharacterRuntimeService,
     ScreenProactiveRuntimeInput,
@@ -577,10 +578,14 @@ class ProactiveObserveExecutor:
                 conversation_id=job.conversation_id,
                 limit=10,
             )
+            model_id = resolve_live2d_model_id(
+                profile.reply_strategy if profile is not None else None
+            )
             character_context = CharacterReplyContext(
                 system_prompt=profile.system_prompt if profile else None,
                 personality_traits=profile.personality_traits if profile else None,
                 speaking_style=profile.speaking_style if profile else None,
+                model_id=model_id,
             )
             character_name = character.name
             recent_replies: list[tuple[int, str]] = [
@@ -637,6 +642,7 @@ class ProactiveObserveExecutor:
             topic_affinity_hint=_format_affinity_hint(topic_affinity_map),
             character_context=character_context,
             character_name=character_name,
+            model_id=model_id,
             daily_bubble_budget_exhausted=job.daily_bubble_budget_exhausted,
         )
         if isinstance(self._runtime_service, CharacterRuntimeService):

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Final, Literal, TypeAlias
+from typing import Final, Literal, TypeAlias, cast
 
 
 Live2DProactiveTriggerType: TypeAlias = Literal["schedule", "manual"]
@@ -38,6 +38,15 @@ Live2DModelId: TypeAlias = Literal[
     "pixel-slime",
 ]
 DEFAULT_LIVE2D_MODEL_ID: Final[Live2DModelId] = "default"
+
+
+def normalize_live2d_model_id(value: object) -> Live2DModelId:
+    """规范化 Live2D 桌宠模型 ID，缺失或非法值安全回退到默认标识。"""
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if cleaned in LIVE2D_MODEL_IDS:
+            return cast(Live2DModelId, cleaned)
+    return DEFAULT_LIVE2D_MODEL_ID
 
 DEFAULT_FREQUENCY_MODE: Final[Live2DProactiveFrequencyMode] = "medium"
 DEFAULT_CUSTOM_INTERVAL_MINUTES: Final[int] = 30
@@ -102,4 +111,5 @@ __all__ = [
     "default_live2d_proactive_frequency_for_persist",
     "default_live2d_proactive_quiet_hours_for_persist",
     "default_live2d_proactive_screen_observation_for_persist",
+    "normalize_live2d_model_id",
 ]

@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from pydantic import ValidationError as PydanticValidationError
 
+from app.contracts.live2d import (
+    DEFAULT_LIVE2D_MODEL_ID,
+    Live2DModelId,
+    normalize_live2d_model_id,
+)
 from app.core.errors import ValidationError
 from app.schemas.character_model import ReplyStrategyConfig
 
@@ -27,4 +34,16 @@ def validate_reply_strategy_for_runtime(
         ) from exc
 
 
-__all__ = ["validate_reply_strategy_for_runtime"]
+def resolve_live2d_model_id(reply_strategy: object | None) -> Live2DModelId:
+    """从角色 reply_strategy 读取规范化 live2d.model_id，缺失或非标准配置安全回退 default。"""
+    if isinstance(reply_strategy, ReplyStrategyConfig):
+        return normalize_live2d_model_id(reply_strategy.live2d.model_id)
+    if not isinstance(reply_strategy, Mapping):
+        return DEFAULT_LIVE2D_MODEL_ID
+    live2d = reply_strategy.get("live2d")
+    if not isinstance(live2d, Mapping):
+        return DEFAULT_LIVE2D_MODEL_ID
+    return normalize_live2d_model_id(live2d.get("model_id"))
+
+
+__all__ = ["resolve_live2d_model_id", "validate_reply_strategy_for_runtime"]

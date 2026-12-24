@@ -7,6 +7,7 @@
       :activity="petState.phase"
       :character-key="characterKey"
       :emotion="petState.emotion"
+      :emotion-sync-sequence="petState.emotionSyncSequence"
       :micro-action="petState.microAction"
       :model-id="petState.modelId"
       :power-paused="systemPowerPaused"
@@ -35,8 +36,10 @@
       ref="quickReplyComponentRef"
       :visible="quickReplyVisible"
       :sending="quickReplySending"
+      :scale-multiplier="scaleMultiplier"
       @submit="handleQuickReplySubmit"
       @close="closeQuickReply"
+      @open-chat="handleQuickReplyOpenChat"
     />
 
     <div
@@ -61,17 +64,30 @@ import type {
   Live2DPetCommand,
   ProactiveContextAnchor
 } from '@shared/electronIpcContract'
-import { isLive2DEmotion } from '@shared/live2dModelContract'
+import {
+  DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER,
+  isLive2DEmotion,
+  type Live2DPetScaleMultiplier
+} from '@shared/live2dModelContract'
 import { resolvePetRenderTarget, type PixelPetStyle } from '@shared/petRendererContract'
 
 import PixelPetStage, {
   type PixelPetStageExposed
 } from '@renderer/components/pet/PixelPetStage.vue'
-import type { PetBubbleAnchor } from '@renderer/pet/rendererContract'
+import { getSpeciesGestureProfile } from '@renderer/pet/pixel/speciesGestureProfile'
+import type {
+  PetBubbleAnchor,
+  PetInteractionEvent,
+  PetInteractionOutcome
+} from '@renderer/pet/rendererContract'
 import { createLive2DProactiveScheduler } from './application/proactiveScheduler'
 import Live2DPetBubble from './components/Live2DPetBubble.vue'
 import Live2DPetQuickReply from './components/Live2DPetQuickReply.vue'
-import { BUBBLE_AUTO_HIDE_MS, useLive2DPetBubble } from './composables/useLive2DPetBubble'
+import {
+  BUBBLE_AUTO_HIDE_MS,
+  useLive2DPetBubble,
+  type Live2DPetBubbleMetadata
+} from './composables/useLive2DPetBubble'
 import { useLive2DPetPointer } from './composables/useLive2DPetPointer'
 import { useLive2DPetStreamDelivery } from './composables/useLive2DPetStreamDelivery'
 import { loadLatestAssistantEmotion } from './live2dPetEmotionHydration'
@@ -92,6 +108,7 @@ const characterComponentRef = ref<PixelPetStageExposed | null>(null)
 const bubbleComponentRef = ref<Live2DPetBubbleExposed | null>(null)
 const quickReplyComponentRef = ref<Live2DPetQuickReplyExposed | null>(null)
 const gravityEnabled = ref(false)
+const scaleMultiplier = ref<Live2DPetScaleMultiplier>(DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER)
 const systemPowerPaused = ref(false)
 const bubbleMaxBottomPx = ref<number | null>(null)
 const quickReplyVisible = ref(false)
@@ -100,9 +117,11 @@ const characterKey = computed(() =>
   petState.characterId === null ? 'default' : String(petState.characterId)
 )
 let manualProactiveBusy = false
+let manualProactiveGeneration = 0
 let runtimeInitialized = false
 let pendingQuickReplyToggleOnInit = false
 let pendingQuickReplyCharacterId: number | null = null
+let pendingQuickReplyRequestId: string | null = null
 let pendingQuickReplyTimer: ReturnType<typeof setTimeout> | null = null
 let quickReplySubmitGeneration = 0
 
@@ -142,7 +161,7 @@ const pointer = useLive2DPetPointer({
   getInteractiveBounds: () => characterComponentRef.value?.getInteractiveBounds() ?? null,
   getPixelStyle: () => effectivePixelStyle.value,
   isGravityEnabled: () => gravityEnabled.value,
-  onInteraction: (event) => characterComponentRef.value?.handleInteraction(event),
+  onInteraction: (event) => handlePetInteraction(event),
   onBubbleClick: () => handleBubbleActivate()
 })
 const { isDragging, openContextMenu, handlePointerDown } = pointer
@@ -155,6 +174,67 @@ let stopActivePetCharacterWatcher: (() => void) | null = null
 let mounted = false
 let receivedSelectionCommand = false
 let hydrationVersion = 0
+
+function inferFallbackInteractionOutcome(
+  event: PetInteractionEvent,
+  style: PixelPetStyle
+): PetInteractionOutcome {
+  if (event.type === 'headpat') {
+    return { handled: true, style, resultingState: 'headpat', sentiment: 'positive' }
+  }
+  if (event.type === 'poke') {
+    const angryThreshold = getSpeciesGestureProfile(style).pokeAngryComboThreshold
+    if (event.comboCount >= angryThreshold) {
+      return {
+        handled: true,
+        style,
+        resultingState:
+          style === 'dog' ? 'poke_flustered' : style === 'cat' ? 'poke_hiss' : 'poke_pancake_burst',
+        sentiment: style === 'slime' ? 'neutral' : 'negative'
+      }
+    }
+    if (style === 'dog') {
+      return { handled: true, style, resultingState: 'poke_play_bow', sentiment: 'positive' }
+    }
+    if (style === 'cat') {
+      return { handled: true, style, resultingState: 'poke_annoyed', sentiment: 'negative' }
+    }
+    return { handled: true, style, resultingState: 'poke_jelly_wobble', sentiment: 'neutral' }
+  }
+  return { handled: true, style, resultingState: 'idle', sentiment: 'neutral' }
+}
+
+function handlePetInteraction(event: PetInteractionEvent): void {
+  const stageOutcome = characterComponentRef.value?.handleInteraction(event)
+  const outcome = stageOutcome ?? inferFallbackInteractionOutcome(event, effectivePixelStyle.value)
+
+  if (!isBubbleInteractive.value || !outcome.handled) return
+  const meta = bubbleMetadata.value
+  if (!meta?.interactionId) return
+
+  if (outcome.sentiment === 'positive') {
+    const newlyAcknowledged = bubble.acknowledgePositiveFeedback(BUBBLE_AUTO_HIDE_MS)
+    if (newlyAcknowledged) {
+      void reportLive2DProactiveFeedbackByCharacter(meta.characterId, {
+        interaction_id: meta.interactionId,
+        observation_id: meta.observationId,
+        signal_type: 'bubble_positive',
+        topic_tag: meta.topicTag,
+        app_category: meta.appCategory
+      }).catch(() => undefined)
+    }
+    return
+  }
+
+  if (event.type === 'poke' && outcome.style === 'dog' && outcome.sentiment === 'negative') {
+    handleBubbleDismiss()
+  }
+}
+
+function handleQuickReplyOpenChat(): void {
+  closeQuickReply()
+  window.api.live2dPet.openChat()
+}
 
 function handleBubbleHandoff(): void {
   if (!isBubbleInteractive.value) return
@@ -215,10 +295,26 @@ function handleBubbleHoverChange(hovered: boolean): void {
 
 function clearPendingQuickReply(): void {
   pendingQuickReplyCharacterId = null
+  pendingQuickReplyRequestId = null
   if (pendingQuickReplyTimer !== null) {
     clearTimeout(pendingQuickReplyTimer)
     pendingQuickReplyTimer = null
   }
+}
+
+function matchesPendingQuickReplyRequest(payload: {
+  request_id?: string | null
+  request_ids?: readonly string[]
+}): boolean {
+  if (!pendingQuickReplyRequestId) return true
+  const hasPayloadRequestIds =
+    (typeof payload.request_id === 'string' && payload.request_id.length > 0) ||
+    (Array.isArray(payload.request_ids) && payload.request_ids.length > 0)
+  if (!hasPayloadRequestIds) return true
+  if (payload.request_id === pendingQuickReplyRequestId) return true
+  return (
+    Array.isArray(payload.request_ids) && payload.request_ids.includes(pendingQuickReplyRequestId)
+  )
 }
 
 function closeQuickReply(): void {
@@ -245,7 +341,7 @@ async function handleQuickReplySubmit(message: string): Promise<void> {
   const submitGeneration = ++quickReplySubmitGeneration
   quickReplySending.value = true
   try {
-    await sendConversationMessageByCharacter(characterId, { message })
+    const queued = await sendConversationMessageByCharacter(characterId, { message })
     if (
       !mounted ||
       submitGeneration !== quickReplySubmitGeneration ||
@@ -257,8 +353,13 @@ async function handleQuickReplySubmit(message: string): Promise<void> {
     closeQuickReply()
     clearPendingQuickReply()
     pendingQuickReplyCharacterId = characterId
+    pendingQuickReplyRequestId =
+      typeof queued?.request_id === 'string' && queued.request_id.trim()
+        ? queued.request_id.trim()
+        : null
     pendingQuickReplyTimer = setTimeout(() => {
       pendingQuickReplyCharacterId = null
+      pendingQuickReplyRequestId = null
       pendingQuickReplyTimer = null
     }, 60_000)
     bubble.show('已发送，正在等待回复…', 'normal', 4000)
@@ -286,21 +387,40 @@ async function triggerManualProactive(): Promise<void> {
   }
   if (manualProactiveBusy) return
 
+  const requestGeneration = ++manualProactiveGeneration
   manualProactiveBusy = true
   try {
     const result = await triggerLive2DProactiveMessageByCharacter(characterId, {
       trigger_type: 'manual',
       source: 'system_nudge'
     })
+    if (
+      !mounted ||
+      requestGeneration !== manualProactiveGeneration ||
+      petState.characterId !== characterId
+    ) {
+      return
+    }
     if (result.status === 'queued') {
-      bubble.show('正在想跟你说什么…', 'normal', 3600)
+      if (!bubble.hasReplyText() && petState.phase !== 'talking') {
+        bubble.show('正在想跟你说什么…', 'normal', 3600)
+      }
     } else {
       bubble.show('刚刚聊过啦，稍后再戳我一下吧～', 'normal', 2800)
     }
   } catch (error) {
+    if (
+      !mounted ||
+      requestGeneration !== manualProactiveGeneration ||
+      petState.characterId !== characterId
+    ) {
+      return
+    }
     bubble.show(getErrorMessage(error, '暂时没能回应，稍后再试试～'), 'error', 3600)
   } finally {
-    manualProactiveBusy = false
+    if (requestGeneration === manualProactiveGeneration) {
+      manualProactiveBusy = false
+    }
   }
 }
 
@@ -356,11 +476,14 @@ function handleCommand(command: Live2DPetCommand): void {
     const result = dispatchLive2DPetEvent(command)
     if (result === 'applied') {
       hydrationVersion += 1
+      manualProactiveGeneration += 1
+      manualProactiveBusy = false
       quickReplySubmitGeneration += 1
       quickReplySending.value = false
       clearPendingQuickReply()
       closeQuickReply()
       quickReplyComponentRef.value?.clear()
+      streamDelivery.reset()
       bubble.reset()
       pointer.resetGestures()
     }
@@ -381,7 +504,8 @@ function handleStreamEvent(event: ChatStreamEvent): void {
     event.event === 'reply_done' &&
     event.data.display_target !== 'live2d' &&
     pendingQuickReplyCharacterId !== null &&
-    event.data.character_id === pendingQuickReplyCharacterId
+    event.data.character_id === pendingQuickReplyCharacterId &&
+    matchesPendingQuickReplyRequest(event.data)
   ) {
     clearPendingQuickReply()
     const replyText = event.data.assistant_messages
@@ -389,8 +513,30 @@ function handleStreamEvent(event: ChatStreamEvent): void {
       .filter((text) => text.length > 0)
       .join('\n')
     if (replyText) {
-      bubble.show(replyText, 'normal', BUBBLE_AUTO_HIDE_MS)
+      const singleLineReply = replyText.replace(/\s+/g, ' ').trim()
+      const compactReplyText =
+        singleLineReply.length > 28 ? `${singleLineReply.slice(0, 27)}…` : singleLineReply
+      const quickReplyMetadata: Live2DPetBubbleMetadata = {
+        characterId: event.data.character_id,
+        interactionId: null,
+        observationId: null,
+        proactiveMessageId: null,
+        bubbleText: replyText,
+        compactText: compactReplyText,
+        topicTag: 'quick_reply',
+        appCategory: null
+      }
+      bubble.show(replyText, 'normal', BUBBLE_AUTO_HIDE_MS, compactReplyText, quickReplyMetadata)
     }
+  } else if (
+    event.event === 'error' &&
+    event.data.display_target !== 'live2d' &&
+    pendingQuickReplyCharacterId !== null &&
+    event.data.character_id === pendingQuickReplyCharacterId &&
+    matchesPendingQuickReplyRequest(event.data)
+  ) {
+    clearPendingQuickReply()
+    bubble.show(event.data.message?.trim() || '快捷回复失败，请稍后重试', 'error', 3600)
   }
 }
 
@@ -400,11 +546,14 @@ function applySelection(context: Live2DPetCharacterContext): void {
   if (previousCharacterId === context.characterId) return
 
   hydrationVersion += 1
+  manualProactiveGeneration += 1
+  manualProactiveBusy = false
   quickReplySubmitGeneration += 1
   quickReplySending.value = false
   clearPendingQuickReply()
   closeQuickReply()
   quickReplyComponentRef.value?.clear()
+  streamDelivery.reset()
   bubble.reset()
   pointer.resetGestures()
   if (context.characterId !== null) {
@@ -417,6 +566,7 @@ async function initializePetRuntime(): Promise<void> {
     const snapshot = await window.api.live2dPet.getSyncSnapshot()
     if (!mounted) return
     gravityEnabled.value = snapshot.gravityEnabled
+    scaleMultiplier.value = snapshot.scaleMultiplier
     dispatchLive2DPetEvent({
       type: 'set-renderer-preference',
       preferences: snapshot.rendererPreferences
@@ -518,6 +668,7 @@ onMounted(() => {
   removeCommandListener = window.api.live2dPet.onCommand(handleCommand)
   removeStateSyncListener = window.api.live2dPet.onStateSync((snapshot) => {
     gravityEnabled.value = snapshot.gravityEnabled
+    scaleMultiplier.value = snapshot.scaleMultiplier
     if (!snapshot.visible) {
       closeQuickReply()
     }
@@ -536,6 +687,8 @@ onBeforeUnmount(() => {
   mounted = false
   runtimeInitialized = false
   pendingQuickReplyToggleOnInit = false
+  manualProactiveGeneration += 1
+  manualProactiveBusy = false
   quickReplySubmitGeneration += 1
   quickReplySending.value = false
   clearPendingQuickReply()

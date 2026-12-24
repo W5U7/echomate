@@ -6,6 +6,7 @@ import asyncio
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine
 from contextlib import AbstractAsyncContextManager
+import inspect
 import logging
 import time
 from typing import Any, Generic, TypeVar
@@ -170,6 +171,48 @@ async def persist_reply_plan_in_tx(
     )
 
 
+async def publish_reply_events_with_extra(
+    *,
+    sender: MessageSender,
+    plan: Any,
+    merge_history_id: int,
+    assistant_messages: list[Any],
+    extra_event_fields: dict[str, object] | None = None,
+) -> None:
+    """向真实 MessageSender 或支持 extra_event_fields 的发送器透传主动事件扩展字段。"""
+    if isinstance(sender, MessageSender):
+        await sender.publish_reply_events(
+            plan=plan,
+            merge_history_id=merge_history_id,
+            assistant_messages=assistant_messages,
+            extra_event_fields=extra_event_fields,
+        )
+        return
+
+    publish_fn = sender.publish_reply_events
+    try:
+        params = inspect.signature(publish_fn).parameters
+        accepts_extra = "extra_event_fields" in params or any(
+            param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+        )
+    except (TypeError, ValueError):
+        accepts_extra = False
+
+    if accepts_extra:
+        await publish_fn(
+            plan=plan,
+            merge_history_id=merge_history_id,
+            assistant_messages=assistant_messages,
+            extra_event_fields=extra_event_fields,
+        )
+    else:
+        await publish_fn(
+            plan=plan,
+            merge_history_id=merge_history_id,
+            assistant_messages=assistant_messages,
+        )
+
+
 async def compress_live2d_history_if_configured(
     *,
     history_compressor: ConversationHistoryCompressor | None,
@@ -203,4 +246,5 @@ __all__ = [
     "ProactiveTaskPool",
     "compress_live2d_history_if_configured",
     "persist_reply_plan_in_tx",
+    "publish_reply_events_with_extra",
 ]

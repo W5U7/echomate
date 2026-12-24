@@ -34,11 +34,17 @@ import {
   formatPixelPreviewStatus
 } from './presentation'
 
+export type Live2DPreviewMicroAction = 'nod' | 'peek' | 'cheer' | 'sigh'
+
+const PREVIEW_MICRO_ACTION_DURATION_MS = 2400
+
 interface Live2DPreviewState {
   pixelStyle: PixelPetStyle
   activity: Live2DActivity
   emotion: Live2DEmotion
   talkingSequence: number
+  microAction: Live2DPreviewMicroAction | null
+  reactionSequence: number
 }
 
 interface Live2DPreview {
@@ -67,6 +73,7 @@ interface Live2DPreview {
   toggleAlwaysOnTop: () => Promise<void>
   toggleDesktopPet: () => Promise<void>
   toggleGravityEnabled: () => Promise<void>
+  triggerMicroAction: (action: Live2DPreviewMicroAction) => void
 }
 
 export function useLive2DPreview(): Live2DPreview {
@@ -84,7 +91,9 @@ export function useLive2DPreview(): Live2DPreview {
     pixelStyle: DEFAULT_PIXEL_PET_STYLE,
     activity: 'idle',
     emotion: 'calm',
-    talkingSequence: 0
+    talkingSequence: 0,
+    microAction: null,
+    reactionSequence: 0
   })
 
   const pixelStyleOptions = PIXEL_PET_STYLE_OPTIONS
@@ -93,8 +102,21 @@ export function useLive2DPreview(): Live2DPreview {
   const scaleOptions = LIVE2D_PET_SCALE_OPTIONS
 
   let cleanupStateSync: (() => void) | null = null
+  let microActionClearTimer: ReturnType<typeof setTimeout> | null = null
   let userSelectedPreviewStyle = false
   let unmounted = false
+
+  function clearMicroActionTimer(): void {
+    if (microActionClearTimer !== null) {
+      clearTimeout(microActionClearTimer)
+      microActionClearTimer = null
+    }
+  }
+
+  function clearMicroAction(): void {
+    clearMicroActionTimer()
+    previewState.microAction = null
+  }
 
   const statusText = computed(() =>
     formatPixelPreviewStatus({
@@ -120,10 +142,14 @@ export function useLive2DPreview(): Live2DPreview {
 
   function setPixelStyle(nextStyle: PixelPetStyle): void {
     userSelectedPreviewStyle = true
+    clearMicroAction()
     previewState.pixelStyle = nextStyle
   }
 
   function setActivity(nextActivity: Live2DActivity): void {
+    if (nextActivity !== 'idle') {
+      clearMicroAction()
+    }
     previewState.activity = nextActivity
     if (nextActivity === 'talking') {
       previewState.talkingSequence += 1
@@ -132,6 +158,19 @@ export function useLive2DPreview(): Live2DPreview {
 
   function setEmotion(nextEmotion: Live2DEmotion): void {
     previewState.emotion = nextEmotion
+  }
+
+  function triggerMicroAction(action: Live2DPreviewMicroAction): void {
+    clearMicroActionTimer()
+    if (previewState.activity !== 'idle') {
+      previewState.activity = 'idle'
+    }
+    previewState.microAction = action
+    previewState.reactionSequence += 1
+    microActionClearTimer = setTimeout(() => {
+      microActionClearTimer = null
+      previewState.microAction = null
+    }, PREVIEW_MICRO_ACTION_DURATION_MS)
   }
 
   async function setDefaultPixelStyle(): Promise<void> {
@@ -265,6 +304,7 @@ export function useLive2DPreview(): Live2DPreview {
 
   onBeforeUnmount(() => {
     unmounted = true
+    clearMicroActionTimer()
     cleanupStateSync?.()
     cleanupStateSync = null
     window.removeEventListener('focus', handleWindowFocus)
@@ -295,6 +335,7 @@ export function useLive2DPreview(): Live2DPreview {
     statusText,
     toggleAlwaysOnTop,
     toggleDesktopPet,
-    toggleGravityEnabled
+    toggleGravityEnabled,
+    triggerMicroAction
   }
 }

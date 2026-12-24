@@ -569,4 +569,363 @@ describe('pixelPetDraw core rendering & bounds invariants', () => {
       scaleY: 1
     })
   })
+
+  it('clips dangerTint strictly to opaque sprite pixels via source-atop (zero red alpha outside contour) and scales 3-band ellipse shadow with lift', () => {
+    const pngs = {
+      cat: decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'cat.png')),
+      dog: decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'dog.png')),
+      slime: decodePngRgba(resolve(PIXEL_ASSETS_DIR, 'slime.png'))
+    }
+
+    // Software RGBA 64x64 scratch canvas verifying real source-atop compositing against decoded PNG bytes
+    const createRgbaScratchCanvas = (
+      png: DecodedPng
+    ): { canvas: HTMLCanvasElement; rgba: Uint8Array } => {
+      const rgba = new Uint8Array(PIXEL_PET_GRID_SIZE * PIXEL_PET_GRID_SIZE * 4)
+      let compositeOp = 'source-over'
+      let fillStyle = '#000000'
+      const parseRgba = (color: string): [number, number, number, number] => {
+        const match = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/.exec(color)
+        if (!match) return [0, 0, 0, 1]
+        return [
+          Number(match[1]),
+          Number(match[2]),
+          Number(match[3]),
+          match[4] !== undefined ? Number(match[4]) : 1
+        ]
+      }
+      const scratchCtx = {
+        imageSmoothingEnabled: false,
+        get globalCompositeOperation() {
+          return compositeOp
+        },
+        set globalCompositeOperation(op: string) {
+          compositeOp = op
+        },
+        get fillStyle() {
+          return fillStyle
+        },
+        set fillStyle(color: string) {
+          fillStyle = color
+        },
+        clearRect() {
+          rgba.fill(0)
+        },
+        drawImage(
+          _img: unknown,
+          sx: number,
+          sy: number,
+          sw: number,
+          sh: number,
+          dx: number,
+          dy: number
+        ) {
+          for (let y = 0; y < sh; y += 1) {
+            for (let x = 0; x < sw; x += 1) {
+              const srcIdx = ((sy + y) * png.width + (sx + x)) * 4
+              const dstIdx = ((dy + y) * PIXEL_PET_GRID_SIZE + (dx + x)) * 4
+              rgba[dstIdx] = png.rgba[srcIdx]
+              rgba[dstIdx + 1] = png.rgba[srcIdx + 1]
+              rgba[dstIdx + 2] = png.rgba[srcIdx + 2]
+              rgba[dstIdx + 3] = png.rgba[srcIdx + 3]
+            }
+          }
+        },
+        fillRect(x: number, y: number, w: number, h: number) {
+          const [sr, sg, sb, sa] = parseRgba(fillStyle)
+          for (
+            let yy = Math.max(0, Math.floor(y));
+            yy < Math.min(PIXEL_PET_GRID_SIZE, Math.ceil(y + h));
+            yy += 1
+          ) {
+            for (
+              let xx = Math.max(0, Math.floor(x));
+              xx < Math.min(PIXEL_PET_GRID_SIZE, Math.ceil(x + w));
+              xx += 1
+            ) {
+              const idx = (yy * PIXEL_PET_GRID_SIZE + xx) * 4
+              const dstA = rgba[idx + 3]
+              if (compositeOp === 'source-atop') {
+                if (dstA === 0) continue
+                rgba[idx] = Math.round(sr * sa + rgba[idx] * (1 - sa))
+                rgba[idx + 1] = Math.round(sg * sa + rgba[idx + 1] * (1 - sa))
+                rgba[idx + 2] = Math.round(sb * sa + rgba[idx + 2] * (1 - sa))
+                // source-atop preserves exact destination alpha
+              } else {
+                rgba[idx] = sr
+                rgba[idx + 1] = sg
+                rgba[idx + 2] = sb
+                rgba[idx + 3] = Math.round(sa * 255)
+              }
+            }
+          }
+        }
+      } as unknown as CanvasRenderingContext2D
+
+      const canvas = {
+        width: PIXEL_PET_GRID_SIZE,
+        height: PIXEL_PET_GRID_SIZE,
+        getContext: () => scratchCtx
+      } as unknown as HTMLCanvasElement
+      return { canvas, rgba }
+    }
+
+    for (const style of PIXEL_PET_STYLES) {
+      const manifest = getPixelPetManifest(style)
+      const png = pngs[style]
+      const plan = resolvePixelPetFramePlan({
+        style,
+        emotion: 'calm',
+        activity: 'error',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      })
+      expect(plan.dangerTint).toBe(true)
+
+      const scratch = createRgbaScratchCanvas(png)
+      const { ctx, rects } = createRecordingContext()
+      renderPixelPetToContext(ctx, {
+        manifest,
+        plan,
+        destX: 0,
+        destY: 0,
+        scale: 1,
+        spriteSheet: fakeSpriteSheet,
+        vfxSheet: fakeSpriteSheet,
+        scratchCanvas: scratch.canvas
+      })
+
+      // Must NOT paint a red rectangle directly onto main ctx
+      expect(rects.some((r) => r.color.includes('198, 66, 66'))).toBe(false)
+
+      const cell = manifest.frameIndexByKey[plan.bodyFrame]
+      let opaqueTintedCount = 0
+      for (let y = 0; y < PIXEL_PET_GRID_SIZE; y += 1) {
+        for (let x = 0; x < PIXEL_PET_GRID_SIZE; x += 1) {
+          const srcIdx = (y * png.width + (cell * PIXEL_PET_GRID_SIZE + x)) * 4
+          const dstIdx = (y * PIXEL_PET_GRID_SIZE + x) * 4
+          const srcA = png.rgba[srcIdx + 3]
+          const dstA = scratch.rgba[dstIdx + 3]
+          if (srcA === 0) {
+            expect(dstA).toBe(0)
+            expect(scratch.rgba[dstIdx]).toBe(0)
+          } else {
+            expect(dstA).toBe(srcA)
+            if (
+              scratch.rgba[dstIdx] !== png.rgba[srcIdx] ||
+              scratch.rgba[dstIdx + 1] !== png.rgba[srcIdx + 1]
+            ) {
+              opaqueTintedCount += 1
+            }
+          }
+        }
+      }
+      expect(opaqueTintedCount).toBeGreaterThan(100)
+    }
+
+    // 3-stepped pixel ellipse shadow attenuates width and alpha when pet lifts upward (bodyOffsetY < 0)
+    const catManifest = getPixelPetManifest('cat')
+    const basePlan = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const grounded = createRecordingContext()
+    renderPixelPetToContext(grounded.ctx, {
+      manifest: catManifest,
+      plan: { ...basePlan, bodyOffsetY: 0, shadowScaleX: 1 },
+      destX: 0,
+      destY: 0,
+      scale: 1,
+      spriteSheet: fakeSpriteSheet,
+      vfxSheet: fakeSpriteSheet
+    })
+    const lifted = createRecordingContext()
+    renderPixelPetToContext(lifted.ctx, {
+      manifest: catManifest,
+      plan: { ...basePlan, bodyOffsetY: -6, shadowScaleX: 1 },
+      destX: 0,
+      destY: 0,
+      scale: 1,
+      spriteSheet: fakeSpriteSheet,
+      vfxSheet: fakeSpriteSheet
+    })
+
+    const groundedShadowRects = grounded.rects.filter(
+      (r) => r.y >= 60 && r.color.startsWith('rgba(24, 34, 64')
+    )
+    const liftedShadowRects = lifted.rects.filter(
+      (r) => r.y >= 60 && r.color.startsWith('rgba(24, 34, 64')
+    )
+    expect(groundedShadowRects.length).toBe(4)
+    expect(new Set(groundedShadowRects.map((r) => r.y))).toEqual(new Set([60, 61, 62]))
+    const maxGroundedW = Math.max(...groundedShadowRects.map((r) => r.w))
+    const maxLiftedW = Math.max(...liftedShadowRects.map((r) => r.w))
+    expect(maxLiftedW).toBeLessThan(maxGroundedW)
+
+    // Horizontal offset tracks bodyOffsetX while staying strictly inside [0..64]
+    const shiftedRight = createRecordingContext()
+    renderPixelPetToContext(shiftedRight.ctx, {
+      manifest: catManifest,
+      plan: { ...basePlan, bodyOffsetX: 4, bodyOffsetY: 0, shadowScaleX: 1 },
+      destX: 0,
+      destY: 0,
+      scale: 1,
+      spriteSheet: fakeSpriteSheet,
+      vfxSheet: fakeSpriteSheet
+    })
+    const groundedCenterX = Math.min(...groundedShadowRects.map((r) => r.x))
+    const shiftedShadowRects = shiftedRight.rects.filter(
+      (r) => r.y >= 60 && r.color.startsWith('rgba(24, 34, 64')
+    )
+    expect(Math.min(...shiftedShadowRects.map((r) => r.x))).toBeGreaterThan(groundedCenterX)
+    for (const rect of shiftedShadowRects) {
+      expect(rect.x).toBeGreaterThanOrEqual(0)
+      expect(rect.x + rect.w).toBeLessThanOrEqual(PIXEL_PET_GRID_SIZE)
+    }
+  })
+
+  it('uses integer offscreen upscaling + high-quality smoothing for non-integer thumbnails and recovers after null getContext', async () => {
+    const { renderPixelPetThumbnail } = await import('./pixelPetDraw')
+
+    const createdCanvases: Array<{
+      width: number
+      height: number
+      smoothingStates: boolean[]
+      drawCalls: unknown[][]
+    }> = []
+
+    const origDocument = globalThis.document
+    ;(globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => null
+      })
+    }
+
+    const workingCreateElement = (): {
+      width: number
+      height: number
+      getContext: () => CanvasRenderingContext2D
+    } => {
+      const record = {
+        width: 0,
+        height: 0,
+        smoothingStates: [] as boolean[],
+        drawCalls: [] as unknown[][]
+      }
+      createdCanvases.push(record)
+      let smoothing = false
+      const noop = (): undefined => undefined
+      const offCtx = {
+        get imageSmoothingEnabled() {
+          return smoothing
+        },
+        set imageSmoothingEnabled(v: boolean) {
+          smoothing = v
+          record.smoothingStates.push(v)
+        },
+        fillStyle: '#000000',
+        globalAlpha: 1,
+        clearRect: noop,
+        fillRect: noop,
+        drawImage(...args: unknown[]) {
+          record.drawCalls.push(args)
+        },
+        save: noop,
+        restore: noop,
+        translate: noop,
+        scale: noop
+      } as unknown as CanvasRenderingContext2D
+      return {
+        get width() {
+          return record.width
+        },
+        set width(v: number) {
+          record.width = v
+        },
+        get height() {
+          return record.height
+        },
+        set height(v: number) {
+          record.height = v
+        },
+        getContext: () => offCtx
+      }
+    }
+
+    const makeTargetCanvas = (
+      size: number
+    ): {
+      canvas: HTMLCanvasElement
+      drawImages: Array<{ smoothing: boolean; quality: string; args: unknown[] }>
+    } => {
+      let smoothing = false
+      let quality = 'low'
+      const noop = (): undefined => undefined
+      const drawImages: Array<{ smoothing: boolean; quality: string; args: unknown[] }> = []
+      const targetCtx = {
+        get imageSmoothingEnabled() {
+          return smoothing
+        },
+        set imageSmoothingEnabled(v: boolean) {
+          smoothing = v
+        },
+        get imageSmoothingQuality() {
+          return quality
+        },
+        set imageSmoothingQuality(v: string) {
+          quality = v
+        },
+        fillStyle: '#000000',
+        globalAlpha: 1,
+        clearRect: noop,
+        fillRect: noop,
+        drawImage(...args: unknown[]) {
+          drawImages.push({ smoothing, quality, args })
+        },
+        save: noop,
+        restore: noop,
+        translate: noop,
+        scale: noop
+      }
+      const canvas = {
+        width: size,
+        height: size,
+        getContext: () => targetCtx
+      } as unknown as HTMLCanvasElement
+      return { canvas, drawImages }
+    }
+
+    try {
+      // 1. First call encounters null offscreen getContext -> falls back cleanly WITHOUT permanently locking null
+      const first48 = makeTargetCanvas(48)
+      renderPixelPetThumbnail(first48.canvas, 'cat')
+      expect(createdCanvases).toHaveLength(0)
+
+      // 2. Subsequent environment/mock providing a real 2D context recovers, renders to 128x128 integer buffer, then high-quality blits to 48x48
+      ;(globalThis as unknown as { document: unknown }).document = {
+        createElement: workingCreateElement
+      }
+      const second48 = makeTargetCanvas(48)
+      renderPixelPetThumbnail(second48.canvas, 'cat')
+      expect(createdCanvases).toHaveLength(1)
+      expect(createdCanvases[0].width).toBe(128)
+      expect(createdCanvases[0].height).toBe(128)
+      expect(second48.drawImages).toHaveLength(1)
+      expect(second48.drawImages[0].smoothing).toBe(true)
+      expect(second48.drawImages[0].quality).toBe('high')
+      expect(second48.drawImages[0].args.slice(1)).toEqual([0, 0, 128, 128, 0, 0, 48, 48])
+
+      // 3. Exact integer multiple (128x128) renders directly crisp without offscreen downsample blit
+      const exact128 = makeTargetCanvas(128)
+      renderPixelPetThumbnail(exact128.canvas, 'cat')
+      expect(exact128.drawImages.some((call) => call.smoothing)).toBe(false)
+    } finally {
+      ;(globalThis as unknown as { document: unknown }).document = origDocument
+    }
+  })
 })

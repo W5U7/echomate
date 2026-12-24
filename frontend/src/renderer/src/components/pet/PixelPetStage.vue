@@ -6,8 +6,12 @@
       props.variant === 'preview' ? `backdrop-${props.backdropMode}` : ''
     ]"
   >
-    <div v-if="props.variant === 'preview'" class="stage-pedestal" aria-hidden="true"></div>
-    <div ref="stageRef" class="pixel-canvas-host"></div>
+    <div
+      v-if="props.variant === 'preview' && props.stageOffsetX === 0 && props.stageOffsetY === 0"
+      class="stage-pedestal"
+      aria-hidden="true"
+    ></div>
+    <div ref="stageRef" class="pixel-canvas-host" :style="canvasHostStyle"></div>
   </section>
 </template>
 
@@ -18,6 +22,7 @@ import { PixelPetRendererAdapter } from '@renderer/pet/pixel/PixelPetRendererAda
 import type {
   PetBubbleAnchor,
   PetInteractionEvent,
+  PetInteractionOutcome,
   PetInteractiveBounds,
   PetRenderState,
   PetStageBackdropMode
@@ -42,15 +47,18 @@ export interface PixelPetStageProps {
   talkingSequence?: number
   microAction?: string | null
   reactionSequence?: number
+  emotionSyncSequence?: number
   characterKey?: string | null
   powerPaused?: boolean
+  stageOffsetX?: number
+  stageOffsetY?: number
 }
 
 export interface PixelPetStageExposed {
   hitTest: (clientX: number, clientY: number) => boolean
   getInteractiveBounds: () => PetInteractiveBounds | null
   getBubbleAnchor: () => PetBubbleAnchor
-  handleInteraction: (event: PetInteractionEvent) => void
+  handleInteraction: (event: PetInteractionEvent) => PetInteractionOutcome | null
   setPowerPaused?: (paused: boolean) => void
   resetSession?: (reason?: 'character-changed' | 'style-changed' | 'manual') => void
 }
@@ -60,8 +68,11 @@ const props = withDefaults(defineProps<PixelPetStageProps>(), {
   talkingSequence: 0,
   microAction: null,
   reactionSequence: 0,
+  emotionSyncSequence: 0,
   characterKey: null,
-  powerPaused: false
+  powerPaused: false,
+  stageOffsetX: 0,
+  stageOffsetY: 0
 })
 const emit = defineEmits<{
   'bubble-anchor-change': [anchor: PetBubbleAnchor]
@@ -76,6 +87,12 @@ const effectivePixelStyle = computed<PixelPetStyle>(() => {
   }).pixelStyle
 })
 
+const canvasHostStyle = computed(() =>
+  props.stageOffsetX !== 0 || props.stageOffsetY !== 0
+    ? { transform: `translate3d(${props.stageOffsetX}px, ${props.stageOffsetY}px, 0)` }
+    : undefined
+)
+
 function buildRenderState(): PetRenderState {
   return {
     variant: props.variant,
@@ -85,6 +102,7 @@ function buildRenderState(): PetRenderState {
     talkingSequence: props.talkingSequence,
     microAction: props.microAction ?? null,
     reactionSequence: props.reactionSequence ?? 0,
+    emotionSyncSequence: props.emotionSyncSequence ?? 0,
     characterKey: props.characterKey ?? null,
     powerPaused: props.powerPaused ?? false
   }
@@ -109,6 +127,7 @@ watch(
     props.talkingSequence,
     props.microAction,
     props.reactionSequence,
+    props.emotionSyncSequence,
     props.characterKey,
     props.powerPaused
   ],
@@ -141,8 +160,8 @@ function getBubbleAnchor(): PetBubbleAnchor {
   )
 }
 
-function handleInteraction(event: PetInteractionEvent): void {
-  adapter?.handleInteraction(event)
+function handleInteraction(event: PetInteractionEvent): PetInteractionOutcome | null {
+  return adapter?.handleInteraction(event) ?? null
 }
 
 function setPowerPaused(paused: boolean): void {

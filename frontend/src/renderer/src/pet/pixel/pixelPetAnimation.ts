@@ -105,6 +105,8 @@ export interface PixelPetAnimationInput {
   elapsedMs: number
   lipSyncRemainingMs: number
   microAction?: string | null
+  /** Keep lip-sync continuously cycling during talking (e.g. workbench preview mode) */
+  continuousLipSync?: boolean
 }
 
 export interface PixelPetFramePlan {
@@ -413,7 +415,15 @@ export function advanceLipSyncWindow(
 }
 
 export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPetFramePlan {
-  const { style, emotion, activity, elapsedMs, lipSyncRemainingMs, microAction } = input
+  const {
+    style,
+    emotion,
+    activity,
+    elapsedMs,
+    lipSyncRemainingMs,
+    microAction,
+    continuousLipSync
+  } = input
   const safeElapsed = Math.max(0, elapsedMs)
 
   const bodyFrame = resolveBodyFrame(style, emotion, activity, safeElapsed)
@@ -472,10 +482,9 @@ export function resolvePixelPetFramePlan(input: PixelPetAnimationInput): PixelPe
 
   if (activity === 'talking') {
     const talkTick = Math.floor(safeElapsed / 110)
-    // When lipSyncRemainingMs > 0 (active SSE chunk) or in continuous preview talking, animate mouth.
-    const lipActive = lipSyncRemainingMs > 0
-    const mouthCycle = lipActive ? talkTick % 4 : talkTick % 6 === 0 ? 1 : 0
-    const mouthStyle = resolveTalkingMouthStyle(emotion, mouthCycle)
+    // When lipSyncRemainingMs > 0 (active SSE chunk) or continuous preview talking is active, animate mouth with emotion-differentiated cadence.
+    const lipActive = lipSyncRemainingMs > 0 || Boolean(continuousLipSync)
+    const mouthStyle = resolveTalkingMouthStyle(emotion, safeElapsed, lipActive)
 
     let bodyOffsetX = 0
     let bodyOffsetY = 0
@@ -818,10 +827,44 @@ function resolveIdleMouthStyle(style: PixelPetStyle, emotion: PetEmotion): Pixel
   return 'cat-w'
 }
 
-function resolveTalkingMouthStyle(emotion: PetEmotion, step: number): PixelMouthStyle {
-  if (step === 0) return 'talk-closed'
-  if (step === 1 || step === 3) return 'talk-half'
-  return emotion === 'angry' ? 'talk-angry-open' : 'talk-open'
+const TALKING_MOUTH_CADENCE: Readonly<
+  Record<PetEmotion, { stepMs: number; pattern: readonly PixelMouthStyle[] }>
+> = {
+  calm: {
+    stepMs: 120,
+    pattern: ['talk-closed', 'talk-half', 'talk-open', 'talk-half']
+  },
+  happy: {
+    stepMs: 110,
+    pattern: ['talk-closed', 'talk-half', 'talk-open', 'talk-open']
+  },
+  angry: {
+    stepMs: 100,
+    pattern: ['talk-closed', 'talk-angry-open', 'talk-angry-open', 'talk-half']
+  },
+  sad: {
+    stepMs: 160,
+    pattern: ['talk-closed', 'talk-half', 'talk-half']
+  },
+  disappointed: {
+    stepMs: 170,
+    pattern: ['talk-half', 'talk-closed', 'talk-half']
+  }
+}
+
+export function resolveTalkingMouthStyle(
+  emotion: PetEmotion,
+  elapsedMs: number,
+  lipActive: boolean
+): PixelMouthStyle {
+  const safeElapsed = Math.max(0, elapsedMs)
+  if (!lipActive) {
+    const idleTalkTick = Math.floor(safeElapsed / 110)
+    return idleTalkTick % 6 === 0 ? 'talk-half' : 'talk-closed'
+  }
+  const cadence = TALKING_MOUTH_CADENCE[emotion]
+  const stepIndex = Math.floor(safeElapsed / cadence.stepMs) % cadence.pattern.length
+  return cadence.pattern[stepIndex]
 }
 
 function buildPlan(

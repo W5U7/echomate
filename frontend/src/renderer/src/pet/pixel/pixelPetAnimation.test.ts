@@ -245,4 +245,56 @@ describe('pixelPetAnimation', () => {
     expect(overlaidDrag.primaryVfx).toBeNull()
     expect(overlaidDrag.visualSignature).toBe(computeVisualSignature(overlaidDrag))
   })
+
+  it('supports continuousLipSync with >=50% active mouth ratio and emotion-differentiated cadences', () => {
+    const sampleMouths = (
+      emotion: (typeof LIVE2D_EMOTIONS)[number],
+      continuousLipSync: boolean
+    ): string[] => {
+      const results: string[] = []
+      for (let t = 0; t < 2000; t += 20) {
+        const plan = resolvePixelPetFramePlan({
+          style: 'cat',
+          emotion,
+          activity: 'talking',
+          elapsedMs: t,
+          lipSyncRemainingMs: 0,
+          continuousLipSync
+        })
+        results.push(plan.mouthStyle)
+      }
+      return results
+    }
+
+    for (const emotion of LIVE2D_EMOTIONS) {
+      const continuousSamples = sampleMouths(emotion, true)
+      const activeRatio =
+        continuousSamples.filter((mouth) => mouth !== 'talk-closed').length /
+        continuousSamples.length
+      expect(activeRatio, `continuousLipSync active ratio for ${emotion}`).toBeGreaterThanOrEqual(
+        0.5
+      )
+    }
+
+    // Emotion differentiation: sad/disappointed use subdued half-open cadence, angry uses angry-open, happy is wider than calm
+    const sadSamples = sampleMouths('sad', true)
+    const disappointedSamples = sampleMouths('disappointed', true)
+    const angrySamples = sampleMouths('angry', true)
+    const happySamples = sampleMouths('happy', true)
+    const calmSamples = sampleMouths('calm', true)
+
+    expect(sadSamples.includes('talk-open')).toBe(false)
+    expect(sadSamples.includes('talk-angry-open')).toBe(false)
+    expect(disappointedSamples.includes('talk-open')).toBe(false)
+    expect(angrySamples.includes('talk-angry-open')).toBe(true)
+    const happyOpenCount = happySamples.filter((m) => m === 'talk-open').length
+    const calmOpenCount = calmSamples.filter((m) => m === 'talk-open').length
+    expect(happyOpenCount).toBeGreaterThan(calmOpenCount)
+
+    // Non-continuous desktop pause after lipSyncRemainingMs expires stays gently mostly closed
+    const pausedSamples = sampleMouths('calm', false)
+    const pausedActiveRatio =
+      pausedSamples.filter((m) => m !== 'talk-closed').length / pausedSamples.length
+    expect(pausedActiveRatio).toBeLessThan(0.3)
+  })
 })

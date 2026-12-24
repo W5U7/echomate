@@ -1,4 +1,4 @@
-import type { PetInteractionEvent } from '@renderer/pet/rendererContract'
+import type { PetInteractionEvent, PetInteractionOutcome } from '@renderer/pet/rendererContract'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 import {
@@ -446,7 +446,31 @@ export class SpeciesStateMachine {
     }
   }
 
-  handleInteraction(event: PetInteractionEvent): void {
+  /**
+   * Prompts species-specific celebratory idles (dog_spin_zoomies / slime_bubble_split_preview)
+   * shortly after a cross-channel main-chat or proactive emotion sync lands on 'happy'.
+   */
+  notifyEmotionSync(emotion: PetEmotion): void {
+    this.lastEmotion = emotion
+    if (emotion !== 'happy') return
+    if (this.profile.style !== 'dog' && this.profile.style !== 'slime') return
+    if (isPhysicalIdleState(this.state) || isDirectInteractionState(this.state)) return
+    this.nextMicroIdleInMs = Math.min(this.nextMicroIdleInMs, 300)
+  }
+
+  private buildInteractionOutcome(
+    handled: boolean,
+    sentiment: PetInteractionOutcome['sentiment'] = 'neutral'
+  ): PetInteractionOutcome {
+    return {
+      handled,
+      style: this.profile.style,
+      resultingState: this.state,
+      sentiment
+    }
+  }
+
+  handleInteraction(event: PetInteractionEvent): PetInteractionOutcome {
     if (event.type === 'pointer-look') {
       this.hasCursorLook = true
       const { gazeDeadzoneX, gazeDeadzoneY, gazeFilterTauMs } = this.profile.motion
@@ -456,7 +480,7 @@ export class SpeciesStateMachine {
         this.filteredLookX = this.targetLookX
         this.filteredLookY = this.targetLookY
       }
-      return
+      return this.buildInteractionOutcome(true)
     }
 
     if (event.type === 'pointer-clear') {
@@ -469,7 +493,7 @@ export class SpeciesStateMachine {
         this.filteredLookX = 0
         this.filteredLookY = 0
       }
-      return
+      return this.buildInteractionOutcome(true)
     }
 
     if (event.type === 'drag-start') {
@@ -484,7 +508,7 @@ export class SpeciesStateMachine {
       this.dragVelocityX = 0
       this.dragSwayX = 0
       this.enterState(this.profile.roles.drag)
-      return
+      return this.buildInteractionOutcome(true)
     }
 
     if (event.type === 'drag-move') {
@@ -493,7 +517,7 @@ export class SpeciesStateMachine {
       if (this.state !== this.profile.roles.drag) {
         this.enterState(this.profile.roles.drag)
       }
-      return
+      return this.buildInteractionOutcome(true)
     }
 
     if (event.type === 'drag-end') {
@@ -503,7 +527,7 @@ export class SpeciesStateMachine {
       this.dragSwayX = 0
       this.enterState('drop_bounce')
       this.profile.spawnImpactParticles('floor', 0, (p) => this.spawnParticle(p))
-      return
+      return this.buildInteractionOutcome(true)
     }
 
     if (event.type === 'physics-event') {
@@ -527,7 +551,7 @@ export class SpeciesStateMachine {
         }
         this.physicsOnFloorSlide = false
         this.enterState('physics_fall')
-        return
+        return this.buildInteractionOutcome(true)
       }
       if (event.phase === 'bounce') {
         this.physicsImpactKind = 'floor'
@@ -544,7 +568,7 @@ export class SpeciesStateMachine {
           (p) => this.spawnParticle(p),
           event.impactSpeed
         )
-        return
+        return this.buildInteractionOutcome(true)
       }
       if (event.phase === 'wall-bonk') {
         const expectedCeilingVy = event.impactSpeed * this.profile.motion.ceilingRestitution
@@ -579,7 +603,7 @@ export class SpeciesStateMachine {
           (p) => this.spawnParticle(p),
           event.impactSpeed
         )
-        return
+        return this.buildInteractionOutcome(true)
       }
       this.physicsOnFloorSlide = false
       const effectiveLandImpulse = Math.max(
@@ -606,7 +630,7 @@ export class SpeciesStateMachine {
         )
       }
       this.enterState('physics_land')
-      return
+      return this.buildInteractionOutcome(true)
     }
 
     if (event.type === 'headpat') {
@@ -615,12 +639,14 @@ export class SpeciesStateMachine {
       this.sleepRetainedThroughEmotion = false
       this.microIdlePuddleActive = false
       this.sleepMicroAction = null
-      if (this.state === this.profile.roles.drag || isPhysicalIdleState(this.state)) return
+      if (this.state === this.profile.roles.drag || isPhysicalIdleState(this.state)) {
+        return this.buildInteractionOutcome(false)
+      }
       if (
         this.profile.roles.postImpactSettle !== null &&
         this.state === this.profile.roles.postImpactSettle
       ) {
-        return
+        return this.buildInteractionOutcome(false)
       }
 
       // Cat turnaway hysteresis: requires sustained headpat >= 600ms to thaw early!
@@ -634,7 +660,7 @@ export class SpeciesStateMachine {
         }
         this.ignoreThawSinceLastPatMs = 0
         if (this.ignoreThawAccumMs < CAT_IGNORE_THAW_REQUIRED_MS) {
-          return
+          return this.buildInteractionOutcome(false)
         }
         // Thawed!
         this.ignoreThawAccumMs = 0
@@ -659,7 +685,7 @@ export class SpeciesStateMachine {
         )
         this.headpatHeartCooldownMs = this.profile.motion.headpatHeartIntervalMs
       }
-      return
+      return this.buildInteractionOutcome(true, 'positive')
     }
 
     if (event.type === 'poke') {
@@ -668,14 +694,14 @@ export class SpeciesStateMachine {
       this.sleepRetainedThroughEmotion = false
       this.microIdlePuddleActive = false
       this.sleepMicroAction = null
-      if (isPhysicalIdleState(this.state)) return
+      if (isPhysicalIdleState(this.state)) return this.buildInteractionOutcome(false)
 
       // Slime viscoelastic aftershock guard: block opposite deformations during 480ms settle period
       if (
         this.profile.roles.postImpactSettle !== null &&
         this.state === this.profile.roles.postImpactSettle
       ) {
-        return
+        return this.buildInteractionOutcome(false)
       }
 
       const angryThreshold = this.profile.gesture.pokeAngryComboThreshold
@@ -689,19 +715,27 @@ export class SpeciesStateMachine {
         }
         this.enterState(this.profile.roles.pokeAngry)
         this.profile.spawnPokeParticles(true, (p) => this.spawnParticle(p))
+        // Slime treats rapid poking as squishy stress-relief bounce energy, never annoyance
+        return this.buildInteractionOutcome(
+          true,
+          this.profile.style === 'slime' ? 'neutral' : 'negative'
+        )
       } else {
+        let sentiment: PetInteractionOutcome['sentiment'] = 'neutral'
         if (this.profile.style === 'dog') {
           // Dog treats combos 1..3 as positive playful invitations!
           this.affinity = clamp01(this.affinity + 0.08)
+          sentiment = 'positive'
         } else if (this.profile.style === 'cat') {
           this.annoyance = clamp01(this.annoyance + 0.25)
+          sentiment = 'negative'
         } else {
           this.recentBounceEnergy = clamp01(this.recentBounceEnergy + 0.35)
         }
         this.enterState(this.profile.roles.poke)
         this.profile.spawnPokeParticles(false, (p) => this.spawnParticle(p))
+        return this.buildInteractionOutcome(true, sentiment)
       }
-      return
     }
 
     if (event.type === 'preview-action') {
@@ -723,13 +757,13 @@ export class SpeciesStateMachine {
           this.ignoreThawAccumMs = CAT_IGNORE_THAW_REQUIRED_MS
           this.ignoreThawSinceLastPatMs = 0
         }
-        this.handleInteraction({ type: 'headpat' })
+        return this.handleInteraction({ type: 'headpat' })
       } else if (event.action === 'poke') {
         clearSettleForPreview()
-        this.handleInteraction({ type: 'poke', comboCount: 1 })
+        return this.handleInteraction({ type: 'poke', comboCount: 1 })
       } else if (event.action === 'poke_angry') {
         clearSettleForPreview()
-        this.handleInteraction({
+        return this.handleInteraction({
           type: 'poke',
           comboCount: this.profile.gesture.pokeAngryComboThreshold
         })
@@ -755,7 +789,10 @@ export class SpeciesStateMachine {
         this.previewDropSettledMs = -1
         this.enterState('gravity_preview', { explicit: true })
       }
+      return this.buildInteractionOutcome(true)
     }
+
+    return this.buildInteractionOutcome(false)
   }
 
   /** Programmatically trigger a specific state belonging to this species (for preview tools or tests) */
@@ -1218,6 +1255,12 @@ export class SpeciesStateMachine {
         }
         this.microIdlePuddleActive = picked === 'slime_doze_puddle'
         this.enterState(picked)
+        return this.buildOverlayForState(this.state, dt, input.emotion, input.activity)
+      }
+    } else if (this.profile.style === 'dog' && input.emotion === 'happy') {
+      this.nextMicroIdleInMs -= dt
+      if (this.nextMicroIdleInMs <= 0) {
+        this.enterState('dog_spin_zoomies')
         return this.buildOverlayForState(this.state, dt, input.emotion, input.activity)
       }
     } else if (this.profile.style === 'slime' && input.emotion === 'happy') {

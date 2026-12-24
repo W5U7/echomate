@@ -35,4 +35,33 @@ describe('Live2DPetQuickReply', () => {
 
     wrapper.unmount()
   })
+
+  it('degrades smoothly to compact/micro stacked layouts at scaleMultiplier <= 0.5 and supports openChat fallback', async () => {
+    const normal = mount(Live2DPetQuickReply, {
+      props: { visible: true, sending: false, scaleMultiplier: 1 }
+    })
+    expect(normal.find('form.quick-reply-hud').classes()).not.toContain('is-compact')
+    expect(normal.find('button.quick-reply-open-chat').exists()).toBe(false)
+    normal.unmount()
+
+    const compact = mount(Live2DPetQuickReply, {
+      props: { visible: true, sending: false, scaleMultiplier: 0.5 }
+    })
+    expect(compact.find('form.quick-reply-hud').classes()).toContain('is-compact')
+    expect(compact.find('form.quick-reply-hud').classes()).not.toContain('is-micro')
+    expect(compact.find('button.quick-reply-open-chat').exists()).toBe(true)
+    compact.unmount()
+
+    const micro = mount(Live2DPetQuickReply, {
+      props: { visible: true, sending: false, scaleMultiplier: 0.25 }
+    })
+    expect(micro.find('form.quick-reply-hud').classes()).toContain('is-compact')
+    expect(micro.find('form.quick-reply-hud').classes()).toContain('is-micro')
+    await micro.find('input.quick-reply-input').setValue('加油')
+    await micro.find('form.quick-reply-hud').trigger('submit')
+    expect(micro.emitted('submit')).toEqual([['加油']])
+    await micro.find('button.quick-reply-open-chat').trigger('click')
+    expect(micro.emitted('openChat')).toHaveLength(1)
+    micro.unmount()
+  })
 })

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.contracts.live2d import normalize_live2d_model_id
 from app.contracts.runtime import CharacterReplyContext, CharacterRuntimeState, ConversationHistoryItem
 from app.contracts.message import PendingMessageBatch
 
@@ -50,6 +51,7 @@ class RuntimeStateResolver:
             system_prompt=character_context.system_prompt,
             personality_traits=character_context.personality_traits,
             speaking_style=character_context.speaking_style,
+            model_id=normalize_live2d_model_id(character_context.model_id),
             history_messages=list(history_messages or []),
             proactive_context=batch.proactive_context,
             turn_kind=turn_kind,

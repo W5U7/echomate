@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.character_config.public import resolve_live2d_model_id
 from app.contracts.live2d import (
     Live2DProactiveSource,
     Live2DProactiveTriggerType,
@@ -21,6 +22,7 @@ from app.contracts.message import (
     ProactiveInteractionType,
     ProactiveRuntimeContext,
 )
+from app.contracts.species import get_species_ecosystem_spec
 from app.core.errors import NotFoundError
 from app.core.trace_ids import normalize_trace_id
 from app.crud.character import assert_character_owned, get_profile_by_character_id
@@ -40,6 +42,7 @@ from app.live2d_proactive.application.execution_helpers import (
     ProactiveTaskPool,
     compress_live2d_history_if_configured,
     persist_reply_plan_in_tx,
+    publish_reply_events_with_extra,
 )
 from app.live2d_proactive.application.results import ProactiveMessageAttemptResult
 from app.live2d_proactive.application.runtime_config import resolve_live2d_proactive_frequency
@@ -181,12 +184,14 @@ class Live2DProactiveTriggerExecutor:
             policy_state,
             memory_last_at=self._last_triggered_at.get(owner_key),
         )
+        effective_interval_seconds = int(policy_state["effective_interval_seconds"])  # type: ignore[arg-type]
 
         decision = self._decider.decide(
             trigger_type=trigger_type,
             source=source,
             frequency_config=frequency_config,
             last_frequency_attempt_at=last_proactive_at,
+            effective_interval_seconds=effective_interval_seconds,
             now=now,
         )
         next_check_after_seconds = resolve_next_check_after_seconds(
@@ -194,6 +199,7 @@ class Live2DProactiveTriggerExecutor:
             frequency_config=frequency_config,
             trigger_type=trigger_type,
             source=source,
+            effective_interval_seconds=effective_interval_seconds,
         )
         if not decision.should_enqueue:
             return ProactiveMessageAttemptResult(
@@ -310,7 +316,9 @@ class Live2DProactiveTriggerExecutor:
                 db=read_session,
                 character_id=batch.character_id,
             )
-            timing = resolve_chunk_timing(profile.reply_strategy if profile is not None else None)
+            reply_strategy = profile.reply_strategy if profile is not None else None
+            model_id = resolve_live2d_model_id(reply_strategy)
+            timing = resolve_chunk_timing(reply_strategy)
             prepared_prompt = await processor.prepare_turn(batch, db=read_session)
 
         # 2) Async LLM generation (0 DB connections held)
@@ -383,11 +391,43 @@ class Live2DProactiveTriggerExecutor:
                 raise
 
         # 4) 纯异步后置阶段（0 DB 连接）：保存 Prompt 报告、投递 SSE 并触发历史压缩
+        interaction_id = f"int_{task_id[:16]}"
+        full_reply_text = (getattr(processed, "sanitized_reply_text", "") or "").strip()
+        if not full_reply_text:
+            full_reply_text = "\n".join(
+                content.strip()
+                for message in assistant_messages
+                if isinstance((content := getattr(message, "content", None)), str) and content.strip()
+            ).strip()
+        compact_reply_text = " ".join(full_reply_text.split())[:28] if full_reply_text else None
+        species_spec = get_species_ecosystem_spec(model_id)
+        raw_suggested_topic = (
+            batch.proactive_context.suggested_topic.strip()
+            if batch.proactive_context is not None
+            and isinstance(batch.proactive_context.suggested_topic, str)
+            else ""
+        )
+        topic_tag = (
+            raw_suggested_topic[:64]
+            if raw_suggested_topic
+            else ("manual_proactive" if batch.trigger_type == "manual" else "periodic_checkin")
+        )
+        extra_event_fields: dict[str, object] = {
+            "interaction_id": interaction_id,
+            "bubble_text": full_reply_text[:240] if full_reply_text else None,
+            "compact_text": compact_reply_text,
+            "topic_tag": topic_tag,
+        }
+        if species_spec.preferred_proactive_micro_action != "none":
+            extra_event_fields["micro_action"] = species_spec.preferred_proactive_micro_action
+
         await processor.save_prompt_report(batch, processed=processed)
-        await sender.publish_reply_events(
+        await publish_reply_events_with_extra(
+            sender=sender,
             plan=plan,
             merge_history_id=merge_history_id,
             assistant_messages=assistant_messages,
+            extra_event_fields=extra_event_fields,
         )
         await compress_live2d_history_if_configured(
             history_compressor=self._history_compressor,

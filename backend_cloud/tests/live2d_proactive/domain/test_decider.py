@@ -179,3 +179,58 @@ def test_quiet_hours_allows_outside_window_and_manual_triggers(
         now=late_night_utc,
     )
     assert manual.should_enqueue
+
+
+def test_decider_and_next_check_enforce_effective_interval_aimd_backoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.live2d_proactive.domain.policies import resolve_next_check_after_seconds
+
+    monkeypatch.setattr(policies_module.random, "random", lambda: 0.1)
+    config = Live2DProactiveFrequencyConfig(
+        mode="high",
+        interval_minutes=10,
+        probability=100,
+    )
+    # 3 consecutive ignores -> base 600s * 2^3 = 4800s effective interval
+    backed_off = Live2DProactiveDecider().decide(
+        trigger_type="schedule",
+        source="system_nudge",
+        frequency_config=config,
+        last_frequency_attempt_at=NOW - timedelta(seconds=1200),
+        effective_interval_seconds=4800,
+        now=NOW,
+    )
+    assert not backed_off.should_enqueue
+    assert backed_off.reason == "frequency_cooldown"
+    assert backed_off.retry_after_seconds == 3600
+    assert (
+        resolve_next_check_after_seconds(
+            decision=backed_off,
+            frequency_config=config,
+            trigger_type="schedule",
+            source="system_nudge",
+            effective_interval_seconds=4800,
+        )
+        == 3600
+    )
+
+    allowed = Live2DProactiveDecider().decide(
+        trigger_type="schedule",
+        source="system_nudge",
+        frequency_config=config,
+        last_frequency_attempt_at=NOW - timedelta(seconds=4800),
+        effective_interval_seconds=4800,
+        now=NOW,
+    )
+    assert allowed.should_enqueue
+    assert (
+        resolve_next_check_after_seconds(
+            decision=allowed,
+            frequency_config=config,
+            trigger_type="schedule",
+            source="system_nudge",
+            effective_interval_seconds=4800,
+        )
+        == 4800
+    )

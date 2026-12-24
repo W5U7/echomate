@@ -504,3 +504,151 @@ async def test_proactive_trigger_isolates_history_compressor_failure(
 
     assert len(sender.published) == 1
     assert not executor._inflight_owners
+
+
+@pytest.mark.asyncio
+async def test_proactive_trigger_enforces_aimd_backoff_and_emits_interaction_id_and_species_micro_action(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.live2d_proactive.domain.policy_state import apply_feedback_signal
+
+    # Start from 10-minute base interval (600s) with pixel-dog model_id
+    strategy = make_live2d_strategy(interval_minutes=10, probability=100)
+    strategy["live2d"]["model_id"] = "pixel-dog"  # type: ignore[index]
+
+    # Apply N=3 negative signals -> effective_interval_seconds = 600 * 2^3 = 4800s (capped at 14400s)
+    policy_state: dict[str, object] = {}
+    for idx in range(3):
+        policy_state = apply_feedback_signal(
+            policy_state,
+            signal_type="bubble_ignored",
+            base_interval_seconds=600,
+            topic_tag=f"topic_{idx}",
+        )
+    assert policy_state["consecutive_ignores"] == 3
+    assert policy_state["effective_interval_seconds"] == 4800
+
+    # Last proactive happened 20 minutes ago (1200s): exceeds raw base (600s) but STILL inside AIMD 4800s!
+    policy_state["last_text_triggered_at"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=1200)
+    ).isoformat()
+    profile = SimpleNamespace(
+        reply_strategy=strategy,
+        proactive_policy_state=policy_state,
+    )
+    ctx = _wire_harness(monkeypatch, profile=profile)
+    wire_real_message_sender_crud(monkeypatch, conversation=ctx["conversation"])  # type: ignore[arg-type]
+
+    publisher = FakePublisher()
+    real_sender = MessageSender(publisher)  # type: ignore[arg-type]
+    executor = Live2DProactiveTriggerExecutor(
+        session_factory=ctx["session_factory"],  # type: ignore[arg-type]
+        processor=_FakeProcessor(reply_text="休息一下伸个懒腰吧！"),  # type: ignore[arg-type]
+        message_sender=real_sender,
+    )
+
+    # 1. Scheduled text proactive must be blocked by AIMD backoff (NOT raw 600s)
+    blocked = await executor.trigger(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-aimd-blocked",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert blocked.status == "skipped"
+    assert blocked.skip_reason == "frequency_cooldown"
+    assert blocked.retry_after_seconds is not None and blocked.retry_after_seconds > 3500
+    assert blocked.next_check_after_seconds == blocked.retry_after_seconds
+    assert publisher.events == []
+
+    # 2. Once full AIMD backoff (4800s+) elapses, scheduled trigger queues and returns backed-off next_check_after_seconds
+    profile.proactive_policy_state["last_text_triggered_at"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=4810)
+    ).isoformat()
+    allowed = await executor.trigger(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-aimd-allowed",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert allowed.status == "queued"
+    assert allowed.next_check_after_seconds == 4800
+    await executor.wait_for_idle()
+
+    assert [ev for _, ev, _ in publisher.events] == ["processing", "reply_chunk", "reply_done"]
+    chunk_payload = publisher.events[1][2]
+    done_payload = publisher.events[2][2]
+    assert isinstance(chunk_payload.get("interaction_id"), str) and chunk_payload["interaction_id"].startswith("int_")
+    assert done_payload.get("interaction_id") == chunk_payload.get("interaction_id")
+    assert done_payload.get("bubble_text") == "休息一下伸个懒腰吧！"
+    assert done_payload.get("compact_text") == "休息一下伸个懒腰吧！"
+    assert done_payload.get("topic_tag") == "periodic_checkin"
+    assert done_payload.get("micro_action") == "cheer"
+
+    # 3. Manual trigger still bypasses cooldown and also emits non-empty interaction_id
+    publisher.events.clear()
+    manual = await executor.trigger(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-manual-int-id",
+        topic="喝水提醒",
+        trigger_type="manual",
+        source="system_nudge",
+    )
+    assert manual.status == "queued"
+    await executor.wait_for_idle()
+    manual_done = publisher.events[-1][2]
+    assert isinstance(manual_done.get("interaction_id"), str) and manual_done["interaction_id"].startswith("int_")
+    assert manual_done.get("topic_tag") == "喝水提醒"
+
+    # 4. Multiline reply collapses whitespace in compact_text, and whitespace-only topic falls back cleanly
+    publisher.events.clear()
+    multiline_executor = Live2DProactiveTriggerExecutor(
+        session_factory=ctx["session_factory"],  # type: ignore[arg-type]
+        processor=_FakeProcessor(reply_text="第一行\n\n  第二行记得喝水哦！"),  # type: ignore[arg-type]
+        message_sender=real_sender,
+    )
+    multiline = await multiline_executor.trigger(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-manual-multiline",
+        topic="   ",
+        trigger_type="manual",
+        source="system_nudge",
+    )
+    assert multiline.status == "queued"
+    await multiline_executor.wait_for_idle()
+    multiline_done = publisher.events[-1][2]
+    assert multiline_done.get("compact_text") == "第一行 第二行记得喝水哦！"
+    assert multiline_done.get("topic_tag") == "manual_proactive"
+
+    # 5. Positive feedback (bubble_positive) resets AIMD backoff back to base 600s for both paths
+    recovered_state = apply_feedback_signal(
+        profile.proactive_policy_state,
+        signal_type="bubble_positive",
+        base_interval_seconds=600,
+        topic_tag="periodic_checkin",
+    )
+    assert recovered_state["consecutive_ignores"] == 0
+    assert recovered_state["effective_interval_seconds"] == 600
+    recovered_state["last_text_triggered_at"] = (
+        datetime.now(timezone.utc) - timedelta(seconds=610)
+    ).isoformat()
+    profile.proactive_policy_state = recovered_state
+    executor._last_triggered_at.clear()
+    recovered = await executor.trigger(
+        db=TrackingTxDb(),  # type: ignore[arg-type]
+        user_id=2,
+        character_id=3,
+        candidate_id="cand-aimd-recovered",
+        trigger_type="schedule",
+        source="system_nudge",
+    )
+    assert recovered.status == "queued"
+    assert recovered.next_check_after_seconds == 600
+    await executor.wait_for_idle()

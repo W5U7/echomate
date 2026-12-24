@@ -11,14 +11,14 @@
             <div class="quote-card-body">
               <div class="quote-card-meta">
                 <span class="quote-badge-dot" aria-hidden="true"></span>
-                <span class="quote-card-label">桌宠屏幕提示</span>
+                <span class="quote-card-label">{{ proactiveAnchorLabel }}</span>
               </div>
               <p class="quote-card-text">{{ proactiveAnchor.bubbleText }}</p>
             </div>
             <button
               type="button"
               class="quote-card-dismiss"
-              aria-label="取消桌宠提示引用"
+              :aria-label="`取消${proactiveAnchorLabel}引用`"
               title="取消引用 (Esc)"
               @click="handleClearProactiveAnchor"
             >
@@ -130,6 +130,15 @@ const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const composing = ref(false)
 
 const hasActiveContext = computed(() => Boolean(props.quotedMessage || props.proactiveAnchor))
+const proactiveAnchorLabel = computed(() => {
+  const anchor = props.proactiveAnchor
+  if (!anchor) return ''
+  if (anchor.observationId?.trim()) return '桌宠屏幕提示'
+  if (!anchor.interactionId?.trim() && anchor.topicTag?.trim().toLowerCase() === 'quick_reply') {
+    return '桌宠快捷回复'
+  }
+  return '桌宠主动消息'
+})
 const canSend = computed(() => props.modelValue.trim().length > 0)
 const effectiveLength = computed(() => {
   const quoteOverhead = props.quotedMessage ? props.quotedMessage.snippet.trim().length + 4 : 0

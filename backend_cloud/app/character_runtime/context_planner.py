@@ -8,6 +8,7 @@ from app.character_runtime.prompts import (
     ROLEPLAY_BASE_PROMPT,
 )
 from app.contracts.runtime import CharacterRuntimeState, ContextPlan, RuntimeIntent
+from app.contracts.species import get_species_ecosystem_spec
 from app.contracts.message import ProactiveRuntimeContext
 from app.contracts.prompting import PromptBlock
 from app.contracts.prompting import LorebookReference, MemoryReference
@@ -122,10 +123,12 @@ class ContextPlanner:
             PromptBlock(name="role_boundary", content=ROLE_BOUNDARY_PROMPT),
         ]
 
+        species_spec = get_species_ecosystem_spec(state.model_id)
         character_identity = self._join_nonempty(
             [
                 self._section("角色提示", state.system_prompt),
                 self._section("性格特质", state.personality_traits),
+                self._section("桌面形态特征", species_spec.runtime_companion_hint),
             ]
         )
         if character_identity:

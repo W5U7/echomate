@@ -10,6 +10,7 @@ import {
 import type {
   PetBubbleAnchor,
   PetInteractionEvent,
+  PetInteractionOutcome,
   PetInteractiveBounds,
   PetRenderState
 } from '@renderer/pet/rendererContract'
@@ -139,6 +140,7 @@ export class PixelPetRendererAdapter {
   private host: HTMLElement | null = null
   private canvas: HTMLCanvasElement | null = null
   private ctx: CanvasRenderingContext2D | null = null
+  private dangerTintScratchCanvas: HTMLCanvasElement | null = null
   private resizeObserver: ResizeObserver | null = null
   private rafId: number | null = null
   private idleWakeTimer: ReturnType<typeof setTimeout> | null = null
@@ -230,6 +232,14 @@ export class PixelPetRendererAdapter {
 
     this.canvas = canvas
     this.ctx = canvas.getContext('2d')
+    if (this.ctx) {
+      const scratch = document.createElement('canvas')
+      scratch.width = PIXEL_PET_GRID_SIZE
+      scratch.height = PIXEL_PET_GRID_SIZE
+      this.dangerTintScratchCanvas = scratch
+    } else {
+      this.dangerTintScratchCanvas = null
+    }
     this.mounted = true
 
     this.preloadAssets(initialState.pixelStyle)
@@ -289,6 +299,8 @@ export class PixelPetRendererAdapter {
 
       if (!characterChanged && !this.stateMachine.isPowerPaused()) {
         const reactionChanged = (nextState.reactionSequence ?? 0) !== (prev.reactionSequence ?? 0)
+        const emotionSyncChanged =
+          (nextState.emotionSyncSequence ?? 0) !== (prev.emotionSyncSequence ?? 0)
         const reactionEnded =
           Boolean(prev.microAction && prev.microAction !== 'none') &&
           (!nextState.microAction || nextState.microAction === 'none')
@@ -303,6 +315,13 @@ export class PixelPetRendererAdapter {
           if (prev.activity !== nextState.activity && nextState.activity !== 'idle') {
             this.stateMachine.notifyInteraction()
           }
+          if (
+            nextState.activity === 'idle' &&
+            nextState.emotion === 'happy' &&
+            emotionSyncChanged
+          ) {
+            this.stateMachine.notifyEmotionSync(nextState.emotion)
+          }
         } else if (reactionEnded) {
           this.stateMachine.clearPetReaction()
           if (
@@ -311,8 +330,21 @@ export class PixelPetRendererAdapter {
           ) {
             this.stateMachine.notifyInteraction()
           }
-        } else if (prev.activity !== nextState.activity || prev.emotion !== nextState.emotion) {
-          this.stateMachine.notifyInteraction()
+        } else if (
+          prev.activity !== nextState.activity ||
+          prev.emotion !== nextState.emotion ||
+          emotionSyncChanged
+        ) {
+          if (prev.activity !== nextState.activity || prev.emotion !== nextState.emotion) {
+            this.stateMachine.notifyInteraction()
+          }
+          if (
+            nextState.activity === 'idle' &&
+            nextState.emotion === 'happy' &&
+            (emotionSyncChanged || prev.emotion !== 'happy' || prev.activity === 'talking')
+          ) {
+            this.stateMachine.notifyEmotionSync(nextState.emotion)
+          }
         }
       }
     }
@@ -422,9 +454,9 @@ export class PixelPetRendererAdapter {
     return computePixelPetBubbleAnchor(this.layout, transformedTopRow)
   }
 
-  handleInteraction(event: PetInteractionEvent): void {
-    if (!this.state) return
-    this.stateMachine.handleInteraction(event)
+  handleInteraction(event: PetInteractionEvent): PetInteractionOutcome | null {
+    if (!this.state) return null
+    const outcome = this.stateMachine.handleInteraction(event)
     if (this.mounted) {
       if (event.type !== 'pointer-look' && event.type !== 'drag-move') {
         this.renderCurrentFrame(0)
@@ -433,6 +465,7 @@ export class PixelPetRendererAdapter {
         this.wakeRenderLoop()
       }
     }
+    return outcome
   }
 
   unmount(): void {
@@ -446,6 +479,7 @@ export class PixelPetRendererAdapter {
     this.canvas?.remove()
     this.canvas = null
     this.ctx = null
+    this.dangerTintScratchCanvas = null
     this.host = null
     this.lastTimestamp = null
     this.lastNotifiedTopRow = null
@@ -643,7 +677,8 @@ export class PixelPetRendererAdapter {
         activity: this.state.activity,
         elapsedMs: this.elapsedMs,
         lipSyncRemainingMs: this.lipSyncRemainingMs,
-        microAction: effectiveMicroAction
+        microAction: effectiveMicroAction,
+        continuousLipSync: this.state.variant === 'preview'
       },
       { overlay: idleOverlay }
     )
@@ -678,7 +713,8 @@ export class PixelPetRendererAdapter {
       scaleY: idleOverlay.scaleY,
       pupilOffsetX: idleOverlay.pupilOffsetX,
       pupilOffsetY: idleOverlay.pupilOffsetY,
-      particles: this.stateMachine.getParticles()
+      particles: this.stateMachine.getParticles(),
+      scratchCanvas: this.dangerTintScratchCanvas
     })
   }
 }

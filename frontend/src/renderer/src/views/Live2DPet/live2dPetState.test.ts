@@ -159,4 +159,47 @@ describe('live2dPetState', () => {
     expect(machine.state.phase).toBe('error')
     expect(machine.state.microAction).toBeNull()
   })
+
+  it('preserves reply-done microAction with reactionSequence and syncs main-chat emotions cleanly', () => {
+    const machine = createLive2DPetStateMachine()
+    machine.dispatch({
+      type: 'select-character',
+      characterId: 8,
+      modelId: 'pixel-dog',
+      emotion: 'calm'
+    })
+
+    // reply-done carrying microAction preserves it and increments reactionSequence
+    machine.dispatch({
+      type: 'reply-done',
+      characterId: 8,
+      emotion: 'happy',
+      microAction: 'cheer'
+    })
+    expect(machine.state.phase).toBe('idle')
+    expect(machine.state.emotion).toBe('happy')
+    expect(machine.state.microAction).toBe('cheer')
+    expect(machine.state.reactionSequence).toBe(1)
+    expect(machine.state.emotionSyncSequence).toBe(1)
+
+    // chat-emotion-sync updates emotion & emotionSyncSequence without wiping active live2d microAction
+    machine.dispatch({
+      type: 'chat-emotion-sync',
+      characterId: 8,
+      emotion: 'sad'
+    })
+    expect(machine.state.emotion).toBe('sad')
+    expect(machine.state.emotionSyncSequence).toBe(2)
+    expect(machine.state.microAction).toBe('cheer')
+
+    // reply-done with 'none' or omitted microAction clears microAction cleanly
+    machine.dispatch({
+      type: 'reply-done',
+      characterId: 8,
+      emotion: 'calm',
+      microAction: 'none'
+    })
+    expect(machine.state.microAction).toBeNull()
+    expect(machine.state.reactionSequence).toBe(1)
+  })
 })

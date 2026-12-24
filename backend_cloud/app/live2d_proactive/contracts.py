@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.contracts.live2d import (
+    DEFAULT_LIVE2D_MODEL_ID,
+    Live2DModelId,
     Live2DProactiveFrequencyMode as _Live2DProactiveFrequencyMode,
 )
 
@@ -30,6 +32,7 @@ class Live2DProactiveFrequencyConfig:
     quiet_hours_end_hour: int = 8
     quiet_hours_timezone_offset_minutes: int = 480
     screen_observation_enabled: bool = False
+    model_id: Live2DModelId = DEFAULT_LIVE2D_MODEL_ID
 
     @property
     def interval_seconds(self) -> int:

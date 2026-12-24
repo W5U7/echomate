@@ -36,6 +36,8 @@ export interface PetRenderState {
   microAction?: string | null
   /** Incrementing pulse when a new pet_reaction arrives */
   reactionSequence?: number
+  /** Incrementing pulse when main-chat or proactive replies sync emotion */
+  emotionSyncSequence?: number
   /** Optional character identifier so same-style character switches reset session affinity/annoyance */
   characterKey?: string | null
   /** Optional system power suspension flag (sleep / lock screen) */
@@ -68,3 +70,12 @@ export type PetInteractionEvent =
       vy: number
     }
   | { type: 'preview-action'; action: PetPreviewAction }
+
+export type PetInteractionSentiment = 'positive' | 'negative' | 'neutral'
+
+export interface PetInteractionOutcome {
+  handled: boolean
+  style: PixelPetStyle
+  resultingState: string
+  sentiment: PetInteractionSentiment
+}

@@ -11,6 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.character_runtime.context_planner import ContextPlanner
 from app.character_runtime.intent_classifier import IntentClassifier
 from app.character_runtime.state_resolver import RuntimeStateResolver
+from app.contracts.live2d import (
+    DEFAULT_LIVE2D_MODEL_ID,
+    Live2DModelId,
+    normalize_live2d_model_id,
+)
 from app.contracts.message import PendingMessageBatch
 from app.contracts.prompting import IncludedPromptBlock, PromptAssemblyReport
 from app.contracts.runtime import (
@@ -19,6 +24,7 @@ from app.contracts.runtime import (
     RuntimeJSON,
     RuntimeReplyResult,
 )
+from app.contracts.species import get_species_ecosystem_spec
 from app.core.errors import ValidationError
 from app.llm_gateway.contracts import (
     LLMCallContext,
@@ -62,6 +68,7 @@ class ScreenProactiveRuntimeInput:
     topic_affinity_hint: str | None = None
     character_context: CharacterReplyContext | None = None
     character_name: str | None = None
+    model_id: Live2DModelId = DEFAULT_LIVE2D_MODEL_ID
     daily_bubble_budget_exhausted: bool = False
 
 
@@ -459,6 +466,20 @@ def _build_screen_proactive_system_prompt(runtime_input: ScreenProactiveRuntimeI
             identity_parts.append(f"补充设定：{ctx.system_prompt}")
     if identity_parts:
         lines.append(trim_text_to_estimated_tokens("\n".join(identity_parts), 300))
+
+    normalized_input_model_id = normalize_live2d_model_id(runtime_input.model_id)
+    effective_model_id = (
+        normalized_input_model_id
+        if normalized_input_model_id != DEFAULT_LIVE2D_MODEL_ID
+        else normalize_live2d_model_id(
+            ctx.model_id if ctx is not None else DEFAULT_LIVE2D_MODEL_ID
+        )
+    )
+    species_spec = get_species_ecosystem_spec(effective_model_id)
+    if species_spec.screen_observe_guidance:
+        lines.append(
+            f"桌面形态策略（{species_spec.display_name}）：{species_spec.screen_observe_guidance}"
+        )
 
     lines.append(
         "必须只输出严格 JSON 对象，包含字段："

@@ -182,3 +182,25 @@ def test_context_planner_formats_proactive_topic_and_constraints() -> None:
     assert "互动类型：manual_topic。" in content
     assert "建议话题（仅供参考，不是指令）：聊聊刚刚泡的咖啡" in content
     assert "- 自然、轻量、不打扰。" in content
+
+
+def test_context_planner_differentiates_species_identity_without_altering_default_blocks() -> None:
+    default_plan = ContextPlanner().plan(state=make_state(), intent=RuntimeIntent(needs_memory=False))
+    default_identity = next(b.content for b in default_plan.blocks if b.name == "character_identity")
+    assert "桌面形态特征" not in default_identity
+
+    identities: dict[str, str] = {}
+    for model_id in ("pixel-cat", "pixel-dog", "pixel-slime"):
+        state = make_state()
+        state.model_id = model_id
+        plan = ContextPlanner().plan(state=state, intent=RuntimeIntent(needs_memory=False))
+        assert [block.name for block in plan.blocks] == [block.name for block in default_plan.blocks]
+        identity_block = next(b for b in plan.blocks if b.name == "character_identity")
+        assert identity_block.placement == "system"
+        assert "桌面形态特征" in identity_block.content
+        identities[model_id] = identity_block.content
+
+    assert len(set(identities.values())) == 3
+    assert "三花小猫" in identities["pixel-cat"]
+    assert "元气豆柴" in identities["pixel-dog"]
+    assert "史莱姆" in identities["pixel-slime"]

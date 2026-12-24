@@ -24,13 +24,25 @@ export interface Live2DPetState {
   talkingSequence: number
   microAction: string | null
   reactionSequence: number
+  emotionSyncSequence: number
   rendererPreferences: PetRendererPreferences
 }
 
 export type Live2DPetStreamEvent =
   | { type: 'processing'; characterId: number }
   | { type: 'reply-chunk'; characterId: number; emotion?: Live2DEmotion | null }
-  | { type: 'reply-done'; characterId: number; emotion?: Live2DEmotion | null }
+  | {
+      type: 'reply-done'
+      characterId: number
+      emotion?: Live2DEmotion | null
+      microAction?: string | null
+    }
+  | {
+      type: 'chat-emotion-sync'
+      characterId: number
+      emotion?: Live2DEmotion | null
+      clearPhase?: boolean
+    }
   | {
       type: 'pet-reaction'
       characterId: number
@@ -39,7 +51,7 @@ export type Live2DPetStreamEvent =
     }
   | { type: 'pet-reaction-end'; characterId: number }
   | { type: 'error'; characterId: number }
-  | { type: 'reset-phase'; characterId: number }
+  | { type: 'reset-phase'; characterId: number; preserveMicroAction?: boolean }
 
 export type Live2DPetEvent =
   | Live2DPetCommand
@@ -62,6 +74,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     talkingSequence: 0,
     microAction: null,
     reactionSequence: 0,
+    emotionSyncSequence: 0,
     rendererPreferences: { ...DEFAULT_PET_RENDERER_PREFERENCES }
   })
 
@@ -77,6 +90,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       mutableState.talkingSequence = 0
       mutableState.microAction = null
       mutableState.reactionSequence = 0
+      mutableState.emotionSyncSequence = 0
       return 'applied'
     }
 
@@ -95,6 +109,7 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       mutableState.talkingSequence = 0
       mutableState.microAction = null
       mutableState.reactionSequence = 0
+      mutableState.emotionSyncSequence = 0
       return 'applied'
     }
 
@@ -151,14 +166,37 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     }
 
     if (event.type === 'reply-done') {
-      applyEmotion(event.emotion)
-      mutableState.microAction = null
+      if (applyEmotion(event.emotion)) {
+        mutableState.emotionSyncSequence += 1
+      }
+      const normalizedMicroAction = normalizeMicroActionValue(event.microAction)
+      if (normalizedMicroAction) {
+        mutableState.microAction = normalizedMicroAction
+        mutableState.reactionSequence += 1
+      } else {
+        mutableState.microAction = null
+      }
       mutableState.phase = 'idle'
       return 'applied'
     }
 
+    if (event.type === 'chat-emotion-sync') {
+      if (applyEmotion(event.emotion)) {
+        mutableState.emotionSyncSequence += 1
+      }
+      if (
+        event.clearPhase !== false &&
+        (mutableState.phase === 'thinking' || mutableState.phase === 'talking')
+      ) {
+        mutableState.phase = 'idle'
+      }
+      return 'applied'
+    }
+
     if (event.type === 'reset-phase') {
-      mutableState.microAction = null
+      if (!event.preserveMicroAction) {
+        mutableState.microAction = null
+      }
       mutableState.phase = 'idle'
       return 'applied'
     }
@@ -168,14 +206,23 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
     return 'applied'
   }
 
-  function applyEmotion(emotion: Live2DEmotion | null | undefined): void {
-    if (isLive2DEmotion(emotion)) mutableState.emotion = emotion
+  function applyEmotion(emotion: Live2DEmotion | null | undefined): boolean {
+    if (!isLive2DEmotion(emotion)) return false
+    mutableState.emotion = emotion
+    return true
   }
 
   return {
     state: readonly(mutableState),
     dispatch
   }
+}
+
+function normalizeMicroActionValue(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  const normalized = raw.trim().toLowerCase()
+  if (!normalized || normalized === 'none') return null
+  return normalized
 }
 
 const live2DPetStateMachine = createLive2DPetStateMachine()

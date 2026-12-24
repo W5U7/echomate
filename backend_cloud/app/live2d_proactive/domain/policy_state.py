@@ -45,7 +45,7 @@ def normalize_policy_state(
         _safe_non_negative_int(source.get("effective_interval_seconds"), safe_base),
         min_seconds=min(MIN_EFFECTIVE_INTERVAL_SECONDS, safe_base),
     )
-    if effective_interval < safe_base and _safe_non_negative_int(source.get("consecutive_ignores"), 0) == 0:
+    if effective_interval < safe_base:
         effective_interval = safe_base
 
     raw_affinity = source.get("topic_affinity")

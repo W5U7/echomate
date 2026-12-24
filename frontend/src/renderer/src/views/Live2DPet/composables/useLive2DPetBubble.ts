@@ -40,6 +40,8 @@ export interface Live2DPetBubbleController {
   finishReply: () => void
   pauseAutoHide: () => void
   resumeAutoHide: () => void
+  acknowledgePositiveFeedback: (extendDelayMs?: number) => boolean
+  hasPositiveFeedback: () => boolean
   reset: () => void
   scheduleHide: (delayMs: number) => void
   stop: () => void
@@ -58,6 +60,7 @@ export function useLive2DPetBubble(
   let hideDeadlineMs: number | null = null
   let remainingHideMs: number | null = null
   let autoHidePaused = false
+  let positiveFeedbackAcknowledged = false
 
   function show(
     value: string,
@@ -70,6 +73,7 @@ export function useLive2DPetBubble(
     if (!nextText) return
 
     clearHideTimer()
+    positiveFeedbackAcknowledged = false
     text.value = nextText
     compactText.value = compactValue?.trim() || null
     metadata.value = nextMetadata ?? null
@@ -89,6 +93,7 @@ export function useLive2DPetBubble(
     replyText = ''
     compactText.value = null
     metadata.value = null
+    positiveFeedbackAcknowledged = false
     show('...')
   }
 
@@ -122,11 +127,30 @@ export function useLive2DPetBubble(
       hideDeadlineMs = null
       remainingHideMs = null
       const expiredMetadata = metadata.value
+      const wasPositivelyAcknowledged = positiveFeedbackAcknowledged
+      positiveFeedbackAcknowledged = false
+      replyText = ''
       visible.value = false
       metadata.value = null
       compactText.value = null
-      options.onAutoHide?.(expiredMetadata)
+      if (!wasPositivelyAcknowledged) {
+        options.onAutoHide?.(expiredMetadata)
+      }
     }, delayMs)
+  }
+
+  function acknowledgePositiveFeedback(extendDelayMs = BUBBLE_AUTO_HIDE_MS): boolean {
+    if (!visible.value) return false
+    if (extendDelayMs > 0) {
+      scheduleHide(extendDelayMs)
+    }
+    if (positiveFeedbackAcknowledged) return false
+    positiveFeedbackAcknowledged = true
+    return true
+  }
+
+  function hasPositiveFeedback(): boolean {
+    return positiveFeedbackAcknowledged
   }
 
   function pauseAutoHide(): void {
@@ -166,6 +190,7 @@ export function useLive2DPetBubble(
   function reset(): void {
     clearHideTimer()
     autoHidePaused = false
+    positiveFeedbackAcknowledged = false
     replyText = ''
     text.value = ''
     compactText.value = null
@@ -188,6 +213,8 @@ export function useLive2DPetBubble(
     finishReply,
     pauseAutoHide,
     resumeAutoHide,
+    acknowledgePositiveFeedback,
+    hasPositiveFeedback,
     reset,
     scheduleHide,
     stop: reset

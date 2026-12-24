@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.character_config.public import validate_reply_strategy_for_runtime
+from app.contracts.live2d import normalize_live2d_model_id
 from app.live2d_proactive.contracts import Live2DProactiveFrequencyConfig
 
 
@@ -23,6 +24,7 @@ def resolve_live2d_proactive_frequency(
         quiet_hours_end_hour=quiet_hours.end_hour,
         quiet_hours_timezone_offset_minutes=quiet_hours.timezone_offset_minutes,
         screen_observation_enabled=screen_observation.enabled,
+        model_id=normalize_live2d_model_id(live2d.model_id),
     )
 
 
