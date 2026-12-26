@@ -230,17 +230,19 @@ export function resolveSpeciesAdaptedVfxSheet(
  */
 export function resolveEffectivePalette(
   manifest: PixelPetStyleManifest,
-  emotion: PetEmotion,
+  _emotion: PetEmotion,
   bodyFrame: PixelPetBodyFrameKey
 ): PixelPetStylePalette {
   const overrides = manifest.emotionPaletteOverrides
   if (!overrides) return manifest.palette
+  // Bind color-shifted facial contrast overrides strictly to the rendered bodyFrame so aqua-blue
+  // frames (e.g., yawn/mini_stretch/poke_* while emotion==='angry') never get red/wine facial colors.
   const moodKey: PetEmotion | null =
-    bodyFrame === 'angry' || emotion === 'angry'
+    bodyFrame === 'angry'
       ? 'angry'
-      : bodyFrame === 'sad' || emotion === 'sad'
+      : bodyFrame === 'sad'
         ? 'sad'
-        : bodyFrame === 'disappointed' || emotion === 'disappointed'
+        : bodyFrame === 'disappointed'
           ? 'disappointed'
           : null
   if (!moodKey) return manifest.palette
@@ -362,26 +364,60 @@ export interface QuantizedPixelPetTransform extends ClampedPixelPetTransform {
   antiCrawlSnapped: boolean
 }
 
+export interface UnitOffsetBounds {
+  minOffsetX?: number
+  maxOffsetX?: number
+  minOffsetY?: number
+  maxOffsetY?: number
+}
+
+const LOW_ZOOM_MICRO_BREATH_MAX_DELTA = 0.056
+const LOW_ZOOM_BREATH_OFFSET_THRESHOLD = 0.012
+
 /**
- * Eliminates nearest-neighbor "pixel crawling" under fractional ctx.scale (OPT-SH-P1):
- * - At low zoom (scale <= 2), subtle breathing micro-scales (|s - 1| <= 0.04) snap cleanly to
- *   unit scale (1, 1) while larger intentional squash/stretch quantizes to integer pixel increments.
+ * Eliminates nearest-neighbor "pixel crawling" under fractional ctx.scale (OPT-SH-P1) while
+ * keeping low-zoom (scale <= 2) breathing alive (Route A Phase A2 Bug 1):
+ * - At low zoom (scale <= 2), subtle breathing micro-scales (|s - 1| <= 0.056, covering all
+ *   species idle/sleep breathing including dog_dream_run 0.042 and slime base_jiggle 0.055) snap
+ *   cleanly to unit scale (1, 1). When the frame rests on the ground baseline (baseY === 0),
+ *   noticeable vertical breathing amplitude (|scaleY - 1| >= 0.012) converts into a crisp +/-1
+ *   logical px integer vertical pulse (clamped inside [0..64] when bounds are provided) without
+ *   double-stacking onto explicit jump/hop offsets.
  * - At high zoom (scale >= 3), squash/stretch snaps conservatively toward 1.0 onto 1/(32*scale)
  *   device-pixel grid steps so transformed bounds never exceed clamped limits.
  */
 export function resolveQuantizedRenderTransform(
   clamped: ClampedPixelPetTransform,
-  scale: number
+  scale: number,
+  unitBounds?: UnitOffsetBounds
 ): QuantizedPixelPetTransform {
   const safeScale = Math.max(1, Math.floor(scale))
   const isLowZoom = scale <= 2
   const isSubtleMicroBreath =
-    Math.abs(clamped.scaleX - 1) <= 0.04 && Math.abs(clamped.scaleY - 1) <= 0.04
+    Math.abs(clamped.scaleX - 1) <= LOW_ZOOM_MICRO_BREATH_MAX_DELTA &&
+    Math.abs(clamped.scaleY - 1) <= LOW_ZOOM_MICRO_BREATH_MAX_DELTA
 
   if (isLowZoom && isSubtleMicroBreath) {
+    const baseX = Math.round(clamped.offsetX)
+    const baseY = Math.round(clamped.offsetY)
+    const scaleYDelta = clamped.scaleY - 1
+    const breathPulseY =
+      baseY !== 0
+        ? 0
+        : scaleYDelta >= LOW_ZOOM_BREATH_OFFSET_THRESHOLD
+          ? -1
+          : scaleYDelta <= -LOW_ZOOM_BREATH_OFFSET_THRESHOLD
+            ? 1
+            : 0
+    const clampInt = (val: number, lo?: number, hi?: number): number => {
+      let out = val
+      if (lo !== undefined && out < lo) out = lo
+      if (hi !== undefined && out > hi) out = hi
+      return out
+    }
     return {
-      offsetX: Math.round(clamped.offsetX),
-      offsetY: Math.round(clamped.offsetY),
+      offsetX: clampInt(baseX, unitBounds?.minOffsetX, unitBounds?.maxOffsetX),
+      offsetY: clampInt(baseY + breathPulseY, unitBounds?.minOffsetY, unitBounds?.maxOffsetY),
       scaleX: 1,
       scaleY: 1,
       antiCrawlSnapped: Math.abs(clamped.scaleX - 1) > 0.001 || Math.abs(clamped.scaleY - 1) > 0.001
@@ -448,27 +484,31 @@ function estimateUpperObstacleBounds(
 
   if (manifest.style === 'slime') {
     const baseCrownY = resolveSlimeCrownY(manifest.faceAnchor.crownY ?? 20, plan.bodyFrame)
-    let crownLeft = 23
-    let crownRight = 40
+    let crownLeft = 22
+    let crownRight = 41
     let crownTop = baseCrownY
     if (plan.bodyFrame === 'action_1') {
-      crownLeft = 25
-      crownRight = 38
+      const isSlip = tokens.includes('crown-slip')
+      const isTilt = tokens.includes('crown-tilt')
+      crownLeft = isSlip ? 27 : isTilt ? 26 : 25
+      crownRight = crownLeft + 13
       crownTop = tokens.includes('crown-pop')
-        ? Math.max(4, baseCrownY - 2)
-        : tokens.includes('crown-slip')
-          ? baseCrownY + 2
-          : tokens.includes('crown-bob')
-            ? Math.max(4, baseCrownY - 1)
-            : baseCrownY + 1
+        ? Math.max(4, baseCrownY)
+        : tokens.includes('crown-bob')
+          ? Math.max(4, baseCrownY + 1)
+          : isTilt
+            ? Math.max(0, baseCrownY + 1)
+            : tokens.includes('crown-low')
+              ? baseCrownY + 3
+              : baseCrownY + 2
     } else if (tokens.includes('crown-slip')) {
       crownLeft = 26
-      crownRight = 43
+      crownRight = 45
       crownTop = baseCrownY + 2
     } else if (tokens.includes('crown-tilt')) {
-      crownLeft = 24
-      crownRight = 41
-      crownTop = baseCrownY
+      crownLeft = 23
+      crownRight = 42
+      crownTop = Math.max(0, baseCrownY - 1)
     } else if (tokens.includes('crown-pop')) {
       crownTop = Math.max(4, baseCrownY - 2)
     } else if (tokens.includes('crown-bob')) {
@@ -510,13 +550,13 @@ function estimateUpperObstacleBounds(
     let rightObstacleTop = Math.max(4, headTop - 6)
 
     if (tokens.includes('ears-airplane')) {
-      upperLeft = Math.min(upperLeft, 9 + xShift)
-      upperRight = Math.max(upperRight, 53 + xShift)
-      leftObstacleTop = headTop - 1
-      rightObstacleTop = headTop - 1
-    } else if (tokens.includes('ears-droop')) {
       upperLeft = Math.min(upperLeft, 8 + xShift)
       upperRight = Math.max(upperRight, 55 + xShift)
+      leftObstacleTop = Math.max(0, headTop - 2)
+      rightObstacleTop = Math.max(0, headTop - 2)
+    } else if (tokens.includes('ears-droop')) {
+      upperLeft = Math.min(upperLeft, 6 + xShift)
+      upperRight = Math.max(upperRight, 57 + xShift)
       leftObstacleTop = headTop + 2
       rightObstacleTop = headTop + 2
     } else {
@@ -524,13 +564,13 @@ function estimateUpperObstacleBounds(
       const rightLift = tokens.includes('ears-perked') || tokens.includes('ears-twitch') ? 2 : 0
       leftObstacleTop = Math.max(4, headTop - 6 - leftLift)
       rightObstacleTop = Math.max(4, headTop - 6 - rightLift)
-      upperLeft = Math.min(upperLeft, 15 + xShift)
-      upperRight = Math.max(upperRight, 48 + xShift)
+      upperLeft = Math.min(upperLeft, 14 + xShift)
+      upperRight = Math.max(upperRight, 49 + xShift)
     }
 
     if (plan.bodyFrame === 'angry') {
-      upperLeft = Math.min(upperLeft, 10)
-      upperRight = Math.max(upperRight, 52)
+      upperLeft = Math.min(upperLeft, 8)
+      upperRight = Math.max(upperRight, 55)
     }
     if (plan.bodyFrame === 'action_0') {
       upperLeft = Math.min(upperLeft, sil.left)
@@ -556,26 +596,26 @@ function estimateUpperObstacleBounds(
   }
 
   // Dog
-  let upperLeft = 12 + xShift
-  let upperRight = 50 + xShift
-  let leftObstacleTop = Math.max(5, headTop - 5)
-  let rightObstacleTop = Math.max(5, headTop - 5)
+  let upperLeft = 10 + xShift
+  let upperRight = 53 + xShift
+  let leftObstacleTop = Math.max(4, headTop - 4)
+  let rightObstacleTop = Math.max(4, headTop - 4)
 
   if (tokens.includes('shiba-ears-pin')) {
-    upperLeft = Math.min(upperLeft, 9 + xShift)
-    upperRight = Math.max(upperRight, 53 + xShift)
+    upperLeft = Math.min(upperLeft, 8 + xShift)
+    upperRight = Math.max(upperRight, 55 + xShift)
     leftObstacleTop = headTop
     rightObstacleTop = headTop
   } else if (tokens.includes('shiba-ears-droop') || tokens.includes('shiba-ears-droop-twitch')) {
-    upperLeft = Math.min(upperLeft, 8 + xShift)
-    upperRight = Math.max(upperRight, 55 + xShift)
+    upperLeft = Math.min(upperLeft, 6 + xShift)
+    upperRight = Math.max(upperRight, 57 + xShift)
     leftObstacleTop = headTop + 2
     rightObstacleTop = tokens.includes('shiba-ears-droop-twitch') ? headTop + 1 : headTop + 2
   } else {
     const leftLift = tokens.includes('shiba-ears-perk')
       ? 2
       : tokens.includes('shiba-ears-tilt')
-        ? -1
+        ? -2
         : 0
     const rightLift =
       tokens.includes('shiba-ears-perk') ||
@@ -584,10 +624,10 @@ function estimateUpperObstacleBounds(
         ? 2
         : 0
     const leftOut = tokens.includes('shiba-ears-tilt') ? -2 : 0
-    leftObstacleTop = Math.max(5, headTop - 5 - leftLift)
-    rightObstacleTop = Math.max(5, headTop - 5 - rightLift)
-    upperLeft = Math.min(upperLeft, 11 + xShift + leftOut)
-    upperRight = Math.max(upperRight, 51 + xShift)
+    leftObstacleTop = Math.max(4, headTop - 4 - leftLift)
+    rightObstacleTop = Math.max(4, headTop - 4 - rightLift)
+    upperLeft = Math.min(upperLeft, 10 + xShift + leftOut)
+    upperRight = Math.max(upperRight, 53 + xShift)
   }
 
   const rightTailTop =
@@ -666,12 +706,12 @@ export function resolveAdaptiveVfxPosition(
     const baseY = manifest.faceAnchor.vfxPrimaryY + bobY
     const clearOfTailY = Math.min(baseY, obs.rightTailTop - PIXEL_VFX_CELL_SIZE)
     const overheadClearY = Math.min(obs.rightObstacleTop, obs.domeTop) - PIXEL_VFX_CELL_SIZE
-    if (obs.rightObstacleTop >= 16 && overheadClearY >= minCoord) {
+    const sideX = Math.max(manifest.faceAnchor.vfxPrimaryX, obs.upperRight + 1)
+    if ((obs.rightObstacleTop >= 16 || sideX > maxCoord) && overheadClearY >= minCoord) {
       const aboveEarY = Math.min(clearOfTailY, overheadClearY)
       const x = Math.max(manifest.faceAnchor.vfxPrimaryX, 48)
       return { x: clampCoord(x), y: clampCoord(aboveEarY) }
     }
-    const sideX = Math.max(manifest.faceAnchor.vfxPrimaryX, obs.upperRight + 1)
     return { x: clampCoord(sideX), y: clampCoord(clearOfTailY) }
   }
 
@@ -681,28 +721,21 @@ export function resolveAdaptiveVfxPosition(
       ? Math.min(baseY, 13)
       : Math.min(baseY, obs.domeTop - 2)
   const overheadLeftClearY = Math.min(obs.leftObstacleTop, obs.domeTop) - PIXEL_VFX_CELL_SIZE
-  if (obs.leftObstacleTop >= 16 && overheadLeftClearY >= minCoord) {
+  const sideX = Math.min(manifest.faceAnchor.vfxSecondaryX, obs.upperLeft - PIXEL_VFX_CELL_SIZE)
+  if ((obs.leftObstacleTop >= 16 || sideX < minCoord) && overheadLeftClearY >= minCoord) {
     const aboveEarY = Math.min(clearOfLeftBodyY, overheadLeftClearY)
     return {
       x: clampCoord(Math.min(manifest.faceAnchor.vfxSecondaryX, 2)),
       y: clampCoord(aboveEarY)
     }
   }
-  const sideX = Math.min(manifest.faceAnchor.vfxSecondaryX, obs.upperLeft - PIXEL_VFX_CELL_SIZE)
   return { x: clampCoord(sideX), y: clampCoord(clearOfLeftBodyY) }
 }
 
-/**
- * Clamps compound (offset + squash/stretch) transforms so the frame's body sprite and procedural
- * species attachments never clip outside the 64x64 pixel grid. Acts as an exact identity when the
- * transformed silhouette already fits inside [0..64].
- */
-export function clampPixelPetTransform(
+function resolveExpandedContentBounds(
   manifest: PixelPetStyleManifest,
-  plan: PixelPetFramePlan,
-  rawScaleX: number,
-  rawScaleY: number
-): ClampedPixelPetTransform {
+  plan: PixelPetFramePlan
+): { left: number; top: number; right: number; bottom: number } {
   const sil = manifest.silhouetteByFrame[plan.bodyFrame]
   const tokens = plan.anatomyState ? plan.anatomyState.split(':') : []
   const xShift = resolveFaceXShift(manifest.style, plan.bodyFrame)
@@ -716,17 +749,23 @@ export function clampPixelPetTransform(
 
   if (manifest.style === 'cat') {
     if (tokens.includes('ears-droop')) {
+      left = Math.min(left, 6 + xShift)
+      right = Math.max(right, 57 + xShift)
+    } else if (tokens.includes('ears-airplane')) {
       left = Math.min(left, 8 + xShift)
       right = Math.max(right, 55 + xShift)
-    } else if (tokens.includes('ears-airplane')) {
-      left = Math.min(left, 9 + xShift)
-      right = Math.max(right, 53 + xShift)
-      top = Math.min(top, Math.max(0, headTop - 1))
+      top = Math.min(top, Math.max(0, headTop - 2))
     } else if (tokens.includes('ears-perked') || tokens.includes('ears-twitch')) {
       top = Math.min(top, Math.max(4, headTop - 8))
+      left = Math.min(left, 14 + xShift)
+      right = Math.max(right, 49 + xShift)
+    } else {
+      top = Math.min(top, Math.max(4, headTop - 6))
+      left = Math.min(left, 14 + xShift)
+      right = Math.max(right, 49 + xShift)
     }
     if (tokens.includes('side-glance')) {
-      right = Math.max(right, 50 + xShift)
+      right = Math.max(right, 46 + xShift)
     }
     if (tokens.includes('air-righting')) {
       left = Math.min(left, 10)
@@ -734,36 +773,87 @@ export function clampPixelPetTransform(
     }
   } else if (manifest.style === 'dog') {
     if (tokens.includes('shiba-ears-droop') || tokens.includes('shiba-ears-droop-twitch')) {
+      left = Math.min(left, 6 + xShift)
+      right = Math.max(right, 57 + xShift)
+    } else if (tokens.includes('shiba-ears-pin')) {
       left = Math.min(left, 8 + xShift)
       right = Math.max(right, 55 + xShift)
-    } else if (tokens.includes('shiba-ears-pin')) {
-      left = Math.min(left, 9 + xShift)
-      right = Math.max(right, 53 + xShift)
     } else if (
       tokens.includes('shiba-ears-perk') ||
       tokens.includes('shiba-ears-twitch') ||
       tokens.includes('shiba-ears-tilt')
     ) {
-      top = Math.min(top, Math.max(5, headTop - 7))
-      if (tokens.includes('shiba-ears-tilt')) {
-        left = Math.min(left, 10 + xShift)
-      }
+      top = Math.min(top, Math.max(4, headTop - 6))
+      const leftOut = tokens.includes('shiba-ears-tilt') ? -2 : 0
+      left = Math.min(left, 10 + xShift + leftOut)
+      right = Math.max(right, 53 + xShift)
+    } else {
+      top = Math.min(top, Math.max(4, headTop - 4))
+      left = Math.min(left, 10 + xShift)
+      right = Math.max(right, 53 + xShift)
     }
     if (tokens.includes('nose-wag') && plan.activity !== 'error' && plan.bodyFrame !== 'action_0') {
       right = Math.max(right, 61)
     }
   } else {
     const baseCrownY = resolveSlimeCrownY(manifest.faceAnchor.crownY ?? 20, plan.bodyFrame)
-    if (tokens.includes('crown-pop')) {
+    if (plan.bodyFrame === 'action_1') {
+      if (tokens.includes('crown-pop')) {
+        top = Math.min(top, Math.max(4, baseCrownY))
+      } else if (tokens.includes('crown-bob')) {
+        top = Math.min(top, Math.max(4, baseCrownY + 1))
+      } else if (tokens.includes('crown-tilt')) {
+        top = Math.min(top, Math.max(0, baseCrownY + 1))
+      } else if (tokens.includes('crown-low')) {
+        top = Math.min(top, Math.max(0, baseCrownY + 3))
+      } else {
+        top = Math.min(top, Math.max(0, baseCrownY + 2))
+      }
+    } else if (tokens.includes('crown-pop')) {
       top = Math.min(top, Math.max(4, baseCrownY - 2))
     } else if (tokens.includes('crown-bob')) {
       top = Math.min(top, Math.max(4, baseCrownY - (plan.bodyFrame === 'happy_0' ? 1 : 0)))
     } else if (tokens.includes('crown-tilt')) {
+      top = Math.min(top, Math.max(0, baseCrownY - 1))
+    } else if (tokens.includes('crown-slip') || tokens.includes('crown-low')) {
+      top = Math.min(top, Math.max(0, baseCrownY + 2))
+    } else {
       top = Math.min(top, Math.max(0, baseCrownY))
-    } else if (tokens.includes('crown-slip')) {
-      top = Math.min(top, Math.max(0, baseCrownY + 1))
     }
   }
+
+  return { left, top, right, bottom }
+}
+
+/**
+ * Returns the exact integer offset bounds that keep the body sprite and active procedural
+ * attachments strictly inside [0..64] at unit scale (1, 1).
+ */
+export function resolveUnitOffsetBounds(
+  manifest: PixelPetStyleManifest,
+  plan: PixelPetFramePlan
+): Required<UnitOffsetBounds> {
+  const { left, top, right, bottom } = resolveExpandedContentBounds(manifest, plan)
+  return {
+    minOffsetX: -left,
+    maxOffsetX: PIXEL_PET_GRID_SIZE - (right + 1),
+    minOffsetY: -top,
+    maxOffsetY: PIXEL_PET_GRID_SIZE - (bottom + 1)
+  }
+}
+
+/**
+ * Clamps compound (offset + squash/stretch) transforms so the frame's body sprite and procedural
+ * species attachments never clip outside the 64x64 pixel grid. Acts as an exact identity when the
+ * transformed silhouette already fits inside [0..64].
+ */
+export function clampPixelPetTransform(
+  manifest: PixelPetStyleManifest,
+  plan: PixelPetFramePlan,
+  rawScaleX: number,
+  rawScaleY: number
+): ClampedPixelPetTransform {
+  const { left, top, right, bottom } = resolveExpandedContentBounds(manifest, plan)
 
   const contentWidth = Math.max(1, right + 1 - left)
   const contentHeight = Math.max(1, bottom + 1 - top)
@@ -801,7 +891,11 @@ export function renderPixelPetToContext(
   const rawSx = (options.scaleX ?? 1) * (plan.bodyScaleX ?? 1)
   const rawSy = (options.scaleY ?? 1) * (plan.bodyScaleY ?? 1)
   const clamped = clampPixelPetTransform(manifest, plan, rawSx, rawSy)
-  const quantized = resolveQuantizedRenderTransform(clamped, scale)
+  const quantized = resolveQuantizedRenderTransform(
+    clamped,
+    scale,
+    resolveUnitOffsetBounds(manifest, plan)
+  )
   const sx = quantized.scaleX
   const sy = quantized.scaleY
   const pupilOffsetX = options.pupilOffsetX ?? 0

@@ -31,13 +31,16 @@ import {
   resolveEffectivePalette,
   resolvePixelPetThumbnailPose,
   resolveQuantizedRenderTransform,
-  resolveSpeciesAdaptedVfxSheet
+  resolveSpeciesAdaptedVfxSheet,
+  resolveUnitOffsetBounds
 } from './pixelPetDraw'
 import {
   drawBaseSpeciesAttachmentsForMask,
+  drawCatSideGlanceOverlay,
   drawEyePair,
   drawMouth,
   drawSpeciesAnatomyLayer,
+  drawSpeciesCheeks,
   resolveFaceAnchors,
   resolveFaceYShift,
   resolveSlimeCrownY
@@ -1073,13 +1076,15 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
       }
     }
 
-    // Low-zoom (scale <= 2) micro-breathing snaps to (1,1) to eliminate nearest-neighbor pixel crawling
+    // Low-zoom (scale <= 2) micro-breathing snaps scale to (1,1) to eliminate pixel crawling
+    // while converting noticeable breathing amplitude (|scaleY - 1| >= 0.012) into a crisp integer 1px vertical pulse
     const lowZoomBreath = resolveQuantizedRenderTransform(
       { offsetX: 0, offsetY: 0, scaleX: 0.99, scaleY: 1.018 },
       2
     )
     expect(lowZoomBreath.scaleX).toBe(1)
     expect(lowZoomBreath.scaleY).toBe(1)
+    expect(lowZoomBreath.offsetY).toBe(-1)
     expect(lowZoomBreath.antiCrawlSnapped).toBe(true)
 
     // Large intentional deformation (slime pancake 1.22 / 0.72) is preserved & quantized cleanly at both low & high zoom
@@ -1174,6 +1179,7 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
       slime: [
         'crown-seated:core-float',
         'crown-bob:core-droplets',
+        'crown-bob:core-glow',
         'crown-tilt:core-spark',
         'crown-pop:core-jitter',
         'crown-slip:core-float',
@@ -1406,6 +1412,7 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
     for (const corePose of [
       'crown-bob:core-droplets',
       'crown-bob:core-spark',
+      'crown-bob:core-glow',
       'crown-bob:core-split-a',
       'crown-bob:core-split-b'
     ]) {
@@ -1683,6 +1690,567 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
         expect(insets.top).toBe(layout.spriteTopCss + sil.top * layout.zoom)
         expect(insets.bottom).toBe(height - (layout.spriteTopCss + (sil.bottom + 1) * layout.zoom))
       }
+    }
+  })
+
+  it('Route A Phase A2 (METRIC-A2): verifies 2x2 procedural anatomy unification, cat side-glance cheek bounds, dog paddle sync, and all 4 runtime bug fixes', () => {
+    // --- Bug 1: Low-zoom (scale <= 2) breathing stays alive via integer 1px pulse with zero fractional pixel crawl ---
+    const catManifest = getPixelPetManifest('cat')
+    const dogManifest = getPixelPetManifest('dog')
+    const slimeManifest = getPixelPetManifest('slime')
+
+    const restBreath = resolveQuantizedRenderTransform(
+      { offsetX: 0, offsetY: 0, scaleX: 0.997, scaleY: 1.005 },
+      2
+    )
+    expect(restBreath).toEqual({
+      offsetX: 0,
+      offsetY: 0,
+      scaleX: 1,
+      scaleY: 1,
+      antiCrawlSnapped: true
+    })
+
+    const inhaleBreath = resolveQuantizedRenderTransform(
+      { offsetX: 0, offsetY: 0, scaleX: 0.99, scaleY: 1.018 },
+      2
+    )
+    expect(inhaleBreath).toEqual({
+      offsetX: 0,
+      offsetY: -1,
+      scaleX: 1,
+      scaleY: 1,
+      antiCrawlSnapped: true
+    })
+
+    const napExhaleBreath = resolveQuantizedRenderTransform(
+      { offsetX: 0, offsetY: 0, scaleX: 1.036, scaleY: 0.964 },
+      2
+    )
+    expect(napExhaleBreath).toEqual({
+      offsetX: 0,
+      offsetY: 1,
+      scaleX: 1,
+      scaleY: 1,
+      antiCrawlSnapped: true
+    })
+
+    // Clamping safety: disappointed frame (bottom=63 -> maxOffsetY=0) never overflows y=64 on exhale pulse
+    const catDisappointedPlan = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'disappointed',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const disBounds = resolveUnitOffsetBounds(catManifest, catDisappointedPlan)
+    expect(disBounds.maxOffsetY).toBe(0)
+    const boundedExhale = resolveQuantizedRenderTransform(
+      { offsetX: 0, offsetY: 0, scaleX: 1.03, scaleY: 0.97 },
+      2,
+      disBounds
+    )
+    expect(boundedExhale.offsetY).toBe(0)
+    expect(boundedExhale.scaleX).toBe(1)
+    expect(boundedExhale.scaleY).toBe(1)
+
+    // End-to-end scale=2 breathing check on cat base_aloof & cat_loaf_nap produces perceptible integer 1px shift
+    const catCalmPlan = resolvePixelPetFramePlan({
+      style: 'cat',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const catFsm = new SpeciesStateMachine('cat', { rng: () => 0.5 })
+    const seenBaseOffsets = new Set<number>()
+    for (let i = 0; i < 24; i += 1) {
+      const ov = catFsm.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+      const plan = applyIdleOverlayToPlan(catCalmPlan, ov)
+      const clamped = clampPixelPetTransform(catManifest, plan, ov.scaleX, ov.scaleY)
+      const q = resolveQuantizedRenderTransform(
+        clamped,
+        2,
+        resolveUnitOffsetBounds(catManifest, plan)
+      )
+      expect(q.scaleX).toBe(1)
+      expect(q.scaleY).toBe(1)
+      expect(Number.isInteger(q.offsetY)).toBe(true)
+      seenBaseOffsets.add(q.offsetY)
+    }
+    expect(seenBaseOffsets.has(0)).toBe(true)
+    expect(seenBaseOffsets.has(-1)).toBe(true)
+
+    // Sleep loaf-nap breathing at scale=2 (scaleY in [0.964..1.0]) oscillates between 0 and +1 cleanly inside [0..64]
+    catFsm.triggerBehavior('cat_loaf_nap')
+    const seenNapOffsets = new Set<number>()
+    for (let i = 0; i < 32; i += 1) {
+      const ov = catFsm.tick({ dtMs: 150, emotion: 'calm', activity: 'idle', hour: 14 })
+      const plan = applyIdleOverlayToPlan(catCalmPlan, ov)
+      const clamped = clampPixelPetTransform(catManifest, plan, ov.scaleX, ov.scaleY)
+      const q = resolveQuantizedRenderTransform(
+        clamped,
+        2,
+        resolveUnitOffsetBounds(catManifest, plan)
+      )
+      expect(q.scaleX).toBe(1)
+      expect(q.scaleY).toBe(1)
+      expect(Number.isInteger(q.offsetY)).toBe(true)
+      seenNapOffsets.add(q.offsetY)
+    }
+    expect(seenNapOffsets.has(0)).toBe(true)
+    expect(seenNapOffsets.has(1)).toBe(true)
+
+    // Horizontal unit-bound clamp safety when snapping fractional offsetX to unit scale
+    const boundedX = resolveQuantizedRenderTransform(
+      { offsetX: -0.7, offsetY: 0, scaleX: 0.98, scaleY: 1.018 },
+      2,
+      { minOffsetX: 0, maxOffsetX: 2, minOffsetY: 0, maxOffsetY: 2 }
+    )
+    expect(boundedX.offsetX).toBe(0)
+    expect(boundedX.offsetY).toBe(0)
+
+    // Explicit non-zero vertical offset (e.g. dog_happy_panting -1 or slime talking -1) never double-stacks or cancels
+    const explicitBounce = resolveQuantizedRenderTransform(
+      { offsetX: 0, offsetY: -1, scaleX: 0.97, scaleY: 1.03 },
+      2
+    )
+    expect(explicitBounce.offsetY).toBe(-1)
+    expect(explicitBounce.scaleX).toBe(1)
+    expect(explicitBounce.scaleY).toBe(1)
+    const slimeTalkOpen = resolveQuantizedRenderTransform(
+      { offsetX: 0, offsetY: -1, scaleX: 1.04, scaleY: 0.96 },
+      2
+    )
+    expect(slimeTalkOpen.offsetY).toBe(-1)
+    expect(slimeTalkOpen.scaleX).toBe(1)
+    expect(slimeTalkOpen.scaleY).toBe(1)
+
+    // Full-cycle low-zoom (scale=2) continuity: slime base_jiggle & dog_dream_run stay snapped cleanly to (1,1) with 0 fractional-scale flips
+    const slimeJiggleFsm = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    const slimeCalmBase = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const seenJiggleOffsets = new Set<number>()
+    for (let i = 0; i < 40; i += 1) {
+      const ov = slimeJiggleFsm.tick({ dtMs: 50, emotion: 'calm', activity: 'idle', hour: 14 })
+      const plan = applyIdleOverlayToPlan(slimeCalmBase, ov)
+      const clamped = clampPixelPetTransform(slimeManifest, plan, ov.scaleX, ov.scaleY)
+      const q = resolveQuantizedRenderTransform(
+        clamped,
+        2,
+        resolveUnitOffsetBounds(slimeManifest, plan)
+      )
+      expect(q.scaleX).toBe(1)
+      expect(q.scaleY).toBe(1)
+      seenJiggleOffsets.add(q.offsetY)
+    }
+    expect(seenJiggleOffsets.has(-1)).toBe(true)
+    expect(seenJiggleOffsets.has(0)).toBe(true)
+    expect(seenJiggleOffsets.has(1)).toBe(true)
+
+    // Slime sideCling at scale=2 has zero eye direction reversals across full jiggle cycle
+    slimeJiggleFsm.setDesktopPerchSurface('window-side-left')
+    let prevClingRawSy: number | null = null
+    let prevClingEyeY: number | null = null
+    for (let i = 0; i < 40; i += 1) {
+      const ov = slimeJiggleFsm.tick({ dtMs: 50, emotion: 'calm', activity: 'idle', hour: 14 })
+      const plan = applyIdleOverlayToPlan(slimeCalmBase, ov)
+      const clamped = clampPixelPetTransform(slimeManifest, plan, ov.scaleX, ov.scaleY)
+      const q = resolveQuantizedRenderTransform(
+        clamped,
+        2,
+        resolveUnitOffsetBounds(slimeManifest, plan)
+      )
+      const eyeY = 60 + (34 + q.offsetY - 60) * q.scaleY
+      if (prevClingRawSy !== null && prevClingEyeY !== null) {
+        const dRawSy = ov.scaleY - prevClingRawSy
+        const dEyeY = eyeY - prevClingEyeY
+        expect(dRawSy > 0.001 && dEyeY > 0.25).toBe(false)
+        expect(dRawSy < -0.001 && dEyeY < -0.25).toBe(false)
+      }
+      prevClingRawSy = ov.scaleY
+      prevClingEyeY = eyeY
+    }
+
+    const dogDreamFsm = new SpeciesStateMachine('dog', { rng: () => 0.5 })
+    dogDreamFsm.triggerBehavior('dog_dream_run')
+    const dogCalmBase = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const seenDreamOffsets = new Set<number>()
+    for (let i = 0; i < 40; i += 1) {
+      const ov = dogDreamFsm.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+      const plan = applyIdleOverlayToPlan(dogCalmBase, ov)
+      const clamped = clampPixelPetTransform(dogManifest, plan, ov.scaleX, ov.scaleY)
+      const q = resolveQuantizedRenderTransform(
+        clamped,
+        2,
+        resolveUnitOffsetBounds(dogManifest, plan)
+      )
+      expect(q.scaleX).toBe(1)
+      expect(q.scaleY).toBe(1)
+      seenDreamOffsets.add(q.offsetY)
+    }
+    expect(seenDreamOffsets.has(0)).toBe(true)
+    expect(seenDreamOffsets.has(1)).toBe(true)
+
+    // --- Bug 2: Slime angry coral contrast palette & blush glint bind strictly to bodyFrame === 'angry' ---
+    const blueFrames: ReadonlyArray<(typeof PIXEL_BODY_FRAME_KEYS)[number]> = [
+      'normal_0',
+      'normal_1',
+      'happy_0',
+      'happy_1',
+      'action_0',
+      'action_1',
+      'sleep'
+    ]
+    for (const frame of blueFrames) {
+      const pal = resolveEffectivePalette(slimeManifest, 'angry', frame)
+      expect(pal).toEqual(slimeManifest.palette)
+      expect(pal.eye).toBe('#142952')
+      expect(pal.cheek).toBe('#FF86BA')
+    }
+    expect(resolveEffectivePalette(slimeManifest, 'sad', 'sleep')).toEqual(slimeManifest.palette)
+    expect(resolveEffectivePalette(slimeManifest, 'sad', 'sad').outline).toBe('#182E5E')
+
+    const trueAngryPal = resolveEffectivePalette(slimeManifest, 'angry', 'angry')
+    expect(trueAngryPal.cheek).toBe('#7A0E2B')
+    expect(trueAngryPal.mouthOpen).toBe('#591228')
+    expect(wcagContrastRatio(trueAngryPal.cheek, '#FF737C')).toBeGreaterThanOrEqual(3.0)
+    expect(wcagContrastRatio(trueAngryPal.mouthOpen, '#FF737C')).toBeGreaterThanOrEqual(3.0)
+
+    // Cheek wet blush glint also stays cool pink (#FFD0E6) on angry emotion + blue bodyFrame
+    const slimeAngryBase = resolvePixelPetFramePlan({
+      style: 'slime',
+      emotion: 'angry',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const blueCheekRects: RecordedRect[] = []
+    drawSpeciesCheeks(
+      (x, y, w, h, color) => blueCheekRects.push({ x, y, w, h, color }),
+      slimeManifest,
+      { ...slimeAngryBase, bodyFrame: 'normal_0', showCheeks: true },
+      resolveFaceAnchors(slimeManifest, 'normal_0'),
+      resolveEffectivePalette(slimeManifest, 'angry', 'normal_0')
+    )
+    expect(blueCheekRects.some((r) => r.color === '#FFD0E6')).toBe(true)
+    expect(blueCheekRects.some((r) => r.color === '#FFB8C9')).toBe(false)
+
+    const redCheekRects: RecordedRect[] = []
+    drawSpeciesCheeks(
+      (x, y, w, h, color) => redCheekRects.push({ x, y, w, h, color }),
+      slimeManifest,
+      { ...slimeAngryBase, bodyFrame: 'angry', showCheeks: true },
+      resolveFaceAnchors(slimeManifest, 'angry'),
+      resolveEffectivePalette(slimeManifest, 'angry', 'angry')
+    )
+    expect(redCheekRects.some((r) => r.color === '#FFB8C9')).toBe(true)
+
+    // --- Bug 3: Dog dog_happy_panting uses lively 140ms beat + (-1/0) bounce & differs from headpat_lean_in ---
+    const dogFsm = new SpeciesStateMachine('dog', { rng: () => 0.5 })
+    dogFsm.triggerBehavior('dog_happy_panting')
+    const beat0 = dogFsm.tick({ dtMs: 70, emotion: 'calm', activity: 'idle', hour: 14 })
+    const beat1 = dogFsm.tick({ dtMs: 140, emotion: 'calm', activity: 'idle', hour: 14 }) // elapsed=210 (floor(210/140)=1)
+    const beat2 = dogFsm.tick({ dtMs: 140, emotion: 'calm', activity: 'idle', hour: 14 }) // elapsed=350 (floor(350/140)=2)
+    expect(beat0.extraOffsetY).toBe(-1)
+    expect(beat1.extraOffsetY).toBe(0)
+    expect(beat2.extraOffsetY).toBe(-1)
+
+    const dogBasePlan = resolvePixelPetFramePlan({
+      style: 'dog',
+      emotion: 'calm',
+      activity: 'idle',
+      elapsedMs: 0,
+      lipSyncRemainingMs: 0
+    })
+    const pantPlan = applyIdleOverlayToPlan(dogBasePlan, beat0)
+    dogFsm.reset()
+    dogFsm.handleInteraction({ type: 'headpat', hitZone: 'crown_ear' })
+    const patOv = dogFsm.tick({ dtMs: 70, emotion: 'calm', activity: 'idle', hour: 14 })
+    const patPlan = applyIdleOverlayToPlan(dogBasePlan, patOv)
+    expect(pantPlan.visualSignature).not.toBe(patPlan.visualSignature)
+    expect(patOv.extraOffsetY).toBe(1)
+    expect(patPlan.anatomyState).toContain('headpat-bliss')
+    expect(pantPlan.anatomyState).not.toContain('headpat-bliss')
+
+    // --- Bug 4: Slime sideCling renders luminous pure-water core-glow (0 yellow) & preserves angry/sad/disappointed cores ---
+    const slimeFsm = new SpeciesStateMachine('slime', { rng: () => 0.5 })
+    for (const surface of ['window-side-left', 'window-side-right'] as const) {
+      slimeFsm.setDesktopPerchSurface(surface)
+      const clingCalm = slimeFsm.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+      const clingHappy = slimeFsm.tick({ dtMs: 100, emotion: 'happy', activity: 'idle', hour: 14 })
+      const clingAngry = slimeFsm.tick({ dtMs: 100, emotion: 'angry', activity: 'idle', hour: 14 })
+      const clingSad = slimeFsm.tick({ dtMs: 100, emotion: 'sad', activity: 'idle', hour: 14 })
+      const clingDis = slimeFsm.tick({
+        dtMs: 100,
+        emotion: 'disappointed',
+        activity: 'idle',
+        hour: 14
+      })
+      expect(clingCalm.anatomyStateOverride).toBe('crown-bob:core-glow')
+      expect(clingHappy.anatomyStateOverride).toBe('crown-bob:core-glow')
+      expect(clingAngry.anatomyStateOverride).toBe('crown-bob:core-pulse')
+      expect(clingSad.anatomyStateOverride).toBe('crown-low:core-sink')
+      expect(clingDis.anatomyStateOverride).toBe('crown-tilt:core-sink')
+    }
+
+    const collectSlimeCoreRects = (
+      anatomyState: string,
+      frame: (typeof PIXEL_BODY_FRAME_KEYS)[number]
+    ): RecordedRect[] => {
+      const rects: RecordedRect[] = []
+      const base = resolvePixelPetFramePlan({
+        style: 'slime',
+        emotion: 'calm',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      })
+      drawSpeciesAnatomyLayer(
+        (x, y, w, h, color) => rects.push({ x, y, w, h, color }),
+        slimeManifest,
+        { ...base, bodyFrame: frame, anatomyState },
+        resolveFaceAnchors(slimeManifest, frame)
+      )
+      // Core resides below crown (y >= 32)
+      return rects.filter((r) => r.y >= 32)
+    }
+
+    const glowCoreRects = collectSlimeCoreRects('crown-bob:core-glow', 'normal_0')
+    const floatCoreRects = collectSlimeCoreRects('crown-bob:core-float', 'normal_0')
+    const sparkCoreRects = collectSlimeCoreRects('crown-bob:core-spark', 'special_1')
+    expect(glowCoreRects.length).toBeGreaterThan(floatCoreRects.length)
+    // Pure crystal water jelly: zero yellow hues in core-glow or core-spark
+    const isYellowColor = (color: string): boolean => {
+      const c = color.toLowerCase()
+      return c.includes('255, 244, 184') || c === '#fff9d6' || c === '#ffe066' || c === '#e39a28'
+    }
+    expect(glowCoreRects.some((r) => isYellowColor(r.color))).toBe(false)
+    expect(sparkCoreRects.some((r) => isYellowColor(r.color))).toBe(false)
+    expect(sparkCoreRects.some((r) => r.color === '#FFFFFF')).toBe(true)
+
+    // --- Cat side-glance cheek containment: eye lands 100% on #FFF9F0 cream cheek & whisker stays strictly inside outline ---
+    const catPng = pngs.cat
+    const catA0Cell = catManifest.frameIndexByKey.action_0
+    const sideGlanceRects: RecordedRect[] = []
+    drawCatSideGlanceOverlay(
+      (x, y, w, h, color) => sideGlanceRects.push({ x, y, w, h, color }),
+      resolveFaceAnchors(catManifest, 'action_0'),
+      catManifest.palette
+    )
+    expect(sideGlanceRects.length).toBeGreaterThanOrEqual(5)
+    for (const rect of sideGlanceRects) {
+      for (let y = rect.y; y < rect.y + rect.h; y += 1) {
+        for (let x = rect.x; x < rect.x + rect.w; x += 1) {
+          const idx = (y * catPng.width + (catA0Cell * PIXEL_PET_GRID_SIZE + x)) * 4
+          // Every pixel of side-glance eye & 2px whisker sits strictly inside opaque cream cheek (#FFF9F0)
+          expect(
+            catPng.rgba[idx + 3],
+            `cat side-glance (${x},${y}) must stay inside silhouette`
+          ).toBe(255)
+          expect(
+            [catPng.rgba[idx], catPng.rgba[idx + 1], catPng.rgba[idx + 2]],
+            `cat side-glance (${x},${y}) must land cleanly on cream cheek #FFF9F0`
+          ).toEqual([0xff, 0xf9, 0xf0])
+        }
+      }
+    }
+
+    // --- Dog paws-paddle-a/b & dream-paw-a/b color sync & non-interference ---
+    const paddleRects: RecordedRect[] = []
+    drawSpeciesAnatomyLayer(
+      (x, y, w, h, color) => paddleRects.push({ x, y, w, h, color }),
+      dogManifest,
+      {
+        ...dogBasePlan,
+        bodyFrame: 'happy_1',
+        anatomyState: 'shiba-ears-perk:beans-high:nose-wag:paws-paddle-a'
+      },
+      resolveFaceAnchors(dogManifest, 'happy_1')
+    )
+    const bellyPaddleRects = paddleRects.filter((r) => r.y >= 40)
+    expect(bellyPaddleRects.length).toBeGreaterThan(6)
+    // Leaves 08761ee wide matcha bandana (y <= 45) & hind paws (y >= 54) untouched
+    expect(Math.min(...bellyPaddleRects.map((r) => r.y))).toBeGreaterThanOrEqual(46)
+    expect(Math.max(...bellyPaddleRects.map((r) => r.y + r.h - 1))).toBeLessThanOrEqual(53)
+
+    const dreamRects: RecordedRect[] = []
+    drawSpeciesAnatomyLayer(
+      (x, y, w, h, color) => dreamRects.push({ x, y, w, h, color }),
+      dogManifest,
+      {
+        ...dogBasePlan,
+        bodyFrame: 'sleep',
+        anatomyState: 'shiba-ears-droop-twitch:beans-low:nose-gloss:dream-paw-a'
+      },
+      resolveFaceAnchors(dogManifest, 'sleep')
+    )
+    const sleepPawRects = dreamRects.filter((r) => r.y >= 50)
+    expect(sleepPawRects.length).toBeGreaterThan(4)
+    // Lowered dream paw outline sits at y <= 58, keeping 1px #ECDBC4 floor shadow above y=60..61 bottom outline
+    expect(Math.max(...sleepPawRects.map((r) => r.y + r.h - 1))).toBeLessThanOrEqual(58)
+
+    // --- Slime core containment: core-split-a/b on happy_0/happy_1 & sleep core under all gaze offsets stay strictly inside gel ---
+    const slimePng = pngs.slime
+    const assertSlimeCoreInsideGel = (
+      frame: (typeof PIXEL_BODY_FRAME_KEYS)[number],
+      corePose: string
+    ): void => {
+      const cell = slimeManifest.frameIndexByKey[frame]
+      const anchors = resolveFaceAnchors(slimeManifest, frame)
+      const base = resolvePixelPetFramePlan({
+        style: 'slime',
+        emotion: 'calm',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      })
+      for (const gx of [-1, 0, 1]) {
+        for (const gy of [-1, 0, 1]) {
+          const rects: RecordedRect[] = []
+          drawSpeciesAnatomyLayer(
+            (x, y, w, h, color) => rects.push({ x, y, w, h, color }),
+            slimeManifest,
+            { ...base, bodyFrame: frame, anatomyState: `crown-seated:${corePose}` },
+            anchors,
+            gx,
+            gy
+          )
+          const coreRects = rects.filter((r) => r.y > anchors.crownY + 9)
+          expect(coreRects.length).toBeGreaterThan(0)
+          for (const r of coreRects) {
+            for (let y = r.y; y < r.y + r.h; y += 1) {
+              for (let x = r.x; x < r.x + r.w; x += 1) {
+                const idx = (y * slimePng.width + (cell * PIXEL_PET_GRID_SIZE + x)) * 4
+                expect(
+                  slimePng.rgba[idx + 3],
+                  `slime:${frame} ${corePose} (${x},${y}) inside translucent gel body`
+                ).toBeGreaterThanOrEqual(128)
+                const isDarkOutline =
+                  slimePng.rgba[idx] === 0x16 &&
+                  slimePng.rgba[idx + 1] === 0x39 &&
+                  slimePng.rgba[idx + 2] === 0x73
+                expect(
+                  isDarkOutline,
+                  `slime:${frame} ${corePose} gaze=(${gx},${gy}) (${x},${y}) must not overwrite #163973 outline`
+                ).toBe(false)
+              }
+            }
+          }
+        }
+      }
+    }
+    assertSlimeCoreInsideGel('happy_0', 'core-split-a')
+    assertSlimeCoreInsideGel('happy_0', 'core-split-b')
+    assertSlimeCoreInsideGel('happy_1', 'core-split-b')
+    assertSlimeCoreInsideGel('sleep', 'core-float')
+    assertSlimeCoreInsideGel('sleep', 'core-spark')
+    assertSlimeCoreInsideGel('sleep', 'core-glow')
+
+    // --- Slime action_1 compact crown: intact 2x2 prong outlines on both crown-slip and crown-tilt with 0 overhang ---
+    for (const crownPose of ['crown-slip', 'crown-tilt'] as const) {
+      const grid = new Map<string, string>()
+      drawSpeciesAnatomyLayer(
+        (x, y, w, h, color) => {
+          for (let py = y; py < y + h; py += 1) {
+            for (let px = x; px < x + w; px += 1) {
+              grid.set(`${px},${py}`, color)
+            }
+          }
+        },
+        slimeManifest,
+        { ...slimeCalmBase, bodyFrame: 'action_1', anatomyState: `${crownPose}:core-float` },
+        resolveFaceAnchors(slimeManifest, 'action_1')
+      )
+      const cx = crownPose === 'crown-slip' ? 27 : 26
+      const cy = resolveSlimeCrownY(slimeManifest.faceAnchor.crownY ?? 20, 'action_1') + 2
+      const tilt = crownPose === 'crown-tilt' ? 1 : 0
+      // Verify all 3 prong tops retain full 2px-tall #163973 outline (never clipped to 1px by Row 1 fill)
+      for (const [px, py] of [
+        [cx + 2, cy - tilt],
+        [cx + 6, cy],
+        [cx + 10, cy + tilt]
+      ]) {
+        expect(grid.get(`${px},${py}`)).toBe('#163973')
+        expect(grid.get(`${px},${py + 1}`)).toBe('#163973')
+      }
+    }
+
+    // --- resolveUnitOffsetBounds never underestimates rendered bounds on upright/seated poses across all 39 cells ---
+    const defaultPosesBySpecies: Record<(typeof PIXEL_PET_STYLES)[number], string> = {
+      cat: 'ears-upright:whiskers-level:pupil-slit',
+      dog: 'shiba-ears-up:beans-neutral:nose-gloss',
+      slime: 'crown-seated:core-float'
+    }
+    for (const style of PIXEL_PET_STYLES) {
+      const m = getPixelPetManifest(style)
+      const base = resolvePixelPetFramePlan({
+        style,
+        emotion: 'calm',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      })
+      for (const frame of PIXEL_BODY_FRAME_KEYS) {
+        const plan = { ...base, bodyFrame: frame, anatomyState: defaultPosesBySpecies[style] }
+        const rects: RecordedRect[] = []
+        drawSpeciesAnatomyLayer(
+          (x, y, w, h, color) => rects.push({ x, y, w, h, color }),
+          m,
+          plan,
+          resolveFaceAnchors(m, frame)
+        )
+        const ub = resolveUnitOffsetBounds(m, plan)
+        const estMinY = -ub.minOffsetY
+        const actualMinY = Math.min(...rects.map((r) => r.y))
+        expect(
+          estMinY,
+          `${style}:${frame} resolveUnitOffsetBounds must cover actual top y=${actualMinY}`
+        ).toBeLessThanOrEqual(actualMinY)
+      }
+    }
+
+    // Zero stale 41ab95b palette residues across all 3 species & interactive anatomy overlays
+    const staleColors = new Set([
+      '#35212B',
+      '#593944',
+      '#382016',
+      '#6E3E24',
+      '#FFF5E6',
+      '#F3A248',
+      '#AD714E',
+      '#14336B'
+    ])
+    expect(paddleRects.some((r) => staleColors.has(r.color))).toBe(false)
+    expect(dreamRects.some((r) => staleColors.has(r.color))).toBe(false)
+    for (const style of PIXEL_PET_STYLES) {
+      const m = getPixelPetManifest(style)
+      const base = resolvePixelPetFramePlan({
+        style,
+        emotion: 'calm',
+        activity: 'idle',
+        elapsedMs: 0,
+        lipSyncRemainingMs: 0
+      })
+      const rects: RecordedRect[] = []
+      drawSpeciesAnatomyLayer(
+        (x, y, w, h, color) => rects.push({ x, y, w, h, color }),
+        m,
+        base,
+        resolveFaceAnchors(m, base.bodyFrame)
+      )
+      expect(rects.some((r) => staleColors.has(r.color))).toBe(false)
     }
   })
 })

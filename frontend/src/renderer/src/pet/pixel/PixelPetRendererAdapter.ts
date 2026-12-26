@@ -35,6 +35,7 @@ import {
   resolveFaceXShift,
   resolveFaceYShift,
   resolveQuantizedRenderTransform,
+  resolveUnitOffsetBounds,
   type ClampedPixelPetTransform
 } from './pixelPetDraw'
 import { drawBaseSpeciesAttachmentsForMask } from './pixelPetExpressionPrimitives'
@@ -831,7 +832,11 @@ export class PixelPetRendererAdapter {
     const rawSx = idleOverlay.scaleX * (plan.bodyScaleX ?? 1)
     const rawSy = idleOverlay.scaleY * (plan.bodyScaleY ?? 1)
     const clampedTransform = clampPixelPetTransform(manifest, plan, rawSx, rawSy)
-    this.currentTransform = resolveQuantizedRenderTransform(clampedTransform, this.layout.zoom)
+    this.currentTransform = resolveQuantizedRenderTransform(
+      clampedTransform,
+      this.layout.zoom,
+      resolveUnitOffsetBounds(manifest, plan)
+    )
 
     const spriteSheet = getLoadedPixelImage(manifest.spriteSheetUrl)
     const vfxSheet = getLoadedPixelImage(PIXEL_VFX_SHEET_URL)

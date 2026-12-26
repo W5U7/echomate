@@ -84,6 +84,16 @@ function buildSlimeBaseOverlay(ctx: OverlayBuildContext): SpeciesBehaviorOverlay
   const effectiveScaleX = sideCling ? scaleX * 0.92 : scaleX
   const effectiveScaleY = sideCling ? scaleY * 1.06 : scaleY
 
+  const sideClingAnatomyState = !sideCling
+    ? null
+    : ctx.emotion === 'angry'
+      ? 'crown-bob:core-pulse'
+      : ctx.emotion === 'sad'
+        ? 'crown-low:core-sink'
+        : ctx.emotion === 'disappointed'
+          ? 'crown-tilt:core-sink'
+          : 'crown-bob:core-glow'
+
   return {
     ...createNeutralSpeciesOverlay('base_jiggle'),
     bodyFrameOverride,
@@ -94,7 +104,7 @@ function buildSlimeBaseOverlay(ctx: OverlayBuildContext): SpeciesBehaviorOverlay
     extraOffsetX: clingOffsetX,
     scaleX: effectiveScaleX,
     scaleY: effectiveScaleY,
-    ...(sideCling ? { anatomyStateOverride: 'crown-bob:core-glow' } : {})
+    ...(sideClingAnatomyState ? { anatomyStateOverride: sideClingAnatomyState } : {})
   }
 }
 

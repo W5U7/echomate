@@ -136,7 +136,7 @@ const SPECIES_BASE_SILHOUETTES: Readonly<
   Record<PixelPetStyle, { left: number; top: number; right: number; bottom: number }>
 > = {
   cat: { left: 12, top: 10, right: 59, bottom: 61 },
-  dog: { left: 10, top: 11, right: 59, bottom: 61 },
+  dog: { left: 10, top: 12, right: 59, bottom: 61 },
   slime: { left: 8, top: 20, right: 55, bottom: 61 }
 }
 

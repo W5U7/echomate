@@ -117,16 +117,15 @@ export function drawCatSideGlanceOverlay(
   anchors: ResolvedFaceAnchors,
   palette: PixelPetStylePalette
 ): void {
-  const gx = anchors.rx + 4 // Right profile cheek edge (x=42..45 on action_0)
-  const gy = anchors.ey + 1 // y=31
+  const gx = anchors.rx + 2 // Tucked safely inside action_0 cream cheek (x=40..43, clear of brown patch & right outline)
+  const gy = anchors.ey + 1 // y=31..33
   // Single narrow aloof side-glance eye peeking back
   px(gx, gy, 4, 1, palette.eye)
   px(gx + 1, gy + 1, 3, 2, '#4A3342')
   px(gx + 2, gy + 1, 2, 2, palette.eye)
   px(gx + 1, gy + 1, 1, 1, '#FFFFFF')
-  // Single peeking outer whisker on turned profile
-  px(gx + 5, gy + 4, 3, 1, '#B88B80')
-  px(gx + 8, gy + 4, 1, 1, '#D9B4A8')
+  // Short 2px peeking outer whisker strictly inside cheek boundary (x=45..46, y=35; outline at x=50..51)
+  px(gx + 5, gy + 4, 2, 1, '#C99A8E')
 }
 
 export function drawSpeciesCheeks(
@@ -157,8 +156,8 @@ export function drawSpeciesCheeks(
   px(lx - 4, ey + 5, 4, 2, cheek)
   px(rx + 4, ey + 5, 4, 2, cheek)
   if (manifest.style === 'slime') {
-    const isAngry = plan.bodyFrame === 'angry' || plan.emotion === 'angry'
-    // Translucent wet blush glint adapted to angry coral vs cool blue gel
+    const isAngry = plan.bodyFrame === 'angry'
+    // Translucent wet blush glint adapted strictly to angry coral body frame vs cool blue gel
     px(lx - 3, ey + 5, 1, 1, isAngry ? '#FFB8C9' : '#FFD0E6')
     px(rx + 5, ey + 5, 1, 1, isAngry ? '#FFB8C9' : '#FFD0E6')
   }
@@ -281,47 +280,31 @@ function drawCatAnatomyLayer(
     return
   }
 
-  // Native 1x1 tapered dual feline whiskers (4px curved pair per cheek) below blush (ey+5..6)
+  // Delicate 3x1 retro cheek whiskers placed strictly below blush (ey+5..6) in verified white cheeks
   const { lx, rx, ey } = anchors
-  const whiskerMid = '#B88B80'
-  const whiskerTip = '#D9B4A8'
+  const whiskerColor = '#C99A8E'
   const isUpturned = tokens.has('whiskers-up')
   const isBouncing = tokens.has('whiskers-bounce')
   const isDrooping = tokens.has('whiskers-droop')
   const isBristling = tokens.has('whiskers-bristle')
 
-  // Upper whisker pair (3px inner + 1px tapered outer tip)
-  px(lx - 5, ey + 7, 3, 1, whiskerMid)
-  px(rx + 6, ey + 7, 3, 1, whiskerMid)
+  px(lx - 5, ey + 7, 3, 1, whiskerColor)
+  px(rx + 6, ey + 7, 3, 1, whiskerColor)
 
   if (isUpturned) {
-    // Cheerfully lifted outer whisker tips + soft secondary curve
-    px(lx - 6, ey + 6, 1, 1, whiskerTip)
-    px(rx + 9, ey + 6, 1, 1, whiskerTip)
-    px(lx - 4, ey + 9, 2, 1, whiskerTip)
-    px(rx + 6, ey + 9, 2, 1, whiskerTip)
+    // Upturned outer whisker tips strictly outside blush bounds (x=lx-5 and x=rx+8)
+    px(lx - 5, ey + 6, 1, 1, whiskerColor)
+    px(rx + 8, ey + 6, 1, 1, whiskerColor)
   } else if (isBouncing) {
-    px(lx - 6, ey + 7, 1, 1, whiskerTip)
-    px(rx + 9, ey + 7, 1, 1, whiskerTip)
-    px(lx - 4, ey + 8, 2, 1, whiskerTip)
-    px(rx + 6, ey + 8, 2, 1, whiskerTip)
+    px(lx - 4, ey + 8, 2, 1, '#D8B0A4')
+    px(rx + 6, ey + 8, 2, 1, '#D8B0A4')
   } else if (isDrooping) {
-    px(lx - 6, ey + 8, 1, 1, '#A4796F')
-    px(rx + 9, ey + 8, 1, 1, '#A4796F')
-    px(lx - 4, ey + 9, 2, 1, '#C5A096')
-    px(rx + 6, ey + 9, 2, 1, '#C5A096')
+    px(lx - 5, ey + 8, 1, 1, '#B3887D')
+    px(rx + 8, ey + 8, 1, 1, '#B3887D')
   } else if (isBristling) {
-    // Stiff flared bristle whiskers in deeper cocoa brown
-    px(lx - 6, ey + 6, 2, 1, '#8E5F55')
-    px(rx + 8, ey + 6, 2, 1, '#8E5F55')
-    px(lx - 5, ey + 9, 3, 1, '#9B6E60')
-    px(rx + 6, ey + 9, 3, 1, '#9B6E60')
-  } else {
-    // Poised gentle 4px tapered twin whiskers
-    px(lx - 6, ey + 7, 1, 1, whiskerTip)
-    px(rx + 9, ey + 7, 1, 1, whiskerTip)
-    px(lx - 4, ey + 9, 2, 1, whiskerTip)
-    px(rx + 6, ey + 9, 2, 1, whiskerTip)
+    // Stiff flared bristle tips in deeper feline brown (strictly outside blush & keeping base #C99A8E count=2)
+    px(lx - 6, ey + 6, 1, 1, '#9B6E60')
+    px(rx + 9, ey + 6, 1, 1, '#9B6E60')
   }
 
   // Feline air-righting reflex wind-rush balance streaks during airborne physics_fall (OPT-CAT-P4)
@@ -330,7 +313,7 @@ function drawCatAnatomyLayer(
     px(11, 49, 1, 2, '#FFE3B3')
     px(53, 46, 1, 3, '#FFF0D6')
     px(52, 49, 1, 2, '#FFE3B3')
-    px(55, 36, 1, 2, '#F5A252')
+    px(55, 36, 1, 2, '#F6AC63')
     px(56, 34, 1, 2, '#FFD28A')
   }
 }
@@ -344,190 +327,134 @@ function drawCatEars(
   backFacing = false
 ): void {
   const headTop = 16 + yShift
-  const outDeep = '#35212B'
-  const outLit = '#593944'
-  const brown = '#7D5247'
-  const brownHi = '#A67565'
-  const brownSh = '#5B3833'
-  const orange = '#F5A252'
-  const orangeHi = '#FFC178'
-  const orangeSh = '#D67736'
-  const cream = creamColor(bodyFrame)
-
-  // Mirror calico colors on back view and replace pink ear canals with back fur
+  const outline = '#3B2830'
+  const brown = '#7A5348'
+  const brownMid = '#9B6E60'
+  const orange = '#F6AC63'
+  const orangeShade = '#DF8540'
+  // When facing away, mirror calico colors (orange on left-back, brown on right-back) and replace pink ear canals with fur
   const leftFur = backFacing ? orange : brown
-  const leftHi = backFacing ? orangeHi : brownHi
-  const leftSh = backFacing ? orangeSh : brownSh
-  const leftInnerLight = backFacing ? orangeHi : '#FFA8BF'
-  const leftInnerPink = backFacing ? orange : '#F07B9A'
-  const leftTuft = backFacing ? orangeSh : cream
-
+  const leftAccent = backFacing ? orangeShade : creamColor(bodyFrame)
+  const leftInnerLight = backFacing ? orangeShade : '#FFA5BB'
+  const leftInnerPink = backFacing ? orange : '#F07F9B'
   const rightFur = backFacing ? brown : orange
-  const rightHi = backFacing ? brownHi : orangeHi
-  const rightSh = backFacing ? brownSh : orangeSh
-  const rightInnerLight = backFacing ? brownHi : '#FFA8BF'
-  const rightInnerPink = backFacing ? brown : '#F07B9A'
-  const rightTuft = backFacing ? brownSh : cream
+  const rightShade = backFacing ? brownMid : orangeShade
+  const rightInnerLight = backFacing ? brownMid : '#FFA5BB'
+  const rightInnerPink = backFacing ? brown : '#F07F9B'
 
   if (pose === 'ears-airplane') {
     const lx = xShift
-    // Crisp 1x1 flattened swept-back airplane ears seamlessly bridged into head crown
-    // Left airplane ear (x=9..21, y=headTop-1..headTop+5)
-    px(11 + lx, headTop - 1, 6, 1, outLit)
-    px(9 + lx, headTop, 2, 1, outLit)
-    px(11 + lx, headTop, 6, 1, leftHi)
-    px(17 + lx, headTop, 3, 1, outLit)
-    px(9 + lx, headTop + 1, 1, 2, outDeep)
-    px(10 + lx, headTop + 1, 6, 1, leftFur)
-    px(16 + lx, headTop + 1, 4, 1, leftFur)
-    px(10 + lx, headTop + 2, 4, 1, leftFur)
-    px(14 + lx, headTop + 2, 4, 1, leftInnerLight)
-    px(18 + lx, headTop + 2, 2, 1, leftTuft)
-    px(10 + lx, headTop + 3, 2, 1, outDeep)
-    px(12 + lx, headTop + 3, 3, 1, leftSh)
-    px(15 + lx, headTop + 3, 3, 1, leftInnerPink)
-    px(12 + lx, headTop + 4, 4, 1, outDeep)
-
-    // Right airplane ear (x=42..54, y=headTop-1..headTop+5)
-    px(46 + lx, headTop - 1, 6, 1, outLit)
-    px(43 + lx, headTop, 3, 1, outLit)
-    px(46 + lx, headTop, 6, 1, rightHi)
-    px(52 + lx, headTop, 2, 1, outLit)
-    px(53 + lx, headTop + 1, 1, 2, outDeep)
-    px(43 + lx, headTop + 1, 10, 1, rightFur)
-    px(43 + lx, headTop + 2, 2, 1, rightTuft)
-    px(45 + lx, headTop + 2, 4, 1, rightInnerLight)
-    px(49 + lx, headTop + 2, 4, 1, rightFur)
-    px(45 + lx, headTop + 3, 3, 1, rightInnerPink)
-    px(48 + lx, headTop + 3, 3, 1, rightSh)
-    px(51 + lx, headTop + 3, 2, 1, outDeep)
-    px(47 + lx, headTop + 4, 4, 1, outDeep)
+    // Retro 2x2 swept-back flattened airplane ears seamlessly bridged into crown outline
+    // Left airplane ear (x=8..19, y=headTop-2..headTop+5)
+    px(10 + lx, headTop - 2, 4, 2, outline)
+    px(8 + lx, headTop, 2, 2, outline)
+    px(10 + lx, headTop, 4, 2, leftFur)
+    px(14 + lx, headTop, 6, 2, outline)
+    px(10 + lx, headTop + 2, 2, 2, outline)
+    px(12 + lx, headTop + 2, 4, 2, leftFur)
+    px(16 + lx, headTop + 2, 4, 2, leftAccent)
+    px(12 + lx, headTop + 4, 2, 2, outline)
+    px(14 + lx, headTop + 4, 2, 2, leftFur)
+    px(16 + lx, headTop + 4, 2, 2, leftInnerLight)
+    // Right airplane ear (x=44..55, y=headTop-2..headTop+5)
+    px(50 + lx, headTop - 2, 4, 2, outline)
+    px(44 + lx, headTop, 6, 2, outline)
+    px(50 + lx, headTop, 4, 2, rightFur)
+    px(54 + lx, headTop, 2, 2, outline)
+    px(44 + lx, headTop + 2, 4, 2, rightFur)
+    px(48 + lx, headTop + 2, 4, 2, rightShade)
+    px(52 + lx, headTop + 2, 2, 2, outline)
+    px(46 + lx, headTop + 4, 2, 2, rightInnerPink)
+    px(48 + lx, headTop + 4, 2, 2, rightFur)
+    px(50 + lx, headTop + 4, 2, 2, outline)
     return
   }
 
   if (pose === 'ears-droop') {
     const lx = xShift
-    // Crisp 1x1 soft folded drooping calico ears (left x=8..17, right x=46..55)
-    px(12 + lx, headTop + 2, 4, 1, outLit)
-    px(10 + lx, headTop + 3, 2, 1, outLit)
-    px(12 + lx, headTop + 3, 4, 1, leftHi)
-    px(9 + lx, headTop + 4, 1, 1, outLit)
-    px(10 + lx, headTop + 4, 5, 1, leftFur)
-    px(15 + lx, headTop + 4, 1, 1, leftTuft)
-    px(8 + lx, headTop + 5, 1, 3, outDeep)
-    px(9 + lx, headTop + 5, 4, 1, leftFur)
-    px(13 + lx, headTop + 5, 2, 1, leftInnerLight)
-    px(9 + lx, headTop + 6, 3, 1, leftFur)
-    px(12 + lx, headTop + 6, 3, 1, leftInnerPink)
-    px(9 + lx, headTop + 7, 3, 1, leftSh)
-    px(12 + lx, headTop + 7, 2, 1, leftInnerPink)
-    px(9 + lx, headTop + 8, 1, 1, outDeep)
-    px(10 + lx, headTop + 8, 3, 1, leftSh)
-    px(10 + lx, headTop + 9, 4, 1, outDeep)
+    // Retro 2x2 soft folded drooping calico ears (left x=6..15, right x=48..57)
+    px(12 + lx, headTop + 2, 4, 2, outline)
+    px(8 + lx, headTop + 4, 4, 2, outline)
+    px(12 + lx, headTop + 4, 4, 2, leftFur)
+    px(6 + lx, headTop + 6, 2, 2, outline)
+    px(8 + lx, headTop + 6, 4, 2, leftFur)
+    px(12 + lx, headTop + 6, 2, 2, leftInnerLight)
+    px(6 + lx, headTop + 8, 2, 2, outline)
+    px(8 + lx, headTop + 8, 4, 2, leftFur)
+    px(12 + lx, headTop + 8, 2, 2, leftInnerPink)
+    px(8 + lx, headTop + 10, 4, 2, outline)
 
-    px(48 + lx, headTop + 2, 4, 1, outLit)
-    px(48 + lx, headTop + 3, 4, 1, rightHi)
-    px(52 + lx, headTop + 3, 2, 1, outLit)
-    px(48 + lx, headTop + 4, 1, 1, rightTuft)
-    px(49 + lx, headTop + 4, 5, 1, rightFur)
-    px(54 + lx, headTop + 4, 1, 1, outLit)
-    px(55 + lx, headTop + 5, 1, 3, outDeep)
-    px(49 + lx, headTop + 5, 2, 1, rightInnerLight)
-    px(51 + lx, headTop + 5, 4, 1, rightFur)
-    px(49 + lx, headTop + 6, 3, 1, rightInnerPink)
-    px(52 + lx, headTop + 6, 3, 1, rightFur)
-    px(50 + lx, headTop + 7, 2, 1, rightInnerPink)
-    px(52 + lx, headTop + 7, 3, 1, rightSh)
-    px(51 + lx, headTop + 8, 3, 1, rightSh)
-    px(54 + lx, headTop + 8, 1, 1, outDeep)
-    px(50 + lx, headTop + 9, 4, 1, outDeep)
+    px(48 + lx, headTop + 2, 4, 2, outline)
+    px(48 + lx, headTop + 4, 4, 2, rightFur)
+    px(52 + lx, headTop + 4, 4, 2, outline)
+    px(50 + lx, headTop + 6, 2, 2, rightInnerLight)
+    px(52 + lx, headTop + 6, 4, 2, rightFur)
+    px(56 + lx, headTop + 6, 2, 2, outline)
+    px(50 + lx, headTop + 8, 2, 2, rightInnerPink)
+    px(52 + lx, headTop + 8, 4, 2, rightShade)
+    px(56 + lx, headTop + 8, 2, 2, outline)
+    px(52 + lx, headTop + 10, 4, 2, outline)
     return
   }
 
-  // Native 1x1 crisp pointed feline ears (upright / perked / twitch)
+  // Retro 2x2 plump pointed calico ears (upright / perked / twitch)
   const leftLift = pose === 'ears-perked' ? 2 : 0
   const rightLift = pose === 'ears-perked' || pose === 'ears-twitch' ? 2 : 0
   const ly = Math.max(4, headTop - 6 - leftLift)
   const ry = Math.max(4, headTop - 6 - rightLift)
 
-  const drawPointedLeft = (topY: number): void => {
-    const baseY = headTop + 2
-    const span = Math.max(5, baseY - topY)
-    // 1px pointed apex at x=19
-    px(19 + xShift, topY, 1, 1, outLit)
-    px(18 + xShift, topY + 1, 1, 1, outLit)
-    px(19 + xShift, topY + 1, 1, 1, leftHi)
-    px(20 + xShift, topY + 1, 1, 1, outLit)
-    for (let row = 2; row <= span; row += 1) {
-      const y = topY + row
-      const t = row / span
-      const leftEdge = Math.round(19 - t * 3.8)
-      const rightEdge = Math.round(19 + t * 5.2)
-      px(leftEdge + xShift, y, 1, 1, row <= 3 ? outLit : outDeep)
-      if (y < headTop) {
-        px(rightEdge + xShift, y, 1, 1, outLit)
-      }
-      for (let xx = leftEdge + 1; xx < rightEdge; xx += 1) {
-        if (row >= 3 && xx >= leftEdge + 2 && xx <= rightEdge - 2) {
-          const isLower = row >= span - 1
-          px(
-            xx + xShift,
-            y,
-            1,
-            1,
-            isLower && xx === rightEdge - 2 ? leftTuft : row <= 4 ? leftInnerLight : leftInnerPink
-          )
-        } else if (xx === leftEdge + 1) {
-          px(xx + xShift, y, 1, 1, row <= 3 ? leftHi : leftFur)
-        } else {
-          px(xx + xShift, y, 1, 1, xx >= rightEdge - 1 ? leftSh : leftFur)
-        }
-      }
-    }
+  // Left upright/perked pointed ear (x=14..23)
+  px(18 + xShift, ly, 2, 2, outline)
+  px(16 + xShift, ly + 2, 2, 2, outline)
+  px(18 + xShift, ly + 2, 2, 2, leftFur)
+  px(20 + xShift, ly + 2, 2, 2, outline)
+  px(14 + xShift, ly + 4, 2, 2, outline)
+  px(16 + xShift, ly + 4, 4, 2, leftFur)
+  px(20 + xShift, ly + 4, 2, 2, leftAccent)
+  px(22 + xShift, ly + 4, 2, 2, outline)
+  px(14 + xShift, headTop, 2, 2, outline)
+  px(16 + xShift, headTop, 2, 2, leftFur)
+  px(18 + xShift, headTop, 2, 2, leftInnerLight)
+  px(20 + xShift, headTop, 4, 2, leftAccent)
+  px(14 + xShift, headTop + 2, 2, 2, outline)
+  px(16 + xShift, headTop + 2, 2, 2, leftAccent)
+  px(18 + xShift, headTop + 2, 2, 2, leftInnerPink)
+  if (leftLift > 0) {
+    // Extend lower ear base seamlessly into crown with closed inner outline
+    px(14 + xShift, headTop - 2, 2, 2, outline)
+    px(16 + xShift, headTop - 2, 2, 2, leftFur)
+    px(18 + xShift, headTop - 2, 2, 2, leftInnerLight)
+    px(20 + xShift, headTop - 2, 2, 2, leftAccent)
+    px(22 + xShift, headTop - 2, 2, 2, outline)
   }
 
-  const drawPointedRight = (topY: number): void => {
-    const baseY = headTop + 2
-    const span = Math.max(5, baseY - topY)
-    // 1px pointed apex at x=44 (mirrored around x=31.5)
-    px(44 + xShift, topY, 1, 1, outLit)
-    px(43 + xShift, topY + 1, 1, 1, outLit)
-    px(44 + xShift, topY + 1, 1, 1, rightHi)
-    px(45 + xShift, topY + 1, 1, 1, outLit)
-    for (let row = 2; row <= span; row += 1) {
-      const y = topY + row
-      const t = row / span
-      const leftEdge = Math.round(44 - t * 5.2)
-      const rightEdge = Math.round(44 + t * 3.8)
-      if (y < headTop) {
-        px(leftEdge + xShift, y, 1, 1, outLit)
-      }
-      px(rightEdge + xShift, y, 1, 1, row <= 3 ? outLit : outDeep)
-      for (let xx = leftEdge + 1; xx < rightEdge; xx += 1) {
-        if (row >= 3 && xx >= leftEdge + 2 && xx <= rightEdge - 2) {
-          const isLower = row >= span - 1
-          px(
-            xx + xShift,
-            y,
-            1,
-            1,
-            isLower && xx === leftEdge + 2 ? rightTuft : row <= 4 ? rightInnerLight : rightInnerPink
-          )
-        } else if (xx === rightEdge - 1) {
-          px(xx + xShift, y, 1, 1, row <= 3 ? rightHi : rightSh)
-        } else {
-          px(xx + xShift, y, 1, 1, rightFur)
-        }
-      }
-    }
+  // Right upright/twitch/perked pointed ear (x=40..49)
+  px(44 + xShift, ry, 2, 2, outline)
+  px(42 + xShift, ry + 2, 2, 2, outline)
+  px(44 + xShift, ry + 2, 2, 2, rightFur)
+  px(46 + xShift, ry + 2, 2, 2, outline)
+  px(40 + xShift, ry + 4, 2, 2, outline)
+  px(42 + xShift, ry + 4, 4, 2, rightFur)
+  px(46 + xShift, ry + 4, 2, 2, rightShade)
+  px(48 + xShift, ry + 4, 2, 2, outline)
+  px(40 + xShift, headTop, 4, 2, rightFur)
+  px(44 + xShift, headTop, 2, 2, rightInnerPink)
+  px(46 + xShift, headTop, 2, 2, rightFur)
+  px(48 + xShift, headTop, 2, 2, outline)
+  px(44 + xShift, headTop + 2, 2, 2, rightInnerPink)
+  px(46 + xShift, headTop + 2, 2, 2, rightFur)
+  px(48 + xShift, headTop + 2, 2, 2, outline)
+  if (rightLift > 0) {
+    px(40 + xShift, headTop - 2, 2, 2, outline)
+    px(42 + xShift, headTop - 2, 2, 2, rightFur)
+    px(44 + xShift, headTop - 2, 2, 2, rightInnerLight)
+    px(46 + xShift, headTop - 2, 2, 2, rightFur)
+    px(48 + xShift, headTop - 2, 2, 2, outline)
   }
-
-  drawPointedLeft(ly)
-  drawPointedRight(ry)
 }
 
 function creamColor(bodyFrame: PixelPetBodyFrameKey): string {
-  return bodyFrame === 'angry' ? '#FFF0F4' : '#FFF7EC'
+  return bodyFrame === 'angry' ? '#FFF1F4' : '#FFF9F0'
 }
 
 function drawDogAnatomyLayer(
@@ -581,63 +508,54 @@ function drawDogAnatomyLayer(
   ) {
     if (plan.bodyFrame === 'action_0') {
       px(50, 22, 2, 1, '#FFE3A8')
-      px(53, 21, 1, 1, '#F3A248')
+      px(53, 21, 1, 1, '#F4A950')
     } else {
       const wagY = plan.bodyFrame === 'happy_1' ? 29 : 33
       px(60, wagY, 2, 1, '#FFE3A8')
-      px(61, wagY + 2, 1, 1, '#F3A248')
+      px(61, wagY + 2, 1, 1, '#F4A950')
     }
   }
 
-  // OPT-DOG-P4: Alternating airborne front-paw paddling overlay on happy_1 (cleanly replaces tucked paws!)
+  // OPT-DOG-P4: Alternating airborne front-paw paddling overlay on 08761ee happy_1 (0 double paws, bandana & hind paws untouched!)
   if (tokens.has('paws-paddle-a') || tokens.has('paws-paddle-b')) {
     const phaseA = tokens.has('paws-paddle-a')
-    // Mask out happy_1's static tucked front paws (y=43..50) over cream belly + orange side flanks (zero double paws!)
-    px(22, 44, 20, 8, '#FFF5E6')
-    px(20, 44, 2, 8, '#F3A248')
-    px(42, 44, 2, 8, '#F3A248')
-    // Restore clean matcha bandana lower tip & crisp outline cleanly above paddling paws (y=43..46)
-    px(27, 43, 11, 1, '#44B699')
-    px(26, 43, 1, 1, '#382016')
-    px(38, 43, 1, 1, '#382016')
-    px(28, 44, 9, 1, '#2B8A73')
-    px(27, 44, 1, 1, '#382016')
-    px(37, 44, 1, 1, '#382016')
-    px(30, 45, 5, 1, '#2B8A73')
-    px(29, 45, 1, 1, '#382016')
-    px(35, 45, 1, 1, '#382016')
-    px(30, 46, 5, 1, '#382016')
+    // Wide 08761ee matcha bandana ends cleanly at y=45; mask ONLY static tucked front paws at y=48..51
+    // onto the exact 08761ee cream belly (#FFF7EA, x=18..45) for seamless zero-patch integration
+    px(18, 48, 28, 4, '#FFF7EA')
 
     const leftY = phaseA ? 46 : 50
     const rightY = phaseA ? 50 : 46
     const drawPaddlePaw = (x: number, y: number): void => {
-      px(x, y, 5, 1, '#382016')
-      px(x - 1, y + 1, 1, 3, '#382016')
-      px(x + 5, y + 1, 1, 3, '#382016')
-      px(x, y + 1, 5, 3, '#FFF5E6')
-      px(x + 1, y + 2, 3, 2, '#AD714E')
-      px(x, y + 4, 5, 1, '#382016')
+      // Soft retro 08761ee-styled paddling paw (6x4px) staying cleanly above hind paws (y=54..55)
+      px(x, y, 6, 1, '#ECDBC4')
+      px(x, y + 1, 6, 2, '#FFF7EA')
+      px(x + 1, y + 1, 4, 2, '#BA8250')
+      px(x, y + 3, 6, 1, '#3D261C')
     }
-    drawPaddlePaw(21, leftY)
+    drawPaddlePaw(20, leftY)
     drawPaddlePaw(38, rightY)
-    // Tiny crisp 1px motion tick arcs showing alternating swimming rhythm
-    px(19, phaseA ? leftY - 1 : leftY + 5, 2, 1, '#FFE3A8')
-    px(43, phaseA ? rightY + 5 : rightY - 1, 2, 1, '#FFE3A8')
+    // Subtle motion tick arcs beside alternating paddling paws
+    px(18, phaseA ? leftY : leftY + 2, 2, 1, '#FFE3A8')
+    px(44, phaseA ? rightY + 2 : rightY, 2, 1, '#FFE3A8')
   }
 
-  // OPT-DOG-P4: Local paw & ear-tip micro-twitch during dog_dream_run (replaces whole-body horizontal slide)
+  // OPT-DOG-P4: Local paw & ear-tip micro-twitch during dog_dream_run (replaces static sleep paws cleanly)
   if (tokens.has('dream-paw-a') || tokens.has('dream-paw-b')) {
     const phaseA = tokens.has('dream-paw-a')
-    const leftPawY = phaseA ? 55 : 57
-    const rightPawY = phaseA ? 57 : 55
-    px(22, leftPawY, 4, 3, '#FFF5E6')
-    px(22, leftPawY + 3, 4, 1, '#382016')
-    px(23, leftPawY + 1, 2, 1, '#AD714E')
-    px(38, rightPawY, 4, 3, '#FFF5E6')
-    px(38, rightPawY + 3, 4, 1, '#382016')
-    px(39, rightPawY + 1, 2, 1, '#AD714E')
-    // Subtle dream running motion spark beside active twitching paw
-    px(phaseA ? 20 : 43, 55, 1, 2, '#FFE3A8')
+    // Mask static dog:sleep front paw pads (x=26..27 and x=36..37, y=54..57) so paws twitch cleanly with 0 ghost pads
+    px(24, 54, 4, 4, '#FFF7EA')
+    px(36, 54, 4, 4, '#FFF7EA')
+    // Keep lowered paw outline at y=58 (leaving 1px #ECDBC4 shadow separation above y=60..61 bottom outline)
+    const leftPawY = phaseA ? 53 : 55
+    const rightPawY = phaseA ? 55 : 53
+    px(24, leftPawY, 4, 2, '#FFF7EA')
+    px(26, leftPawY + 1, 2, 2, '#BA8250')
+    px(24, leftPawY + 3, 4, 1, '#3D261C')
+    px(36, rightPawY, 4, 2, '#FFF7EA')
+    px(36, rightPawY + 1, 2, 2, '#BA8250')
+    px(36, rightPawY + 3, 4, 1, '#3D261C')
+    // Subtle dream running motion spark beside active raised paw
+    px(phaseA ? 22 : 40, 53, 2, 1, '#FFE3A8')
   }
 }
 
@@ -649,151 +567,127 @@ function drawDogEars(
   yShift: number
 ): void {
   const headTop = 16 + yShift
-  const outDeep = '#382016'
-  const outLit = '#6E3E24'
-  const fur = bodyFrame === 'angry' ? '#F5893D' : '#F3A248'
-  const furHi = '#FFB963'
-  const shade = '#D87B2F'
-  const innerPink = '#F7B4A8'
-  const innerCream = '#FFF5E6'
+  const outline = '#3D261C'
+  const fur = bodyFrame === 'angry' ? '#F29446' : '#F4A950'
+  const shade = '#DA7F35'
+  const innerPink = '#F7A89E'
+  const innerCream = '#FFF7EA'
 
   if (pose === 'shiba-ears-pin') {
-    // Crisp 1x1 pinned-back alert Shiba ears (left x=9..21, right x=42..54)
-    px(11 + xShift, headTop, 6, 1, outLit)
-    px(9 + xShift, headTop + 1, 2, 1, outLit)
-    px(11 + xShift, headTop + 1, 7, 1, furHi)
-    px(18 + xShift, headTop + 1, 2, 1, outLit)
-    px(9 + xShift, headTop + 2, 1, 2, outDeep)
-    px(10 + xShift, headTop + 2, 9, 1, fur)
-    px(10 + xShift, headTop + 3, 4, 1, fur)
-    px(14 + xShift, headTop + 3, 3, 1, shade)
-    px(17 + xShift, headTop + 3, 2, 1, fur)
-    px(10 + xShift, headTop + 4, 6, 1, outDeep)
+    // Retro 2x2 alert pinned-back Shiba ears seamlessly bridged into rounded head outline (x=8..55)
+    px(10 + xShift, headTop, 4, 2, outline)
+    px(8 + xShift, headTop + 2, 2, 2, outline)
+    px(10 + xShift, headTop + 2, 4, 2, fur)
+    px(14 + xShift, headTop + 2, 6, 2, outline)
+    px(10 + xShift, headTop + 4, 2, 2, outline)
+    px(12 + xShift, headTop + 4, 2, 2, fur)
+    px(14 + xShift, headTop + 4, 2, 2, shade)
+    px(16 + xShift, headTop + 4, 4, 2, fur)
 
-    px(46 + xShift, headTop, 6, 1, outLit)
-    px(43 + xShift, headTop + 1, 2, 1, outLit)
-    px(45 + xShift, headTop + 1, 7, 1, furHi)
-    px(52 + xShift, headTop + 1, 2, 1, outLit)
-    px(53 + xShift, headTop + 2, 1, 2, outDeep)
-    px(44 + xShift, headTop + 2, 9, 1, fur)
-    px(44 + xShift, headTop + 3, 2, 1, fur)
-    px(46 + xShift, headTop + 3, 3, 1, shade)
-    px(49 + xShift, headTop + 3, 4, 1, fur)
-    px(47 + xShift, headTop + 4, 6, 1, outDeep)
+    px(50 + xShift, headTop, 4, 2, outline)
+    px(44 + xShift, headTop + 2, 6, 2, outline)
+    px(50 + xShift, headTop + 2, 4, 2, fur)
+    px(54 + xShift, headTop + 2, 2, 2, outline)
+    px(44 + xShift, headTop + 4, 4, 2, fur)
+    px(48 + xShift, headTop + 4, 2, 2, shade)
+    px(50 + xShift, headTop + 4, 2, 2, fur)
+    px(52 + xShift, headTop + 4, 2, 2, outline)
     return
   }
 
   if (pose === 'shiba-ears-droop' || pose === 'shiba-ears-droop-twitch') {
     const rightTwitch = pose === 'shiba-ears-droop-twitch' ? -1 : 0
-    // Crisp 1x1 soft drooped Shiba ears (left x=8..17, right x=46..55; subtle 1px dream twitch on right ear)
-    px(11 + xShift, headTop + 2, 5, 1, outLit)
-    px(9 + xShift, headTop + 3, 2, 1, outLit)
-    px(11 + xShift, headTop + 3, 5, 1, furHi)
-    px(8 + xShift, headTop + 4, 1, 4, outDeep)
-    px(9 + xShift, headTop + 4, 5, 1, fur)
-    px(14 + xShift, headTop + 4, 2, 1, shade)
-    px(9 + xShift, headTop + 5, 2, 1, fur)
-    px(11 + xShift, headTop + 5, 3, 1, innerPink)
-    px(14 + xShift, headTop + 5, 2, 1, fur)
-    px(9 + xShift, headTop + 6, 2, 1, fur)
-    px(11 + xShift, headTop + 6, 3, 1, innerCream)
-    px(14 + xShift, headTop + 6, 1, 1, shade)
-    px(9 + xShift, headTop + 7, 4, 1, shade)
-    px(9 + xShift, headTop + 8, 5, 1, outDeep)
+    // Retro 2x2 wide floppy drooped Shiba ears (left x=6..15, right x=48..57; subtle dream twitch on right ear)
+    px(10 + xShift, headTop + 2, 6, 2, outline)
+    px(8 + xShift, headTop + 4, 2, 2, outline)
+    px(10 + xShift, headTop + 4, 4, 2, fur)
+    px(14 + xShift, headTop + 4, 2, 2, shade)
+    px(6 + xShift, headTop + 6, 2, 2, outline)
+    px(8 + xShift, headTop + 6, 2, 2, fur)
+    px(10 + xShift, headTop + 6, 4, 2, innerPink)
+    px(6 + xShift, headTop + 8, 2, 2, outline)
+    px(8 + xShift, headTop + 8, 4, 2, fur)
+    px(12 + xShift, headTop + 8, 2, 2, shade)
+    px(8 + xShift, headTop + 10, 4, 2, outline)
 
-    px(48 + xShift, headTop + 2 + rightTwitch, 5, 1, outLit)
-    px(48 + xShift, headTop + 3 + rightTwitch, 5, 1, furHi)
-    px(53 + xShift, headTop + 3 + rightTwitch, 2, 1, outLit)
-    px(55 + xShift, headTop + 4 + rightTwitch, 1, 4, outDeep)
-    px(48 + xShift, headTop + 4 + rightTwitch, 2, 1, shade)
-    px(50 + xShift, headTop + 4 + rightTwitch, 5, 1, fur)
-    px(48 + xShift, headTop + 5 + rightTwitch, 2, 1, fur)
-    px(50 + xShift, headTop + 5 + rightTwitch, 3, 1, innerPink)
-    px(53 + xShift, headTop + 5 + rightTwitch, 2, 1, fur)
-    px(49 + xShift, headTop + 6 + rightTwitch, 1, 1, shade)
-    px(50 + xShift, headTop + 6 + rightTwitch, 3, 1, innerCream)
-    px(53 + xShift, headTop + 6 + rightTwitch, 2, 1, fur)
-    px(51 + xShift, headTop + 7 + rightTwitch, 4, 1, shade)
-    px(50 + xShift, headTop + 8 + rightTwitch, 5, 1, outDeep)
+    px(48 + xShift, headTop + 2 + rightTwitch, 6, 2, outline)
+    px(48 + xShift, headTop + 4 + rightTwitch, 2, 2, shade)
+    px(50 + xShift, headTop + 4 + rightTwitch, 4, 2, fur)
+    px(54 + xShift, headTop + 4 + rightTwitch, 2, 2, outline)
+    px(50 + xShift, headTop + 6 + rightTwitch, 4, 2, innerPink)
+    px(54 + xShift, headTop + 6 + rightTwitch, 2, 2, fur)
+    px(56 + xShift, headTop + 6 + rightTwitch, 2, 2, outline)
+    px(50 + xShift, headTop + 8 + rightTwitch, 2, 2, shade)
+    px(52 + xShift, headTop + 8 + rightTwitch, 4, 2, fur)
+    px(56 + xShift, headTop + 8 + rightTwitch, 2, 2, outline)
+    px(52 + xShift, headTop + 10 + rightTwitch, 4, 2, outline)
     return
   }
 
-  // Native 1x1 rounded-triangle Shiba Inu ears (up / perk / twitch / tilt)
-  const leftLift = pose === 'shiba-ears-perk' ? 2 : pose === 'shiba-ears-tilt' ? -1 : 0
+  // Retro 2x2 plump rounded-triangle Shiba Inu ears (up / perk / twitch / tilt)
+  const leftLift = pose === 'shiba-ears-perk' ? 2 : pose === 'shiba-ears-tilt' ? -2 : 0
   const rightLift =
     pose === 'shiba-ears-perk' || pose === 'shiba-ears-tilt' || pose === 'shiba-ears-twitch' ? 2 : 0
-  const ly = Math.max(5, headTop - 5 - leftLift)
-  const ry = Math.max(5, headTop - 5 - rightLift)
+  const ly = Math.max(4, headTop - 4 - leftLift)
+  const ry = Math.max(4, headTop - 4 - rightLift)
   const leftOut = pose === 'shiba-ears-tilt' ? -2 : 0
 
-  const drawShibaLeft = (topY: number): void => {
-    const baseY = headTop + 3
-    const span = Math.max(5, baseY - topY)
-    const apexX = 16 + xShift + leftOut
-    // Rounded 2px Shiba ear tip
-    px(apexX, topY, 2, 1, outLit)
-    px(apexX - 1, topY + 1, 1, 1, outLit)
-    px(apexX, topY + 1, 2, 1, furHi)
-    px(apexX + 2, topY + 1, 1, 1, outLit)
-    for (let row = 2; row <= span; row += 1) {
-      const y = topY + row
-      const t = row / span
-      const leftEdge = Math.round(apexX - 1 - t * 3.4)
-      const rightEdge = Math.round(apexX + 2 + t * 3.6)
-      px(leftEdge, y, 1, 1, row <= 3 ? outLit : outDeep)
-      if (y < headTop) {
-        px(rightEdge, y, 1, 1, outLit)
-      }
-      for (let xx = leftEdge + 1; xx < rightEdge; xx += 1) {
-        if (row >= 3 && xx >= leftEdge + 2 && xx <= rightEdge - 2) {
-          px(xx, y, 1, 1, row >= span - 1 ? innerCream : innerPink)
-        } else if (xx === leftEdge + 1) {
-          px(xx, y, 1, 1, row <= 3 ? furHi : fur)
-        } else {
-          px(xx, y, 1, 1, row >= span - 1 ? shade : fur)
-        }
-      }
-    }
+  // Left Shiba rounded ear
+  px(14 + xShift + leftOut, ly, 4, 2, outline)
+  px(12 + xShift + leftOut, ly + 2, 2, 2, outline)
+  px(14 + xShift + leftOut, ly + 2, 4, 2, fur)
+  px(18 + xShift + leftOut, ly + 2, 2, 2, outline)
+  px(10 + xShift + leftOut, ly + 4, 2, 2, outline)
+  px(12 + xShift + leftOut, ly + 4, 2, 2, fur)
+  px(14 + xShift + leftOut, ly + 4, 2, 2, shade)
+  px(16 + xShift + leftOut, ly + 4, 4, 2, fur)
+  px(10 + xShift + leftOut, headTop + 2, 2, 2, outline)
+  px(12 + xShift + leftOut, headTop + 2, 2, 2, fur)
+  px(14 + xShift + leftOut, headTop + 2, 4, 2, innerPink)
+  px(10 + xShift + leftOut, headTop + 4, 2, 2, outline)
+  px(12 + xShift + leftOut, headTop + 4, 4, 2, fur)
+  px(16 + xShift + leftOut, headTop + 4, 2, 2, innerCream)
+  if (pose === 'shiba-ears-tilt') {
+    // Seamlessly bridge tilted left ear into rounded forehead crown
+    px(16 + xShift + leftOut, headTop + 2, 4, 2, fur)
+    px(18 + xShift + leftOut, headTop + 4, 2, 2, fur)
+  }
+  if (leftLift > 0) {
+    px(20 + xShift, headTop - 2, 2, 2, outline)
+    px(10 + xShift, headTop, 2, 2, outline)
+    px(12 + xShift, headTop, 2, 2, fur)
+    px(14 + xShift, headTop, 4, 2, innerPink)
+    px(18 + xShift, headTop, 2, 2, fur)
   }
 
-  const drawShibaRight = (topY: number): void => {
-    const baseY = headTop + 3
-    const span = Math.max(5, baseY - topY)
-    const apexX = 46 + xShift
-    // Rounded 2px Shiba ear tip
-    px(apexX, topY, 2, 1, outLit)
-    px(apexX - 1, topY + 1, 1, 1, outLit)
-    px(apexX, topY + 1, 2, 1, furHi)
-    px(apexX + 2, topY + 1, 1, 1, outLit)
-    for (let row = 2; row <= span; row += 1) {
-      const y = topY + row
-      const t = row / span
-      const leftEdge = Math.round(apexX - 1 - t * 3.6)
-      const rightEdge = Math.round(apexX + 2 + t * 3.4)
-      if (y < headTop) {
-        px(leftEdge, y, 1, 1, outLit)
-      }
-      px(rightEdge, y, 1, 1, row <= 3 ? outLit : outDeep)
-      for (let xx = leftEdge + 1; xx < rightEdge; xx += 1) {
-        if (row >= 3 && xx >= leftEdge + 2 && xx <= rightEdge - 2) {
-          px(xx, y, 1, 1, row >= span - 1 ? innerCream : innerPink)
-        } else if (xx === rightEdge - 1) {
-          px(xx, y, 1, 1, row <= 3 ? furHi : shade)
-        } else {
-          px(xx, y, 1, 1, fur)
-        }
-      }
-    }
+  // Right Shiba rounded ear
+  px(46 + xShift, ry, 4, 2, outline)
+  px(44 + xShift, ry + 2, 2, 2, outline)
+  px(46 + xShift, ry + 2, 4, 2, fur)
+  px(50 + xShift, ry + 2, 2, 2, outline)
+  px(44 + xShift, ry + 4, 4, 2, fur)
+  px(48 + xShift, ry + 4, 2, 2, shade)
+  px(50 + xShift, ry + 4, 2, 2, fur)
+  px(52 + xShift, ry + 4, 2, 2, outline)
+  px(46 + xShift, headTop + 2, 4, 2, innerPink)
+  px(50 + xShift, headTop + 2, 2, 2, fur)
+  px(52 + xShift, headTop + 2, 2, 2, outline)
+  px(46 + xShift, headTop + 4, 2, 2, innerCream)
+  px(48 + xShift, headTop + 4, 4, 2, fur)
+  px(52 + xShift, headTop + 4, 2, 2, outline)
+  if (rightLift > 0) {
+    px(42 + xShift, headTop - 2, 2, 2, outline)
+    px(44 + xShift, headTop, 2, 2, fur)
+    px(46 + xShift, headTop, 4, 2, innerPink)
+    px(50 + xShift, headTop, 2, 2, fur)
+    px(52 + xShift, headTop, 2, 2, outline)
   }
-
-  drawShibaLeft(ly)
-  drawShibaRight(ry)
 }
 
 function drawDogBeanBrows(px: PixelPlotter, pose: string, anchors: ResolvedFaceAnchors): void {
   const { lx, rx, browY } = anchors
-  const beanColor = '#FFF5E6'
-  const beanShade = '#D87B2F'
+  const beanColor = '#FFF7EA'
+  const beanShade = '#DA7F35'
 
   if (pose === 'beans-high') {
     px(lx + 1, browY - 1, 2, 2, beanColor)
@@ -848,7 +742,7 @@ function drawDogNose(
       : 0
   const ny = anchors.noseY + sniffLift
   // Glossy dark Shiba button nose + wet highlight pixel
-  px(anchors.mx - 1, ny, 4, 2, '#382016')
+  px(anchors.mx - 1, ny, 4, 2, '#3D261C')
   px(anchors.mx, ny, 1, 1, '#B89B8B')
 }
 
@@ -885,9 +779,11 @@ function drawSlimeAnatomyLayer(
             ? 'core-sink'
             : tokens.has('core-spark')
               ? 'core-spark'
-              : tokens.has('core-droplets')
-                ? 'core-droplets'
-                : 'core-float'
+              : tokens.has('core-glow')
+                ? 'core-glow'
+                : tokens.has('core-droplets')
+                  ? 'core-droplets'
+                  : 'core-float'
   drawSlimeCore(px, corePose, anchors, pupilOffsetX, pupilOffsetY, plan.bodyFrame)
 }
 
@@ -904,67 +800,56 @@ function drawSlimeCrown(
         ? '#182E5E'
         : bodyFrame === 'disappointed'
           ? '#22365C'
-          : '#14336B'
-  const goldHi = '#FFF7B2'
-  const gold = '#FFD859'
-  const shade = '#DC8E22'
-  const gem = bodyFrame === 'angry' ? '#4CE0FF' : '#FF4D7D'
-  const gemGlint = '#FFF0F5'
+          : '#163973'
+  const gold = '#FFE066'
+  const shade = '#E39A28'
+  const gem = bodyFrame === 'angry' ? '#4CE0FF' : '#FF4A78'
+  const gemGlint = '#FFD0DC'
 
-  // OPT-SLIME-P3: Snug compact 14px crown on narrow teardrop action_1 (x=25..38) -> zero floating overhang!
+  // Compact 14px x 8px retro 2x2 crown on narrow teardrop action_1 (x=25..38 / 26..39 / 27..40) -> zero floating overhang
   if (bodyFrame === 'action_1') {
-    const cx = 25
+    const cx = pose === 'crown-slip' ? 27 : pose === 'crown-tilt' ? 26 : 25
     const cy =
       pose === 'crown-pop'
-        ? Math.max(4, baseCrownY - 2)
-        : pose === 'crown-slip'
-          ? baseCrownY + 2
-          : pose === 'crown-bob'
-            ? Math.max(4, baseCrownY - 1)
-            : baseCrownY + 1
-    const tilt = pose === 'crown-slip' || pose === 'crown-tilt' ? 1 : 0
+        ? Math.max(4, baseCrownY)
+        : pose === 'crown-bob'
+          ? Math.max(4, baseCrownY + 1)
+          : pose === 'crown-low'
+            ? baseCrownY + 3
+            : baseCrownY + 2
+    // Match standard crown: crown-slip slides cleanly right with intact 2x2 prongs; only crown-tilt tilts 1px
+    const tilt = pose === 'crown-tilt' ? 1 : 0
 
-    // 14px-wide native 1x1 royal crown (x = cx..cx+13, y = cy..cy+8)
-    // Top 3 prong tips
-    px(cx + 1, cy + 1 - tilt, 2, 1, outline)
-    px(cx + 6, cy, 2, 1, outline)
-    px(cx + 11, cy + 1 + tilt, 2, 1, outline)
-    // Prong pearls & valleys
-    px(cx, cy + 2 - tilt, 1, 2, outline)
-    px(cx + 1, cy + 2 - tilt, 2, 1, goldHi)
-    px(cx + 3, cy + 2, 2, 1, outline)
-    px(cx + 5, cy + 1, 1, 2, outline)
-    px(cx + 6, cy + 1, 2, 2, goldHi)
-    px(cx + 8, cy + 1, 1, 2, outline)
-    px(cx + 9, cy + 2, 2, 1, outline)
-    px(cx + 11, cy + 2 + tilt, 2, 1, gold)
-    px(cx + 13, cy + 2 + tilt, 1, 2, outline)
-    // Upper crown band
-    px(cx, cy + 3, 1, 5, outline)
-    px(cx + 13, cy + 3, 1, 5, outline)
-    px(cx + 1, cy + 3, 3, 1, gold)
-    px(cx + 4, cy + 3, 1, 1, outline)
-    px(cx + 5, cy + 3, 4, 1, gold)
-    px(cx + 9, cy + 3, 1, 1, outline)
-    px(cx + 10, cy + 3, 3, 1, shade)
-    // Mid bright gold band
-    px(cx + 1, cy + 4, 10, 2, gold)
-    px(cx + 2, cy + 4, 3, 1, goldHi)
-    px(cx + 11, cy + 4, 2, 2, shade)
-    // Gem band
-    px(cx + 1, cy + 6, 4, 2, shade)
-    px(cx + 5, cy + 6, 4, 2, gem)
-    px(cx + 6, cy + 6, 1, 1, gemGlint)
-    px(cx + 9, cy + 6, 4, 2, shade)
-    px(cx + 2, cy + 6, 2, 1, gold)
-    px(cx + 10, cy + 6, 2, 1, gold)
-    // Curved bottom rim resting snugly on teardrop apex
-    px(cx + 1, cy + 8, 12, 1, outline)
+    // Row 0: 3 chunky 2x2 prong tips (all preserve full 2px vertical outline thickness)
+    px(cx + 2, cy - tilt, 2, 2, outline)
+    px(cx + 6, cy, 2, 2, outline)
+    px(cx + 10, cy + tilt, 2, 2, outline)
+    // Row 1: prong shine & outline valleys (never overwrite tilted right prong outline)
+    px(cx, cy + 2, 2, 2, outline)
+    px(cx + 2, cy + 2 - tilt, 2, 2 + tilt, '#FFFFFF')
+    px(cx + 4, cy + 2, 2, 2, outline)
+    px(cx + 6, cy + 2, 2, 2, '#FFFFFF')
+    px(cx + 8, cy + 2, 2, 2, outline)
+    px(cx + 10, cy + 2 + tilt, 2, 2 - tilt, gold)
+    px(cx + 12, cy + 2, 2, 2, outline)
+    // Row 2: mid bright gold band
+    px(cx, cy + 4, 2, 2, outline)
+    px(cx + 2, cy + 4, 8, 2, gold)
+    px(cx + 10, cy + 4, 2, 2, shade)
+    px(cx + 12, cy + 4, 2, 2, outline)
+    // Row 3: gem band & shaded base trim resting flush on teardrop dome
+    px(cx, cy + 6, 2, 2, outline)
+    px(cx + 2, cy + 6, 2, 2, shade)
+    px(cx + 4, cy + 6, 2, 2, gold)
+    px(cx + 6, cy + 6, 2, 2, gem)
+    px(cx + 8, cy + 6, 2, 2, gold)
+    px(cx + 10, cy + 6, 2, 2, shade)
+    px(cx + 12, cy + 6, 2, 2, outline)
     return
   }
 
-  // Standard native 1x1 royal miniature crown (18px wide: x=cx..cx+17, height 10px: y=cy..cy+9)
-  let cx = 23
+  // Standard retro 2x2 royal miniature crown (20px wide: x=cx..cx+19, height 10px: y=cy..cy+9)
+  let cx = 22
   let cy = baseCrownY
   let tilt = 0
 
@@ -973,58 +858,56 @@ function drawSlimeCrown(
   } else if (pose === 'crown-pop') {
     cy = Math.max(4, baseCrownY - 2)
   } else if (pose === 'crown-tilt') {
-    cx = 24
+    cx = 23
     tilt = 1
   } else if (pose === 'crown-slip') {
     cx = 26
     cy = baseCrownY + 2
-    tilt = 1
   } else if (pose === 'crown-low') {
     cy = baseCrownY + 2
   }
 
-  // Row 0..1: 3 crisp 1x1 pointed crown prongs with golden tips
-  px(cx + 2, cy + 1 - tilt, 2, 1, outline)
-  px(cx + 8, cy, 2, 1, outline)
-  px(cx + 14, cy + 1 + tilt, 2, 1, outline)
+  // Row 0 (top 3 prongs, tilted cleanly when pose === 'crown-tilt' with intact 2px outlines)
+  px(cx + 2, cy - tilt, 2, 2, outline)
+  px(cx + 8, cy, 4, 2, outline)
+  px(cx + 16, cy + tilt, 2, 2, outline)
 
-  px(cx + 1, cy + 2 - tilt, 1, 1, outline)
-  px(cx + 2, cy + 2 - tilt, 2, 1, goldHi)
-  px(cx + 4, cy + 2, 1, 1, outline)
-  px(cx + 7, cy + 1, 1, 2, outline)
-  px(cx + 8, cy + 1, 2, 2, goldHi)
-  px(cx + 10, cy + 1, 1, 2, outline)
-  px(cx + 13, cy + 2, 1, 1, outline)
-  px(cx + 14, cy + 2 + tilt, 2, 1, gold)
-  px(cx + 16, cy + 2 + tilt, 1, 1, outline)
+  // Row 1 (prong shine + outline valleys)
+  px(cx, cy + 2, 2, 2, outline)
+  px(cx + 2, cy + 2 - tilt, 2, 2 + tilt, '#FFFFFF')
+  px(cx + 4, cy + 2, 4, 2, outline)
+  px(cx + 8, cy + 2, 2, 2, '#FFFFFF')
+  px(cx + 10, cy + 2, 2, 2, gold)
+  px(cx + 12, cy + 2, 4, 2, outline)
+  px(cx + 16, cy + 2 + tilt, 2, 2 - tilt, gold)
+  px(cx + 18, cy + 2, 2, 2, outline)
 
-  // Row 3: Prong valleys & side rims
-  px(cx, cy + 3, 1, 6, outline)
-  px(cx + 17, cy + 3, 1, 6, outline)
-  px(cx + 1, cy + 3, 4, 1, gold)
-  px(cx + 5, cy + 3, 2, 1, outline)
-  px(cx + 7, cy + 3, 4, 1, gold)
-  px(cx + 11, cy + 3, 2, 1, outline)
-  px(cx + 13, cy + 3, 4, 1, shade)
-  px(cx + 2, cy + 3, 2, 1, goldHi)
+  // Row 2 (upper crown body)
+  px(cx, cy + 4, 2, 2, outline)
+  px(cx + 2, cy + 4, 2, 2, gold)
+  px(cx + 4, cy + 4, 2, 2, outline)
+  px(cx + 6, cy + 4, 8, 2, gold)
+  px(cx + 14, cy + 4, 2, 2, outline)
+  px(cx + 16, cy + 4, 2, 2, shade)
+  px(cx + 18, cy + 4, 2, 2, outline)
 
-  // Row 4..5: Faceted mid gold band
-  px(cx + 1, cy + 4, 14, 2, gold)
-  px(cx + 2, cy + 4, 5, 1, goldHi)
-  px(cx + 14, cy + 4, 3, 2, shade)
-  px(cx + 1, cy + 5, 2, 1, shade)
+  // Row 3 (mid gold band)
+  px(cx, cy + 6, 2, 2, outline)
+  px(cx + 2, cy + 6, 14, 2, gold)
+  px(cx + 16, cy + 6, 2, 2, shade)
+  px(cx + 18, cy + 6, 2, 2, outline)
 
-  // Row 6..8: Center ruby/sapphire jewel & golden trim
-  px(cx + 1, cy + 6, 6, 3, shade)
-  px(cx + 11, cy + 6, 6, 3, shade)
-  px(cx + 3, cy + 6, 3, 2, gold)
-  px(cx + 12, cy + 6, 3, 2, gold)
-  px(cx + 7, cy + 6, 4, 3, gem)
-  px(cx + 8, cy + 6, 1, 1, gemGlint)
-  px(cx + 7, cy + 8, 4, 1, outline)
-
-  // Row 9: Bottom outline trim seated flush on gel dome
-  px(cx + 1, cy + 9, 16, 1, outline)
+  // Row 4 (gem band + shaded base trim, strictly inside cy..cy+9)
+  px(cx, cy + 8, 2, 2, outline)
+  px(cx + 2, cy + 8, 2, 2, shade)
+  px(cx + 4, cy + 8, 2, 2, gold)
+  px(cx + 6, cy + 8, 2, 2, shade)
+  px(cx + 8, cy + 8, 2, 2, gem)
+  px(cx + 10, cy + 8, 2, 2, gemGlint)
+  px(cx + 12, cy + 8, 2, 2, shade)
+  px(cx + 14, cy + 8, 2, 2, gold)
+  px(cx + 16, cy + 8, 2, 2, shade)
+  px(cx + 18, cy + 8, 2, 2, outline)
 }
 
 function drawSlimeCore(
@@ -1039,7 +922,9 @@ function drawSlimeCore(
   const gy = Math.max(-1, Math.min(1, Math.round(pupilOffsetY)))
   const coreX = anchors.coreX - 1 + gx
   const sinkOffset = pose === 'core-sink' ? 2 : 0
-  const coreY = anchors.coreY + Math.min(0, gy) + sinkOffset
+  // Keep sleep core strictly below the #163973 top dome outline (y=40..41) even under upward gaze or core-spark
+  const minCoreY = bodyFrame === 'sleep' ? (pose === 'core-spark' ? 43 : 42) : 0
+  const coreY = Math.max(minCoreY, anchors.coreY + Math.min(0, gy) + sinkOffset)
   const isAngry = bodyFrame === 'angry'
 
   // OPT-SLIME-P4: Twin separating budding gel cores for slime_bubble_split_preview
@@ -1053,19 +938,29 @@ function drawSlimeCore(
     px(coreX - spread, coreY, 1, 1, '#FFFFFF')
     px(coreX + spread, coreY, 2, 2, halo)
     px(coreX + spread, coreY, 1, 1, '#FFFFFF')
-    // Budding side mini-droplet gel pearls inside outer gel membrane (clear of eyes!)
+    // Horizontally mirrored budding mini-droplet gel pearls strictly inside outer gel membrane (clear of eyes & outline!)
     px(anchors.lx - budOut, anchors.ey - 2, 3, 2, mid)
     px(anchors.lx - budOut, anchors.ey - 2, 1, 1, '#FFFFFF')
-    px(anchors.rx + 3 + budOut, anchors.ey - 2, 3, 2, mid)
-    px(anchors.rx + 3 + budOut, anchors.ey - 2, 1, 1, '#FFFFFF')
+    px(anchors.rx + 1 + budOut, anchors.ey - 2, 3, 2, mid)
+    px(anchors.rx + 1 + budOut, anchors.ey - 2, 1, 1, '#FFFFFF')
     return
   }
 
   if (pose === 'core-spark') {
-    // Glowing internal star-core centered safely above eyes (zero collision with special_1 or eyes!)
-    px(coreX - 1, coreY, 4, 2, 'rgba(255, 244, 184, 0.62)')
-    px(coreX, coreY - 1, 2, 4, 'rgba(255, 244, 184, 0.62)')
-    px(coreX, coreY, 2, 2, '#FFF9D6')
+    // Pure crystal water-bubble refraction cross centered safely above eyes (zero yellow pigment)
+    const sparkHalo = isAngry ? 'rgba(255, 226, 234, 0.78)' : 'rgba(216, 248, 255, 0.78)'
+    px(coreX - 1, coreY, 4, 2, sparkHalo)
+    px(coreX, coreY - 1, 2, 4, sparkHalo)
+    px(coreX, coreY, 2, 2, '#FFFFFF')
+    return
+  }
+
+  if (pose === 'core-glow') {
+    // Pure luminous ice-blue crystal water core for window side-cling (zero yellow, clear of eyes)
+    const glowOuter = isAngry ? 'rgba(255, 218, 228, 0.62)' : 'rgba(182, 242, 255, 0.65)'
+    const glowInner = isAngry ? 'rgba(255, 238, 242, 0.84)' : 'rgba(224, 250, 255, 0.86)'
+    px(coreX - 1, coreY, 4, 2, glowOuter)
+    px(coreX, coreY, 2, 2, glowInner)
     px(coreX, coreY, 1, 1, '#FFFFFF')
     return
   }

@@ -268,15 +268,15 @@ function buildDogOverlay(
     if (elapsedMs >= 400) {
       ctx.spawnOnce('pant_sparkle', { kind: 'sparkle', x: 48, y: 12 })
     }
-    // OPT-DOG-P4: Poised upbeat sitting pant & wag (clearly differentiated from headpat_lean_in!)
-    const wag = Math.floor(elapsedMs / 170) % 2 === 0
+    // Route A Phase A2: Restored lively 140ms upbeat bounce (-1/0) cleanly distinct from headpat_lean_in (+1 + headpat-bliss)
+    const wag = Math.floor(elapsedMs / 140) % 2 === 0
     return {
       ...neutral,
       bodyFrameOverride: wag ? 'happy_0' : 'normal_1',
       eyeStyleOverride: 'happy',
       mouthStyleOverride: 'dog-pant',
       showCheeksOverride: true,
-      extraOffsetY: 0,
+      extraOffsetY: wag ? -1 : 0,
       scaleX: wag ? 0.97 : 1.03,
       scaleY: wag ? 1.03 : 0.97,
       suppressAmbientVfx: true,

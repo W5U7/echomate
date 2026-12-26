@@ -1283,14 +1283,18 @@ describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
 
     const dogHappy = new SpeciesStateMachine('dog', { rng: () => 0.5 })
     dogHappy.triggerBehavior('dog_happy_panting')
-    const happyOv = dogHappy.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+    const happyWagUp = dogHappy.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
+    const happyWagRest = dogHappy.tick({ dtMs: 60, emotion: 'calm', activity: 'idle', hour: 14 })
     dogHappy.reset()
     dogHappy.handleInteraction({ type: 'headpat', hitZone: 'crown_ear' })
     const headpatOv = dogHappy.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
-    expect(happyOv.extraOffsetY).toBe(0)
+    expect(happyWagUp.extraOffsetY).toBe(-1)
+    expect(happyWagUp.bodyFrameOverride).toBe('happy_0')
+    expect(happyWagRest.extraOffsetY).toBe(0)
+    expect(happyWagRest.bodyFrameOverride).toBe('normal_1')
     expect(headpatOv.extraOffsetY).toBe(1)
     expect(headpatOv.anatomyStateOverride).toContain('headpat-bliss')
-    expect(happyOv.anatomyStateOverride).not.toContain('headpat-bliss')
+    expect(happyWagUp.anatomyStateOverride).not.toContain('headpat-bliss')
 
     // 5. OPT-SLIME-P4 & crown tap: slime_bubble_split_preview alternates twin budding cores and spawns orbiting gel_drop beads after 450ms; tapping crown triggers crown slip recover
     const slimeSplit = new SpeciesStateMachine('slime', { rng: () => 0.5 })
