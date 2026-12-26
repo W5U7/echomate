@@ -653,12 +653,12 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
     })
 
     // 3. Slime gently placed against window left side-edge clings, then switching character to cat detaches side-cling!
-    // Slime right body edge at x + (360 - 80) = 400 -> leftClingX = 120
-    harness.window.setPosition(112, 200)
+    // Slime right body edge at x + (360 - 84) = 400 -> leftClingX = 124
+    harness.window.setPosition(116, 200)
     controller.beginDrag({ screenX: 200, screenY: 300 })
     controller.moveDrag({ screenX: 200, screenY: 300 })
     controller.endDrag()
-    expect(harness.window.getBounds().x).toBe(120)
+    expect(harness.window.getBounds().x).toBe(124)
     expect(harness.sent).toContainEqual({
       channel: IPC_CHANNELS.live2dPet.command,
       args: [{ type: 'desktop-perch-state', perched: true, surface: 'window-side-left' }]
@@ -687,7 +687,7 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
     let harness!: MockWindowHarness
     let createdBounds: { x?: number; y?: number; width?: number; height?: number } | null = null
     let persisted: Record<string, unknown> = {
-      bounds: { x: -108, y: 544, width: 360, height: 520 },
+      bounds: { x: -100, y: 544, width: 360, height: 520 },
       scaleMultiplier: 1,
       alwaysOnTop: true,
       rendererPreferences: { defaultPixelStyle: 'cat', pixelStyleOverride: null }
@@ -731,18 +731,18 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
       onVisibilityChanged: vi.fn()
     })
 
-    // 1. create() restores flush-left cat at x = -108, y = 544 instead of jumping to x = 0
+    // 1. create() restores flush-left cat at x = -100, y = 544 instead of jumping to x = 0
     controller.create()
-    expect(createdBounds).toEqual({ x: -108, y: 544, width: 360, height: 520 })
+    expect(createdBounds).toEqual({ x: -100, y: 544, width: 360, height: 520 })
 
     // 2. getSyncSnapshot(sender) includes exact viewportInsets for flush-left + flush-taskbar overhang
     const snap = controller.getSyncSnapshot(harness.webContents)
-    expect(snap.viewportInsets).toEqual({ left: 108, right: 0, top: 0, bottom: 24 })
+    expect(snap.viewportInsets).toEqual({ left: 100, right: 0, top: 0, bottom: 24 })
 
     // 3. ensureOnVisibleDisplay() preserves flush-left edge & emits zero duplicate viewport-insets-update
     harness.sent.length = 0
     controller.ensureOnVisibleDisplay()
-    expect(harness.window.getBounds()).toEqual({ x: -108, y: 544, width: 360, height: 520 })
+    expect(harness.window.getBounds()).toEqual({ x: -100, y: 544, width: 360, height: 520 })
     expect(
       harness.sent.filter(
         (item) =>
@@ -751,15 +751,15 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
       )
     ).toHaveLength(0)
 
-    // 4. setScale(1.5) keeps opaque cat body flush left (x = -162) & emits updated viewportInsets once
+    // 4. setScale(1.5) keeps opaque cat body flush left (x = -150) & emits updated viewportInsets once
     controller.setScale(1.5)
-    expect(harness.window.getBounds().x).toBe(-162)
+    expect(harness.window.getBounds().x).toBe(-150)
     expect(harness.sent).toContainEqual({
       channel: IPC_CHANNELS.live2dPet.command,
       args: [
         {
           type: 'viewport-insets-update',
-          insets: { left: 162, right: 0, top: 0, bottom: 35 }
+          insets: { left: 150, right: 0, top: 0, bottom: 35 }
         }
       ]
     })
@@ -810,7 +810,7 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
     expect(harness.window.getBounds().y).toBeGreaterThanOrEqual(-500)
     expect(harness.window.getBounds().y + harness.window.getBounds().height).toBeGreaterThan(0)
 
-    // 7. Switching style from cat (insets.left=108) to slime (insets.left=84) while flush left re-clamps x to -84 (no opaque body clipping!)
+    // 7. Switching style from cat (insets.left=100) to slime (insets.left=84) while flush left re-clamps x to -84 (no opaque body clipping!)
     controller.setScale(1)
     controller.handleCommand({
       type: 'select-character',
@@ -818,7 +818,7 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
       modelId: 'pixel-cat',
       emotion: 'calm'
     })
-    harness.window.setBounds({ x: -108, y: 544, width: 360, height: 520 })
+    harness.window.setBounds({ x: -100, y: 544, width: 360, height: 520 })
     harness.sent.length = 0
     controller.setRendererPreferences({ pixelStyleOverride: 'slime' })
     expect(harness.window.getBounds().x).toBe(-84)

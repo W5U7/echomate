@@ -135,9 +135,9 @@ export interface GravityStepResult {
 const SPECIES_BASE_SILHOUETTES: Readonly<
   Record<PixelPetStyle, { left: number; top: number; right: number; bottom: number }>
 > = {
-  cat: { left: 14, top: 10, right: 57, bottom: 61 },
-  dog: { left: 12, top: 11, right: 57, bottom: 61 },
-  slime: { left: 8, top: 20, right: 56, bottom: 61 }
+  cat: { left: 12, top: 10, right: 59, bottom: 61 },
+  dog: { left: 10, top: 11, right: 59, bottom: 61 },
+  slime: { left: 8, top: 20, right: 55, bottom: 61 }
 }
 
 const SPECIES_PHYSICS_PROFILES: Readonly<Record<PixelPetStyle, GravityPhysicsProfile>> = {

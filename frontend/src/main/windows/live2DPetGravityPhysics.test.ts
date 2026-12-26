@@ -151,7 +151,7 @@ describe('live2DPetGravityPhysics', () => {
       expect(insetsWin.top + insetsWin.bodyHeight + insetsWin.bottom).toBe(windowSize.height)
       // Transparent side padding is compensated so opaque body kisses screen left/right edges
       expect(insetsWin.left).toBeGreaterThanOrEqual(80)
-      expect(insetsWin.right).toBeGreaterThanOrEqual(70)
+      expect(insetsWin.right).toBeGreaterThanOrEqual(64)
       expect(insetsWin.bottom).toBeGreaterThan(16)
       // macOS caps ceiling overhang more conservatively to avoid fighting top menu bar
       expect(insetsMac.ceilingInset).toBeLessThanOrEqual(insetsWin.ceilingInset)
@@ -579,14 +579,20 @@ describe('live2DPetGravityPhysics', () => {
       resolveLive2DPetBounds(stackedScreen, 1, { x: -108, y: 544, width: 360, height: 520 })
     ).toEqual({ x: 0, y: 520, width: 360, height: 520 })
 
-    // With style/platform/alwaysOnTop, left-edge flush cat stays at x = -108 and y = 544
+    // With style/platform/alwaysOnTop, left-edge flush cat stays at exact -insets.left (-100) and y = 544
+    const cat10Insets = resolvePetBodyCollisionInsets(windowSize, 'cat', {
+      platform: 'win32',
+      alwaysOnTop: true
+    })
+    const catFlushLeftX = -cat10Insets.left
+    expect(catFlushLeftX).toBe(-100)
     const resolvedFlushLeft = resolveLive2DPetBounds(
       stackedScreen,
       1,
-      { x: -108, y: 544, width: 360, height: 520 },
+      { x: catFlushLeftX, y: 544, width: 360, height: 520 },
       { style: 'cat', platform: 'win32', alwaysOnTop: true }
     )
-    expect(resolvedFlushLeft).toEqual({ x: -108, y: 544, width: 360, height: 520 })
+    expect(resolvedFlushLeft).toEqual({ x: catFlushLeftX, y: 544, width: 360, height: 520 })
 
     // Rescaling flush-left cat from 1.0x -> 1.5x keeps opaque body flush on left edge & feet on taskbar
     const scaledUp = resolveScaledLive2DPetBounds(stackedScreen, resolvedFlushLeft, 1.5, {

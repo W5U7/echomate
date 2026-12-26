@@ -138,12 +138,12 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
     cellSize: PIXEL_PET_GRID_SIZE,
     frameIndexByKey: STANDARD_FRAME_INDEX,
     palette: {
-      outline: '#35212B',
-      body: '#FFF7EC',
-      shade: '#F1DEC9',
-      eye: '#2D1D29',
+      outline: '#3B2830',
+      body: '#FFF9F0',
+      shade: '#ECDBC9',
+      eye: '#2D202C',
       cheek: '#FF9AB2',
-      mouth: '#35212B',
+      mouth: '#3B2830',
       mouthOpen: '#F26B83'
     },
     faceAnchor: {
@@ -159,19 +159,19 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       vfxSecondaryY: 8
     },
     silhouetteByFrame: {
-      normal_0: { left: 14, top: 10, right: 57, bottom: 61 },
-      normal_1: { left: 14, top: 8, right: 59, bottom: 61 },
-      happy_0: { left: 14, top: 8, right: 57, bottom: 61 },
-      happy_1: { left: 14, top: 6, right: 58, bottom: 60 },
-      sad: { left: 8, top: 18, right: 56, bottom: 61 },
-      angry: { left: 9, top: 15, right: 58, bottom: 61 },
-      disappointed: { left: 8, top: 18, right: 57, bottom: 63 },
-      thinking: { left: 16, top: 8, right: 55, bottom: 61 },
-      special_0: { left: 14, top: 8, right: 57, bottom: 61 },
-      special_1: { left: 11, top: 6, right: 59, bottom: 60 },
-      sleep: { left: 8, top: 20, right: 58, bottom: 61 },
+      normal_0: { left: 12, top: 10, right: 59, bottom: 61 },
+      normal_1: { left: 12, top: 8, right: 59, bottom: 61 },
+      happy_0: { left: 12, top: 8, right: 59, bottom: 61 },
+      happy_1: { left: 12, top: 6, right: 59, bottom: 59 },
+      sad: { left: 8, top: 18, right: 59, bottom: 61 },
+      angry: { left: 9, top: 15, right: 59, bottom: 61 },
+      disappointed: { left: 8, top: 18, right: 59, bottom: 63 },
+      thinking: { left: 14, top: 8, right: 57, bottom: 61 },
+      special_0: { left: 12, top: 8, right: 59, bottom: 61 },
+      special_1: { left: 12, top: 6, right: 59, bottom: 59 },
+      sleep: { left: 8, top: 20, right: 59, bottom: 61 },
       action_0: { left: 2, top: 17, right: 53, bottom: 61 },
-      action_1: { left: 9, top: 14, right: 56, bottom: 61 }
+      action_1: { left: 8, top: 14, right: 57, bottom: 61 }
     }
   },
   dog: {
@@ -183,12 +183,12 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
     cellSize: PIXEL_PET_GRID_SIZE,
     frameIndexByKey: STANDARD_FRAME_INDEX,
     palette: {
-      outline: '#382016',
-      body: '#F3A248',
-      shade: '#D87B2F',
+      outline: '#3D261C',
+      body: '#F4A950',
+      shade: '#DA7F35',
       eye: '#2B1B14',
       cheek: '#FF9494',
-      mouth: '#382016',
+      mouth: '#3D261C',
       mouthOpen: '#EC6B7E'
     },
     faceAnchor: {
@@ -206,18 +206,18 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       vfxSecondaryY: 9
     },
     silhouetteByFrame: {
-      normal_0: { left: 12, top: 11, right: 57, bottom: 61 },
-      normal_1: { left: 12, top: 9, right: 60, bottom: 61 },
-      happy_0: { left: 12, top: 9, right: 59, bottom: 61 },
-      happy_1: { left: 12, top: 7, right: 59, bottom: 60 },
+      normal_0: { left: 10, top: 11, right: 59, bottom: 61 },
+      normal_1: { left: 10, top: 9, right: 61, bottom: 61 },
+      happy_0: { left: 10, top: 9, right: 59, bottom: 61 },
+      happy_1: { left: 10, top: 7, right: 61, bottom: 59 },
       sad: { left: 8, top: 18, right: 55, bottom: 61 },
       angry: { left: 9, top: 16, right: 57, bottom: 61 },
       disappointed: { left: 8, top: 18, right: 55, bottom: 63 },
-      thinking: { left: 9, top: 9, right: 54, bottom: 61 },
-      special_0: { left: 12, top: 9, right: 60, bottom: 61 },
-      special_1: { left: 12, top: 7, right: 61, bottom: 59 },
-      sleep: { left: 8, top: 20, right: 56, bottom: 61 },
-      action_0: { left: 6, top: 13, right: 57, bottom: 61 },
+      thinking: { left: 9, top: 9, right: 57, bottom: 61 },
+      special_0: { left: 12, top: 9, right: 59, bottom: 61 },
+      special_1: { left: 10, top: 7, right: 63, bottom: 59 },
+      sleep: { left: 8, top: 20, right: 55, bottom: 61 },
+      action_0: { left: 4, top: 13, right: 59, bottom: 61 },
       action_1: { left: 8, top: 13, right: 59, bottom: 61 }
     }
   },
@@ -230,9 +230,9 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
     cellSize: PIXEL_PET_GRID_SIZE,
     frameIndexByKey: STANDARD_FRAME_INDEX,
     palette: {
-      outline: '#14336B',
-      body: '#56CFFF',
-      shade: '#32A6F6',
+      outline: '#163973',
+      body: '#57D0FF',
+      shade: '#2FA3F7',
       eye: '#142952',
       cheek: '#FF86BA',
       mouth: '#142952',
@@ -282,19 +282,19 @@ export const PIXEL_PET_MANIFESTS: Readonly<Record<PixelPetStyle, PixelPetStyleMa
       vfxSecondaryY: 18
     },
     silhouetteByFrame: {
-      normal_0: { left: 8, top: 20, right: 56, bottom: 61 },
-      normal_1: { left: 6, top: 22, right: 58, bottom: 61 },
-      happy_0: { left: 10, top: 13, right: 54, bottom: 55 },
-      happy_1: { left: 6, top: 24, right: 58, bottom: 61 },
-      sad: { left: 5, top: 30, right: 59, bottom: 61 },
-      angry: { left: 8, top: 18, right: 56, bottom: 61 },
-      disappointed: { left: 6, top: 26, right: 58, bottom: 61 },
-      thinking: { left: 10, top: 18, right: 54, bottom: 61 },
-      special_0: { left: 8, top: 24, right: 58, bottom: 61 },
-      special_1: { left: 8, top: 20, right: 56, bottom: 61 },
-      sleep: { left: 5, top: 32, right: 59, bottom: 61 },
-      action_0: { left: 7, top: 26, right: 57, bottom: 61 },
-      action_1: { left: 11, top: 15, right: 53, bottom: 61 }
+      normal_0: { left: 8, top: 20, right: 55, bottom: 61 },
+      normal_1: { left: 6, top: 22, right: 57, bottom: 61 },
+      happy_0: { left: 10, top: 13, right: 53, bottom: 55 },
+      happy_1: { left: 6, top: 24, right: 57, bottom: 61 },
+      sad: { left: 4, top: 30, right: 59, bottom: 61 },
+      angry: { left: 8, top: 18, right: 55, bottom: 61 },
+      disappointed: { left: 6, top: 26, right: 57, bottom: 61 },
+      thinking: { left: 10, top: 18, right: 53, bottom: 61 },
+      special_0: { left: 8, top: 24, right: 59, bottom: 61 },
+      special_1: { left: 10, top: 20, right: 53, bottom: 59 },
+      sleep: { left: 4, top: 32, right: 59, bottom: 61 },
+      action_0: { left: 6, top: 26, right: 57, bottom: 61 },
+      action_1: { left: 10, top: 15, right: 53, bottom: 61 }
     }
   }
 }
