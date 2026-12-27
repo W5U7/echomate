@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { mount } from '@vue/test-utils'
 import { defineComponent, h, nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -1596,8 +1599,12 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
         })
       )
       await nextTick()
-      expect(wrapper.find('.pet-reaction-badge').exists()).toBe(true)
-      expect(wrapper.find('.pet-reaction-badge').text()).toContain('静默陪看')
+      const reactionBadge = wrapper.find('.pet-reaction-badge')
+      expect(reactionBadge.exists()).toBe(true)
+      expect(reactionBadge.text()).toBe('👀')
+      expect(reactionBadge.attributes('aria-label')).toBe('静默陪看')
+      expect(reactionBadge.attributes('title')).toBe('静默陪看')
+      expect(reactionBadge.attributes('data-reaction-kind')).toBe('peek')
 
       // 3. trigger-manual-observe reports manual_observe feedback signal
       handlers.command?.({ type: 'trigger-manual-observe' })
@@ -2485,5 +2492,149 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth })
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight })
     }
+  })
+
+  it('Phase A3 METRIC-A3: syncs species skins across QuickReply, try-on pill, bubble, and icon-only micro reaction badges with zero #5277ff/#43b398 residue', async () => {
+    const hooks: {
+      streamHandler: ((event: ChatStreamEventName, rawData: string) => void) | null
+    } = { streamHandler: null }
+
+    vi.mocked(window.api.chatStream.onEvent).mockImplementationOnce((cb) => {
+      hooks.streamHandler = cb
+      return () => {
+        hooks.streamHandler = null
+      }
+    })
+    vi.mocked(window.api.live2dPet.getSyncSnapshot).mockResolvedValueOnce({
+      visible: true,
+      alwaysOnTop: true,
+      gravityEnabled: false,
+      windowPerchEnabled: true,
+      workRhythmEnabled: true,
+      scaleMultiplier: 1,
+      context: { characterId: 21, modelId: 'pixel-cat', emotion: 'calm' },
+      rendererPreferences: { defaultPixelStyle: 'cat', pixelStyleOverride: 'dog' },
+      screenObservationPaused: false
+    })
+
+    const wrapper = mount(Live2DPet, {
+      global: {
+        stubs: {
+          PixelPetStage: PixelPetStageStub
+        }
+      }
+    })
+
+    try {
+      await Promise.resolve()
+      await nextTick()
+
+      // 1. Try-on pill reflects active overridden species ('dog') and immediately follows live override switches ('slime' -> reverted 'cat')
+      expect(wrapper.find('.pet-tryon-pill').classes()).toContain('style-dog')
+
+      commandHandler?.({
+        type: 'set-renderer-preference',
+        preferences: { defaultPixelStyle: 'cat', pixelStyleOverride: 'slime' }
+      })
+      await nextTick()
+      expect(wrapper.find('.pet-tryon-pill').classes()).toContain('style-slime')
+
+      // 2. Micro reaction badge renders icon-only chip with semantic aria-label/title and species skin (slime nod -> 🫧 咕噜冒泡)
+      hooks.streamHandler?.(
+        'pet_reaction',
+        JSON.stringify({
+          event_id: 'evt-a3-slime-nod',
+          ts: '2026-12-26T10:00:00Z',
+          character_id: 21,
+          interaction_id: 'int-a3-slime-nod',
+          emotion: 'happy',
+          micro_action: 'nod',
+          duration_ms: 4000,
+          display_target: 'live2d'
+        })
+      )
+      await nextTick()
+      let badge = wrapper.find('.pet-reaction-badge')
+      expect(badge.classes()).toContain('style-slime')
+      expect(badge.text()).toBe('🫧')
+      expect(badge.attributes('aria-label')).toBe('咕噜冒泡')
+      expect(badge.attributes('title')).toBe('咕噜冒泡')
+      expect(badge.attributes('data-reaction-kind')).toBe('bubble')
+
+      // Switching back to cat updates badge skin & changes nod presentation to ✨ 轻轻点头
+      commandHandler?.({
+        type: 'set-renderer-preference',
+        preferences: { defaultPixelStyle: 'cat', pixelStyleOverride: null }
+      })
+      await nextTick()
+      expect(wrapper.find('.pet-tryon-pill').exists()).toBe(false)
+      badge = wrapper.find('.pet-reaction-badge')
+      expect(badge.classes()).toContain('style-cat')
+      expect(badge.text()).toBe('✨')
+      expect(badge.attributes('aria-label')).toBe('轻轻点头')
+      expect(badge.attributes('data-reaction-kind')).toBe('nod')
+
+      // Cheer and sigh reaction badges stay icon-only with preserved semantic labels
+      hooks.streamHandler?.(
+        'pet_reaction',
+        JSON.stringify({
+          event_id: 'evt-a3-cheer',
+          ts: '2026-12-26T10:00:01Z',
+          character_id: 21,
+          interaction_id: 'int-a3-cheer',
+          emotion: 'happy',
+          micro_action: 'cheer',
+          duration_ms: 4000,
+          display_target: 'live2d'
+        })
+      )
+      await nextTick()
+      expect(wrapper.find('.pet-reaction-badge').text()).toBe('🎉')
+      expect(wrapper.find('.pet-reaction-badge').attributes('aria-label')).toBe('悄悄加油')
+
+      hooks.streamHandler?.(
+        'pet_reaction',
+        JSON.stringify({
+          event_id: 'evt-a3-sigh',
+          ts: '2026-12-26T10:00:02Z',
+          character_id: 21,
+          interaction_id: 'int-a3-sigh',
+          emotion: 'sad',
+          micro_action: 'sigh',
+          duration_ms: 4000,
+          display_target: 'live2d'
+        })
+      )
+      await nextTick()
+      expect(wrapper.find('.pet-reaction-badge').text()).toBe('💭')
+      expect(wrapper.find('.pet-reaction-badge').attributes('aria-label')).toBe('轻轻叹气')
+
+      // 3. QuickReply receives live effectivePixelStyle and immediately switches theme across cat / dog / slime
+      commandHandler?.({ type: 'toggle-quick-reply' })
+      await nextTick()
+      const quickReply = wrapper.find('form.quick-reply-hud')
+      expect(quickReply.exists()).toBe(true)
+      expect(quickReply.classes()).toContain('style-cat')
+
+      commandHandler?.({
+        type: 'set-renderer-preference',
+        preferences: { defaultPixelStyle: 'cat', pixelStyleOverride: 'dog' }
+      })
+      await nextTick()
+      expect(quickReply.classes()).toContain('style-dog')
+
+      commandHandler?.({
+        type: 'set-renderer-preference',
+        preferences: { defaultPixelStyle: 'cat', pixelStyleOverride: 'slime' }
+      })
+      await nextTick()
+      expect(quickReply.classes()).toContain('style-slime')
+    } finally {
+      wrapper.unmount()
+    }
+
+    const indexSource = readFileSync(resolve(__dirname, 'index.vue'), 'utf8')
+    expect(indexSource).not.toMatch(/#5277ff|82,\s*119,\s*255/i)
+    expect(indexSource).not.toMatch(/#43b398|67,\s*179,\s*152/i)
   })
 })

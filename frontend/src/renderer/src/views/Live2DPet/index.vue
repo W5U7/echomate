@@ -39,20 +39,24 @@
     />
 
     <div
-      v-if="reactionBadgeText && !bubbleVisible && !quickReplyVisible && !preserveCatSulking"
+      v-if="reactionBadge && !bubbleVisible && !quickReplyVisible && !preserveCatSulking"
       class="pet-reaction-badge"
       :class="[`style-${effectivePixelStyle}`, { 'is-compact': isCompactScale }]"
       :style="reactionBadgeStyle"
+      :data-reaction-kind="reactionBadge.kind"
+      :aria-label="reactionBadge.label"
+      :title="reactionBadge.label"
+      role="status"
       aria-live="polite"
     >
-      {{ reactionBadgeText }}
+      <span class="pet-reaction-badge-icon" aria-hidden="true">{{ reactionBadge.icon }}</span>
     </div>
 
     <div
       v-if="isTryOnOverrideActive && !quickReplyVisible"
       ref="tryOnPillRef"
       class="pet-tryon-pill"
-      :class="{ 'is-compact': isCompactScale }"
+      :class="[`style-${effectivePixelStyle}`, { 'is-compact': isCompactScale }]"
       :style="tryOnPillStyle"
       role="status"
       aria-label="当前处于桌宠外观临时试穿模式"
@@ -83,6 +87,7 @@
       ref="quickReplyComponentRef"
       :visible="quickReplyVisible"
       :sending="quickReplySending"
+      :pixel-style="effectivePixelStyle"
       :scale-multiplier="scaleMultiplier"
       :viewport-insets="viewportInsets"
       @submit="handleQuickReplySubmit"
@@ -178,17 +183,17 @@ const SEDENTARY_REMINDER_COPY_BY_STYLE: Readonly<Record<PixelPetStyle, string>> 
   slime: '啵唧～核心温度有点高啦，活动一下肩膀放松下吧！'
 }
 
-const REACTION_BADGE_LABELS: Readonly<Record<string, string>> = {
-  peek: '👀 静默陪看',
-  nod: '✨ 轻轻点头',
-  cheer: '🎉 悄悄加油',
-  sigh: '💭 轻轻叹气'
+interface ReactionBadgePresentation {
+  icon: string
+  label: string
+  kind: string
 }
-const REACTION_BADGE_COMPACT_LABELS: Readonly<Record<string, string>> = {
-  peek: '👀 陪看',
-  nod: '✨ 点头',
-  cheer: '🎉 加油',
-  sigh: '💭 轻叹'
+
+const REACTION_BADGE_META: Readonly<Record<string, { icon: string; label: string }>> = {
+  peek: { icon: '👀', label: '静默陪看' },
+  nod: { icon: '✨', label: '轻轻点头' },
+  cheer: { icon: '🎉', label: '悄悄加油' },
+  sigh: { icon: '💭', label: '轻轻叹气' }
 }
 const MANUAL_OBSERVE_SKIP_MESSAGES: Readonly<Record<string, string>> = {
   observation_paused: '屏幕观察已暂停，请先恢复后再试～',
@@ -289,14 +294,29 @@ const preserveCatSulking = computed(
     pendingQuickReplyCharacterId.value === null
 )
 const isCompactScale = computed(() => scaleMultiplier.value <= 0.5)
-const reactionBadgeText = computed(() => {
+const reactionBadge = computed<ReactionBadgePresentation | null>(() => {
   const badge = petState.reactionBadge
-  if (!badge) return ''
+  if (!badge) return null
   if (effectivePixelStyle.value === 'slime' && badge.microAction === 'nod') {
-    return isCompactScale.value ? '🫧 冒泡' : '🫧 咕噜冒泡'
+    return {
+      icon: '🫧',
+      label: '咕噜冒泡',
+      kind: 'bubble'
+    }
   }
-  const labels = isCompactScale.value ? REACTION_BADGE_COMPACT_LABELS : REACTION_BADGE_LABELS
-  return labels[badge.microAction] ?? (isCompactScale.value ? '✨ 陪伴' : '✨ 静默陪伴')
+  const meta = REACTION_BADGE_META[badge.microAction]
+  if (meta) {
+    return {
+      icon: meta.icon,
+      label: meta.label,
+      kind: badge.microAction
+    }
+  }
+  return {
+    icon: '✨',
+    label: '静默陪伴',
+    kind: badge.microAction || 'companion'
+  }
 })
 function normalizeViewportInsets(
   insets: Live2DPetViewportInsets | undefined
@@ -1441,50 +1461,85 @@ onBeforeUnmount(() => {
 }
 
 .pet-reaction-badge {
+  --badge-bg: #fffdf8;
+  --badge-border: #3d4d6b;
+  --badge-shadow: rgba(45, 62, 92, 0.18);
+  --badge-color: #23344d;
+
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
   box-sizing: border-box;
   max-width: calc(100% - 8px);
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(126, 161, 205, 0.55);
-  background: rgba(255, 255, 255, 0.88);
-  color: #29476f;
-  font-size: 11px;
-  font-weight: 700;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  border: 2px solid var(--badge-border);
+  background: var(--badge-bg);
+  background-clip: padding-box;
+  color: var(--badge-color);
+  font-size: 12px;
+  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
-  box-shadow: 0 4px 14px rgba(28, 48, 80, 0.14);
+  box-shadow: 0 2px 0 var(--badge-shadow);
   pointer-events: none;
 }
 
+.pet-reaction-badge-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
 .pet-reaction-badge.is-compact {
-  padding: 2px 6px;
-  font-size: 9px;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 7px;
+  font-size: 10px;
 }
 
 .pet-reaction-badge.style-cat {
-  border-color: rgba(59, 40, 48, 0.36);
-  background: rgba(255, 249, 240, 0.92);
-  color: #3b2830;
+  --badge-bg: #fff9f0;
+  --badge-border: #3b2830;
+  --badge-shadow: rgba(59, 40, 48, 0.18);
+  --badge-color: #3b2830;
 }
 
 .pet-reaction-badge.style-dog {
-  border-color: rgba(67, 179, 152, 0.58);
-  background: rgba(255, 251, 242, 0.92);
-  color: #2c6d5c;
+  --badge-bg: #fffbf2;
+  --badge-border: #6e4328;
+  --badge-shadow: rgba(201, 126, 54, 0.24);
+  --badge-color: #3d261c;
 }
 
 .pet-reaction-badge.style-slime {
-  border-color: rgba(87, 208, 255, 0.65);
-  background: rgba(235, 250, 255, 0.9);
-  color: #163973;
+  --badge-bg: rgba(236, 250, 255, 0.94);
+  --badge-border: #163973;
+  --badge-shadow: rgba(59, 184, 242, 0.26);
+  --badge-color: #163973;
 }
 
 .pet-tryon-pill {
+  --tryon-bg: rgba(255, 253, 248, 0.94);
+  --tryon-border: #4e6080;
+  --tryon-shadow: rgba(45, 62, 92, 0.16);
+  --tryon-text: #344a6e;
+  --tryon-btn-bg: rgba(61, 77, 107, 0.08);
+  --tryon-btn-bg-hover: rgba(61, 77, 107, 0.15);
+  --tryon-btn-border: rgba(61, 77, 107, 0.24);
+  --tryon-btn-text: #344a6e;
+  --tryon-primary-bg: #3b6ea8;
+  --tryon-primary-bg-hover: #2f5c8f;
+  --tryon-primary-text: #ffffff;
+
   position: absolute;
   bottom: 6px;
   left: 50%;
@@ -1494,29 +1549,75 @@ onBeforeUnmount(() => {
   max-width: calc(100% - 6px);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 7px;
+  gap: 4px;
+  padding: 2px 6px;
   overflow: hidden;
-  border-radius: 999px;
-  border: 1px solid rgba(82, 119, 255, 0.45);
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 4px 12px rgba(24, 34, 64, 0.16);
-  color: #274175;
+  border-radius: 9px;
+  border: 2px solid var(--tryon-border);
+  background: var(--tryon-bg);
+  background-clip: padding-box;
+  box-shadow: 0 2px 0 var(--tryon-shadow);
+  color: var(--tryon-text);
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
+  line-height: 1.2;
   white-space: nowrap;
   pointer-events: auto;
 }
 
+.pet-tryon-pill.style-cat {
+  --tryon-bg: rgba(255, 249, 240, 0.94);
+  --tryon-border: #5b414c;
+  --tryon-shadow: rgba(59, 40, 48, 0.18);
+  --tryon-text: #563a45;
+  --tryon-btn-bg: rgba(59, 40, 48, 0.07);
+  --tryon-btn-bg-hover: rgba(59, 40, 48, 0.14);
+  --tryon-btn-border: rgba(59, 40, 48, 0.22);
+  --tryon-btn-text: #563a45;
+  --tryon-primary-bg: #d95f76;
+  --tryon-primary-bg-hover: #c44a62;
+  --tryon-primary-text: #ffffff;
+}
+
+.pet-tryon-pill.style-dog {
+  --tryon-bg: rgba(255, 251, 242, 0.94);
+  --tryon-border: #8a5432;
+  --tryon-shadow: rgba(201, 126, 54, 0.22);
+  --tryon-text: #5e3b25;
+  --tryon-btn-bg: rgba(138, 84, 50, 0.08);
+  --tryon-btn-bg-hover: rgba(138, 84, 50, 0.15);
+  --tryon-btn-border: rgba(138, 84, 50, 0.24);
+  --tryon-btn-text: #5e3b25;
+  --tryon-primary-bg: #df8334;
+  --tryon-primary-bg-hover: #c96f22;
+  --tryon-primary-text: #ffffff;
+}
+
+.pet-tryon-pill.style-slime {
+  --tryon-bg: rgba(236, 250, 255, 0.94);
+  --tryon-border: #235c9c;
+  --tryon-shadow: rgba(47, 163, 247, 0.24);
+  --tryon-text: #1b4a85;
+  --tryon-btn-bg: rgba(47, 163, 247, 0.1);
+  --tryon-btn-bg-hover: rgba(47, 163, 247, 0.18);
+  --tryon-btn-border: rgba(30, 91, 158, 0.24);
+  --tryon-btn-text: #1b4a85;
+  --tryon-primary-bg: #2fa3f7;
+  --tryon-primary-bg-hover: #1c8ee0;
+  --tryon-primary-text: #ffffff;
+}
+
 .pet-tryon-pill.is-compact {
   bottom: 4px;
-  gap: 3px;
-  padding: 2px 4px;
+  gap: 2px;
+  padding: 1px 4px;
+  border-radius: 7px;
   font-size: 9px;
 }
 
 .pet-tryon-pill.is-compact .pet-tryon-btn {
-  padding: 1px 5px;
+  padding: 1px 4px;
+  border-radius: 5px;
   font-size: 9px;
 }
 
@@ -1529,25 +1630,41 @@ onBeforeUnmount(() => {
 
 .pet-tryon-btn {
   flex-shrink: 0;
-  border: 1px solid rgba(114, 134, 172, 0.35);
-  border-radius: 999px;
-  background: rgba(242, 246, 255, 0.95);
-  color: #355084;
+  border: 1px solid var(--tryon-btn-border);
+  border-radius: 6px;
+  background: var(--tryon-btn-bg);
+  color: var(--tryon-btn-text);
   padding: 1px 6px;
   font: inherit;
   font-size: 10px;
   font-weight: 700;
+  line-height: 1.25;
   cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.pet-tryon-btn:not(:disabled):hover {
+  background: var(--tryon-btn-bg-hover);
 }
 
 .pet-tryon-btn.primary {
   border-color: transparent;
-  background: #5277ff;
-  color: #ffffff;
+  background: var(--tryon-primary-bg);
+  color: var(--tryon-primary-text);
+}
+
+.pet-tryon-btn.primary:not(:disabled):hover {
+  background: var(--tryon-primary-bg-hover);
 }
 
 .pet-tryon-btn:disabled {
-  opacity: 0.6;
+  opacity: 0.56;
   cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-tryon-btn {
+    transition: none;
+  }
 }
 </style>
