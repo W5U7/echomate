@@ -1,9 +1,9 @@
 # EchoMate 像素桌宠路线 A（复古 `2×2` 软萌回归与全栈精修）分阶段执行方案
 
-> **文档状态**：已确认美学基线与边界，待执行（本次仅产出执行阶段文档，未修改任何源码与图片资产）  
-> **基准提交**：当前仓库 `HEAD = 41ab95b`（Phase 0–3 全部已验收推送）；美学回归母版 `08761ee`  
-> **诊断溯源**：基于 [pixel_pet_cuteness_diagnostic_report.md](file:///C:/Users/admin/.gemini/antigravity/brain/6757e1f0-f5c6-4e1e-89b0-93d751c71047/pixel_pet_cuteness_diagnostic_report.md) 与 `08761ee` / `41ab95b` 逐帧 RGBA 像素实测  
-> **配套文档**：[PIXEL_PET_AND_ECOSYSTEM_OPTIMIZATION_PLAN.md](file:///d:/wsh_project/EchoMeta-public/docs/PIXEL_PET_AND_ECOSYSTEM_OPTIMIZATION_PLAN.md)
+> **文档状态**：**Phase A1 ~ Phase A4 全部已完成并通过全量自动化与实机 Chromium 验收**  
+> **基准提交**：起点 `41ab95b`（Phase 0–3）→ Phase A1 `a7166fe` → Phase A2 `f7fa71d` → Phase A3 `15c6185` → Phase A4（文档索引与全量实机收官验收）；美学回归母版 `08761ee`  
+> **诊断溯源**：基于桌宠可爱度退化深度调研诊断与 `08761ee` / `41ab95b` 逐帧 RGBA 像素实测  
+> **配套文档**：[PIXEL_PET_AND_ECOSYSTEM_OPTIMIZATION_PLAN.md](./PIXEL_PET_AND_ECOSYSTEM_OPTIMIZATION_PLAN.md)
 
 ---
 
@@ -58,19 +58,19 @@
 ### 2.2 本阶段执行清单
 
 1. **检出母版与工具脚本替换**：
-   - 从 `08761ee` 恢复 [cat.png](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/assets/pixel-pets/cat.png)、[dog.png](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/assets/pixel-pets/dog.png)、[slime.png](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/assets/pixel-pets/slime.png)。
-   - 移除生成 `1×1` 超椭圆的旧脚本 [generate_pixel_pet_sprites.py](file:///d:/wsh_project/EchoMeta-public/frontend/scripts/generate_pixel_pet_sprites.py)，新增确定性纯 `2×2` 局部修补与自动质检脚本 `frontend/scripts/patch_pixel_pet_route_a.py`（所有写入像素均强制按 `2×2` 逻辑格执行，结束后自动输出每帧 `silhouetteByFrame`、帧差矩阵与非法色值校验）。
-2. **同步色板与轮廓清单**（[pixelPetManifest.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/assets/pixel-pets/pixelPetManifest.ts#L120-L280)）：
+   - 从 `08761ee` 恢复 [cat.png](../frontend/src/renderer/src/assets/pixel-pets/cat.png)、[dog.png](../frontend/src/renderer/src/assets/pixel-pets/dog.png)、[slime.png](../frontend/src/renderer/src/assets/pixel-pets/slime.png)。
+   - 移除生成 `1×1` 超椭圆的旧脚本 `frontend/scripts/generate_pixel_pet_sprites.py`，新增确定性纯 `2×2` 局部修补与自动质检脚本 [patch_pixel_pet_route_a.py](../frontend/scripts/patch_pixel_pet_route_a.py)（所有写入像素均强制按 `2×2` 逻辑格执行，结束后自动输出每帧 `silhouetteByFrame`、帧差矩阵与非法色值校验）。
+2. **同步色板与轮廓清单**（[pixelPetManifest.ts](../frontend/src/renderer/src/assets/pixel-pets/pixelPetManifest.ts#L131-L299)）：
    - 恢复 `08761ee` 原版高辨识暖调色板：
      - `cat`：`outline: '#3B2830'`, `body: '#FFF9F0'`, `shade: '#ECDBC9'`, `eye: '#2D202C'`
      - `dog`：`outline: '#3D261C'`, `body: '#F4A950'`, `shade: '#DA7F35'`, `eye: '#2B1B14'`
      - `slime`：`outline: '#163973'`, `body: '#57D0FF'`, `shade: '#2FA3F7'`, `eye: '#142952'`
    - 保留 `slime.emotionPaletteOverrides`（保证 `angry` 珊瑚红对比度 ≥ 3.0:1，配合 Phase A2 修复为仅 `bodyFrame === 'angry'` 生效）。
    - 用合并 `drawBaseSpeciesAttachmentsForMask` 后的实测 Alpha 边界精确更新全部 39 帧 `silhouetteByFrame`。
-3. **同步 Phase 3 真实本体碰撞几何**（[petGravityPhysics.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/shared/petGravityPhysics.ts#L128-L136)）：
+3. **同步 Phase 3 真实本体碰撞几何**（[petGravityPhysics.ts](../frontend/src/shared/petGravityPhysics.ts#L135-L141)）：
    - 将 `SPECIES_BASE_SILHOUETTES`（`cat` / `dog` / `slime`）精确同步至更新后的 `pixelPetManifest.ts` `normal_0` 轮廓，保证 Windows/macOS 窗口顶栏栖息与屏幕四边碰撞 1px 不差。
 4. **验证 `pixelPetAnimation.ts` 帧路由**：
-   - 确认 [pixelPetAnimation.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/pet/pixel/pixelPetAnimation.ts#L711-L712) 维持 `dog` `thinking` 直接路由至原生 `thinking` 帧（无需退回借用 `special_0`）。
+   - 确认 [pixelPetAnimation.ts](../frontend/src/renderer/src/pet/pixel/pixelPetAnimation.ts#L712-L713) 维持 `dog` `thinking` 直接路由至原生 `thinking` 帧（无需退回借用 `special_0`）。
 
 ### 2.3 Phase A1 验收标准 (`METRIC-A1`)
 
@@ -84,21 +84,21 @@
 
 ## 3. Phase A2：程序化解剖 `2×2` 统一与 4 项运行时 Bug 清零
 
-### 3.1 程序化耳/冠/胡须与内核统一（[pixelPetExpressionPrimitives.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/pet/pixel/pixelPetExpressionPrimitives.ts)）
+### 3.1 程序化耳/冠/胡须与内核统一（[pixelPetExpressionPrimitives.ts](../frontend/src/renderer/src/pet/pixel/pixelPetExpressionPrimitives.ts)）
 
 1. **回归 `08761ee` 厚实 `2×2` 耳朵、皇冠与短胡须**：
-   - `drawCatEars`（`L339-L515`）：还原为 `08761ee` 饱满软圆的 `2×2` 三花猫耳（左棕右橘、背身镜像、统一 `#3B2830` 深可可轮廓，保留 5 种耳姿：`upright` / `perked` / `twitch` / `airplane` / `droop`）。
-   - 猫胡须（`L284-L327`）：还原为 `08761ee` 简洁可爱的 `3×1` 软萌短须，保留 5 种动态姿态（`level` / `up` / `bounce` / `droop` / `bristle`）。
-   - `drawDogEars`（`L646-L790`）：还原为 `08761ee` 圆润厚实的 `2×2` 柴犬三角耳（统一 `#3D261C` 深焦糖轮廓、暖橘 `#F4A950` 与 `#DA7F35`，保留 6 种耳姿含 `shiba-ears-droop-twitch` 梦跑耳尖微抖）。
-   - `drawSlimeCrown`（`L919-L1032`）：还原为 `08761ee` 饱满复古 `2×2` 迷你小皇冠（统一 `#163973` 深海蓝轮廓，生气珊瑚红帧切 `#591228`），同时保留 **`bodyFrame === 'action_1'` 的紧凑版 `2×2` 皇冠**（宽 14px，确保水滴顶 0 溢出）。
-2. **纯粹水透史莱姆内核（`drawSlimeCore`，`L1034-L1110`）**：
+   - `drawCatEars`（`L321-L454`）：还原为 `08761ee` 饱满软圆的 `2×2` 三花猫耳（左棕右橘、背身镜像、统一 `#3B2830` 深可可轮廓，保留 5 种耳姿：`upright` / `perked` / `twitch` / `airplane` / `droop`）。
+   - 猫胡须（`L283-L307`）：还原为 `08761ee` 简洁可爱的 `3×1` 软萌短须，保留 5 种动态姿态（`level` / `up` / `bounce` / `droop` / `bristle`）。
+   - `drawDogEars`（`L562-L685`）：还原为 `08761ee` 圆润厚实的 `2×2` 柴犬三角耳（统一 `#3D261C` 深焦糖轮廓、暖橘 `#F4A950` 与 `#DA7F35`，保留 6 种耳姿含 `shiba-ears-droop-twitch` 梦跑耳尖微抖）。
+   - `drawSlimeCrown`（`L790-L911`）：还原为 `08761ee` 饱满复古 `2×2` 迷你小皇冠（统一 `#163973` 深海蓝轮廓，生气珊瑚红帧切 `#591228`），同时保留 **`bodyFrame === 'action_1'` 的紧凑版 `2×2` 皇冠**（宽 14px，确保水滴顶 0 溢出）。
+2. **纯粹水透史莱姆内核（`drawSlimeCore`，`L913-L995`）**：
    - 将 `core-spark` 的黄色光核（`rgba(255, 244, 184, 0.62)` / `#FFF9D6`）替换为**纯粹水透晶光气泡**（`rgba(216, 248, 255, 0.78)` + `#FFFFFF` 纯白水光折光十字点），彻底贯彻纯粹水透果冻视觉。
    - 新增 **`core-glow` 渲染分支**（对应 Bug 4 修复）：为贴边状态提供轻盈纯净的冰蓝水光核，不再丢失内核。
 3. **保留并色板同步 Phase 1/2 交互专属附着层**：
-   - **`paws-paddle-a/b`（`L595-L625`）**：**关键细节**——把遮罩 `happy_1` 胸部的填充色从 `41ab95b` 色板（`#FFF5E6` / `#F3A248` / `#382016`）同步回 `08761ee` 柴犬底图实色（`#FFF7EA` / `#F4A950` / `#3D261C`）及原版宽弧度抹茶围巾坐标，避免悬空蹬爪时胸口出现色块补丁！
-   - **`dream-paw-a/b`（`L627-L643`）**：爪垫轮廓与奶油底同步为 `#3D261C` / `#FFF7EA`。
+   - **`paws-paddle-a/b`（`L520-L541`）**：**关键细节**——把遮罩 `happy_1` 胸部的填充色从 `41ab95b` 色板（`#FFF5E6` / `#F3A248` / `#382016`）同步回 `08761ee` 柴犬底图实色（`#FFF7EA` / `#F4A950` / `#3D261C`）及原版宽弧度抹茶围巾坐标，避免悬空蹬爪时胸口出现色块补丁！
+   - **`dream-paw-a/b`（`L543-L560`）**：爪垫轮廓与奶油底同步为 `#3D261C` / `#FFF7EA`。
    - 保留 `headpat-bliss`（摸头双重粉腮）、`core-split-a/b`（分裂回弹双水珠核）、`air-righting`（猫空中翻正风纹）。
-4. **修复猫冷战回头侧眸越界 Bug**（`drawCatSideGlanceOverlay`，`L115-L130`）：
+4. **修复猫冷战回头侧眸越界 Bug**（`drawCatSideGlanceOverlay`，`L115-L129`）：
    - 当前侧眸画在 `gx = anchors.rx + 4`（`x=42..45`）、胡须延伸到 `x=50`（越过右轮廓 1px 且撞进背部棕斑）。
    - 将侧眸内收至 `action_0` 奶油白脸颊安全区，胡须缩短至 `2px` 并严格留在轮廓边界以内，确保傲娇侧眸干净可读。
 
@@ -106,10 +106,10 @@
 
 | 编号 | 定位文件与行号 | 根因 | 路线 A 精准修复方案 |
 |---|---|---|---|
-| **Bug 1：小窗呼吸冻僵** | [pixelPetDraw.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/pet/pixel/pixelPetDraw.ts#L372-L407) `resolveQuantizedRenderTransform` | `scale <= 2` 时将 `\|scale - 1\| <= 0.04` 全部强钳为 `(1, 1)`，导致猫/狗待机呼吸、打盹、揣手睡与喘气彻底静止 | 保留低缩放防像素爬行量化（不产生小数缩放撕裂），当微呼吸缩放被钳平到 `(1, 1)` 且存在明显呼吸振幅（如 `\|scaleY - 1\| >= 0.012`）时，转换为**整数网格 `1px` 轻柔垂直起伏（向上 `offsetY` 补偿）**或在 `scale <= 2` 下平滑保留帧交替节奏，让 `0.25×` / `0.5×` 小窗既清晰锐利又有呼吸生命感。 |
-| **Bug 2：史莱姆蓝体红脸串色** | [pixelPetDraw.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/pet/pixel/pixelPetDraw.ts#L232-L255) `resolveEffectivePalette` + [pixelPetExpressionPrimitives.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/pet/pixel/pixelPetExpressionPrimitives.ts#L160-L164) | 只要 `plan.emotion === 'angry'` 就强制切暗红酒红五官，导致生气状态下播放蓝色身体帧（`yawn` / `mini_stretch` / `poke_squish_boing` / `poke_pancake_burst`）时变成“蓝身红脸” | `angry` 珊瑚高对比色板覆写与腮红高光判定**严格绑定 `plan.bodyFrame === 'angry'`**（真正渲染珊瑚红本体帧时才覆写）；蓝色本体帧始终保持水蓝系五官与粉透腮红。 |
-| **Bug 3：柴犬开心喘气发僵** | [dogProfile.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/pet/pixel/species/dogProfile.ts#L267-L284) `dog_happy_panting` | 节拍从 `140ms` 放慢到 `170ms` 且删掉 `extraOffsetY` 弹跳，元气小狗显得偏呆板 | 恢复 `140ms` 轻快节拍与 `wag ? -1 : 0` 软萌微弹；继续由 `headpat_lean_in` 的眯眼 + `headpat-bliss` 双重粉腮与 `dog_happy_panting` 做鲜明区分。 |
-| **Bug 4：史莱姆贴侧边丢失核心** | [slimeProfile.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/pet/pixel/species/slimeProfile.ts#L97) `sideCling` | `sideCling` 硬传 `'crown-bob:core-glow'`，但渲染层未识别 `'core-glow'` 且覆写了情绪核心 | 在 `drawSlimeAnatomyLayer` / `drawSlimeCore` 正式支持 `'core-glow'` 纯净水光核，并在 `sideCling` 时依据当前情绪保留 `angry/sad/happy` 的核心语义（生气保持 `core-pulse`，低落保持 `core-sink`，平静/开心展现 `core-glow`）。 |
+| **Bug 1：小窗呼吸冻僵** | [pixelPetDraw.ts](../frontend/src/renderer/src/pet/pixel/pixelPetDraw.ts#L389-L433) `resolveQuantizedRenderTransform` | `scale <= 2` 时将 `\|scale - 1\| <= 0.04` 全部强钳为 `(1, 1)`，导致猫/狗待机呼吸、打盹、揣手睡与喘气彻底静止 | 保留低缩放防像素爬行量化（不产生小数缩放撕裂），当微呼吸缩放被钳平到 `(1, 1)` 且存在明显呼吸振幅（如 `\|scaleY - 1\| >= 0.012`）时，转换为**整数网格 `1px` 轻柔垂直起伏（向上 `offsetY` 补偿）**或在 `scale <= 2` 下平滑保留帧交替节奏，让 `0.25×` / `0.5×` 小窗既清晰锐利又有呼吸生命感。 |
+| **Bug 2：史莱姆蓝体红脸串色** | [pixelPetDraw.ts](../frontend/src/renderer/src/pet/pixel/pixelPetDraw.ts#L231-L250) `resolveEffectivePalette` + [pixelPetExpressionPrimitives.ts](../frontend/src/renderer/src/pet/pixel/pixelPetExpressionPrimitives.ts#L160-L166) | 只要 `plan.emotion === 'angry'` 就强制切暗红酒红五官，导致生气状态下播放蓝色身体帧（`yawn` / `mini_stretch` / `poke_squish_boing` / `poke_pancake_burst`）时变成“蓝身红脸” | `angry` 珊瑚高对比色板覆写与腮红高光判定**严格绑定 `plan.bodyFrame === 'angry'`**（真正渲染珊瑚红本体帧时才覆写）；蓝色本体帧始终保持水蓝系五官与粉透腮红。 |
+| **Bug 3：柴犬开心喘气发僵** | [dogProfile.ts](../frontend/src/renderer/src/pet/pixel/species/dogProfile.ts#L267-L285) `dog_happy_panting` | 节拍从 `140ms` 放慢到 `170ms` 且删掉 `extraOffsetY` 弹跳，元气小狗显得偏呆板 | 恢复 `140ms` 轻快节拍与 `wag ? -1 : 0` 软萌微弹；继续由 `headpat_lean_in` 的眯眼 + `headpat-bliss` 双重粉腮与 `dog_happy_panting` 做鲜明区分。 |
+| **Bug 4：史莱姆贴侧边丢失核心** | [slimeProfile.ts](../frontend/src/renderer/src/pet/pixel/species/slimeProfile.ts#L87-L107) `sideCling` | `sideCling` 硬传 `'crown-bob:core-glow'`，但渲染层未识别 `'core-glow'` 且覆写了情绪核心 | 在 `drawSlimeAnatomyLayer` / `drawSlimeCore` 正式支持 `'core-glow'` 纯净水光核，并在 `sideCling` 时依据当前情绪保留 `angry/sad/happy` 的核心语义（生气保持 `core-pulse`，低落保持 `core-sink`，平静/开心展现 `core-glow`）。 |
 
 ### 3.3 Phase A2 验收标准 (`METRIC-A2`)
 
@@ -125,7 +125,7 @@
 
 ## 4. Phase A3：桌面伴宠外围 UI 像素萌化与去 SaaS 化
 
-### 4.1 对话气泡萌化重构（[Live2DPetBubble.vue](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/views/Live2DPet/components/Live2DPetBubble.vue)）
+### 4.1 对话气泡萌化重构（[Live2DPetBubble.vue](../frontend/src/renderer/src/views/Live2DPet/components/Live2DPetBubble.vue)）
 
 1. **像素对话气泡造型（去 SaaS 卡片感）**：
    - 将 `1px` 细灰框 + `0 10px 26px` 大面积虚化投影改为 **`2px solid` 物种轮廓色边框 + 紧凑硬朗像素风偏移投影（`0 3px 0 <species-shadow>`）**，与 `2×2` 复古像素宠物浑然一体。
@@ -139,24 +139,24 @@
    - 弱化 `.pet-bubble-handoff-hint`（`↗`）默认不透明度与字号权重（平时柔和低干扰，hover 时清晰浮现），去除后台工具条感。
    - 收窄 `isTopTight` 回退高度上限（如 `FALLBACK_MAX_HEIGHT_CAP_PX` 适度收敛）并保持现有 `bubbleMaxBottomPx` 防压头计算不破坏。
 
-### 4.2 快捷回复条物种主题化（[Live2DPetQuickReply.vue](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/views/Live2DPet/components/Live2DPetQuickReply.vue)）
+### 4.2 快捷回复条物种主题化（[Live2DPetQuickReply.vue](../frontend/src/renderer/src/views/Live2DPet/components/Live2DPetQuickReply.vue)）
 
-- 新增可选 `pixelStyle?: PixelPetStyle` prop（并在 [Live2DPet/index.vue](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/views/Live2DPet/index.vue) 中传入当前宠物物种）。
+- 新增可选 `pixelStyle?: PixelPetStyle` prop（并在 [Live2DPet/index.vue](../frontend/src/renderer/src/views/Live2DPet/index.vue) 中传入当前宠物物种）。
 - 将写死的通用冷蓝 `#5277ff`（边框、输入底色、发送按钮、“打开聊天”芯片）升级为三物种专属 CSS 变量主题：
   - `cat`：可可描边 `#3B2830` + 温暖珊瑚粉发送钮 `#D95F76`；
   - `dog`：暖焦糖描边 `#8A5432` + 豆柴暖橘发送钮 `#DF8334`；
   - `slime`：深海蓝描边 `#1E5B9E` + 晶透天蓝发送钮 `#2FA3F7`。
 - 统一采用 `2px` 轻复古描边与紧凑偏移投影，与气泡视觉风格一致。
 
-### 4.3 反应徽章与试穿浮条精简化（[Live2DPet/index.vue](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/views/Live2DPet/index.vue#L1429-L1520)）
+### 4.3 反应徽章与试穿浮条精简化（[Live2DPet/index.vue](../frontend/src/renderer/src/views/Live2DPet/index.vue#L1463-L1669)）
 
 - **`.pet-reaction-badge` 减噪**：去掉“👀 静默陪看 / ✨ 轻轻点头 / 🎉 悄悄加油 / 💭 轻轻叹气”这类悬浮在桌宠头顶的长解说文字，默认改为**精巧微气泡图标芯片**（如 `👀` / `✨` / `🎉` / `💭`，保留完整中文 `title` / `aria-label` 与极紧凑 `padding`，仅在必要时用极短词），不再在桌宠头顶贴“系统日志条”。
-  - *前置校验*：同步检查 [Live2DPet.test.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/views/Live2DPet/Live2DPet.test.ts) 是否对反应徽章文字有断言，若测试校验可访问名或文本，保证语义测试同步清晰更新。
+  - *前置校验*：同步检查 [Live2DPet.test.ts](../frontend/src/renderer/src/views/Live2DPet/Live2DPet.test.ts) 是否对反应徽章文字有断言，若测试校验可访问名或文本，保证语义测试同步清晰更新。
 - **`.pet-tryon-pill` 柔化**：接入三物种柔和配色变量、缩减胶囊高度与冷蓝 `#5277ff` 强对比按钮，避免试穿预览时像一块生硬横条压在桌宠脚底。
 
 ### 4.4 Phase A3 验收标准 (`METRIC-A3`)
 
-- [Live2DPetBubble.test.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/views/Live2DPet/components/Live2DPetBubble.test.ts)、[Live2DPetQuickReply.test.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/views/Live2DPet/components/Live2DPetQuickReply.test.ts)、[Live2DPet.test.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/views/Live2DPet/Live2DPet.test.ts) 100% 通过。
+- [Live2DPetBubble.test.ts](../frontend/src/renderer/src/views/Live2DPet/components/Live2DPetBubble.test.ts)、[Live2DPetQuickReply.test.ts](../frontend/src/renderer/src/views/Live2DPet/components/Live2DPetQuickReply.test.ts)、[Live2DPet.test.ts](../frontend/src/renderer/src/views/Live2DPet/Live2DPet.test.ts) 100% 通过。
 - 三物种气泡在 `0.25×` / `0.5×` / `1.0×` / `1.5×` 缩放档位下均无尖尾裁切、无文本溢出、无遮挡宠物面部核心五官。
 - 快捷回复条与试穿浮条在三物种切换时即时同步对应暖色/水蓝皮肤，页面中不再残留不协调的默认冷蓝 `#5277ff` 硬块。
 
@@ -164,21 +164,21 @@
 
 ## 5. Phase A4：测试契约更新、全量验证与真机三版视觉横评
 
-### 5.1 测试契约精确对齐（[pixelPetDraw.test.ts](file:///d:/wsh_project/EchoMeta-public/frontend/src/renderer/src/pet/pixel/pixelPetDraw.test.ts)）
+### 5.1 测试契约精确对齐（[pixelPetDraw.test.ts](../frontend/src/renderer/src/pet/pixel/pixelPetDraw.test.ts)）
 
-1. **`METRIC-P3` 重构（`L1055-L1150`）**：
+1. **`METRIC-P3` 重构（`L1051-L1158`）**：
    - 原断言强制 `nonUniformRatio >= 0.25`（锁定 `1×1` 精细底图），路线 A 将其改为**“复古 `2×2` 风格统一性守卫”**：断言三张底图全部 39 帧保持严格 `2×2` 逻辑块对齐（`nonUniformBlocks === 0`），彻底防止未来无意混入锯齿/散点像素。
    - 更新 VFX 轮廓重着色断言：动态解析 `getPixelPetManifest('cat').palette.outline`（即回归后的 `#3B2830`），不再写死旧 `#35212B`。
    - 更新低缩放量化断言：验证 `scale <= 2` 下防爬行且不再“呼吸冻死”。
-2. **`METRIC-P1` / `METRIC-P2` 合理化校准（`L978-L1052`）**：
+2. **`METRIC-P1` / `METRIC-P2` 合理化校准（`L979-L1049`）**：
    - `METRIC-P1`（0 死帧）：继续强锁每个物种全部 78 组帧对**严禁出现 0px 死帧**，并按 `2×2` 复古呼吸帧合理设定最小帧差下限（防止为了凑高像素差被迫破坏团子圆润轮廓）。
    - `METRIC-P2`（动作辨识度）：强锁核心表情与动作帧（`happy_0` / `sad` / `thinking` / `special_0` / `special_1` / `sleep` / `action_0` / `action_1`）在躯干/头/肢区具备真实动作差异。
-3. **`METRIC-P6` 色值同步与新守卫（`L1370-L1546`）**：
+3. **`METRIC-P6` 色值同步与新守卫（`L1354-L1662`、`METRIC-A2` `L1696-L2256`）**：
    - 柴犬 `action_0` 眼落奶油白颊与伸舌净空断言从 `#FFF5E6` 同步为 `08761ee` 原版 `#FFF7EA`（`[0xff, 0xf7, 0xea]`）。
    - 保留并强化史莱姆 `special_1` 0 黄色星体像素 + 全内核 0 眼碰撞 + 睡嘴不入底阴影 + `action_1` 紧凑皇冠 0 溢出 + 缩略图 0 杂泡。
    - 新增 Phase A2 的 **4 项运行时 Bug 专属回归测试用例**。
 4. **文档双向索引更新**：
-   - 在 [PIXEL_PET_AND_ECOSYSTEM_OPTIMIZATION_PLAN.md](file:///d:/wsh_project/EchoMeta-public/docs/PIXEL_PET_AND_ECOSYSTEM_OPTIMIZATION_PLAN.md) 顶部追加一条简明修订注记，注明视觉呈现层已按路线 A 演进至本文档，Phase 0 / 2 / 3 生态与物理基线保持有效。
+   - 在 [PIXEL_PET_AND_ECOSYSTEM_OPTIMIZATION_PLAN.md](./PIXEL_PET_AND_ECOSYSTEM_OPTIMIZATION_PLAN.md) 顶部追加一条简明修订注记，注明视觉呈现层已按路线 A 演进至本文档，Phase 0 / 2 / 3 生态与物理基线保持有效。
 
 ### 5.2 全量验证与真机实拍验收（`METRIC-A4`）
 
@@ -205,8 +205,13 @@
 
 ---
 
-## 7. 执行建议
+## 7. 最终验收记录（Phase A1 ~ A4 闭环）
 
-- **推荐节奏**：由于 4 个阶段均集中在前端桌宠渲染与交互层且边界清晰，可直接选择：
-  - **逐阶段推进**：先执行 **Phase A1 + A2**（像素本体与动态 Bug 全部落定并先看三宠素颜实机图），再执行 **Phase A3 + A4**（气泡/浮层萌化 + 全量验收）；或
-  - **一次连贯执行**：按 `Phase A1 → A2 → A3 → A4` 完整交付后统一出真机横评对比图供你验货。
+| 验收维度 | 实测结果 | 备注 |
+| --- | --- | --- |
+| **`METRIC-A1` 精灵表质检** | **PASS**（39/39 帧 `nonUniformBlocks=0`） | 0 死帧（最小帧差 `cat=136px`、`dog=152px`、`slime=252px`）；`slime` `yellowStarPixels=0`、`special_1` 剪影轮廓 100% 水平对称且平滑收底；`dog` `residualF7A89E=0`、`action_0` 眼与伸舌偏移 0px；39/39 纵向落座 1:1 齐平 |
+| **前端全量 Vitest** | **67 / 67 文件通过，335 / 335 用例通过** | 含 `METRIC-P1..P7`、`METRIC-A1`、`METRIC-A2`（4 项运行时 Bug 回归锁）、`METRIC-A3`（气泡尖尾/快捷回复/徽章）、Phase 3 6 档碰撞锁与状态机全周期测试 |
+| **ESLint & TypeScript** | **0 errors / 0 warnings** | `typecheck:node` / `typecheck:web` / `typecheck:test` 全绿 |
+| **生产构建 & Electron 沙盒冒烟** | **PASS（8 / 8 沙盒检查通过）** | `electron-vite build` + `tools/electron-sandbox-smoke.cjs` 全绿 |
+| **后端全量 `pytest`** | **540 passed, 3 skipped（0 回归）** | `backend_cloud/` 全栈生态链零改动、零回归 |
+| **真实 Electron Chromium 视觉横评** | **PASS（目检通过）** | 完成 `08761ee` vs `41ab95b` vs 路线 A 三版合图横评，以及真实 Electron `1.0×` 深/浅背景与 `0.5×` 紧凑窗口 12 组实机截图核验 |

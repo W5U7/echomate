@@ -1,6 +1,6 @@
 # EchoMate 三桌宠像素表现与全栈生态链精细化优化规划方案
 
-> **文档状态**：规划与设计基线（仅作后续迭代开发参考，本次未修改任何现有源码、像素素材、配置或既有文档）  
+> **文档状态**：Phase 0–3 全栈生态与双平台桌面物理基线已全部落地；**视觉呈现层已按路线 A（复古 `2×2` 软萌回归与全栈精修）演进**，最新像素美学、运行期渲染修复及外围 UI 规范请以 [PIXEL_PET_ROUTE_A_CUTENESS_RESTORATION_PLAN.md](./PIXEL_PET_ROUTE_A_CUTENESS_RESTORATION_PLAN.md) 为准（本文档中的 Phase 0 / Phase 2 / Phase 3 全栈生态链与双平台物理基线持续有效）  
 > **适用对象**：前端渲染与交互（Electron / Vue 3 / Canvas2D）、后端角色运行时与主动陪伴（FastAPI / PostgreSQL / Redis / SSE）、像素美术与策划团队  
 > **核查基线**：基于仓库实测 PNG RGBA 字节解析、源码逐行审计及可核验外部调研整理
 
