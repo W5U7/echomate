@@ -53,7 +53,6 @@ interface Live2DPreview {
   defaultPixelStyle: Ref<PixelPetStyle>
   emotionOptions: typeof LIVE2D_EMOTION_OPTIONS
   gravityEnabled: Ref<boolean>
-  windowPerchEnabled: Ref<boolean>
   workRhythmEnabled: Ref<boolean>
   petVisible: Ref<boolean>
   pixelStyleOptions: readonly PixelPetStyleManifest[]
@@ -63,7 +62,6 @@ interface Live2DPreview {
   savingAlwaysOnTop: Ref<boolean>
   savingDefaultStyle: Ref<boolean>
   savingGravityEnabled: Ref<boolean>
-  savingWindowPerchEnabled: Ref<boolean>
   savingWorkRhythmEnabled: Ref<boolean>
   savingScale: Ref<boolean>
   scaleMultiplier: Ref<Live2DPetScaleMultiplier>
@@ -77,7 +75,6 @@ interface Live2DPreview {
   toggleAlwaysOnTop: () => Promise<void>
   toggleDesktopPet: () => Promise<void>
   toggleGravityEnabled: () => Promise<void>
-  toggleWindowPerchEnabled: () => Promise<void>
   toggleWorkRhythmEnabled: () => Promise<void>
   triggerMicroAction: (action: Live2DPreviewMicroAction) => void
 }
@@ -91,8 +88,6 @@ export function useLive2DPreview(): Live2DPreview {
   const savingAlwaysOnTop = ref(false)
   const gravityEnabled = ref(false)
   const savingGravityEnabled = ref(false)
-  const windowPerchEnabled = ref(true)
-  const savingWindowPerchEnabled = ref(false)
   const workRhythmEnabled = ref(true)
   const savingWorkRhythmEnabled = ref(false)
   const scaleMultiplier = ref<Live2DPetScaleMultiplier>(DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER)
@@ -140,7 +135,6 @@ export function useLive2DPreview(): Live2DPreview {
     petVisible.value = snapshot.visible
     alwaysOnTop.value = snapshot.alwaysOnTop
     gravityEnabled.value = snapshot.gravityEnabled
-    windowPerchEnabled.value = snapshot.windowPerchEnabled ?? true
     workRhythmEnabled.value = snapshot.workRhythmEnabled ?? true
     scaleMultiplier.value = snapshot.scaleMultiplier
     defaultPixelStyle.value = snapshot.rendererPreferences.defaultPixelStyle
@@ -252,26 +246,6 @@ export function useLive2DPreview(): Live2DPreview {
     }
   }
 
-  async function toggleWindowPerchEnabled(): Promise<void> {
-    if (savingWindowPerchEnabled.value) return
-    savingWindowPerchEnabled.value = true
-    const nextEnabled = !windowPerchEnabled.value
-    try {
-      const updated = await window.api.live2dPet.setWindowPerchEnabled(nextEnabled)
-      windowPerchEnabled.value = updated.windowPerchEnabled
-      notify.success(
-        updated.windowPerchEnabled
-          ? '已开启窗口顶栏栖息：桌宠可停靠在前台应用窗口边缘'
-          : '已关闭窗口顶栏栖息'
-      )
-    } catch (error) {
-      console.error('[PetWorkbench] failed to toggle window perch', error)
-      notify.error('切换窗口顶栏栖息失败，请稍后重试')
-    } finally {
-      savingWindowPerchEnabled.value = false
-    }
-  }
-
   async function toggleWorkRhythmEnabled(): Promise<void> {
     if (savingWorkRhythmEnabled.value) return
     savingWorkRhythmEnabled.value = true
@@ -368,7 +342,6 @@ export function useLive2DPreview(): Live2DPreview {
     defaultPixelStyle,
     emotionOptions,
     gravityEnabled,
-    windowPerchEnabled,
     workRhythmEnabled,
     petVisible,
     pixelStyleOptions,
@@ -378,7 +351,6 @@ export function useLive2DPreview(): Live2DPreview {
     savingAlwaysOnTop,
     savingDefaultStyle,
     savingGravityEnabled,
-    savingWindowPerchEnabled,
     savingWorkRhythmEnabled,
     savingScale,
     scaleMultiplier,
@@ -392,7 +364,6 @@ export function useLive2DPreview(): Live2DPreview {
     toggleAlwaysOnTop,
     toggleDesktopPet,
     toggleGravityEnabled,
-    toggleWindowPerchEnabled,
     toggleWorkRhythmEnabled,
     triggerMicroAction
   }

@@ -92,7 +92,6 @@ export type SlimeCrownPose =
 
 export type SlimeCorePose =
   | 'core-float'
-  | 'core-glow'
   | 'core-spark'
   | 'core-droplets'
   | 'core-sink'

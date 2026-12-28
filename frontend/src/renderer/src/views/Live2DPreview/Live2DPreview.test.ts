@@ -68,7 +68,6 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
             visible: false,
             alwaysOnTop: true,
             gravityEnabled: false,
-            windowPerchEnabled: true,
             workRhythmEnabled: true,
             scaleMultiplier: 1,
             context: { characterId: null, modelId: 'default', emotion: 'calm' },
@@ -82,19 +81,10 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
           setRendererPreferences: vi.fn(),
           setAlwaysOnTop: vi.fn(),
           setGravityEnabled: vi.fn(),
-          setWindowPerchEnabled: vi.fn().mockResolvedValue({
-            visible: false,
-            alwaysOnTop: true,
-            gravityEnabled: false,
-            windowPerchEnabled: false,
-            workRhythmEnabled: true,
-            scaleMultiplier: 1
-          }),
           setWorkRhythmEnabled: vi.fn().mockResolvedValue({
             visible: false,
             alwaysOnTop: true,
             gravityEnabled: false,
-            windowPerchEnabled: false,
             workRhythmEnabled: false,
             scaleMultiplier: 1
           }),
@@ -527,7 +517,7 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
     }
   })
 
-  it('Phase 3 OPT-SH-E6: toggles window perch and zero-keyhook work rhythm from the Desktop Window inspector tab', async () => {
+  it('Phase 3 OPT-SH-E6: toggles zero-keyhook work rhythm from the Desktop Window inspector tab', async () => {
     const wrapper = mount(Live2DPreview, {
       global: {
         stubs: {
@@ -547,23 +537,12 @@ describe('Live2DPreview style-switch and species gesture wiring', () => {
     await windowTab!.trigger('click')
     await nextTick()
 
-    const perchBtn = wrapper
-      .findAll('button.grouped-row')
-      .find((btn) => btn.text().includes('窗口顶栏栖息'))
     const rhythmBtn = wrapper
       .findAll('button.grouped-row')
       .find((btn) => btn.text().includes('系统空闲节拍感知'))
 
-    expect(perchBtn).toBeDefined()
     expect(rhythmBtn).toBeDefined()
-    expect(perchBtn!.attributes('aria-pressed')).toBe('true')
     expect(rhythmBtn!.attributes('aria-pressed')).toBe('true')
-
-    await perchBtn!.trigger('click')
-    await Promise.resolve()
-    await nextTick()
-    expect(window.api.live2dPet.setWindowPerchEnabled).toHaveBeenCalledWith(false)
-    expect(perchBtn!.attributes('aria-pressed')).toBe('false')
 
     await rhythmBtn!.trigger('click')
     await Promise.resolve()

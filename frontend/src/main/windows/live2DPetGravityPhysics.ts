@@ -1,26 +1,21 @@
 export {
-  DEFAULT_PERCH_SNAP_TOLERANCE_PX,
   DragVelocityTracker,
   GRAVITY_TICK_INTERVAL_MS,
   MAX_GRAVITY_DT_SEC,
   MAX_GRAVITY_SIMULATION_MS,
   computeWindowViewportInsets,
-  findSnapPerchSurface,
   getGravityPhysicsProfile,
   needsGravitySimulation,
   resolveGravityPlayBounds,
   resolvePetBodyCollisionInsets,
   resolvePetBodyScreenRect,
-  resolveWindowPerchSurfaces,
   stepGravityBody,
   type GravityBodyState,
   type GravityCollisionEvent,
-  type GravityPerchSurface,
   type GravityPhysicsProfile,
   type GravityPlayBounds,
   type GravityPlayBoundsOptions,
   type GravityStepResult,
   type PetBodyCollisionInsets,
-  type PhysicsAreaRect,
-  type SpeciesPerchPreference
+  type PhysicsAreaRect
 } from '../../shared/petGravityPhysics'

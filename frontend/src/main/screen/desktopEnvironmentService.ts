@@ -1,24 +1,14 @@
 import {
-  DEFAULT_DPI_SETTLE_COOLDOWN_MS,
-  DEFAULT_FOREGROUND_BOUNDS_DEBOUNCE_MS,
-  ForegroundBoundsDebouncer,
-  isSelfForegroundWindow,
-  normalizeForegroundWindowBoundsToDip,
-  type DesktopScreenCoordinatePort,
-  type NormalizedForegroundWindowTarget
-} from './desktopEnvironmentBounds'
-import {
   DesktopWorkRhythmClassifier,
   type DesktopWorkRhythmSnapshot
 } from './desktopWorkRhythmMonitor'
 import {
   getForegroundWindowMetadata,
+  windowHandleMatchesAnySourceId,
   type ForegroundWindowMetadata,
   type GetForegroundWindowOptions
 } from './foregroundWindow'
 
-export const DEFAULT_FOREGROUND_POLL_INTERVAL_WIN32_MS = 450
-export const DEFAULT_FOREGROUND_POLL_INTERVAL_DARWIN_MS = 650
 export const DEFAULT_WORK_RHYTHM_POLL_INTERVAL_MS = 10_000
 
 export interface DesktopEnvironmentPowerMonitorPort {
@@ -26,12 +16,10 @@ export interface DesktopEnvironmentPowerMonitorPort {
 }
 
 export interface DesktopEnvironmentConfig {
-  windowPerchEnabled: boolean
   workRhythmEnabled: boolean
 }
 
 export interface DesktopEnvironmentListeners {
-  onForegroundTargetChanged?: (target: NormalizedForegroundWindowTarget | null) => void
   onWorkRhythmChanged?: (snapshot: DesktopWorkRhythmSnapshot) => void
 }
 
@@ -39,15 +27,11 @@ export interface DesktopEnvironmentServiceOptions {
   platform?: NodeJS.Platform
   selfProcessId?: number
   getSelfSourceIds?: () => readonly string[]
-  screen: DesktopScreenCoordinatePort
   powerMonitor?: DesktopEnvironmentPowerMonitorPort | null
   getForegroundWindow?: (
     options?: GetForegroundWindowOptions
   ) => Promise<ForegroundWindowMetadata | null>
-  foregroundPollIntervalMs?: number
   workRhythmPollIntervalMs?: number
-  boundsDebounceMs?: number
-  dpiSettleCooldownMs?: number
   now?: () => number
 }
 
@@ -56,20 +40,32 @@ export interface DesktopEnvironmentService {
   setActive(active: boolean): void
   setConfig(config: DesktopEnvironmentConfig): void
   setPowerPaused(paused: boolean): void
-  notifyDisplayMetricsChanged(): void
-  getLatestForegroundTarget(): NormalizedForegroundWindowTarget | null
   getLatestWorkRhythm(): DesktopWorkRhythmSnapshot
-  /** Triggers one immediate foreground + rhythm sample (helpful for tests or post-drag refresh) */
+  /** Triggers one immediate foreground + rhythm sample (helpful for tests) */
   pollOnce(): Promise<void>
   dispose(): void
 }
 
-export function resolvePlatformForegroundPollIntervalMs(platform: NodeJS.Platform): number {
-  // macOS get-windows spawns a native Swift helper binary; poll slightly less aggressively
-  // than Windows in-process N-API to keep CPU/battery overhead negligible.
-  return platform === 'darwin'
-    ? DEFAULT_FOREGROUND_POLL_INTERVAL_DARWIN_MS
-    : DEFAULT_FOREGROUND_POLL_INTERVAL_WIN32_MS
+function isSelfForegroundWindow(
+  foreground: Pick<ForegroundWindowMetadata, 'handle' | 'processId'>,
+  selfProcessId?: number,
+  selfSourceIds: readonly string[] = [],
+  platform: NodeJS.Platform = process.platform
+): boolean {
+  if (
+    typeof selfProcessId === 'number' &&
+    selfProcessId > 0 &&
+    foreground.processId === selfProcessId
+  ) {
+    return true
+  }
+  if (
+    selfSourceIds.length > 0 &&
+    windowHandleMatchesAnySourceId(foreground.handle, selfSourceIds, platform)
+  ) {
+    return true
+  }
+  return false
 }
 
 export function createDesktopEnvironmentService(
@@ -79,12 +75,6 @@ export function createDesktopEnvironmentService(
   const selfProcessId = options.selfProcessId ?? process.pid
   const getSelfSourceIds = options.getSelfSourceIds ?? (() => [])
   const fetchForeground = options.getForegroundWindow ?? getForegroundWindowMetadata
-  const foregroundPollIntervalMs = Math.max(
-    250,
-    Math.round(
-      options.foregroundPollIntervalMs ?? resolvePlatformForegroundPollIntervalMs(platform)
-    )
-  )
   const workRhythmPollIntervalMs = Math.max(
     1000,
     Math.round(options.workRhythmPollIntervalMs ?? DEFAULT_WORK_RHYTHM_POLL_INTERVAL_MS)
@@ -96,26 +86,14 @@ export function createDesktopEnvironmentService(
   let powerPaused = false
   let disposed = false
   let config: DesktopEnvironmentConfig = {
-    windowPerchEnabled: true,
     workRhythmEnabled: true
   }
 
-  let foregroundPollTimer: ReturnType<typeof setInterval> | null = null
   let rhythmPollTimer: ReturnType<typeof setInterval> | null = null
   let foregroundPollInFlight = false
   let lastEmittedRhythmKey: string | null = null
 
   const rhythmClassifier = new DesktopWorkRhythmClassifier()
-  const boundsDebouncer = new ForegroundBoundsDebouncer({
-    debounceMs: options.boundsDebounceMs ?? DEFAULT_FOREGROUND_BOUNDS_DEBOUNCE_MS,
-    dpiSettleCooldownMs: options.dpiSettleCooldownMs ?? DEFAULT_DPI_SETTLE_COOLDOWN_MS,
-    now,
-    onEmit: (target) => {
-      if (disposed) return
-      if (target !== null && (!active || !config.windowPerchEnabled)) return
-      listeners.onForegroundTargetChanged?.(target)
-    }
-  })
 
   function readSafeIdleSeconds(): number {
     if (!options.powerMonitor) return 0
@@ -141,41 +119,28 @@ export function createDesktopEnvironmentService(
   }
 
   async function sampleForegroundWindow(): Promise<void> {
-    if (disposed || !active || powerPaused) return
-    if (!config.windowPerchEnabled && !config.workRhythmEnabled) return
+    if (disposed || !active || powerPaused || !config.workRhythmEnabled) return
     if (foregroundPollInFlight) return
 
     foregroundPollInFlight = true
     try {
       // Strictly disable accessibility & screen-recording permission prompts on macOS:
-      // window bounds & owner processId are available via CGWindowListCopyWindowInfo with zero TCC prompts.
+      // window handles & owner processId are available with zero TCC prompts.
       const foreground = await fetchForeground({ allowScreenRecordingMetadata: false })
-      if (disposed || !active || powerPaused) return
+      if (disposed || !active || powerPaused || !config.workRhythmEnabled) return
 
       const selfSourceIds = getSelfSourceIds()
       const isSelfWindow =
         foreground !== null &&
         isSelfForegroundWindow(foreground, selfProcessId, selfSourceIds, platform)
 
-      // Clicking the pet, opening Quick Reply / context menu, or interacting with EchoMate's
-      // own window temporarily focuses EchoMate: do NOT count this as external multitasking
-      // window-switching, and preserve the current external perch target.
+      // Clicking the pet or interacting with EchoMate's own window should not count as
+      // external multitasking window-switching.
       if (isSelfWindow) {
         return
       }
 
-      if (config.workRhythmEnabled) {
-        rhythmClassifier.recordForegroundHandle(foreground?.handle ?? null, now())
-      }
-
-      if (config.windowPerchEnabled) {
-        const normalized = normalizeForegroundWindowBoundsToDip(foreground, options.screen, {
-          platform,
-          selfProcessId,
-          selfSourceIds
-        })
-        boundsDebouncer.push(normalized)
-      }
+      rhythmClassifier.recordForegroundHandle(foreground?.handle ?? null, now())
     } catch {
       // Never disrupt desktop pet runtime if OS foreground query transiently fails
     } finally {
@@ -193,13 +158,6 @@ export function createDesktopEnvironmentService(
     emitRhythmIfChanged(snapshot, forceEmit)
   }
 
-  function clearForegroundTimer(): void {
-    if (foregroundPollTimer !== null) {
-      clearInterval(foregroundPollTimer)
-      foregroundPollTimer = null
-    }
-  }
-
   function clearRhythmTimer(): void {
     if (rhythmPollTimer !== null) {
       clearInterval(rhythmPollTimer)
@@ -209,47 +167,23 @@ export function createDesktopEnvironmentService(
 
   function reconcileTimers(): void {
     if (disposed || !active || powerPaused) {
-      clearForegroundTimer()
       clearRhythmTimer()
       if (!active) {
-        boundsDebouncer.reset(false)
         rhythmClassifier.reset()
         lastEmittedRhythmKey = null
-      } else if (powerPaused) {
-        boundsDebouncer.reset(true)
-      } else if (!config.windowPerchEnabled) {
-        boundsDebouncer.reset(false)
       }
       return
-    }
-
-    // Foreground window polling runs at perch cadence when windowPerchEnabled=true,
-    // or at low 0.1Hz rhythm cadence (inside rhythmPollTimer) when only workRhythmEnabled=true.
-    if (config.windowPerchEnabled) {
-      if (foregroundPollTimer === null) {
-        void sampleForegroundWindow()
-        foregroundPollTimer = setInterval(() => {
-          void sampleForegroundWindow()
-        }, foregroundPollIntervalMs)
-      }
-    } else {
-      clearForegroundTimer()
-      boundsDebouncer.reset(true)
     }
 
     if (config.workRhythmEnabled) {
       if (rhythmPollTimer === null) {
         sampleWorkRhythm(true)
         rhythmPollTimer = setInterval(() => {
-          if (!config.windowPerchEnabled) {
-            void sampleForegroundWindow().finally(() => {
-              if (!disposed && active && !powerPaused && config.workRhythmEnabled) {
-                sampleWorkRhythm(false)
-              }
-            })
-          } else {
-            sampleWorkRhythm(false)
-          }
+          void sampleForegroundWindow().finally(() => {
+            if (!disposed && active && !powerPaused && config.workRhythmEnabled) {
+              sampleWorkRhythm(false)
+            }
+          })
         }, workRhythmPollIntervalMs)
       }
     } else {
@@ -273,11 +207,8 @@ export function createDesktopEnvironmentService(
     },
     setConfig(nextConfig) {
       if (disposed) return
-      const changed =
-        config.windowPerchEnabled !== nextConfig.windowPerchEnabled ||
-        config.workRhythmEnabled !== nextConfig.workRhythmEnabled
+      const changed = config.workRhythmEnabled !== nextConfig.workRhythmEnabled
       config = {
-        windowPerchEnabled: Boolean(nextConfig.windowPerchEnabled),
         workRhythmEnabled: Boolean(nextConfig.workRhythmEnabled)
       }
       if (!changed) return
@@ -299,13 +230,6 @@ export function createDesktopEnvironmentService(
       }
       reconcileTimers()
     },
-    notifyDisplayMetricsChanged() {
-      if (disposed) return
-      boundsDebouncer.notifyDisplayMetricsChanged()
-    },
-    getLatestForegroundTarget() {
-      return config.windowPerchEnabled ? boundsDebouncer.getEmitted() : null
-    },
     getLatestWorkRhythm() {
       return rhythmClassifier.getLatest()
     },
@@ -316,9 +240,7 @@ export function createDesktopEnvironmentService(
     dispose() {
       if (disposed) return
       disposed = true
-      clearForegroundTimer()
       clearRhythmTimer()
-      boundsDebouncer.reset(false)
       rhythmClassifier.reset()
     }
   }

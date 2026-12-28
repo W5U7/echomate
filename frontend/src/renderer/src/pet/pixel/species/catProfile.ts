@@ -86,19 +86,13 @@ function buildCatBaseOverlay(ctx: OverlayBuildContext): SpeciesBehaviorOverlay {
   const bodyFrameOverride =
     ctx.emotion === 'calm' ? (breathPhase > 0.62 ? 'normal_1' : 'normal_0') : null
 
-  const perchedOnTop = ctx.perchSurface === 'window-top'
   return {
     ...createNeutralSpeciesOverlay('base_aloof'),
     bodyFrameOverride,
     eyeStyleOverride: ctx.isBlinking ? 'blink' : null,
-    // Aloof feline gaze: eyes track subtly, body stays poised (extraOffsetX = 0); glances down when perched on a window top bar
+    // Aloof feline gaze: eyes track subtly, body stays poised (extraOffsetX = 0)
     pupilOffsetX: ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookX : 0,
-    pupilOffsetY:
-      ctx.hasCursorLook && !ctx.isBlinking
-        ? ctx.cursorLookY
-        : perchedOnTop && !ctx.isBlinking
-          ? 1
-          : 0,
+    pupilOffsetY: ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookY : 0,
     scaleX,
     scaleY
   }
@@ -840,12 +834,10 @@ export const catProfile: SpeciesProfile = {
     const annoyed =
       context.annoyance > 0.25 || context.emotion === 'angry' || context.emotion === 'disappointed'
     const rhythm = context.workRhythm?.enabled ? context.workRhythm.state : null
-    const perchedOnTop = context.perchSurface === 'window-top'
     const idleSleepBoost = rhythm === 'idle' ? 0.22 : 0
     const activeAlertBoost = rhythm === 'active' ? 0.16 : 0
     const focusedCalmBoost = rhythm === 'focused' ? 0.14 : 0
     const focusedButterflyDamp = rhythm === 'focused' ? -0.18 : 0
-    const perchPoiseBoost = perchedOnTop ? 0.1 : 0
 
     return [
       {
@@ -864,10 +856,7 @@ export const catProfile: SpeciesProfile = {
       {
         state: 'cat_grooming',
         utility: clamp01(
-          (isAfternoon ? 0.66 : isNocturnalPeak ? 0.62 : 0.68) +
-            affinityBoost +
-            focusedCalmBoost +
-            perchPoiseBoost
+          (isAfternoon ? 0.66 : isNocturnalPeak ? 0.62 : 0.68) + affinityBoost + focusedCalmBoost
         )
       },
       {
@@ -878,9 +867,7 @@ export const catProfile: SpeciesProfile = {
       },
       {
         state: 'cat_ear_twitch_alert',
-        utility: clamp01(
-          (isNocturnalPeak ? 0.94 : isAfternoon ? 0.42 : 0.52) + activeAlertBoost + perchPoiseBoost
-        )
+        utility: clamp01((isNocturnalPeak ? 0.94 : isAfternoon ? 0.42 : 0.52) + activeAlertBoost)
       },
       {
         state: 'look_side_eye',

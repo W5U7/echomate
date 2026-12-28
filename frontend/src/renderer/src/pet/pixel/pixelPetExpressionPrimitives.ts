@@ -779,11 +779,9 @@ function drawSlimeAnatomyLayer(
             ? 'core-sink'
             : tokens.has('core-spark')
               ? 'core-spark'
-              : tokens.has('core-glow')
-                ? 'core-glow'
-                : tokens.has('core-droplets')
-                  ? 'core-droplets'
-                  : 'core-float'
+              : tokens.has('core-droplets')
+                ? 'core-droplets'
+                : 'core-float'
   drawSlimeCore(px, corePose, anchors, pupilOffsetX, pupilOffsetY, plan.bodyFrame)
 }
 
@@ -952,16 +950,6 @@ function drawSlimeCore(
     px(coreX - 1, coreY, 4, 2, sparkHalo)
     px(coreX, coreY - 1, 2, 4, sparkHalo)
     px(coreX, coreY, 2, 2, '#FFFFFF')
-    return
-  }
-
-  if (pose === 'core-glow') {
-    // Pure luminous ice-blue crystal water core for window side-cling (zero yellow, clear of eyes)
-    const glowOuter = isAngry ? 'rgba(255, 218, 228, 0.62)' : 'rgba(182, 242, 255, 0.65)'
-    const glowInner = isAngry ? 'rgba(255, 238, 242, 0.84)' : 'rgba(224, 250, 255, 0.86)'
-    px(coreX - 1, coreY, 4, 2, glowOuter)
-    px(coreX, coreY, 2, 2, glowInner)
-    px(coreX, coreY, 1, 1, '#FFFFFF')
     return
   }
 

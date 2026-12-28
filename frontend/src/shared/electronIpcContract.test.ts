@@ -59,12 +59,11 @@ describe('isProactiveContextAnchor', () => {
 })
 
 describe('Phase 3 IPC contract guards', () => {
-  it('validates Live2DPetSyncSnapshot windowPerchEnabled and workRhythmEnabled flags', () => {
+  it('validates Live2DPetSyncSnapshot workRhythmEnabled flag', () => {
     const valid = {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
-      windowPerchEnabled: true,
       workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 1, modelId: 'pixel-cat', emotion: 'calm' },
@@ -72,11 +71,10 @@ describe('Phase 3 IPC contract guards', () => {
       screenObservationPaused: false
     }
     expect(isLive2DPetSyncSnapshot(valid)).toBe(true)
-    expect(isLive2DPetSyncSnapshot({ ...valid, windowPerchEnabled: 'yes' })).toBe(false)
     expect(isLive2DPetSyncSnapshot({ ...valid, workRhythmEnabled: undefined })).toBe(false)
   })
 
-  it('validates desktop-rhythm-update and desktop-perch-state main commands', () => {
+  it('validates desktop-rhythm-update and viewport-insets-update main commands', () => {
     expect(
       isLive2DPetCommand({
         type: 'desktop-rhythm-update',
@@ -98,22 +96,6 @@ describe('Phase 3 IPC contract guards', () => {
         continuousActiveMinutes: 1,
         windowSwitchesPerMin: 0,
         sedentaryReminderDue: false
-      })
-    ).toBe(false)
-
-    expect(
-      isLive2DPetCommand({
-        type: 'desktop-perch-state',
-        perched: true,
-        surface: 'window-side-left'
-      })
-    ).toBe(true)
-
-    expect(
-      isLive2DPetCommand({
-        type: 'desktop-perch-state',
-        perched: true,
-        surface: 'invalid-edge'
       })
     ).toBe(false)
 
@@ -144,7 +126,6 @@ describe('Phase 3 IPC contract guards', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
-      windowPerchEnabled: true,
       workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 1, modelId: 'pixel-cat', emotion: 'calm' },

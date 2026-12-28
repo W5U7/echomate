@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { IPC_CHANNELS, type ProactiveContextAnchor } from '../../shared/electronIpcContract'
 import { MainWindowSettingsRepository } from '../persistence/mainWindowSettingsRepository'
 import { ServerConfigRepository } from '../persistence/serverConfigRepository'
-import type { NormalizedForegroundWindowTarget } from '../screen/desktopEnvironmentBounds'
 import type {
   DesktopEnvironmentConfig,
   DesktopEnvironmentListeners,
@@ -345,12 +344,11 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
     })
   })
 
-  it('Phase 3 (win32 & darwin): supports window-perch follow/release, work-rhythm forwarding, DPI debounce notify, and user-closable toggles', () => {
+  it('Phase 3 (win32 & darwin): supports work-rhythm forwarding, user-closable toggle, and macOS alwaysOnTop clamping', () => {
     vi.useFakeTimers()
     try {
       const harness = createMockWindow(false)
       let listeners: DesktopEnvironmentListeners = {}
-      let latestTarget: NormalizedForegroundWindowTarget | null = null
       let latestRhythm: DesktopWorkRhythmSnapshot = {
         state: 'active',
         idleSeconds: 0,
@@ -363,7 +361,6 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
         void config
       })
       const setPowerPaused = vi.fn()
-      const notifyDisplayMetricsChanged = vi.fn()
       const mockEnv: DesktopEnvironmentService = {
         setListeners: (next) => {
           listeners = { ...next }
@@ -371,8 +368,6 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
         setActive,
         setConfig,
         setPowerPaused,
-        notifyDisplayMetricsChanged,
-        getLatestForegroundTarget: () => latestTarget,
         getLatestWorkRhythm: () => latestRhythm,
         pollOnce: vi.fn().mockResolvedValue(undefined),
         dispose: vi.fn()
@@ -412,13 +407,12 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
         onVisibilityChanged: vi.fn()
       })
 
-      // Open cat pet window on macOS (windowPerchEnabled & workRhythmEnabled default ON and user-closable)
+      // Open cat pet window on macOS (workRhythmEnabled defaults ON and is user-closable)
       const opened = controller.open({
         characterId: 3,
         modelId: 'pixel-cat',
         emotion: 'calm'
       })
-      expect(opened.windowPerchEnabled).toBe(true)
       expect(opened.workRhythmEnabled).toBe(true)
       harness.window.show()
       expect(setActive).toHaveBeenLastCalledWith(true)
@@ -447,63 +441,15 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
         ]
       })
 
-      // 2. Foreground window appears; dragging & dropping cat onto its titlebar magnetically snaps & follows moves
-      const safariTarget: NormalizedForegroundWindowTarget = {
-        handle: '5762',
-        bounds: { x: 200, y: 460, width: 960, height: 480 },
-        workArea: macWorkArea,
-        displayBounds: { x: 0, y: 0, width: 1512, height: 982 },
-        scaleFactor: 2,
-        platform: 'darwin'
-      }
-      latestTarget = safariTarget
-      listeners.onForegroundTargetChanged?.(safariTarget)
-
-      // Cat feet rest at window.y + (520 - 24) = safari.y (460) -> restY = -36
-      harness.window.setPosition(480, -24)
-      controller.beginDrag({ screenX: 500, screenY: 100 })
-      controller.moveDrag({ screenX: 500, screenY: 100 })
-      controller.endDrag()
-
-      expect(harness.window.getBounds().y).toBe(-36)
-      expect(harness.sent).toContainEqual({
-        channel: IPC_CHANNELS.live2dPet.command,
-        args: [{ type: 'desktop-perch-state', perched: true, surface: 'window-top' }]
-      })
-
-      // Moving foreground window right by +60 and down by +40 smoothly moves perched pet
-      const movedSafari: NormalizedForegroundWindowTarget = {
-        ...safariTarget,
-        bounds: { x: 260, y: 500, width: 960, height: 480 }
-      }
-      latestTarget = movedSafari
-      listeners.onForegroundTargetChanged?.(movedSafari)
-      expect(harness.window.getBounds().x).toBe(540)
-      expect(harness.window.getBounds().y).toBe(4)
-
-      // 3. Display metrics change triggers DPI debounce invalidation and clears active perch
-      controller.ensureOnVisibleDisplay()
-      expect(notifyDisplayMetricsChanged).toHaveBeenCalledTimes(1)
-      expect(harness.sent).toContainEqual({
-        channel: IPC_CHANNELS.live2dPet.command,
-        args: [{ type: 'desktop-perch-state', perched: false, surface: 'none' }]
-      })
-
-      // 4. Context menu exposes user-closable switches for both features
+      // 2. Context menu exposes user-closable switch for work rhythm
       controller.showContextMenu()
-      const perchItem = capturedMenuTemplate.find((item) => item.label === '窗口顶栏栖息')
       const rhythmItem = capturedMenuTemplate.find((item) => item.label === '系统节拍感知')
-      expect(perchItem?.checked).toBe(true)
       expect(rhythmItem?.checked).toBe(true)
 
-      perchItem?.click?.()
       rhythmItem?.click?.()
-      expect(controller.result().windowPerchEnabled).toBe(false)
       expect(controller.result().workRhythmEnabled).toBe(false)
-      expect(savedState.windowPerchEnabled).toBe(false)
       expect(savedState.workRhythmEnabled).toBe(false)
       expect(setConfig).toHaveBeenLastCalledWith({
-        windowPerchEnabled: false,
         workRhythmEnabled: false
       })
       expect(harness.sent).toContainEqual({
@@ -521,7 +467,7 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
         ]
       })
 
-      // 5. Re-enabling work rhythm clears stale sedentaryReminderDue and getSyncSnapshot never replays one-shot reminders
+      // 3. Re-enabling work rhythm clears stale sedentaryReminderDue and getSyncSnapshot never replays one-shot reminders
       controller.setWorkRhythmEnabled(true)
       listeners.onWorkRhythmChanged?.({
         state: 'focused',
@@ -547,48 +493,29 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
         ]
       })
 
-      // 6. Disabling alwaysOnTop on macOS while perched above workArea.y clears perch and clamps window >= workArea.y
-      controller.setWindowPerchEnabled(true)
-      listeners.onForegroundTargetChanged?.(safariTarget)
+      // 4. Disabling alwaysOnTop on macOS while overhanging above workArea.y clamps window >= workArea.y
       harness.window.setPosition(480, -30)
-      controller.beginDrag({ screenX: 500, screenY: 100 })
-      controller.moveDrag({ screenX: 500, screenY: 100 })
-      controller.endDrag()
-      expect(harness.window.getBounds().y).toBe(-36)
-
-      harness.sent.length = 0
       controller.setAlwaysOnTop(false)
       expect(harness.window.getBounds().y).toBeGreaterThanOrEqual(macWorkArea.y)
-      expect(harness.sent).toContainEqual({
-        channel: IPC_CHANNELS.live2dPet.command,
-        args: [{ type: 'desktop-perch-state', perched: false, surface: 'none' }]
-      })
     } finally {
       vi.useRealTimers()
     }
   })
 
-  it('Phase 3 edge cases: resolves stacked vertical monitors by opaque body, snaps gentle gravity placement, clears side-cling on character switch, and hydrates persisted flags before early toggles', () => {
+  it('Phase 3 edge cases: hydrates persisted flags before early toggles', () => {
     const harness = createMockWindow(false)
-    let listeners: DesktopEnvironmentListeners = {}
-    const topWorkArea = { x: 0, y: -1080, width: 1920, height: 1080 }
     const bottomWorkArea = { x: 0, y: 0, width: 1920, height: 1040 }
     let persisted: Record<string, unknown> = {
       alwaysOnTop: false,
       gravityEnabled: true,
-      windowPerchEnabled: false,
       workRhythmEnabled: true
     }
 
     const mockEnv: DesktopEnvironmentService = {
-      setListeners: (next) => {
-        listeners = { ...next }
-      },
+      setListeners: vi.fn(),
       setActive: vi.fn(),
       setConfig: vi.fn(),
       setPowerPaused: vi.fn(),
-      notifyDisplayMetricsChanged: vi.fn(),
-      getLatestForegroundTarget: () => null,
       getLatestWorkRhythm: () => ({
         state: 'active',
         idleSeconds: 0,
@@ -606,8 +533,7 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
       preloadPath: '/preload.js',
       screen: {
         getPrimaryDisplay: () => ({ workArea: bottomWorkArea }),
-        getDisplayMatching: (rect) =>
-          rect.y + rect.height / 2 < 0 ? { workArea: topWorkArea } : { workArea: bottomWorkArea }
+        getDisplayMatching: () => ({ workArea: bottomWorkArea })
       },
       persistence: {
         read: () => ({ ...persisted }),
@@ -624,68 +550,11 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
       onVisibilityChanged: vi.fn()
     })
 
-    // 1. Toggling workRhythmEnabled BEFORE create()/getSyncSnapshot() must preserve other persisted flags!
+    // Toggling workRhythmEnabled BEFORE create()/getSyncSnapshot() must preserve other persisted flags!
     controller.setWorkRhythmEnabled(false)
     expect(persisted.alwaysOnTop).toBe(false)
     expect(persisted.gravityEnabled).toBe(true)
-    expect(persisted.windowPerchEnabled).toBe(false)
     expect(persisted.workRhythmEnabled).toBe(false)
-
-    // 2. Open slime with gravity ON + windowPerch ON on stacked vertical dual monitors
-    controller.setWindowPerchEnabled(true)
-    controller.open({ characterId: 10, modelId: 'pixel-slime', emotion: 'calm' })
-    harness.window.show()
-
-    const bottomMonitorWindow: NormalizedForegroundWindowTarget = {
-      handle: '7001',
-      bounds: { x: 400, y: 240, width: 960, height: 600 },
-      workArea: bottomWorkArea,
-      displayBounds: { x: 0, y: 0, width: 1920, height: 1080 },
-      scaleFactor: 1,
-      platform: 'win32'
-    }
-    listeners.onForegroundTargetChanged?.(bottomMonitorWindow)
-
-    // Place slime near bottom monitor window's top bar (window.y = -246 -> >50% transparent top on upper monitor,
-    // while opaque slime body is 100% on bottom monitor!) and gently release with gravityEnabled=true -> must snap!
-    harness.window.setPosition(600, -246)
-    controller.beginDrag({ screenX: 700, screenY: 100 })
-    controller.moveDrag({ screenX: 700, screenY: 100 })
-    controller.endDrag()
-    // restY = 240 - (520 - 24) = -256
-    expect(harness.window.getBounds().y).toBe(-256)
-    expect(harness.sent).toContainEqual({
-      channel: IPC_CHANNELS.live2dPet.command,
-      args: [{ type: 'desktop-perch-state', perched: true, surface: 'window-top' }]
-    })
-
-    // 3. Slime gently placed against window left side-edge clings, then switching character to cat detaches side-cling!
-    // Slime right body edge at x + (360 - 84) = 400 -> leftClingX = 124
-    harness.window.setPosition(116, 200)
-    controller.beginDrag({ screenX: 200, screenY: 300 })
-    controller.moveDrag({ screenX: 200, screenY: 300 })
-    controller.endDrag()
-    expect(harness.window.getBounds().x).toBe(124)
-    expect(harness.sent).toContainEqual({
-      channel: IPC_CHANNELS.live2dPet.command,
-      args: [{ type: 'desktop-perch-state', perched: true, surface: 'window-side-left' }]
-    })
-
-    // Switch character directly to cat via select-character (no pixelStyleOverride involved) -> clears side-cling!
-    harness.sent.length = 0
-    controller.handleCommand({
-      type: 'select-character',
-      characterId: 11,
-      modelId: 'pixel-cat',
-      emotion: 'calm'
-    })
-    expect(harness.sent).toContainEqual({
-      channel: IPC_CHANNELS.live2dPet.command,
-      args: [{ type: 'desktop-perch-state', perched: false, surface: 'none' }]
-    })
-
-    // Clean up any active gravity simulation timer
-    controller.setGravityEnabled(false)
   })
 
   it('Phase 3 Bug 1 & Bug 2: preserves edge-flush & stacked-monitor bounds across create/setScale/ensureOnVisibleDisplay and syncs viewportInsets only when changed', () => {
@@ -839,7 +708,7 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
       ]
     })
 
-    // 8. On macOS, disabling alwaysOnTop while overhanging above workArea.y (even when NOT perched) clamps y >= workArea.y and syncs viewportInsets!
+    // 8. On macOS, disabling alwaysOnTop while overhanging above workArea.y clamps y >= workArea.y and syncs viewportInsets!
     const macWorkArea = { x: 0, y: 38, width: 1512, height: 944 }
     const macHarness = createMockWindow(false)
     const macController = new Live2DPetWindowController({

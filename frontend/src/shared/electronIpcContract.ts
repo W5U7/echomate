@@ -52,7 +52,6 @@ export const IPC_CHANNELS = {
     open: 'live2d-pet:open',
     toggle: 'live2d-pet:toggle',
     setGravityEnabled: 'live2d-pet:set-gravity-enabled',
-    setWindowPerchEnabled: 'live2d-pet:set-window-perch-enabled',
     setWorkRhythmEnabled: 'live2d-pet:set-work-rhythm-enabled',
     setScale: 'live2d-pet:set-scale',
     setAlwaysOnTop: 'live2d-pet:set-always-on-top',
@@ -148,7 +147,6 @@ export type Live2DPetWindowResult = {
   visible: boolean
   alwaysOnTop: boolean
   gravityEnabled: boolean
-  windowPerchEnabled: boolean
   workRhythmEnabled: boolean
   scaleMultiplier: Live2DPetScaleMultiplier
 }
@@ -156,12 +154,6 @@ export type Live2DPetWindowResult = {
 export type Live2DPetPhysicsPhase = 'fall' | 'bounce' | 'wall-bonk' | 'land'
 
 export type DesktopWorkRhythmState = 'active' | 'focused' | 'idle'
-
-export type DesktopPerchSurfaceKind =
-  | 'none'
-  | 'window-top'
-  | 'window-side-left'
-  | 'window-side-right'
 
 export type Live2DPetViewportInsets = {
   left: number
@@ -258,7 +250,6 @@ export type Live2DPetSyncSnapshot = {
   visible: boolean
   alwaysOnTop: boolean
   gravityEnabled: boolean
-  windowPerchEnabled: boolean
   workRhythmEnabled: boolean
   scaleMultiplier: Live2DPetScaleMultiplier
   context: Live2DPetCharacterContext
@@ -307,11 +298,6 @@ export type Live2DPetMainCommand =
       continuousActiveMinutes: number
       windowSwitchesPerMin: number
       sedentaryReminderDue: boolean
-    }
-  | {
-      type: 'desktop-perch-state'
-      perched: boolean
-      surface: DesktopPerchSurfaceKind
     }
   | {
       type: 'viewport-insets-update'
@@ -390,10 +376,6 @@ export type IpcInvokeContract = {
   }
   [IPC_CHANNELS.live2dPet.toggle]: { args: []; result: Live2DPetWindowResult }
   [IPC_CHANNELS.live2dPet.setGravityEnabled]: {
-    args: [enabled: boolean]
-    result: Live2DPetWindowResult
-  }
-  [IPC_CHANNELS.live2dPet.setWindowPerchEnabled]: {
     args: [enabled: boolean]
     result: Live2DPetWindowResult
   }
@@ -518,7 +500,6 @@ export type EchoMatePreloadApi = {
     toggle: () => Promise<Live2DPetWindowResult>
     setIgnoreMouseEvents: (ignored: boolean) => void
     setGravityEnabled: (enabled: boolean) => Promise<Live2DPetWindowResult>
-    setWindowPerchEnabled: (enabled: boolean) => Promise<Live2DPetWindowResult>
     setWorkRhythmEnabled: (enabled: boolean) => Promise<Live2DPetWindowResult>
     setScale: (scaleMultiplier: Live2DPetScaleMultiplier) => Promise<Live2DPetWindowResult>
     setAlwaysOnTop: (alwaysOnTop: boolean) => Promise<Live2DPetWindowResult>
@@ -616,7 +597,6 @@ export function isLive2DPetSyncSnapshot(value: unknown): value is Live2DPetSyncS
     typeof value.visible === 'boolean' &&
     typeof value.alwaysOnTop === 'boolean' &&
     typeof value.gravityEnabled === 'boolean' &&
-    typeof value.windowPerchEnabled === 'boolean' &&
     typeof value.workRhythmEnabled === 'boolean' &&
     isLive2DPetScaleMultiplier(value.scaleMultiplier) &&
     isLive2DPetCharacterContext(value.context) &&
@@ -671,15 +651,6 @@ export function isDesktopWorkRhythmState(value: unknown): value is DesktopWorkRh
   return value === 'active' || value === 'focused' || value === 'idle'
 }
 
-export function isDesktopPerchSurfaceKind(value: unknown): value is DesktopPerchSurfaceKind {
-  return (
-    value === 'none' ||
-    value === 'window-top' ||
-    value === 'window-side-left' ||
-    value === 'window-side-right'
-  )
-}
-
 export function isLive2DPetRendererCommand(value: unknown): value is Live2DPetRendererCommand {
   if (!isRecord(value)) return false
   if (value.type === 'select-character') return isLive2DPetCharacterContext(value)
@@ -731,9 +702,6 @@ export function isLive2DPetCommand(value: unknown): value is Live2DPetCommand {
       value.windowSwitchesPerMin >= 0 &&
       typeof value.sedentaryReminderDue === 'boolean'
     )
-  }
-  if (value.type === 'desktop-perch-state') {
-    return typeof value.perched === 'boolean' && isDesktopPerchSurfaceKind(value.surface)
   }
   if (value.type === 'viewport-insets-update') {
     return isLive2DPetViewportInsets(value.insets)

@@ -3,7 +3,6 @@ import type {
   PixelPetStyleManifest
 } from '@renderer/assets/pixel-pets/pixelPetManifest'
 import type { DesktopWorkRhythmPayload, PetBodyHitZone } from '@renderer/pet/rendererContract'
-import type { DesktopPerchSurfaceKind } from '@shared/electronIpcContract'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 import type {
@@ -173,8 +172,6 @@ export interface IdleUtilityContext {
   attentionBegCooldownMs: number
   /** Optional zero-privacy-risk work rhythm state when user-enabled */
   workRhythm?: DesktopWorkRhythmPayload | null
-  /** Optional active foreground window perch surface */
-  perchSurface?: DesktopPerchSurfaceKind
 }
 
 export interface OverlayBuildContext {
@@ -209,8 +206,6 @@ export interface OverlayBuildContext {
   affinity: SessionAffinitySnapshot
   /** Optional zero-privacy-risk work rhythm state when enabled */
   workRhythm?: DesktopWorkRhythmPayload | null
-  /** Active foreground window perch / side-cling surface */
-  perchSurface?: DesktopPerchSurfaceKind
   /** Helper to spawn one-shot particles per state entry using string keys */
   spawnOnce: (key: string, input: SpawnPixelParticleInput) => void
   spawnParticle: (input: SpawnPixelParticleInput) => void

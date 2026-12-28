@@ -31,7 +31,6 @@ import type {
   PetRenderState,
   PetStageBackdropMode
 } from '@renderer/pet/rendererContract'
-import type { DesktopPerchSurfaceKind } from '@shared/electronIpcContract'
 import type {
   SessionAffinitySnapshot,
   SpeciesIdleStateId
@@ -61,7 +60,6 @@ export interface PixelPetStageProps {
   powerPaused?: boolean
   preserveCatSulking?: boolean
   desktopWorkRhythm?: DesktopWorkRhythmPayload | null
-  desktopPerchSurface?: DesktopPerchSurfaceKind
   stageOffsetX?: number
   stageOffsetY?: number
 }
@@ -90,7 +88,6 @@ const props = withDefaults(defineProps<PixelPetStageProps>(), {
   powerPaused: false,
   preserveCatSulking: false,
   desktopWorkRhythm: null,
-  desktopPerchSurface: 'none',
   stageOffsetX: 0,
   stageOffsetY: 0
 })
@@ -127,8 +124,7 @@ function buildRenderState(): PetRenderState {
     characterKey: props.characterKey ?? null,
     powerPaused: props.powerPaused ?? false,
     preserveCatSulking: props.preserveCatSulking ?? false,
-    desktopWorkRhythm: props.desktopWorkRhythm ?? null,
-    desktopPerchSurface: props.desktopPerchSurface ?? 'none'
+    desktopWorkRhythm: props.desktopWorkRhythm ?? null
   }
 }
 
@@ -158,8 +154,7 @@ watch(
     props.characterKey,
     props.powerPaused,
     props.preserveCatSulking,
-    props.desktopWorkRhythm,
-    props.desktopPerchSurface
+    props.desktopWorkRhythm
   ],
   () => {
     adapter?.updateState(buildRenderState())

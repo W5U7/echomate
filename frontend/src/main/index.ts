@@ -237,7 +237,6 @@ function bootstrapMainProcess(): void {
       const petController = getPetControllerForSelfIds()
       return petController ? collectSelfMediaSourceIds(mainWindowController, petController) : []
     },
-    screen,
     powerMonitor
   })
   activeDesktopEnvironmentService = desktopEnvironmentService
@@ -387,7 +386,6 @@ function bootstrapMainProcess(): void {
     open: (context) => live2DPetWindowController.open(context),
     toggle: () => live2DPetWindowController.toggle(),
     setGravityEnabled: (enabled) => live2DPetWindowController.setGravityEnabled(enabled),
-    setWindowPerchEnabled: (enabled) => live2DPetWindowController.setWindowPerchEnabled(enabled),
     setWorkRhythmEnabled: (enabled) => live2DPetWindowController.setWorkRhythmEnabled(enabled),
     setScale: (scaleMultiplier) => live2DPetWindowController.setScale(scaleMultiplier),
     setAlwaysOnTop: (alwaysOnTop) => live2DPetWindowController.setAlwaysOnTop(alwaysOnTop),

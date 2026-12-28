@@ -29,7 +29,6 @@ export type Live2DPetWindowState = {
   bounds?: PersistedWindowBounds
   alwaysOnTop?: boolean
   gravityEnabled?: boolean
-  windowPerchEnabled?: boolean
   workRhythmEnabled?: boolean
   scaleMultiplier?: Live2DPetScaleMultiplier
   rendererPreferences?: PetRendererPreferences
@@ -65,7 +64,6 @@ const LIVE2D_PET_WINDOW_STATE_KEYS = [
   'bounds',
   'alwaysOnTop',
   'gravityEnabled',
-  'windowPerchEnabled',
   'workRhythmEnabled',
   'scaleMultiplier',
   'rendererPreferences'
@@ -77,10 +75,6 @@ export function decodeLive2DPetWindowState(value: unknown): Live2DPetWindowState
   }
   assertExactKeys(value, LIVE2D_PET_WINDOW_STATE_KEYS, 'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS')
 
-  const windowPerchEnabled = readPersistedBooleanFlag(
-    value.windowPerchEnabled,
-    'INVALID_LIVE2D_PET_WINDOW_PERCH_ENABLED'
-  )
   const workRhythmEnabled = readPersistedBooleanFlag(
     value.workRhythmEnabled,
     'INVALID_LIVE2D_PET_WORK_RHYTHM_ENABLED'
@@ -90,7 +84,6 @@ export function decodeLive2DPetWindowState(value: unknown): Live2DPetWindowState
     bounds: readPersistedWindowBounds(value.bounds),
     alwaysOnTop: readPersistedAlwaysOnTop(value.alwaysOnTop),
     gravityEnabled: readPersistedGravityEnabled(value.gravityEnabled),
-    ...(windowPerchEnabled !== undefined ? { windowPerchEnabled } : {}),
     ...(workRhythmEnabled !== undefined ? { workRhythmEnabled } : {}),
     scaleMultiplier: readPersistedScaleMultiplier(value.scaleMultiplier),
     rendererPreferences: readPersistedRendererPreferences(value.rendererPreferences)
@@ -105,10 +98,6 @@ export function serializeLive2DPetWindowState(state: Live2DPetWindowState): stri
   assertExactKeys(state, LIVE2D_PET_WINDOW_STATE_KEYS, 'INVALID_LIVE2D_PET_WINDOW_STATE_FIELDS')
   const bounds = state.bounds ? readPersistedWindowBounds(state.bounds) : undefined
   const gravityEnabled = readPersistedGravityEnabled(state.gravityEnabled)
-  const windowPerchEnabled = readPersistedBooleanFlag(
-    state.windowPerchEnabled,
-    'INVALID_LIVE2D_PET_WINDOW_PERCH_ENABLED'
-  )
   const workRhythmEnabled = readPersistedBooleanFlag(
     state.workRhythmEnabled,
     'INVALID_LIVE2D_PET_WORK_RHYTHM_ENABLED'
@@ -120,7 +109,6 @@ export function serializeLive2DPetWindowState(state: Live2DPetWindowState): stri
       bounds,
       alwaysOnTop: state.alwaysOnTop,
       gravityEnabled,
-      ...(windowPerchEnabled !== undefined ? { windowPerchEnabled } : {}),
       ...(workRhythmEnabled !== undefined ? { workRhythmEnabled } : {}),
       scaleMultiplier: state.scaleMultiplier,
       rendererPreferences

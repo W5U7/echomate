@@ -177,7 +177,7 @@ describe('Live2DPetBubble compact & interactive compatibility', () => {
       expect(Number.parseInt(bubbleEl.style.top, 10)).toBeGreaterThanOrEqual(208)
       expect(Number.parseInt(bubbleEl.style.maxHeight, 10)).toBe(67)
 
-      // 4. Severe top overhang (perched near top / macOS menu bar: top = 280 -> availableAboveHead = -8 < 36px)
+      // 4. Severe top overhang (near top / macOS menu bar: top = 280 -> availableAboveHead = -8 < 36px)
       //    Clean fallback keeps bubble strictly inside visible workArea (top >= 288px) with readable compact height!
       await wrapper.setProps({
         viewportInsets: { left: 0, right: 80, top: 280, bottom: 0 }

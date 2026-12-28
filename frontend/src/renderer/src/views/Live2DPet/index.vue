@@ -6,7 +6,6 @@
       variant="pet"
       :activity="petState.phase"
       :character-key="characterKey"
-      :desktop-perch-surface="desktopPerchSurface"
       :desktop-work-rhythm="desktopWorkRhythm"
       :emotion="petState.emotion"
       :emotion-sync-sequence="petState.emotionSyncSequence"
@@ -118,7 +117,6 @@ import { reportLive2DProactiveFeedbackByCharacter } from '@renderer/services/scr
 import type { ChatStreamEvent } from '@renderer/types/chatStreamContract'
 import { getErrorMessage } from '@renderer/utils'
 import type {
-  DesktopPerchSurfaceKind,
   Live2DPetCharacterContext,
   Live2DPetCommand,
   Live2DPetViewportInsets,
@@ -217,7 +215,6 @@ const gravityEnabled = ref(false)
 const scaleMultiplier = ref<Live2DPetScaleMultiplier>(DEFAULT_LIVE2D_PET_SCALE_MULTIPLIER)
 const systemPowerPaused = ref(false)
 const desktopWorkRhythm = ref<DesktopWorkRhythmPayload | null>(null)
-const desktopPerchSurface = ref<DesktopPerchSurfaceKind>('none')
 const viewportInsets = ref<Live2DPetViewportInsets>({ left: 0, right: 0, top: 0, bottom: 0 })
 const viewportHeight = ref<number>(typeof window !== 'undefined' ? window.innerHeight : 520)
 const bubbleMaxBottomPx = ref<number | null>(null)
@@ -1018,11 +1015,6 @@ function handleCommand(command: Live2DPetCommand): void {
     return
   }
 
-  if (command.type === 'desktop-perch-state') {
-    desktopPerchSurface.value = command.perched ? command.surface : 'none'
-    return
-  }
-
   if (command.type === 'viewport-insets-update') {
     viewportInsets.value = normalizeViewportInsets(command.insets)
     return
@@ -1333,9 +1325,6 @@ onMounted(() => {
     if (snapshot.viewportInsets) {
       viewportInsets.value = normalizeViewportInsets(snapshot.viewportInsets)
     }
-    if (snapshot.windowPerchEnabled === false) {
-      desktopPerchSurface.value = 'none'
-    }
     if (snapshot.workRhythmEnabled === false) {
       desktopWorkRhythm.value = null
     }
@@ -1403,7 +1392,6 @@ onBeforeUnmount(() => {
   clearPendingBondSync()
   setCatSulkingWindow(0)
   desktopWorkRhythm.value = null
-  desktopPerchSurface.value = 'none'
   viewportInsets.value = { left: 0, right: 0, top: 0, bottom: 0 }
   lastShownBubbleForHideFeedback = null
   clearPendingQuickReply()

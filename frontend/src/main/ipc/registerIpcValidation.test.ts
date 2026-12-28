@@ -39,7 +39,6 @@ describe('IPC boundary payload validation (P2-2 & P2-6)', () => {
       open: vi.fn(),
       toggle: vi.fn(),
       setGravityEnabled: vi.fn(),
-      setWindowPerchEnabled: vi.fn(),
       setWorkRhythmEnabled: vi.fn(),
       setScale: vi.fn(),
       setAlwaysOnTop: vi.fn(),
@@ -73,7 +72,6 @@ describe('IPC boundary payload validation (P2-2 & P2-6)', () => {
         windowSwitchesPerMin: 0.3,
         sedentaryReminderDue: false
       },
-      { type: 'desktop-perch-state', perched: true, surface: 'window-top' },
       { type: 'system-power-state', paused: true },
       { type: 'set-gravity-enabled', enabled: true },
       {
@@ -217,25 +215,16 @@ describe('IPC boundary payload validation (P2-2 & P2-6)', () => {
     ).toThrow(/IPC_UNAUTHORIZED/)
   })
 
-  it('validates Phase 3 setWindowPerchEnabled and setWorkRhythmEnabled boolean IPC payloads', () => {
+  it('validates setWorkRhythmEnabled boolean IPC payloads', () => {
     const { ipcMain, invokeHandlers, authorizer } = createIpcHarness()
     const port: Live2DIpcPort = {
       open: vi.fn(),
       toggle: vi.fn(),
       setGravityEnabled: vi.fn(),
-      setWindowPerchEnabled: vi.fn().mockReturnValue({
-        visible: true,
-        alwaysOnTop: true,
-        gravityEnabled: false,
-        windowPerchEnabled: false,
-        workRhythmEnabled: true,
-        scaleMultiplier: 1
-      }),
       setWorkRhythmEnabled: vi.fn().mockReturnValue({
         visible: true,
         alwaysOnTop: true,
         gravityEnabled: false,
-        windowPerchEnabled: false,
         workRhythmEnabled: false,
         scaleMultiplier: 1
       }),
@@ -256,15 +245,11 @@ describe('IPC boundary payload validation (P2-2 & P2-6)', () => {
     registerLive2DIpc(ipcMain, authorizer, port)
 
     const fakeEvent = { sender: {} }
-    const setPerch = invokeHandlers.get(IPC_CHANNELS.live2dPet.setWindowPerchEnabled)!
     const setRhythm = invokeHandlers.get(IPC_CHANNELS.live2dPet.setWorkRhythmEnabled)!
 
-    expect(() => setPerch(fakeEvent, 'true')).toThrow('INVALID_LIVE2D_PET_WINDOW_PERCH_ENABLED')
     expect(() => setRhythm(fakeEvent, 1)).toThrow('INVALID_LIVE2D_PET_WORK_RHYTHM_ENABLED')
 
-    expect(setPerch(fakeEvent, false)).toMatchObject({ windowPerchEnabled: false })
     expect(setRhythm(fakeEvent, false)).toMatchObject({ workRhythmEnabled: false })
-    expect(port.setWindowPerchEnabled).toHaveBeenCalledWith(false)
     expect(port.setWorkRhythmEnabled).toHaveBeenCalledWith(false)
   })
 })

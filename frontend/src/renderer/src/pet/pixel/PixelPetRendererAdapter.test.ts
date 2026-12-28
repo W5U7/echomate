@@ -567,7 +567,7 @@ describe('PixelPetRendererAdapter (Phase 3 integration)', () => {
     expect(dh as number).toBeLessThan(256)
   })
 
-  it('preserves OS-level desktopPerchSurface and desktopWorkRhythm across same-style character switches without re-firing stale stretch cues', () => {
+  it('preserves OS-level desktopWorkRhythm across same-style character switches without re-firing stale stretch cues', () => {
     const adapter = new PixelPetRendererAdapter({ rng: () => 0.5 })
     const rhythm = {
       enabled: true,
@@ -580,21 +580,18 @@ describe('PixelPetRendererAdapter (Phase 3 integration)', () => {
     const baseState = createBaseState({
       pixelStyle: 'cat',
       characterKey: 'char-1',
-      desktopPerchSurface: 'window-top',
       desktopWorkRhythm: rhythm
     })
     adapter.mount(host, baseState)
-    expect(adapter.getStateMachine().getDesktopPerchSurface()).toBe('window-top')
     expect(adapter.getStateMachine().getDesktopWorkRhythm()?.state).toBe('focused')
     // Initial mount suppresses one-shot sedentary cue
     expect(adapter.getCurrentIdleState()).toBe('base_aloof')
 
-    // Switch to another cat character with identical OS perch & work rhythm props
+    // Switch to another cat character with identical OS work rhythm props
     adapter.updateState({
       ...baseState,
       characterKey: 'char-2'
     })
-    expect(adapter.getStateMachine().getDesktopPerchSurface()).toBe('window-top')
     expect(adapter.getStateMachine().getDesktopWorkRhythm()?.state).toBe('focused')
     expect(adapter.getCurrentIdleState()).toBe('base_aloof')
 

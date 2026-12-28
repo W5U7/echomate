@@ -49,7 +49,7 @@ describe('Live2DPetWindowStateStore', () => {
     }
   })
 
-  it('persists Phase 3 windowPerchEnabled and workRhythmEnabled toggles across reloads', () => {
+  it('persists workRhythmEnabled toggle across reloads', () => {
     const fs = createMemoryFs()
     const store = new Live2DPetWindowStateStore({
       userDataRoot: '/user-data',
@@ -57,17 +57,13 @@ describe('Live2DPetWindowStateStore', () => {
       fileSystem: fs
     })
 
-    store.save(
-      { alwaysOnTop: true, windowPerchEnabled: true, workRhythmEnabled: true },
-      { windowPerchEnabled: false, workRhythmEnabled: false }
-    )
+    store.save({ alwaysOnTop: true, workRhythmEnabled: true }, { workRhythmEnabled: false })
 
     const reloaded = new Live2DPetWindowStateStore({
       userDataRoot: '/user-data',
       delayMs: 50,
       fileSystem: fs
     })
-    expect(reloaded.read().windowPerchEnabled).toBe(false)
     expect(reloaded.read().workRhythmEnabled).toBe(false)
   })
 

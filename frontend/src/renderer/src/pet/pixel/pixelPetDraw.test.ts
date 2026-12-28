@@ -1179,7 +1179,6 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
       slime: [
         'crown-seated:core-float',
         'crown-bob:core-droplets',
-        'crown-bob:core-glow',
         'crown-tilt:core-spark',
         'crown-pop:core-jitter',
         'crown-slip:core-float',
@@ -1412,7 +1411,6 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
     for (const corePose of [
       'crown-bob:core-droplets',
       'crown-bob:core-spark',
-      'crown-bob:core-glow',
       'crown-bob:core-split-a',
       'crown-bob:core-split-b'
     ]) {
@@ -1853,30 +1851,6 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
     expect(seenJiggleOffsets.has(0)).toBe(true)
     expect(seenJiggleOffsets.has(1)).toBe(true)
 
-    // Slime sideCling at scale=2 has zero eye direction reversals across full jiggle cycle
-    slimeJiggleFsm.setDesktopPerchSurface('window-side-left')
-    let prevClingRawSy: number | null = null
-    let prevClingEyeY: number | null = null
-    for (let i = 0; i < 40; i += 1) {
-      const ov = slimeJiggleFsm.tick({ dtMs: 50, emotion: 'calm', activity: 'idle', hour: 14 })
-      const plan = applyIdleOverlayToPlan(slimeCalmBase, ov)
-      const clamped = clampPixelPetTransform(slimeManifest, plan, ov.scaleX, ov.scaleY)
-      const q = resolveQuantizedRenderTransform(
-        clamped,
-        2,
-        resolveUnitOffsetBounds(slimeManifest, plan)
-      )
-      const eyeY = 60 + (34 + q.offsetY - 60) * q.scaleY
-      if (prevClingRawSy !== null && prevClingEyeY !== null) {
-        const dRawSy = ov.scaleY - prevClingRawSy
-        const dEyeY = eyeY - prevClingEyeY
-        expect(dRawSy > 0.001 && dEyeY > 0.25).toBe(false)
-        expect(dRawSy < -0.001 && dEyeY < -0.25).toBe(false)
-      }
-      prevClingRawSy = ov.scaleY
-      prevClingEyeY = eyeY
-    }
-
     const dogDreamFsm = new SpeciesStateMachine('dog', { rng: () => 0.5 })
     dogDreamFsm.triggerBehavior('dog_dream_run')
     const dogCalmBase = resolvePixelPetFramePlan({
@@ -1984,27 +1958,7 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
     expect(patPlan.anatomyState).toContain('headpat-bliss')
     expect(pantPlan.anatomyState).not.toContain('headpat-bliss')
 
-    // --- Bug 4: Slime sideCling renders luminous pure-water core-glow (0 yellow) & preserves angry/sad/disappointed cores ---
-    const slimeFsm = new SpeciesStateMachine('slime', { rng: () => 0.5 })
-    for (const surface of ['window-side-left', 'window-side-right'] as const) {
-      slimeFsm.setDesktopPerchSurface(surface)
-      const clingCalm = slimeFsm.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
-      const clingHappy = slimeFsm.tick({ dtMs: 100, emotion: 'happy', activity: 'idle', hour: 14 })
-      const clingAngry = slimeFsm.tick({ dtMs: 100, emotion: 'angry', activity: 'idle', hour: 14 })
-      const clingSad = slimeFsm.tick({ dtMs: 100, emotion: 'sad', activity: 'idle', hour: 14 })
-      const clingDis = slimeFsm.tick({
-        dtMs: 100,
-        emotion: 'disappointed',
-        activity: 'idle',
-        hour: 14
-      })
-      expect(clingCalm.anatomyStateOverride).toBe('crown-bob:core-glow')
-      expect(clingHappy.anatomyStateOverride).toBe('crown-bob:core-glow')
-      expect(clingAngry.anatomyStateOverride).toBe('crown-bob:core-pulse')
-      expect(clingSad.anatomyStateOverride).toBe('crown-low:core-sink')
-      expect(clingDis.anatomyStateOverride).toBe('crown-tilt:core-sink')
-    }
-
+    // --- Pure crystal water jelly: zero yellow hues in slime core-spark or core-float ---
     const collectSlimeCoreRects = (
       anatomyState: string,
       frame: (typeof PIXEL_BODY_FRAME_KEYS)[number]
@@ -2027,16 +1981,14 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
       return rects.filter((r) => r.y >= 32)
     }
 
-    const glowCoreRects = collectSlimeCoreRects('crown-bob:core-glow', 'normal_0')
     const floatCoreRects = collectSlimeCoreRects('crown-bob:core-float', 'normal_0')
     const sparkCoreRects = collectSlimeCoreRects('crown-bob:core-spark', 'special_1')
-    expect(glowCoreRects.length).toBeGreaterThan(floatCoreRects.length)
-    // Pure crystal water jelly: zero yellow hues in core-glow or core-spark
+    expect(sparkCoreRects.length).toBeGreaterThan(floatCoreRects.length)
     const isYellowColor = (color: string): boolean => {
       const c = color.toLowerCase()
       return c.includes('255, 244, 184') || c === '#fff9d6' || c === '#ffe066' || c === '#e39a28'
     }
-    expect(glowCoreRects.some((r) => isYellowColor(r.color))).toBe(false)
+    expect(floatCoreRects.some((r) => isYellowColor(r.color))).toBe(false)
     expect(sparkCoreRects.some((r) => isYellowColor(r.color))).toBe(false)
     expect(sparkCoreRects.some((r) => r.color === '#FFFFFF')).toBe(true)
 
@@ -2156,7 +2108,6 @@ describe('Phase 1 pixel upgrade & objective metrics (METRIC-P1..P7)', () => {
     assertSlimeCoreInsideGel('happy_1', 'core-split-b')
     assertSlimeCoreInsideGel('sleep', 'core-float')
     assertSlimeCoreInsideGel('sleep', 'core-spark')
-    assertSlimeCoreInsideGel('sleep', 'core-glow')
 
     // --- Slime action_1 compact crown: intact 2x2 prong outlines on both crown-slip and crown-tilt with 0 overhang ---
     for (const crownPose of ['crown-slip', 'crown-tilt'] as const) {

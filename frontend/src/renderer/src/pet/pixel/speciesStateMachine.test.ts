@@ -1474,7 +1474,7 @@ describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
     expect(slimeSignals.length).toBe(1)
   })
 
-  it('Phase 3 OPT-SH-E6: resonates with active/focused/idle desktop rhythm, respects cat sulking & dog focus, and keeps slime side-cling inside [0..64]', () => {
+  it('Phase 3 OPT-SH-E6: resonates with active/focused/idle desktop rhythm and respects cat sulking & dog focus', () => {
     // 1. Idle work rhythm accelerates doze/nap thresholds gently; active->focused cues curious watch
     const dog = new SpeciesStateMachine('dog', { rng: () => 0.5 })
     const baselineDoze = dog.getEffectiveDozeThresholdMs(14)
@@ -1543,35 +1543,6 @@ describe('SpeciesStateMachine & SpeciesProfiles (Phase 3)', () => {
       sedentaryReminderDue: true
     })
     expect(sulkingCat.getState()).toBe('cat_ignore_turnaway')
-
-    // 3. Slime side-edge cling produces viscoelastic hug overlay strictly clamped inside [0..64]
-    const slime = new SpeciesStateMachine('slime', { rng: () => 0.5 })
-    const slimeManifest = getPixelPetManifest('slime')
-    const slimeBasePlan = resolvePixelPetFramePlan({
-      style: 'slime',
-      emotion: 'calm',
-      activity: 'idle',
-      elapsedMs: 0,
-      lipSyncRemainingMs: 0
-    })
-    for (const surface of ['window-side-left', 'window-side-right'] as const) {
-      slime.setDesktopPerchSurface(surface)
-      const overlay = slime.tick({ dtMs: 100, emotion: 'calm', activity: 'idle', hour: 14 })
-      expect(overlay.extraOffsetX).toBe(surface === 'window-side-left' ? 2 : -2)
-      expect(overlay.scaleX).toBeLessThan(1)
-      expect(overlay.scaleY).toBeGreaterThan(1)
-      const plan = applyIdleOverlayToPlan(slimeBasePlan, overlay)
-      const clamped = clampPixelPetTransform(slimeManifest, plan, overlay.scaleX, overlay.scaleY)
-      const sil = slimeManifest.silhouetteByFrame[plan.bodyFrame]
-      const minX = 32 + (sil.left + clamped.offsetX - 32) * clamped.scaleX
-      const maxX = 32 + (sil.right + 1 + clamped.offsetX - 32) * clamped.scaleX
-      const minY = 60 + (sil.top + clamped.offsetY - 60) * clamped.scaleY
-      const maxY = 60 + (sil.bottom + 1 + clamped.offsetY - 60) * clamped.scaleY
-      expect(minX).toBeGreaterThanOrEqual(-0.05)
-      expect(maxX).toBeLessThanOrEqual(64.05)
-      expect(minY).toBeGreaterThanOrEqual(-0.05)
-      expect(maxY).toBeLessThanOrEqual(64.05)
-    }
   })
 
   it('Phase 3 Bug 4: scales sleep thresholds for active/focused/idle rhythm and wakes gracefully from doze/nap on idle->active', () => {

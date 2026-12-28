@@ -254,9 +254,6 @@ export class PixelPetRendererAdapter {
     if (initialState.powerPaused) {
       this.stateMachine.setPowerPaused(true)
     }
-    if (initialState.desktopPerchSurface !== undefined) {
-      this.stateMachine.setDesktopPerchSurface(initialState.desktopPerchSurface)
-    }
     if (initialState.desktopWorkRhythm !== undefined) {
       this.stateMachine.setDesktopWorkRhythm(initialState.desktopWorkRhythm, { suppressCue: true })
     }
@@ -320,9 +317,6 @@ export class PixelPetRendererAdapter {
       if (nextState.powerPaused) {
         this.stateMachine.setPowerPaused(true)
       }
-      if (nextState.desktopPerchSurface !== undefined) {
-        this.stateMachine.setDesktopPerchSurface(nextState.desktopPerchSurface)
-      }
       if (nextState.desktopWorkRhythm !== undefined) {
         this.stateMachine.setDesktopWorkRhythm(nextState.desktopWorkRhythm, { suppressCue: true })
       }
@@ -338,19 +332,10 @@ export class PixelPetRendererAdapter {
           this.stateMachine.setPowerPaused(true)
           this.stopRenderLoop()
         }
-        if (nextState.desktopPerchSurface !== undefined) {
-          this.stateMachine.setDesktopPerchSurface(nextState.desktopPerchSurface)
-        }
         if (nextState.desktopWorkRhythm !== undefined) {
           this.stateMachine.setDesktopWorkRhythm(nextState.desktopWorkRhythm, { suppressCue: true })
         }
       } else {
-        if (
-          nextState.desktopPerchSurface !== undefined &&
-          nextState.desktopPerchSurface !== prev.desktopPerchSurface
-        ) {
-          this.stateMachine.setDesktopPerchSurface(nextState.desktopPerchSurface)
-        }
         if (
           nextState.desktopWorkRhythm !== undefined &&
           nextState.desktopWorkRhythm !== prev.desktopWorkRhythm

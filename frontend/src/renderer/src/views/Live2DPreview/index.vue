@@ -376,26 +376,6 @@
                   <button
                     type="button"
                     class="grouped-row"
-                    :disabled="savingWindowPerchEnabled"
-                    :aria-pressed="windowPerchEnabled"
-                    @click="toggleWindowPerchEnabled"
-                  >
-                    <span class="grouped-row-copy">
-                      <strong>窗口顶栏栖息</strong>
-                      <small>支持停靠前台窗口顶栏与侧边粘附，自动适配多屏 DPI</small>
-                    </span>
-                    <span
-                      class="pill-switch"
-                      :class="{ active: windowPerchEnabled }"
-                      aria-hidden="true"
-                    >
-                      <span class="pill-thumb"></span>
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    class="grouped-row"
                     :disabled="savingWorkRhythmEnabled"
                     :aria-pressed="workRhythmEnabled"
                     @click="toggleWorkRhythmEnabled"
@@ -531,7 +511,6 @@ const {
   defaultPixelStyle,
   emotionOptions,
   gravityEnabled,
-  windowPerchEnabled,
   workRhythmEnabled,
   petVisible,
   pixelStyleOptions,
@@ -541,7 +520,6 @@ const {
   savingAlwaysOnTop,
   savingDefaultStyle,
   savingGravityEnabled,
-  savingWindowPerchEnabled,
   savingWorkRhythmEnabled,
   savingScale,
   scaleMultiplier,
@@ -555,7 +533,6 @@ const {
   toggleAlwaysOnTop,
   toggleDesktopPet,
   toggleGravityEnabled,
-  toggleWindowPerchEnabled,
   toggleWorkRhythmEnabled,
   triggerMicroAction
 } = useLive2DPreview()

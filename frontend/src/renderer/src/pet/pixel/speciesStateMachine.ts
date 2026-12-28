@@ -6,7 +6,6 @@ import type {
   PetInteractionEvent,
   PetInteractionOutcome
 } from '@renderer/pet/rendererContract'
-import type { DesktopPerchSurfaceKind } from '@shared/electronIpcContract'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 import {
@@ -50,8 +49,6 @@ export interface SpeciesStateTickInput {
   preserveCatSulking?: boolean
   /** Optional zero-privacy-risk desktop work rhythm snapshot */
   desktopWorkRhythm?: DesktopWorkRhythmPayload | null
-  /** Optional active foreground window perch surface */
-  desktopPerchSurface?: DesktopPerchSurfaceKind
 }
 
 export interface SpeciesStateMachineOptions {
@@ -147,9 +144,8 @@ export class SpeciesStateMachine {
   private powerPausedAtMs: number | null = null
   private hiddenAtMs: number | null = null
 
-  // Phase 3 Desktop environment resonance (zero-privacy-risk work rhythm + window perch)
+  // Phase 3 Desktop environment resonance (zero-privacy-risk work rhythm)
   private desktopWorkRhythm: DesktopWorkRhythmPayload | null = null
-  private desktopPerchSurface: DesktopPerchSurfaceKind = 'none'
 
   // Cursor Look-At (raw target + viscous filtered state)
   private hasCursorLook = false
@@ -282,16 +278,8 @@ export class SpeciesStateMachine {
     return this.powerPaused
   }
 
-  getDesktopPerchSurface(): DesktopPerchSurfaceKind {
-    return this.desktopPerchSurface
-  }
-
   getDesktopWorkRhythm(): DesktopWorkRhythmPayload | null {
     return this.desktopWorkRhythm ? { ...this.desktopWorkRhythm } : null
-  }
-
-  setDesktopPerchSurface(surface: DesktopPerchSurfaceKind): void {
-    this.desktopPerchSurface = surface
   }
 
   /**
@@ -400,8 +388,7 @@ export class SpeciesStateMachine {
       annoyance: this.annoyance,
       recentBounceEnergy: this.recentBounceEnergy,
       attentionBegCooldownMs: this.attentionBegCooldownMs,
-      workRhythm: this.desktopWorkRhythm,
-      perchSurface: this.desktopPerchSurface
+      workRhythm: this.desktopWorkRhythm
     })
     return sampleModifiedBoltzmann(
       candidates,
@@ -1064,7 +1051,6 @@ export class SpeciesStateMachine {
     this.powerPausedAtMs = null
     this.hiddenAtMs = null
     this.desktopWorkRhythm = null
-    this.desktopPerchSurface = 'none'
     this.hasCursorLook = false
     this.targetLookX = 0
     this.targetLookY = 0
@@ -1087,9 +1073,6 @@ export class SpeciesStateMachine {
     const dt = Math.max(0, input.dtMs)
     this.lastEmotion = input.emotion
 
-    if (input.desktopPerchSurface !== undefined) {
-      this.desktopPerchSurface = input.desktopPerchSurface
-    }
     if (input.desktopWorkRhythm !== undefined) {
       const prevState = this.desktopWorkRhythm?.enabled ? this.desktopWorkRhythm.state : null
       const nextEnabled = Boolean(input.desktopWorkRhythm?.enabled)
@@ -1897,7 +1880,6 @@ export class SpeciesStateMachine {
       lastPokeZone: this.lastPokeZone,
       affinity: this.getAffinitySnapshot(),
       workRhythm: this.desktopWorkRhythm,
-      perchSurface: this.desktopPerchSurface,
       spawnOnce: (key, particle) => {
         if (this.spawnedOnceKeys.has(key)) return
         this.spawnedOnceKeys.add(key)

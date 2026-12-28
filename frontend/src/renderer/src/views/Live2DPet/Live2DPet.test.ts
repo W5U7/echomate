@@ -373,7 +373,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
-      windowPerchEnabled: true,
       workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 1, modelId: 'pixel-dog', emotion: 'calm' },
@@ -877,7 +876,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
-      windowPerchEnabled: true,
       workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 5, modelId: 'pixel-slime', emotion: 'calm' },
@@ -1646,7 +1644,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
         visible: false,
         alwaysOnTop: true,
         gravityEnabled: false,
-        windowPerchEnabled: true,
         workRhythmEnabled: true,
         scaleMultiplier: 1,
         context: { characterId: 10, modelId: 'pixel-cat', emotion: 'calm' },
@@ -1923,7 +1920,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
         visible: false,
         alwaysOnTop: true,
         gravityEnabled: false,
-        windowPerchEnabled: true,
         workRhythmEnabled: true,
         scaleMultiplier: 0.25,
         context: { characterId: 10, modelId: 'pixel-slime', emotion: 'calm' },
@@ -1948,7 +1944,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
         visible: false,
         alwaysOnTop: true,
         gravityEnabled: false,
-        windowPerchEnabled: true,
         workRhythmEnabled: true,
         scaleMultiplier: 0.25,
         context: { characterId: 10, modelId: 'pixel-slime', emotion: 'calm' },
@@ -1997,7 +1992,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
-      windowPerchEnabled: true,
       workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 6, modelId: 'pixel-cat', emotion: 'calm' },
@@ -2189,7 +2183,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
-      windowPerchEnabled: true,
       workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 7, modelId: 'pixel-cat', emotion: 'calm' },
@@ -2282,7 +2275,7 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
     }
   })
 
-  it('Phase 3 OPT-SH-E6: handles desktop-rhythm-update sedentary stretch nudge and desktop-perch-state cleanly', async () => {
+  it('Phase 3 OPT-SH-E6: handles desktop-rhythm-update sedentary stretch nudge cleanly', async () => {
     vi.useFakeTimers()
     const origGetContext = HTMLCanvasElement.prototype.getContext
     HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
@@ -2305,7 +2298,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
-      windowPerchEnabled: true,
       workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 12, modelId: 'pixel-dog', emotion: 'calm' },
@@ -2322,11 +2314,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
         getCurrentIdleState: () => string | null
       }
 
-      commandHandler?.({
-        type: 'desktop-perch-state',
-        perched: true,
-        surface: 'window-top'
-      })
       commandHandler?.({
         type: 'desktop-rhythm-update',
         enabled: true,
@@ -2367,7 +2354,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
-      windowPerchEnabled: true,
       workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 15, modelId: 'pixel-cat', emotion: 'calm' },
@@ -2414,7 +2400,7 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       expect(badge.style.left).toContain('calc(50% +')
       expect(badge.style.maxWidth).toBe('calc(100% - 120px)')
 
-      // 3. Live viewport-insets-update for top overhang (280px, perched near top/menu bar) + right overhang (80px)
+      // 3. Live viewport-insets-update for top overhang (280px, near top/menu bar) + right overhang (80px)
       commandHandler?.({
         type: 'viewport-insets-update',
         insets: { left: 0, right: 80, top: 280, bottom: 0 }
@@ -2509,7 +2495,6 @@ describe('Live2DPet desktop style-switch and character-switch wiring', () => {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
-      windowPerchEnabled: true,
       workRhythmEnabled: true,
       scaleMultiplier: 1,
       context: { characterId: 21, modelId: 'pixel-cat', emotion: 'calm' },

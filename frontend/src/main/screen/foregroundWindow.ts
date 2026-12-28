@@ -16,8 +16,6 @@ export type ForegroundWindowMetadata = {
   processId: number
   processPath: string
   bounds: WindowBounds | null
-  /** Optional client/content bounds excluding invisible OS window frames (Windows only) */
-  contentBounds?: WindowBounds | null
   platform: NativeWindowPlatform
 }
 
@@ -42,8 +40,6 @@ export async function getForegroundWindowMetadata(
   const handle = normalizeNativeWindowId(foregroundWindow.id, foregroundWindow.platform)
   if (!handle) return null
 
-  const rawContentBounds =
-    'contentBounds' in foregroundWindow ? foregroundWindow.contentBounds : undefined
   return {
     handle,
     title: typeof foregroundWindow.title === 'string' ? foregroundWindow.title : '',
@@ -53,7 +49,6 @@ export async function getForegroundWindowMetadata(
     processPath:
       typeof foregroundWindow.owner?.path === 'string' ? foregroundWindow.owner.path : '',
     bounds: sanitizeBounds(foregroundWindow.bounds),
-    contentBounds: sanitizeBounds(rawContentBounds),
     platform: foregroundWindow.platform
   }
 }

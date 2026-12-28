@@ -1,17 +1,11 @@
-import type {
-  DesktopPerchSurfaceKind,
-  Live2DPetPhysicsPhase,
-  Live2DPetViewportInsets
-} from './electronIpcContract'
+import type { Live2DPetPhysicsPhase, Live2DPetViewportInsets } from './electronIpcContract'
 import type { PixelPetStyle } from './petRendererContract'
 
 export const GRAVITY_TICK_INTERVAL_MS = 16
 export const MAX_GRAVITY_DT_SEC = 0.035
 export const MAX_GRAVITY_SIMULATION_MS = 8500
-export const DEFAULT_PERCH_SNAP_TOLERANCE_PX = 28
 
 const PIXEL_PET_GRID_SIZE = 64
-const PIXEL_HIT_MASK_DILATION_RADIUS = 2
 const MAX_THROW_SPEED_X = 1900
 const MAX_THROW_SPEED_UP = 1500
 const MAX_THROW_SPEED_DOWN = 1900
@@ -19,13 +13,6 @@ const VELOCITY_SAMPLE_WINDOW_MS = 130
 const VELOCITY_STALE_HOLD_MS = 100
 const MIN_VELOCITY_SPAN_MS = 8
 const WALL_KICK_MIN_IMPACT_SPEED = 260
-const DOG_GENTLE_PERCH_MAX_IMPACT_SPEED = 520
-const SLIME_SIDE_CLING_MAX_IMPACT_SPEED = 1250
-const MIN_PERCH_HOST_WINDOW_WIDTH_PX = 140
-const MIN_PERCH_HOST_WINDOW_HEIGHT_PX = 90
-const DARWIN_TITLEBAR_LEFT_AVOIDANCE_PX = 84
-const WIN32_TITLEBAR_RIGHT_AVOIDANCE_PX = 138
-const MIN_AVOIDED_PERCH_SPAN_PX = 24
 
 export interface PhysicsAreaRect {
   x: number
@@ -33,8 +20,6 @@ export interface PhysicsAreaRect {
   width: number
   height: number
 }
-
-export type SpeciesPerchPreference = 'window-top' | 'taskbar' | 'side-cling'
 
 export interface PetBodyCollisionInsets {
   /** Transparent CSS pixels from window left edge to opaque pet body left edge */
@@ -61,23 +46,6 @@ export interface GravityPlayBoundsOptions {
   alwaysOnTop?: boolean
 }
 
-export interface GravityPerchSurface {
-  id: string
-  kind: Exclude<DesktopPerchSurfaceKind, 'none'>
-  /** Horizontal window-top-left X range [minX, maxX] where the pet window can rest */
-  minX: number
-  maxX: number
-  /** Exact window-top-left Y where the pet's feet rest on the surface (for 'window-top') */
-  restY: number
-  /** Vertical window-top-left Y range [minY, maxY] where side-cling is valid */
-  minY?: number
-  maxY?: number
-  /** Exact window-top-left X where the pet clings flush to a window side edge */
-  restX?: number
-  /** Normalized DIP bounds of the host foreground window */
-  windowBounds: PhysicsAreaRect
-}
-
 export interface GravityPhysicsProfile {
   gravity: number
   floorRestitution: number
@@ -95,8 +63,6 @@ export interface GravityPhysicsProfile {
   floorSlideDecay: number
   stopSpeedY: number
   stopSpeedX: number
-  /** Environmental perch preference: cat -> window-top, dog -> taskbar, slime -> side-cling */
-  perchPreference: SpeciesPerchPreference
 }
 
 export interface GravityPlayBounds {
@@ -125,7 +91,6 @@ export interface GravityStepResult {
   body: GravityBodyState
   events: GravityCollisionEvent[]
   settled: boolean
-  perchedSurface?: GravityPerchSurface | null
 }
 
 /**
@@ -153,8 +118,7 @@ const SPECIES_PHYSICS_PROFILES: Readonly<Record<PixelPetStyle, GravityPhysicsPro
     groundFriction: 0.72,
     floorSlideDecay: 0.015,
     stopSpeedY: 95,
-    stopSpeedX: 36,
-    perchPreference: 'window-top'
+    stopSpeedX: 36
   },
   dog: {
     gravity: 2420,
@@ -168,8 +132,7 @@ const SPECIES_PHYSICS_PROFILES: Readonly<Record<PixelPetStyle, GravityPhysicsPro
     groundFriction: 0.8,
     floorSlideDecay: 0.04,
     stopSpeedY: 95,
-    stopSpeedX: 32,
-    perchPreference: 'taskbar'
+    stopSpeedX: 32
   },
   slime: {
     gravity: 2050,
@@ -183,8 +146,7 @@ const SPECIES_PHYSICS_PROFILES: Readonly<Record<PixelPetStyle, GravityPhysicsPro
     groundFriction: 0.88,
     floorSlideDecay: 0.16,
     stopSpeedY: 85,
-    stopSpeedX: 25,
-    perchPreference: 'side-cling'
+    stopSpeedX: 25
   }
 }
 
@@ -257,7 +219,7 @@ export function resolvePetBodyCollisionInsets(
 /**
  * Returns the screen-space rectangle of the visible opaque pet body inside `windowBounds`.
  * Using this rect for `screen.getDisplayMatching(...)` prevents stacked vertical monitors
- * from misattributing a perched/near-top pet window to the upper display via its transparent top margin.
+ * from misattributing a near-top pet window to the upper display via its transparent top margin.
  */
 export function resolvePetBodyScreenRect(
   windowBounds: PhysicsAreaRect,
@@ -329,224 +291,10 @@ export function resolveGravityPlayBounds(
   return { minX, maxX, minY, maxY }
 }
 
-/**
- * Computes valid foreground-window perch surfaces (titlebar top ledge for all species;
- * left/right side-cling surfaces for slime) in Electron DIP coordinates while enforcing
- * workArea visibility so the pet never clips behind the Windows taskbar or macOS menu bar.
- */
-export function resolveWindowPerchSurfaces(
-  foregroundBounds: PhysicsAreaRect | null | undefined,
-  workArea: PhysicsAreaRect,
-  windowSize: { width: number; height: number },
-  style: PixelPetStyle,
-  playBounds: GravityPlayBounds,
-  options: {
-    id?: string
-    platform?: string
-    alwaysOnTop?: boolean
-    bodyInsets?: PetBodyCollisionInsets
-  } = {}
-): GravityPerchSurface[] {
-  if (
-    !foregroundBounds ||
-    foregroundBounds.width < MIN_PERCH_HOST_WINDOW_WIDTH_PX ||
-    foregroundBounds.height < MIN_PERCH_HOST_WINDOW_HEIGHT_PX
-  ) {
-    return []
-  }
-
-  const insets =
-    options.bodyInsets ??
-    resolvePetBodyCollisionInsets(windowSize, style, {
-      platform: options.platform,
-      alwaysOnTop: options.alwaysOnTop
-    })
-  const surfaceBaseId = options.id ?? 'foreground-window'
-  const surfaces: GravityPerchSurface[] = []
-
-  // 1. Window top-bar ledge ('window-top'): pet feet rest cleanly at foregroundBounds.y
-  const restY = roundInt(foregroundBounds.y - (windowSize.height - insets.bottom))
-  const perchedBodyTopY = restY + insets.top
-  const hostTopVisibleInWorkArea =
-    foregroundBounds.y >= workArea.y + 4 && foregroundBounds.y <= workArea.y + workArea.height - 24
-  const hasTopClearance = perchedBodyTopY >= workArea.y && restY >= playBounds.minY
-  const bodyCenterOffsetX = insets.left + insets.bodyWidth / 2
-  const footSupportMargin = Math.min(foregroundBounds.width * 0.25, insets.bodyWidth * 0.35)
-  const fallbackMinX = Math.max(
-    playBounds.minX,
-    roundInt(foregroundBounds.x + footSupportMargin - bodyCenterOffsetX)
-  )
-  const fallbackMaxX = Math.min(
-    playBounds.maxX,
-    roundInt(foregroundBounds.x + foregroundBounds.width - footSupportMargin - bodyCenterOffsetX)
-  )
-
-  // Avoid covering native titlebar control buttons (macOS top-left traffic lights / Windows top-right caption buttons),
-  // including the pet's dilated interactive hit mask (`PIXEL_HIT_MASK_DILATION_RADIUS * zoom`, ~8-12px),
-  // whenever the host window leaves at least MIN_AVOIDED_PERCH_SPAN_PX of perchable span; otherwise degrade cleanly
-  // on genuinely narrow windows (never degrading onto buttons when a wide window's safe side is off-screen).
-  const hitMaskDilationPx = PIXEL_HIT_MASK_DILATION_RADIUS * resolvePetSpriteZoom(windowSize)
-  const isDarwin = options.platform === 'darwin' || options.platform === 'macos'
-  const isWin32 = options.platform === 'win32'
-  const leftMargin = isDarwin
-    ? Math.max(
-        footSupportMargin,
-        DARWIN_TITLEBAR_LEFT_AVOIDANCE_PX + hitMaskDilationPx + insets.bodyWidth / 2
-      )
-    : footSupportMargin
-  const rightMargin = isWin32
-    ? Math.max(
-        footSupportMargin,
-        WIN32_TITLEBAR_RIGHT_AVOIDANCE_PX + hitMaskDilationPx + insets.bodyWidth / 2
-      )
-    : footSupportMargin
-  const avoidedMinX = Math.max(
-    playBounds.minX,
-    roundInt(foregroundBounds.x + leftMargin - bodyCenterOffsetX)
-  )
-  const avoidedMaxX = Math.min(
-    playBounds.maxX,
-    roundInt(foregroundBounds.x + foregroundBounds.width - rightMargin - bodyCenterOffsetX)
-  )
-  const rawAvoidedSpan = foregroundBounds.width - leftMargin - rightMargin
-  const nonButtonSideClippedOffscreen =
-    (isWin32 && foregroundBounds.x < workArea.x) ||
-    (isDarwin && foregroundBounds.x + foregroundBounds.width > workArea.x + workArea.width)
-  const canDegradeForNarrowWindow =
-    rawAvoidedSpan < MIN_AVOIDED_PERCH_SPAN_PX || !nonButtonSideClippedOffscreen
-  const useAvoidedBounds =
-    avoidedMaxX - avoidedMinX >= MIN_AVOIDED_PERCH_SPAN_PX || !canDegradeForNarrowWindow
-  const clampedMinX = useAvoidedBounds ? avoidedMinX : fallbackMinX
-  const clampedMaxX = useAvoidedBounds ? avoidedMaxX : fallbackMaxX
-
-  if (
-    hostTopVisibleInWorkArea &&
-    hasTopClearance &&
-    restY < playBounds.maxY - 6 &&
-    clampedMaxX >= clampedMinX
-  ) {
-    surfaces.push({
-      id: `${surfaceBaseId}:top`,
-      kind: 'window-top',
-      minX: clampedMinX,
-      maxX: clampedMaxX,
-      restY,
-      windowBounds: { ...foregroundBounds }
-    })
-  }
-
-  // 2. Side-edge adhesive cling surfaces for slime ('window-side-left' | 'window-side-right')
-  if (SPECIES_PHYSICS_PROFILES[style].perchPreference === 'side-cling') {
-    const bodyCenterOffsetY = insets.top + insets.bodyHeight / 2
-    const verticalPad = Math.min(foregroundBounds.height * 0.2, insets.bodyHeight * 0.35)
-    const rawSideMinY = roundInt(foregroundBounds.y + verticalPad - bodyCenterOffsetY)
-    const rawSideMaxY = roundInt(
-      foregroundBounds.y + foregroundBounds.height - verticalPad - bodyCenterOffsetY
-    )
-    const sideMinY = Math.max(playBounds.minY, Math.max(workArea.y - insets.top, rawSideMinY))
-    const sideMaxY = Math.min(playBounds.maxY - 8, rawSideMaxY)
-
-    if (sideMaxY >= sideMinY) {
-      // Left exterior edge of foreground window: slime's right body edge kisses foregroundBounds.x
-      const leftClingX = roundInt(foregroundBounds.x - (windowSize.width - insets.right))
-      const leftBodyLeftEdge = leftClingX + insets.left
-      if (
-        leftBodyLeftEdge >= workArea.x &&
-        leftClingX >= playBounds.minX &&
-        leftClingX <= playBounds.maxX
-      ) {
-        surfaces.push({
-          id: `${surfaceBaseId}:side-left`,
-          kind: 'window-side-left',
-          minX: leftClingX,
-          maxX: leftClingX,
-          restX: leftClingX,
-          restY: sideMinY,
-          minY: sideMinY,
-          maxY: sideMaxY,
-          windowBounds: { ...foregroundBounds }
-        })
-      }
-
-      // Right exterior edge of foreground window: slime's left body edge kisses foregroundBounds.x + width
-      const rightClingX = roundInt(foregroundBounds.x + foregroundBounds.width - insets.left)
-      const rightBodyRightEdge = rightClingX + windowSize.width - insets.right
-      if (
-        rightBodyRightEdge <= workArea.x + workArea.width &&
-        rightClingX >= playBounds.minX &&
-        rightClingX <= playBounds.maxX
-      ) {
-        surfaces.push({
-          id: `${surfaceBaseId}:side-right`,
-          kind: 'window-side-right',
-          minX: rightClingX,
-          maxX: rightClingX,
-          restX: rightClingX,
-          restY: sideMinY,
-          minY: sideMinY,
-          maxY: sideMaxY,
-          windowBounds: { ...foregroundBounds }
-        })
-      }
-    }
-  }
-
-  return surfaces
-}
-
-/**
- * Finds the best magnetic perch snap point for a user drag release (useful both when
- * gravity is OFF and when placing a pet gently onto a window titlebar or side edge).
- */
-export function findSnapPerchSurface(
-  position: { x: number; y: number },
-  surfaces: readonly GravityPerchSurface[],
-  snapTolerancePx: number = DEFAULT_PERCH_SNAP_TOLERANCE_PX
-): { surface: GravityPerchSurface; x: number; y: number } | null {
-  let best: { surface: GravityPerchSurface; x: number; y: number; dist: number } | null = null
-
-  for (const surface of surfaces) {
-    if (surface.kind === 'window-top') {
-      if (position.x < surface.minX - 10 || position.x > surface.maxX + 10) continue
-      const dist = Math.abs(position.y - surface.restY)
-      if (dist <= snapTolerancePx && (!best || dist < best.dist)) {
-        best = {
-          surface,
-          x: roundInt(clamp(position.x, surface.minX, surface.maxX)),
-          y: surface.restY,
-          dist
-        }
-      }
-      continue
-    }
-
-    if (
-      (surface.kind === 'window-side-left' || surface.kind === 'window-side-right') &&
-      surface.restX !== undefined &&
-      surface.minY !== undefined &&
-      surface.maxY !== undefined
-    ) {
-      if (position.y < surface.minY - 10 || position.y > surface.maxY + 10) continue
-      const dist = Math.abs(position.x - surface.restX)
-      if (dist <= snapTolerancePx && (!best || dist < best.dist)) {
-        best = {
-          surface,
-          x: surface.restX,
-          y: roundInt(clamp(position.y, surface.minY, surface.maxY)),
-          dist
-        }
-      }
-    }
-  }
-
-  return best ? { surface: best.surface, x: best.x, y: best.y } : null
-}
-
 export function needsGravitySimulation(
   body: Pick<GravityBodyState, 'x' | 'y' | 'vx' | 'vy'>,
   bounds: GravityPlayBounds,
-  profile: GravityPhysicsProfile,
-  perchSurfaces?: readonly GravityPerchSurface[]
+  profile: GravityPhysicsProfile
 ): boolean {
   const movingUpward = body.vy < -profile.stopSpeedY * 0.5
   const movingHorizontally = Math.abs(body.vx) > profile.stopSpeedX
@@ -554,31 +302,6 @@ export function needsGravitySimulation(
 
   const outsideHorizontal = body.x < bounds.minX - 1 || body.x > bounds.maxX + 1
   if (outsideHorizontal) return true
-
-  // Already resting cleanly on an active foreground window perch surface
-  if (perchSurfaces && perchSurfaces.length > 0 && Math.abs(body.vy) <= profile.stopSpeedY * 0.5) {
-    for (const surface of perchSurfaces) {
-      if (
-        surface.kind === 'window-top' &&
-        Math.abs(body.y - surface.restY) <= 2 &&
-        body.x >= surface.minX - 1 &&
-        body.x <= surface.maxX + 1
-      ) {
-        return false
-      }
-      if (
-        (surface.kind === 'window-side-left' || surface.kind === 'window-side-right') &&
-        surface.restX !== undefined &&
-        surface.minY !== undefined &&
-        surface.maxY !== undefined &&
-        Math.abs(body.x - surface.restX) <= 2 &&
-        body.y >= surface.minY - 1 &&
-        body.y <= surface.maxY + 1
-      ) {
-        return false
-      }
-    }
-  }
 
   const aboveFloor = body.y < bounds.maxY - 1.5
   return aboveFloor
@@ -588,14 +311,11 @@ export function stepGravityBody(
   current: GravityBodyState,
   bounds: GravityPlayBounds,
   profile: GravityPhysicsProfile,
-  rawDtSec: number,
-  perchSurfaces?: readonly GravityPerchSurface[]
+  rawDtSec: number
 ): GravityStepResult {
   const dt = Math.min(MAX_GRAVITY_DT_SEC, Math.max(0.001, rawDtSec))
   const events: GravityCollisionEvent[] = []
 
-  const prevX = current.x
-  const prevY = current.y
   let x = current.x
   let y = current.y
   let vx = current.vx
@@ -652,95 +372,9 @@ export function stepGravityBody(
   }
 
   let settled = false
-  let perchedSurface: GravityPerchSurface | null = null
-
-  // Foreground window perch collisions (top-bar ledge & slime side-edge adhesive cling)
-  if (perchSurfaces && perchSurfaces.length > 0) {
-    for (const surface of perchSurfaces) {
-      if (surface.kind === 'window-top') {
-        const crossedTop =
-          vy >= 0 &&
-          prevY <= surface.restY + 4 &&
-          y >= surface.restY &&
-          x >= surface.minX &&
-          x <= surface.maxX
-        if (!crossedTop) continue
-
-        const impact = Math.abs(vy)
-        // Dog loves the taskbar floor: only perches on gentle drops, bounds past on hard throws
-        if (profile.perchPreference === 'taskbar' && impact > DOG_GENTLE_PERCH_MAX_IMPACT_SPEED) {
-          continue
-        }
-
-        const vxBeforeLedge = Math.abs(vx)
-        y = surface.restY
-        const ledgeBounceThreshold =
-          profile.perchPreference === 'window-top' ? profile.stopSpeedY * 1.4 : profile.stopSpeedY
-
-        if (impact > ledgeBounceThreshold) {
-          const dampedRestitution =
-            profile.perchPreference === 'window-top'
-              ? profile.floorRestitution * 0.65
-              : profile.floorRestitution * 0.72
-          vy = -impact * dampedRestitution
-          vx *= profile.groundFriction * 0.85
-          events.push({ phase: 'bounce', impactSpeed: Math.round(impact), vx, vy })
-        } else {
-          vy = 0
-          vx *= Math.pow(profile.floorSlideDecay, dt)
-          if (Math.abs(vx) <= profile.stopSpeedX) {
-            const landImpact = Math.round(Math.hypot(impact, vxBeforeLedge))
-            vx = 0
-            settled = true
-            perchedSurface = surface
-            events.push({ phase: 'land', impactSpeed: landImpact, vx: 0, vy: 0 })
-          }
-        }
-        break
-      }
-
-      if (
-        profile.perchPreference === 'side-cling' &&
-        (surface.kind === 'window-side-left' || surface.kind === 'window-side-right') &&
-        surface.restX !== undefined &&
-        surface.minY !== undefined &&
-        surface.maxY !== undefined &&
-        y >= surface.minY &&
-        y <= surface.maxY
-      ) {
-        const hitFromLeft =
-          surface.kind === 'window-side-left' &&
-          vx > 0 &&
-          prevX <= surface.restX + 4 &&
-          x >= surface.restX
-        const hitFromRight =
-          surface.kind === 'window-side-right' &&
-          vx < 0 &&
-          prevX >= surface.restX - 4 &&
-          x <= surface.restX
-        if (!hitFromLeft && !hitFromRight) continue
-
-        const impact = Math.abs(vx)
-        x = surface.restX
-        if (impact <= SLIME_SIDE_CLING_MAX_IMPACT_SPEED) {
-          vx = 0
-          vy = 0
-          settled = true
-          perchedSurface = surface
-          events.push({ phase: 'land', impactSpeed: Math.round(impact), vx: 0, vy: 0 })
-        } else {
-          const reboundSign: 1 | -1 = hitFromLeft ? -1 : 1
-          vx = reboundSign * impact * profile.wallRestitution
-          vy *= profile.wallTangentialDamping
-          events.push({ phase: 'wall-bonk', impactSpeed: Math.round(impact), vx, vy })
-        }
-        break
-      }
-    }
-  }
 
   // Floor collision & elastic bounce / species rolling friction
-  if (!settled && y >= bounds.maxY) {
+  if (y >= bounds.maxY) {
     const impact = Math.abs(vy)
     const vxBeforeFloor = Math.abs(vx)
     y = bounds.maxY
@@ -756,7 +390,6 @@ export function stepGravityBody(
         const landImpact = Math.round(Math.hypot(impact, vxBeforeFloor))
         vx = 0
         settled = true
-        perchedSurface = null
         events.push({ phase: 'land', impactSpeed: landImpact, vx: 0, vy: 0 })
       }
     }
@@ -769,15 +402,13 @@ export function stepGravityBody(
     vx = 0
     vy = 0
     settled = true
-    perchedSurface = null
     events.push({ phase: 'land', impactSpeed: 0, vx: 0, vy: 0 })
   }
 
   return {
     body: { x, y, vx, vy, elapsedMs },
     events,
-    settled,
-    perchedSurface
+    settled
   }
 }
 

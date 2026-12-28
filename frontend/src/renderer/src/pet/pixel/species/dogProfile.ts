@@ -91,10 +91,8 @@ function buildDogBaseOverlay(ctx: OverlayBuildContext): SpeciesBehaviorOverlay {
   const bodyFrameOverride =
     ctx.emotion === 'calm' ? (breathPhase > 0.52 ? 'normal_1' : 'normal_0') : null
 
-  const perchedOnTop = ctx.perchSurface === 'window-top'
   const lookX = ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookX : 0
-  const lookY =
-    ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookY : perchedOnTop && !ctx.isBlinking ? 1 : 0
+  const lookY = ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookY : 0
 
   return {
     ...createNeutralSpeciesOverlay('base_eager'),

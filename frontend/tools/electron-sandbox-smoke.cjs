@@ -55,7 +55,6 @@ const CHANNELS = {
   getMainWindowState: IPC_CHANNELS.mainWindow.getState,
   getPetSyncSnapshot: IPC_CHANNELS.live2dPet.getSyncSnapshot,
   setPetGravityEnabled: IPC_CHANNELS.live2dPet.setGravityEnabled,
-  setPetWindowPerchEnabled: IPC_CHANNELS.live2dPet.setWindowPerchEnabled,
   setPetWorkRhythmEnabled: IPC_CHANNELS.live2dPet.setWorkRhythmEnabled,
   setPetRendererPreferences: IPC_CHANNELS.live2dPet.setRendererPreferences,
   captureAndDiff: IPC_CHANNELS.screenObservation.captureAndDiff,
@@ -95,7 +94,6 @@ let rendererPreferences = { ...DEFAULT_RENDERER_PREFERENCES }
 let mainChatStreamStatus = 'closed'
 let screenObservationPaused = false
 let gravityEnabled = false
-let windowPerchEnabled = true
 let workRhythmEnabled = true
 let activeDesktopApiProtocolHandler = null
 
@@ -199,7 +197,6 @@ function registerIpc() {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled,
-      windowPerchEnabled,
       workRhythmEnabled,
       scaleMultiplier: 1,
       context: { ...live2dContext },
@@ -220,18 +217,6 @@ function registerIpc() {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled,
-      windowPerchEnabled,
-      workRhythmEnabled,
-      scaleMultiplier: 1
-    }
-  })
-  ipcMain.handle(CHANNELS.setPetWindowPerchEnabled, (_event, enabled) => {
-    windowPerchEnabled = Boolean(enabled)
-    return {
-      visible: true,
-      alwaysOnTop: true,
-      gravityEnabled,
-      windowPerchEnabled,
       workRhythmEnabled,
       scaleMultiplier: 1
     }
@@ -242,7 +227,6 @@ function registerIpc() {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled,
-      windowPerchEnabled,
       workRhythmEnabled,
       scaleMultiplier: 1
     }
@@ -393,12 +377,6 @@ async function verifyPreloadAndWindowIpc() {
   const disabledGravity = await mainWindow.webContents.executeJavaScript(
     'window.api.live2dPet.setGravityEnabled(false)'
   )
-  const disabledPerch = await mainWindow.webContents.executeJavaScript(
-    'window.api.live2dPet.setWindowPerchEnabled(false)'
-  )
-  const enabledPerch = await mainWindow.webContents.executeJavaScript(
-    'window.api.live2dPet.setWindowPerchEnabled(true)'
-  )
   const disabledRhythm = await mainWindow.webContents.executeJavaScript(
     'window.api.live2dPet.setWorkRhythmEnabled(false)'
   )
@@ -416,7 +394,6 @@ async function verifyPreloadAndWindowIpc() {
       visible: petSnapshot.visible,
       alwaysOnTop: petSnapshot.alwaysOnTop,
       gravityEnabled: petSnapshot.gravityEnabled,
-      windowPerchEnabled: petSnapshot.windowPerchEnabled,
       workRhythmEnabled: petSnapshot.workRhythmEnabled,
       scaleMultiplier: petSnapshot.scaleMultiplier
     },
@@ -424,15 +401,12 @@ async function verifyPreloadAndWindowIpc() {
       visible: true,
       alwaysOnTop: true,
       gravityEnabled: false,
-      windowPerchEnabled: true,
       workRhythmEnabled: true,
       scaleMultiplier: 1
     }
   )
   assert.equal(enabledGravity.gravityEnabled, true)
   assert.equal(disabledGravity.gravityEnabled, false)
-  assert.equal(disabledPerch.windowPerchEnabled, false)
-  assert.equal(enabledPerch.windowPerchEnabled, true)
   assert.equal(disabledRhythm.workRhythmEnabled, false)
   assert.equal(enabledRhythm.workRhythmEnabled, true)
   assert.deepEqual(petSnapshot.rendererPreferences, DEFAULT_RENDERER_PREFERENCES)

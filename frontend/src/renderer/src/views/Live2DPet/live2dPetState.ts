@@ -135,7 +135,6 @@ export function createLive2DPetStateMachine(): Live2DPetStateMachine {
       event.type === 'set-gravity-enabled' ||
       event.type === 'physics-event' ||
       event.type === 'desktop-rhythm-update' ||
-      event.type === 'desktop-perch-state' ||
       event.type === 'viewport-insets-update' ||
       event.type === 'system-power-state' ||
       event.type === 'trigger-manual-proactive' ||

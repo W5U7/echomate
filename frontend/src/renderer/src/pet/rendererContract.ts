@@ -1,8 +1,4 @@
-import type {
-  DesktopPerchSurfaceKind,
-  DesktopWorkRhythmState,
-  Live2DPetPhysicsPhase
-} from '@shared/electronIpcContract'
+import type { DesktopWorkRhythmState, Live2DPetPhysicsPhase } from '@shared/electronIpcContract'
 import type { PetActivity, PetEmotion, PixelPetStyle } from '@shared/petRendererContract'
 
 export type PetStageBackdropMode = 'studio' | 'dark' | 'checker'
@@ -65,8 +61,6 @@ export interface PetRenderState {
   preserveCatSulking?: boolean
   /** Optional zero-privacy-risk desktop work rhythm snapshot (active | focused | idle) */
   desktopWorkRhythm?: DesktopWorkRhythmPayload | null
-  /** Optional active foreground window perch / side-cling surface */
-  desktopPerchSurface?: DesktopPerchSurfaceKind
 }
 
 export type CompanionBehaviorSignal =

@@ -77,34 +77,15 @@ function buildSlimeBaseOverlay(ctx: OverlayBuildContext): SpeciesBehaviorOverlay
   const scaleX = applyBreathScale ? 1 / scaleY : 1
   const bodyFrameOverride = ctx.emotion === 'calm' ? (wave > 0.2 ? 'normal_1' : 'normal_0') : null
 
-  const sideCling =
-    ctx.perchSurface === 'window-side-left' || ctx.perchSurface === 'window-side-right'
-  const clingOffsetX =
-    ctx.perchSurface === 'window-side-left' ? 2 : ctx.perchSurface === 'window-side-right' ? -2 : 0
-  const effectiveScaleX = sideCling ? scaleX * 0.92 : scaleX
-  const effectiveScaleY = sideCling ? scaleY * 1.06 : scaleY
-
-  const sideClingAnatomyState = !sideCling
-    ? null
-    : ctx.emotion === 'angry'
-      ? 'crown-bob:core-pulse'
-      : ctx.emotion === 'sad'
-        ? 'crown-low:core-sink'
-        : ctx.emotion === 'disappointed'
-          ? 'crown-tilt:core-sink'
-          : 'crown-bob:core-glow'
-
   return {
     ...createNeutralSpeciesOverlay('base_jiggle'),
     bodyFrameOverride,
     eyeStyleOverride: ctx.isBlinking ? 'blink' : null,
-    // Viscous lag gaze is filtered in SpeciesStateMachine (tau = 120ms); hugs side edge when clinging
+    // Viscous lag gaze is filtered in SpeciesStateMachine (tau = 120ms)
     pupilOffsetX: ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookX : 0,
     pupilOffsetY: ctx.hasCursorLook && !ctx.isBlinking ? ctx.cursorLookY : 0,
-    extraOffsetX: clingOffsetX,
-    scaleX: effectiveScaleX,
-    scaleY: effectiveScaleY,
-    ...(sideClingAnatomyState ? { anatomyStateOverride: sideClingAnatomyState } : {})
+    scaleX,
+    scaleY
   }
 }
 

@@ -123,25 +123,6 @@
           type="button"
           class="grouped-row"
           :disabled="savingPetOption"
-          :aria-pressed="petWindowPerchEnabled"
-          @click="togglePetWindowPerch"
-        >
-          <span class="toggle-copy">
-            <strong>窗口顶栏栖息</strong>
-            <small>
-              允许桌宠停靠在前台应用窗口顶栏（史莱姆支持贴附侧边），自动适配 Windows / macOS 多屏
-              DPI 并防抖，可随时关闭
-            </small>
-          </span>
-          <span class="pill-switch" :class="{ active: petWindowPerchEnabled }" aria-hidden="true">
-            <span class="pill-thumb"></span>
-          </span>
-        </button>
-
-        <button
-          type="button"
-          class="grouped-row"
-          :disabled="savingPetOption"
           :aria-pressed="petWorkRhythmEnabled"
           @click="togglePetWorkRhythm"
         >
@@ -287,7 +268,6 @@ const themeMode = computed(() => chatWorkspaceStore.state.themeMode)
 const followChatWithPet = computed(() => chatWorkspaceStore.state.followChatWithPet)
 const petAlwaysOnTop = computed(() => chatWorkspaceStore.state.petState.alwaysOnTop)
 const petGravityEnabled = computed(() => chatWorkspaceStore.state.petState.gravityEnabled)
-const petWindowPerchEnabled = computed(() => chatWorkspaceStore.state.petState.windowPerchEnabled)
 const petWorkRhythmEnabled = computed(() => chatWorkspaceStore.state.petState.workRhythmEnabled)
 const screenObservationPaused = computed(
   () => chatWorkspaceStore.state.petState.screenObservationPaused
@@ -349,23 +329,6 @@ async function togglePetGravity(): Promise<void> {
     notify.success(updated.gravityEnabled ? '已开启重力模式' : '已关闭重力模式')
   } catch (error) {
     notify.error(getErrorMessage(error, '更新重力模式失败'))
-  } finally {
-    savingPetOption.value = false
-  }
-}
-
-async function togglePetWindowPerch(): Promise<void> {
-  if (savingPetOption.value) return
-  savingPetOption.value = true
-  try {
-    const updated = await window.api.live2dPet.setWindowPerchEnabled(!petWindowPerchEnabled.value)
-    chatWorkspaceStore.syncPetState({
-      ...chatWorkspaceStore.state.petState,
-      windowPerchEnabled: updated.windowPerchEnabled
-    })
-    notify.success(updated.windowPerchEnabled ? '已开启窗口顶栏栖息' : '已关闭窗口顶栏栖息')
-  } catch (error) {
-    notify.error(getErrorMessage(error, '更新窗口栖息设置失败'))
   } finally {
     savingPetOption.value = false
   }
