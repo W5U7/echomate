@@ -784,13 +784,14 @@ export class Live2DPetWindowController {
       return
     }
 
-    const nextX = Math.round(
+    const nextX = toSafeWindowCoord(
       this.dragState.startBounds.x + point.screenX - this.dragState.startScreenX
     )
-    const nextY = Math.round(
+    const nextY = toSafeWindowCoord(
       this.dragState.startBounds.y + point.screenY - this.dragState.startScreenY
     )
-    this.window.setPosition(nextX, nextY)
+    if (nextX === null || nextY === null) return
+    this.setWindowPosition(nextX, nextY)
     this.syncViewportInsets()
     this.dragVelocityTracker.record(nextX, nextY, Date.now())
   }
@@ -822,7 +823,7 @@ export class Live2DPetWindowController {
           GRAVITY_GENTLE_PERCH_SNAP_TOLERANCE_PX
         )
         if (snapped && this.latestForegroundTarget) {
-          this.window.setPosition(snapped.x, snapped.y)
+          this.setWindowPosition(snapped.x, snapped.y)
           this.syncViewportInsets()
           this.setActivePerch({
             handle: this.latestForegroundTarget.handle,
@@ -853,7 +854,7 @@ export class Live2DPetWindowController {
         perchSurfaces
       )
       if (snapped && this.latestForegroundTarget) {
-        this.window.setPosition(snapped.x, snapped.y)
+        this.setWindowPosition(snapped.x, snapped.y)
         this.syncViewportInsets()
         this.setActivePerch({
           handle: this.latestForegroundTarget.handle,
@@ -978,10 +979,14 @@ export class Live2DPetWindowController {
     }
 
     if (this.dragState || this.gravityTimer !== null) return
-    const clampedX = Math.round(clampVal(currentBounds.x, playBounds.minX, playBounds.maxX))
-    const clampedY = Math.round(clampVal(currentBounds.y, playBounds.minY, playBounds.maxY))
-    if (clampedX !== currentBounds.x || clampedY !== currentBounds.y) {
-      this.window.setPosition(clampedX, clampedY)
+    const clampedX = toSafeWindowCoord(clampVal(currentBounds.x, playBounds.minX, playBounds.maxX))
+    const clampedY = toSafeWindowCoord(clampVal(currentBounds.y, playBounds.minY, playBounds.maxY))
+    if (
+      clampedX !== null &&
+      clampedY !== null &&
+      (clampedX !== currentBounds.x || clampedY !== currentBounds.y)
+    ) {
+      this.setWindowPosition(clampedX, clampedY)
       this.syncViewportInsets()
       this.dependencies.persistence.scheduleSave(this.persistenceSnapshot())
     }
@@ -1060,27 +1065,31 @@ export class Live2DPetWindowController {
       if (matching) {
         const dx = target.bounds.x - this.activePerch.hostBounds.x
         const dy = target.bounds.y - this.activePerch.hostBounds.y
-        const nextX =
+        const nextX = toSafeWindowCoord(
           matching.kind === 'window-top'
-            ? Math.round(clampVal(currentBounds.x + dx, matching.minX, matching.maxX))
+            ? clampVal(currentBounds.x + dx, matching.minX, matching.maxX)
             : (matching.restX ?? currentBounds.x)
-        const nextY =
+        )
+        const nextY = toSafeWindowCoord(
           matching.kind === 'window-top'
             ? matching.restY
-            : Math.round(
-                clampVal(
-                  currentBounds.y + dy,
-                  matching.minY ?? playBounds.minY,
-                  matching.maxY ?? playBounds.maxY
-                )
+            : clampVal(
+                currentBounds.y + dy,
+                matching.minY ?? playBounds.minY,
+                matching.maxY ?? playBounds.maxY
               )
+        )
         this.activePerch = {
           handle: target.handle,
           surfaceKind: matching.kind,
           hostBounds: { ...target.bounds }
         }
-        if (nextX !== currentBounds.x || nextY !== currentBounds.y) {
-          this.window.setPosition(nextX, nextY)
+        if (
+          nextX !== null &&
+          nextY !== null &&
+          (nextX !== currentBounds.x || nextY !== currentBounds.y)
+        ) {
+          this.setWindowPosition(nextX, nextY)
           this.syncViewportInsets()
           this.dependencies.persistence.scheduleSave(this.persistenceSnapshot())
         }
@@ -1196,12 +1205,16 @@ export class Live2DPetWindowController {
     const step = stepGravityBody(this.gravityBody, playBounds, profile, dtSec, perchSurfaces)
     this.gravityBody = step.body
 
-    const nextX = Math.round(step.body.x)
-    const nextY = Math.round(step.body.y)
+    const nextX = toSafeWindowCoord(step.body.x)
+    const nextY = toSafeWindowCoord(step.body.y)
+    if (nextX === null || nextY === null) {
+      this.stopGravitySimulation(false)
+      return
+    }
     if (nextX !== this.gravityLastPosX || nextY !== this.gravityLastPosY) {
       this.gravityLastPosX = nextX
       this.gravityLastPosY = nextY
-      this.window.setPosition(nextX, nextY)
+      this.setWindowPosition(nextX, nextY)
       this.syncViewportInsets()
     }
 
@@ -1352,9 +1365,29 @@ export class Live2DPetWindowController {
     }
   }
 
+  private setWindowPosition(x: number, y: number): boolean {
+    if (!this.window || this.window.isDestroyed()) return false
+    const safeX = toSafeWindowCoord(x)
+    const safeY = toSafeWindowCoord(y)
+    if (safeX === null || safeY === null) return false
+    this.window.setPosition(safeX, safeY)
+    return true
+  }
+
   private saveState(patch?: Live2DPetWindowState): void {
     this.dependencies.persistence.save(this.persistenceSnapshot(), patch)
   }
+}
+
+/**
+ * Normalizes a numeric window coordinate into a canonical V8 Int32-safe integer.
+ * Critically maps IEEE-754 `-0` (e.g. `Math.round(-0.2)`) to `+0`, because Electron's
+ * native `BrowserWindow.setPosition(x, y)` rejects `-0` with a TypeError.
+ */
+function toSafeWindowCoord(value: number): number | null {
+  if (!Number.isFinite(value)) return null
+  const rounded = Math.round(value)
+  return rounded === 0 ? 0 : rounded
 }
 
 function clampVal(value: number, min: number, max: number): number {

@@ -266,8 +266,8 @@ export function resolvePetBodyScreenRect(
 ): PhysicsAreaRect {
   const insets = resolvePetBodyCollisionInsets(windowBounds, style, options)
   return {
-    x: Math.round(windowBounds.x + insets.left),
-    y: Math.round(windowBounds.y + insets.top),
+    x: roundInt(windowBounds.x + insets.left),
+    y: roundInt(windowBounds.y + insets.top),
     width: insets.bodyWidth,
     height: insets.bodyHeight
   }
@@ -365,7 +365,7 @@ export function resolveWindowPerchSurfaces(
   const surfaces: GravityPerchSurface[] = []
 
   // 1. Window top-bar ledge ('window-top'): pet feet rest cleanly at foregroundBounds.y
-  const restY = Math.round(foregroundBounds.y - (windowSize.height - insets.bottom))
+  const restY = roundInt(foregroundBounds.y - (windowSize.height - insets.bottom))
   const perchedBodyTopY = restY + insets.top
   const hostTopVisibleInWorkArea =
     foregroundBounds.y >= workArea.y + 4 && foregroundBounds.y <= workArea.y + workArea.height - 24
@@ -374,11 +374,11 @@ export function resolveWindowPerchSurfaces(
   const footSupportMargin = Math.min(foregroundBounds.width * 0.25, insets.bodyWidth * 0.35)
   const fallbackMinX = Math.max(
     playBounds.minX,
-    Math.round(foregroundBounds.x + footSupportMargin - bodyCenterOffsetX)
+    roundInt(foregroundBounds.x + footSupportMargin - bodyCenterOffsetX)
   )
   const fallbackMaxX = Math.min(
     playBounds.maxX,
-    Math.round(foregroundBounds.x + foregroundBounds.width - footSupportMargin - bodyCenterOffsetX)
+    roundInt(foregroundBounds.x + foregroundBounds.width - footSupportMargin - bodyCenterOffsetX)
   )
 
   // Avoid covering native titlebar control buttons (macOS top-left traffic lights / Windows top-right caption buttons),
@@ -402,11 +402,11 @@ export function resolveWindowPerchSurfaces(
     : footSupportMargin
   const avoidedMinX = Math.max(
     playBounds.minX,
-    Math.round(foregroundBounds.x + leftMargin - bodyCenterOffsetX)
+    roundInt(foregroundBounds.x + leftMargin - bodyCenterOffsetX)
   )
   const avoidedMaxX = Math.min(
     playBounds.maxX,
-    Math.round(foregroundBounds.x + foregroundBounds.width - rightMargin - bodyCenterOffsetX)
+    roundInt(foregroundBounds.x + foregroundBounds.width - rightMargin - bodyCenterOffsetX)
   )
   const rawAvoidedSpan = foregroundBounds.width - leftMargin - rightMargin
   const nonButtonSideClippedOffscreen =
@@ -439,8 +439,8 @@ export function resolveWindowPerchSurfaces(
   if (SPECIES_PHYSICS_PROFILES[style].perchPreference === 'side-cling') {
     const bodyCenterOffsetY = insets.top + insets.bodyHeight / 2
     const verticalPad = Math.min(foregroundBounds.height * 0.2, insets.bodyHeight * 0.35)
-    const rawSideMinY = Math.round(foregroundBounds.y + verticalPad - bodyCenterOffsetY)
-    const rawSideMaxY = Math.round(
+    const rawSideMinY = roundInt(foregroundBounds.y + verticalPad - bodyCenterOffsetY)
+    const rawSideMaxY = roundInt(
       foregroundBounds.y + foregroundBounds.height - verticalPad - bodyCenterOffsetY
     )
     const sideMinY = Math.max(playBounds.minY, Math.max(workArea.y - insets.top, rawSideMinY))
@@ -448,7 +448,7 @@ export function resolveWindowPerchSurfaces(
 
     if (sideMaxY >= sideMinY) {
       // Left exterior edge of foreground window: slime's right body edge kisses foregroundBounds.x
-      const leftClingX = Math.round(foregroundBounds.x - (windowSize.width - insets.right))
+      const leftClingX = roundInt(foregroundBounds.x - (windowSize.width - insets.right))
       const leftBodyLeftEdge = leftClingX + insets.left
       if (
         leftBodyLeftEdge >= workArea.x &&
@@ -469,7 +469,7 @@ export function resolveWindowPerchSurfaces(
       }
 
       // Right exterior edge of foreground window: slime's left body edge kisses foregroundBounds.x + width
-      const rightClingX = Math.round(foregroundBounds.x + foregroundBounds.width - insets.left)
+      const rightClingX = roundInt(foregroundBounds.x + foregroundBounds.width - insets.left)
       const rightBodyRightEdge = rightClingX + windowSize.width - insets.right
       if (
         rightBodyRightEdge <= workArea.x + workArea.width &&
@@ -512,7 +512,7 @@ export function findSnapPerchSurface(
       if (dist <= snapTolerancePx && (!best || dist < best.dist)) {
         best = {
           surface,
-          x: Math.round(clamp(position.x, surface.minX, surface.maxX)),
+          x: roundInt(clamp(position.x, surface.minX, surface.maxX)),
           y: surface.restY,
           dist
         }
@@ -532,7 +532,7 @@ export function findSnapPerchSurface(
         best = {
           surface,
           x: surface.restX,
-          y: Math.round(clamp(position.y, surface.minY, surface.maxY)),
+          y: roundInt(clamp(position.y, surface.minY, surface.maxY)),
           dist
         }
       }
@@ -837,6 +837,11 @@ export class DragVelocityTracker {
       vy: clamp(rawVy, -MAX_THROW_SPEED_UP, MAX_THROW_SPEED_DOWN)
     }
   }
+}
+
+function roundInt(value: number): number {
+  const rounded = Math.round(value)
+  return rounded === 0 ? 0 : rounded
 }
 
 function clamp(value: number, min: number, max: number): number {

@@ -74,6 +74,13 @@ function createMockWindow(initialLoading = true): MockWindowHarness {
       bounds = { ...next }
     }),
     setPosition: vi.fn((x: number, y: number) => {
+      for (const [index, value] of [x, y].entries()) {
+        if (typeof value !== 'number' || !Number.isInteger(value) || Object.is(value, -0)) {
+          throw new TypeError(
+            `Error processing argument at index ${index}, conversion failure from `
+          )
+        }
+      }
       bounds = { ...bounds, x, y }
     })
   }) as unknown as BrowserWindow
@@ -865,6 +872,60 @@ describe('Live2DPetWindowController toggleQuickReply first-open race', () => {
         }
       ]
     })
+  })
+
+  it('normalizes -0 coordinates to +0 across gravity ticks and fractional DPI drags so Electron setPosition never throws', () => {
+    vi.useFakeTimers()
+    try {
+      const harness = createMockWindow(false)
+      const controller = createPetController(harness.window)
+      controller.open({ characterId: 40, modelId: 'pixel-cat', emotion: 'calm' })
+      harness.emitter.emit('ready-to-show')
+      expect(harness.window.isVisible()).toBe(true)
+
+      const setPosMock = harness.window.setPosition as unknown as ReturnType<typeof vi.fn>
+
+      // 1. Fractional DPI moveDrag landing in [-0.5, 0) on both axes
+      harness.window.setBounds({ x: 0, y: 0, width: 360, height: 520 })
+      setPosMock.mockClear()
+      controller.beginDrag({ screenX: 100, screenY: 100 })
+      expect(() => controller.moveDrag({ screenX: 99.8, screenY: 99.8 })).not.toThrow()
+      expect(setPosMock).toHaveBeenCalledWith(0, 0)
+      expect(Object.is(setPosMock.mock.calls[0][0], 0)).toBe(true)
+      expect(Object.is(setPosMock.mock.calls[0][1], 0)).toBe(true)
+      controller.endDrag()
+
+      // 2. Gravity fall from y = -1 crosses [-0.5, 0) on the first 16ms tick (y ≈ -0.4112 -> Math.round = -0!)
+      harness.window.setBounds({ x: 400, y: -1, width: 360, height: 520 })
+      setPosMock.mockClear()
+      controller.setGravityEnabled(true)
+      expect(() => vi.advanceTimersByTime(16)).not.toThrow()
+      expect(setPosMock).toHaveBeenCalledWith(400, 0)
+      expect(Object.is(setPosMock.mock.calls[0][1], 0)).toBe(true)
+      expect(() => vi.advanceTimersByTime(200)).not.toThrow()
+      expect(harness.window.getBounds().y).toBeGreaterThan(0)
+
+      // 3. Horizontal throw from negative left overhang x = -1 crossing x ∈ [-0.5, 0)
+      controller.setGravityEnabled(false)
+      harness.window.setBounds({ x: -1, y: 200, width: 360, height: 520 })
+      setPosMock.mockClear()
+      controller.setGravityEnabled(true)
+      controller.beginDrag({ screenX: 100, screenY: 200 })
+      vi.advanceTimersByTime(20)
+      controller.moveDrag({ screenX: 103, screenY: 200 })
+      expect(() => controller.endDrag()).not.toThrow()
+      expect(() => vi.advanceTimersByTime(300)).not.toThrow()
+      expect(harness.window.getBounds().x).toBeGreaterThan(0)
+
+      // Verify every setPosition invocation received canonical +0 (never -0) and finite integers
+      expect(setPosMock.mock.calls.length).toBeGreaterThan(0)
+      for (const [x, y] of setPosMock.mock.calls) {
+        expect(Number.isInteger(x) && !Object.is(x, -0)).toBe(true)
+        expect(Number.isInteger(y) && !Object.is(y, -0)).toBe(true)
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

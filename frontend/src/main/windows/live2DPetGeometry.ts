@@ -42,8 +42,8 @@ export function getDefaultLive2DPetBounds(
   return {
     width: size.width,
     height: size.height,
-    x: Math.round(workArea.x + workArea.width - size.width - LIVE2D_PET_WORK_AREA_MARGIN),
-    y: Math.round(workArea.y + workArea.height - size.height - LIVE2D_PET_WORK_AREA_MARGIN)
+    x: roundInt(workArea.x + workArea.width - size.width - LIVE2D_PET_WORK_AREA_MARGIN),
+    y: roundInt(workArea.y + workArea.height - size.height - LIVE2D_PET_WORK_AREA_MARGIN)
   }
 }
 
@@ -82,8 +82,8 @@ export function resolveLive2DPetBounds(
       alwaysOnTop: options.alwaysOnTop
     })
     return {
-      x: Math.round(clampNumber(input.x, playBounds.minX, playBounds.maxX)),
-      y: Math.round(clampNumber(input.y, playBounds.minY, playBounds.maxY)),
+      x: roundInt(clampNumber(input.x, playBounds.minX, playBounds.maxX)),
+      y: roundInt(clampNumber(input.y, playBounds.minY, playBounds.maxY)),
       width: size.width,
       height: size.height
     }
@@ -97,14 +97,14 @@ export function resolveLive2DPetBounds(
   }).workArea
 
   return {
-    x: Math.round(
+    x: roundInt(
       clampNumber(
         input.x,
         workArea.x,
         Math.max(workArea.x, workArea.x + workArea.width - size.width)
       )
     ),
-    y: Math.round(
+    y: roundInt(
       clampNumber(
         input.y,
         workArea.y,
@@ -139,27 +139,32 @@ export function resolveScaledLive2DPetBounds(
     })
     const bodyCenterX = currentBounds.x + currentInsets.left + currentInsets.bodyWidth / 2
     const feetBottomY = currentBounds.y + currentBounds.height - currentInsets.bottom
-    const candidateX = Math.round(bodyCenterX - (nextInsets.left + nextInsets.bodyWidth / 2))
-    const candidateY = Math.round(feetBottomY - (nextSize.height - nextInsets.bottom))
+    const candidateX = roundInt(bodyCenterX - (nextInsets.left + nextInsets.bodyWidth / 2))
+    const candidateY = roundInt(feetBottomY - (nextSize.height - nextInsets.bottom))
     const playBounds = resolveGravityPlayBounds(workArea, nextSize, {
       style: options.style,
       platform: options.platform,
       alwaysOnTop: options.alwaysOnTop
     })
     return {
-      x: Math.round(clampNumber(candidateX, playBounds.minX, playBounds.maxX)),
-      y: Math.round(clampNumber(candidateY, playBounds.minY, playBounds.maxY)),
+      x: roundInt(clampNumber(candidateX, playBounds.minX, playBounds.maxX)),
+      y: roundInt(clampNumber(candidateY, playBounds.minY, playBounds.maxY)),
       width: nextSize.width,
       height: nextSize.height
     }
   }
 
   return resolveLive2DPetBounds(screen, scaleMultiplier, {
-    x: Math.round(currentBounds.x + currentBounds.width / 2 - nextSize.width / 2),
-    y: Math.round(currentBounds.y + currentBounds.height - nextSize.height),
+    x: roundInt(currentBounds.x + currentBounds.width / 2 - nextSize.width / 2),
+    y: roundInt(currentBounds.y + currentBounds.height - nextSize.height),
     width: nextSize.width,
     height: nextSize.height
   })
+}
+
+function roundInt(value: number): number {
+  const rounded = Math.round(value)
+  return rounded === 0 ? 0 : rounded
 }
 
 function clampNumber(value: number, min: number, max: number): number {
